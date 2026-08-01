@@ -26,16 +26,24 @@ public class CloudModel {
         return new CloudModel("mistral", "MISTRAL_API_KEY",
             "https://api.mistral.ai/v1/chat/completions", "mistral-large-latest", false);
     }
-    public static CloudModel openrouter() {
-        return new CloudModel("openrouter", "OPENROUTER_API_KEY",
+    public static CloudModel openrouterSuper() {
+        return new CloudModel("or-super", "OPENROUTER_API_KEY",
             "https://openrouter.ai/api/v1/chat/completions", "nvidia/nemotron-3-super-120b-a12b:free", false);
+    }
+    public static CloudModel openrouterUltra() {
+        return new CloudModel("or-ultra", "OPENROUTER_API_KEY",
+            "https://openrouter.ai/api/v1/chat/completions", "nvidia/nemotron-3-ultra-550b-a55b:free", false);
+    }
+    public static CloudModel openrouterGemma() {
+        return new CloudModel("or-gemma", "OPENROUTER_API_KEY",
+            "https://openrouter.ai/api/v1/chat/completions", "google/gemma-4-31b-it:free", false);
     }
     public static CloudModel gemini() {
         return new CloudModel("gemini", "GEMINI_API_KEY",
             "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent",
             "gemini-flash-latest", true);
     }
-    
+
     private String key() { return System.getenv(envKey); }
 
     public boolean hasKey() {

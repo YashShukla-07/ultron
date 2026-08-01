@@ -33,11 +33,11 @@ public class Main {
 
         WorkflowEngine engine = new WorkflowEngine(registry, new Gate(in));
         AiRouter router = new AiRouter()
-                .add("qwen2.5:7b")
-                .add("qwen2.5:14b")
                 .addCloud(CloudModel.groq())
                 .addCloud(CloudModel.mistral())
-                .addCloud(CloudModel.openrouter())
+                .addCloud(CloudModel.openrouterSuper())
+                .addCloud(CloudModel.openrouterUltra())
+                .addCloud(CloudModel.openrouterGemma())
                 .addCloud(CloudModel.gemini());
                 
         Conversation conversation = new Conversation();
