@@ -1,0 +1,81 @@
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+
+public class Ai {
+
+    private final HttpClient http = HttpClient.newHttpClient();
+    private final String model = "qwen2.5:7b";
+
+    public String ask(String prompt) {
+        try {
+            String body = "{"
+                    + "\"model\":\"" + model + "\","
+                    + "\"stream\":false,"
+                    + "\"options\":{\"temperature\":0},"
+                    + "\"prompt\":\"" + escape(prompt) + "\""
+                    + "}";
+
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create("http://127.0.0.1:11434/api/generate"))
+                    .timeout(Duration.ofMinutes(3))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(body))
+                    .build();
+
+            HttpResponse<String> response =
+                    http.send(request, HttpResponse.BodyHandlers.ofString());
+
+            if (response.statusCode() != 200) {
+                System.out.println("  ollama error " + response.statusCode());
+                return "";
+            }
+
+            return field(response.body(), "response");
+
+        } catch (Exception e) {
+            System.out.println("  ollama not reachable: " + e.getMessage());
+            return "";
+        }
+    }
+
+    static String escape(String s) {
+        StringBuilder b = new StringBuilder();
+        for (char c : s.toCharArray()) {
+            if (c == '"') b.append("\\\"");
+            else if (c == '\\') b.append("\\\\");
+            else if (c == '\n') b.append("\\n");
+            else if (c == '\r') b.append("\\r");
+            else if (c == '\t') b.append("\\t");
+            else b.append(c);
+        }
+        return b.toString();
+    }
+
+    static String field(String json, String name) {
+        String key = "\"" + name + "\":\"";
+        int start = json.indexOf(key);
+        if (start < 0) return "";
+        start += key.length();
+
+        StringBuilder b = new StringBuilder();
+        for (int i = start; i < json.length(); i++) {
+            char c = json.charAt(i);
+            if (c == '\\') {
+                char n = json.charAt(++i);
+                if (n == 'n') b.append('\n');
+                else if (n == 't') b.append('\t');
+                else if (n == 'r') b.append('\r');
+                else if (n == 'u') { b.append((char) Integer.parseInt(json.substring(i + 1, i + 5), 16)); i += 4; }
+                else b.append(n);
+            } else if (c == '"') {
+                break;
+            } else {
+                b.append(c);
+            }
+        }
+        return b.toString();
+    }
+}

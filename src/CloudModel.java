@@ -1,0 +1,99 @@
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+
+public class CloudModel {
+
+    public final String name;
+    private final String envKey;
+    private final String url;
+    private final String model;
+    private final boolean gemini;
+    private final HttpClient http = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(8)).build();
+
+    private CloudModel(String name, String envKey, String url, String model, boolean gemini) {
+        this.name = name; this.envKey = envKey; this.url = url; this.model = model; this.gemini = gemini;
+    }
+
+    public static CloudModel groq() {
+        return new CloudModel("groq", "GROQ_API_KEY",
+            "https://api.groq.com/openai/v1/chat/completions", "llama-3.3-70b-versatile", false);
+    }
+    public static CloudModel mistral() {
+        return new CloudModel("mistral", "MISTRAL_API_KEY",
+            "https://api.mistral.ai/v1/chat/completions", "mistral-large-latest", false);
+    }
+    public static CloudModel openrouter() {
+        return new CloudModel("openrouter", "OPENROUTER_API_KEY",
+            "https://openrouter.ai/api/v1/chat/completions", "nvidia/nemotron-3-super-120b-a12b:free", false);
+    }
+    public static CloudModel gemini() {
+        return new CloudModel("gemini", "GEMINI_API_KEY",
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent",
+            "gemini-flash-latest", true);
+    }
+    
+    private String key() { return System.getenv(envKey); }
+
+    public boolean hasKey() {
+        String k = key();
+        return k != null && !k.isBlank();
+    }
+
+    public String ask(String prompt) {
+        if (!hasKey()) return "";
+        try {
+            String body; String reqUrl = url;
+            if (gemini) {
+                body = "{\"contents\":[{\"parts\":[{\"text\":\"" + esc(prompt) + "\"}]}],"
+                     + "\"generationConfig\":{\"temperature\":0}}";
+                reqUrl = url + "?key=" + key();
+            } else {
+                body = "{\"model\":\"" + model + "\",\"temperature\":0,"
+                     + "\"messages\":[{\"role\":\"user\",\"content\":\"" + esc(prompt) + "\"}]}";
+            }
+            HttpRequest.Builder b = HttpRequest.newBuilder()
+                    .uri(URI.create(reqUrl))
+                    .timeout(Duration.ofSeconds(30))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(body));
+            if (!gemini) b.header("Authorization", "Bearer " + key());
+
+            HttpResponse<String> res = http.send(b.build(), HttpResponse.BodyHandlers.ofString());
+            if (res.statusCode() != 200) return "";
+            return gemini ? extractGemini(res.body()) : extractOpenAI(res.body());
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private String extractOpenAI(String json) {
+        int c = json.indexOf("\"content\":\"");
+        if (c < 0) return "";
+        return unesc(readString(json, c + 11));
+    }
+    private String extractGemini(String json) {
+        int c = json.indexOf("\"text\":\"");
+        if (c < 0) return "";
+        return unesc(readString(json, c + 8));
+    }
+    private String readString(String json, int start) {
+        StringBuilder b = new StringBuilder();
+        for (int i = start; i < json.length(); i++) {
+            char ch = json.charAt(i);
+            if (ch == '\\') { b.append(ch).append(json.charAt(++i)); }
+            else if (ch == '"') break;
+            else b.append(ch);
+        }
+        return b.toString();
+    }
+    private String unesc(String s) {
+        return s.replace("\\n","\n").replace("\\t","\t").replace("\\\"","\"").replace("\\\\","\\");
+    }
+    private String esc(String s) {
+        return s.replace("\\","\\\\").replace("\"","\\\"").replace("\n","\\n").replace("\r","\\r").replace("\t","\\t");
+    }
+}
