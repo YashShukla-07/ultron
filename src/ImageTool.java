@@ -59,7 +59,12 @@ public class ImageTool implements Tool {
             String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
             Path out = dir.resolve("img-" + stamp + ".jpg");
             Files.write(out, image);
-            return ToolResult.ok("image saved (" + used + "): " + out);
+            // open it so the user sees it right away
+            try {
+                new ProcessBuilder("open", out.toString()).start();
+            } catch (Exception ignored) {}
+            return ToolResult.ok("image saved and opened (" + used + "): " + out);
+            
         } catch (Exception e) {
             return ToolResult.fail("could not save image: " + e.getMessage());
         }
