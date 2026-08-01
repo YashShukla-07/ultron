@@ -38,6 +38,7 @@ public class Main {
                 .addCloud(CloudModel.openrouterSuper())
                 .addCloud(CloudModel.openrouterUltra())
                 .addCloud(CloudModel.openrouterGemma())
+                .addCloud(CloudModel.geminiPro())
                 .addCloud(CloudModel.gemini());
                 
         Conversation conversation = new Conversation();

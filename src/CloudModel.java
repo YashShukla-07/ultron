@@ -43,6 +43,11 @@ public class CloudModel {
             "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent",
             "gemini-flash-latest", true);
     }
+    public static CloudModel geminiPro() {
+        return new CloudModel("gemini-pro", "GEMINI_API_KEY",
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent",
+            "gemini-2.5-pro", true);
+    }
 
     private String key() { return System.getenv(envKey); }
 

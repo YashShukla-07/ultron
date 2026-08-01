@@ -19,7 +19,7 @@ public class CloudPicker {
             return List.of("gemini", "groq", "or-super", "mistral");
 
         if (HARD_WORDS.stream().anyMatch(g::contains))
-            return List.of("or-ultra", "or-super", "groq", "mistral");
+            return List.of("or-ultra", "gemini-pro", "or-super", "groq", "mistral");
 
         if (CODE_WORDS.stream().anyMatch(g::contains))
             return List.of("or-super", "groq", "mistral", "or-ultra");
