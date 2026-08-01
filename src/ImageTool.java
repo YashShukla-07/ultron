@@ -32,7 +32,7 @@ public class ImageTool implements Tool {
 
         List<String> order;
         if (quality.contains("best") || quality.contains("high"))
-            order = List.of("huggingface", "cloudflare", "pollinations");
+            order = List.of("cloudflare", "pollinations", "huggingface");
         else if (quality.contains("quick") || quality.contains("fast"))
             order = List.of("pollinations", "cloudflare", "huggingface");
         else
@@ -64,7 +64,7 @@ public class ImageTool implements Tool {
                 new ProcessBuilder("open", out.toString()).start();
             } catch (Exception ignored) {}
             return ToolResult.ok("image saved and opened (" + used + "): " + out);
-            
+
         } catch (Exception e) {
             return ToolResult.fail("could not save image: " + e.getMessage());
         }

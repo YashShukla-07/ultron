@@ -43,12 +43,11 @@ public class VisionTool implements Tool {
         if (file == null) return ToolResult.fail("path not allowed or invalid: " + pathObj);
         if (!Files.exists(file)) return ToolResult.fail("no such image: " + file);
 
-        // read + resize down to a small JPEG so big screenshots don't fail
         String b64;
         try {
             BufferedImage img = ImageIO.read(file.toFile());
             if (img == null) return ToolResult.fail("not a readable image file");
-            int maxSide = 1024;
+            int maxSide = 1536;
             int w = img.getWidth(), h = img.getHeight();
             double scale = Math.min(1.0, (double) maxSide / Math.max(w, h));
             int nw = Math.max(1, (int) (w * scale));
@@ -64,8 +63,9 @@ public class VisionTool implements Tool {
             return ToolResult.fail("could not process image: " + e.getMessage());
         }
 
-        String answer = viaOpenRouter(b64, question);
-        if (answer.isBlank()) answer = viaGemini(b64, question);
+        // Gemini first (stronger vision), nano model as backup
+        String answer = viaGemini(b64, question);
+        if (answer.isBlank()) answer = viaOpenRouter(b64, question);
         if (answer.isBlank()) return ToolResult.fail("no vision model could read the image");
         return ToolResult.ok(answer);
     }
