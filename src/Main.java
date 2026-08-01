@@ -23,6 +23,7 @@ public class Main {
         registry.register(new MoveTool(access));
         registry.register(new DeleteTool(access));
         registry.register(new WebFetchTool());
+        registry.register(new ImageTool());
 
         for (PluginTool p : PluginLoader.load(backends)) {
             registry.register(p);
