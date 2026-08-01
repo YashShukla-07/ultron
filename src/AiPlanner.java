@@ -139,6 +139,9 @@ public class AiPlanner {
                 + "image.generate | prompt=a beautiful sunset over mountains\n\n"
                 + "Example - goal: make a high quality picture of a cat\n"
                 + "image.generate | prompt=a photorealistic cat sitting in a garden | quality=best\n\n"
+                + "Example - goal: look at my screenshot and tell me what it says\n"
+                + "fs.find | name=screenshot\n"
+                + "image.look | path=${1} | question=What does this image show? Read any text in it.\n\n"
                 + "fs.find | name=notes\n"
                 + "fs.read | path=${1}\n"
                 + "ask | question=Tell the user what this says: ${2}\n\n"
@@ -166,7 +169,8 @@ public class AiPlanner {
 
     static final java.util.Set<String> KNOWN_TOOLS = java.util.Set.of(
         "clock.now","fs.read","fs.write","fs.list","fs.find","fs.move","fs.delete",
-        "ask","shell.run","app.open","web.search","web.fetch","disk.free","echo.say");
+        "ask","shell.run","app.open","web.search","web.fetch","disk.free","echo.say",
+        "image.generate","image.look");
 
     static List<Step> parse(String reply) {
         StringBuilder alt = new StringBuilder();

@@ -24,6 +24,7 @@ public class Main {
         registry.register(new DeleteTool(access));
         registry.register(new WebFetchTool());
         registry.register(new ImageTool());
+        registry.register(new VisionTool(access));
 
         for (PluginTool p : PluginLoader.load(backends)) {
             registry.register(p);
