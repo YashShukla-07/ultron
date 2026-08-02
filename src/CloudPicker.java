@@ -28,6 +28,11 @@ public class CloudPicker {
         if (CHAT_WORDS.stream().anyMatch(w -> g.equals(w) || g.startsWith(w + " ") || g.contains(" " + w)))
             return List.of("or-ultra", "or-super", "groq", "mistral");
 
+        // list / extraction tasks need the sharpest model to pull clean data from messy text
+        if (g.contains("list") || g.contains("give me the")
+        || g.matches(".*\\b\\d{2,}\\b.*"))
+            return List.of("or-ultra", "or-super", "gemini-pro", "groq", "mistral");
+
         if (HARD_WORDS.stream().anyMatch(g::contains))
             return List.of("or-ultra", "gemini-pro", "or-super", "groq", "mistral");
 
