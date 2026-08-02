@@ -19,7 +19,9 @@ public class AskTool implements Tool {
         Object question = args.get("question");
         if (question == null) return ToolResult.fail("missing arg: question");
 
-        String prompt = "Answer clearly and concisely.\n\nQuestion: " + question;
+        // speak as Vyom: warm, capable, honest, occasionally witty
+        String prompt = Personality.voice(question.toString(),
+                "Answer the following clearly and concisely, in your own voice:\n\nQuestion: " + question);
         String answer = ai.ask(prompt);
 
         if (answer == null || answer.isBlank()) return ToolResult.fail("no answer");

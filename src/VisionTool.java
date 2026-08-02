@@ -23,14 +23,25 @@ public class VisionTool implements Tool {
     public VisionTool(FileAccess access) { this.access = access; }
 
     public String name() { return "image.look"; }
-    public String description() { return "Look at an image file and answer a question about it. Args: path, question."; }
+    public String description() { return "Look at an image and read/understand everything in it. Args: path, question (optional)."; }
     public List<String> argNames() { return List.of("path", "question"); }
     public Risk risk() { return Risk.SAFE; }
+
+    private static final String DEFAULT_Q =
+        "Look at this image carefully and describe EVERYTHING you can see. "
+      + "Read ALL visible text word-for-word. Identify every window, app, button, menu, and UI element. "
+      + "Describe the layout and what each part shows. Be thorough - miss nothing.";
+
+    private static final List<String> OR_VISION = List.of(
+        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+        "google/gemma-4-31b-it:free",
+        "nvidia/nemotron-nano-12b-v2-vl:free");
 
     public ToolResult run(Map<String, Object> args) {
         Object pathObj = args.get("path");
         if (pathObj == null) return ToolResult.fail("missing arg: path");
-        String question = String.valueOf(args.getOrDefault("question", "Describe this image in detail."));
+        Object qObj = args.get("question");
+        String question = (qObj == null || qObj.toString().isBlank()) ? DEFAULT_Q : qObj.toString();
 
         Path file;
         try {
@@ -47,7 +58,7 @@ public class VisionTool implements Tool {
         try {
             BufferedImage img = ImageIO.read(file.toFile());
             if (img == null) return ToolResult.fail("not a readable image file");
-            int maxSide = 1536;
+            int maxSide = 1400;
             int w = img.getWidth(), h = img.getHeight();
             double scale = Math.min(1.0, (double) maxSide / Math.max(w, h));
             int nw = Math.max(1, (int) (w * scale));
@@ -63,25 +74,37 @@ public class VisionTool implements Tool {
             return ToolResult.fail("could not process image: " + e.getMessage());
         }
 
-        // Gemini first (stronger vision), nano model as backup
-        String answer = viaGemini(b64, question);
-        if (answer.isBlank()) answer = viaOpenRouter(b64, question);
-        if (answer.isBlank()) return ToolResult.fail("no vision model could read the image");
-        return ToolResult.ok(answer);
+        String dataUri = "data:image/jpeg;base64," + b64;
+
+        for (String model : OR_VISION) {
+            String ans = openrouterVision(model, dataUri, question);
+            if (!ans.isBlank()) return ToolResult.ok("(" + shortName(model) + ") " + ans);
+        }
+        String g = geminiVision(b64, question);
+        if (!g.isBlank()) return ToolResult.ok("(gemini) " + g);
+
+        return ToolResult.fail("all vision models were unavailable (busy or rate-limited) - try again shortly");
     }
 
-    private String viaOpenRouter(String b64, String question) {
+    private String shortName(String m) {
+        if (m.contains("gemma")) return "gemma";
+        if (m.contains("omni")) return "omni";
+        if (m.contains("nano-12b")) return "nano-vl";
+        return m;
+    }
+
+    private String openrouterVision(String model, String dataUri, String question) {
         String key = System.getenv("OPENROUTER_API_KEY");
         if (key == null || key.isBlank()) return "";
         try {
-            String body = "{\"model\":\"nvidia/nemotron-nano-12b-v2-vl:free\","
+            String body = "{\"model\":\"" + model + "\","
                 + "\"messages\":[{\"role\":\"user\",\"content\":["
                 + "{\"type\":\"text\",\"text\":\"" + esc(question) + "\"},"
-                + "{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/jpeg;base64," + b64 + "\"}}"
+                + "{\"type\":\"image_url\",\"image_url\":{\"url\":\"" + dataUri + "\"}}"
                 + "]}]}";
             HttpRequest req = HttpRequest.newBuilder()
                     .uri(URI.create("https://openrouter.ai/api/v1/chat/completions"))
-                    .timeout(Duration.ofSeconds(90))
+                    .timeout(Duration.ofSeconds(120))
                     .header("Authorization", "Bearer " + key)
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(body)).build();
@@ -91,7 +114,7 @@ public class VisionTool implements Tool {
         } catch (Exception e) { return ""; }
     }
 
-    private String viaGemini(String b64, String question) {
+    private String geminiVision(String b64, String question) {
         String key = System.getenv("GEMINI_API_KEY");
         if (key == null || key.isBlank()) return "";
         try {
@@ -101,7 +124,7 @@ public class VisionTool implements Tool {
                 + "]}]}";
             HttpRequest req = HttpRequest.newBuilder()
                     .uri(URI.create("https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=" + key))
-                    .timeout(Duration.ofSeconds(90))
+                    .timeout(Duration.ofSeconds(120))
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(body)).build();
             HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
@@ -120,6 +143,7 @@ public class VisionTool implements Tool {
                 char n = json.charAt(++j);
                 if (n == 'n') b.append('\n'); else if (n == 't') b.append('\t');
                 else if (n == '"') b.append('"'); else if (n == '\\') b.append('\\');
+                else if (n == 'u') { try { b.append((char) Integer.parseInt(json.substring(j+1, j+5), 16)); j += 4; } catch (Exception e) {} }
                 else b.append(n);
             } else if (c == '"') break;
             else b.append(c);
