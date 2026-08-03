@@ -8,7 +8,8 @@ public class Main {
         Memory memory = new Memory();
         Backends backends = new Backends();
         backends.add(new LocalBackend());
-        backends.add(new DockerBackend("kali"));
+        backends.add(new DockerBackend("docker"));
+        backends.add(new KaliBackend());
 
         Registry registry = new Registry();
         registry.register(new ClockTool());

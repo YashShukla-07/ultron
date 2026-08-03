@@ -134,6 +134,10 @@ public class AiPlanner {
                 + "web.search | query=X full list\n"
                 + "web.fetch | url=${1} | about=X list names details\n"
                 + "ask | question=The text below contains extracted data from a web page (often TABLE DATA with rows separated by |). Output ONLY a clean numbered list of exactly what the user asked for - one item per line with its key details. No intro, no headers, no commentary. If the data does not clearly contain the full list, say so honestly instead of padding. Here is the data: ${2}\n\n"
+                + "Example - goal: scan 192.168.195.1 for open ports with nmap in kali\n"
+                + "shell.run | command=nmap -F 192.168.195.1 | where=kali\n\n"
+                + "Example - goal: reset the wifi adapter in kali\n"
+                + "shell.run | command=sudo modprobe -r rtl8xxxu && sudo modprobe rtl8xxxu | where=kali\n\n"
                 + "Example - goal: find my notes file and tell me what's in it\n"
                 + "fs.find | name=notes\n"
                 + "fs.read | path=${1}\n"
@@ -151,6 +155,7 @@ public class AiPlanner {
                 + "- For well-known general facts you are genuinely sure of (capital of France, what recursion is, how photosynthesis works), answer directly with ask - no search needed.\n"
                 + "- If you don't know something and can't look it up, answer honestly that you're not certain rather than guessing. Admitting uncertainty is always better than a confident wrong answer.\n"
                 + "- When answering from a fetched web page, EXTRACT only what the user asked for. Give the key points or the list cleanly. Never paste the whole page, menus, ads, or unrelated text. Be concise and organized.\n"
+                + "- To run a security tool or ANY command inside Kali Linux (nmap, aircrack-ng, airodump-ng, tshark, gobuster, etc.), use shell.run with where=kali.\n"
                 + "- For the current time or date, always use clock.now, never ask.\n"
                 + "- To locate a file by name, use fs.find with a plain name (no wildcards like *).\n"
                 + "- To move or rename a file, use fs.move with from and to. To delete a file, use fs.delete with a path.\n"
@@ -159,7 +164,7 @@ public class AiPlanner {
                 + "- To generate/create an image, use image.generate with a prompt (and optional quality=best or quality=quick).\n"
                 + "- To save the answer from ask, use ${n} to reference it. Do not rewrite the answer yourself.\n"
                 + "- Do not number your lines. Do not use $(...) or backticks.\n"
-                + "- For shell.run, omit 'where' to run locally. Only set where=docker to run inside the container.\n"
+                + "- For shell.run, omit 'where' to run locally, where=docker for the container, where=kali for Kali Linux over SSH.\n"
                 + "- Only reply NONE if the goal is genuinely impossible with these tools.\n"
                 + errorNote
                 + "\nGoal: " + goal + "\n";

@@ -8,7 +8,7 @@ public class ShellTool implements Tool {
     public ShellTool(Backends backends) { this.backends = backends; }
 
     public String name() { return "shell.run"; }
-    public String description() { return "Run a shell command. Optional 'where' selects a backend (default local)."; }
+    public String description() { return "Run a shell command. Optional 'where' selects a backend (default local). Use where=kali to run in Kali Linux over SSH."; }
     public List<String> argNames() { return List.of("command", "where"); }
     public List<String> requiredArgs() { return List.of("command"); }
     public Risk risk() { return Risk.DANGEROUS; }
@@ -21,7 +21,7 @@ public class ShellTool implements Tool {
         if (where.isEmpty() || where.equals(".")) where = "local";
         Backend backend = backends.get(where);
         if (backend == null) return ToolResult.fail("unknown backend: " + where
-                + " (try: local, docker)");
+                + " (try: local, docker, kali)");
 
         return backend.run(command.toString());
     }
