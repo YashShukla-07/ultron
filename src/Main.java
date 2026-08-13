@@ -10,6 +10,7 @@ public class Main {
         backends.add(new LocalBackend());
         backends.add(new DockerBackend("docker"));
         backends.add(new KaliBackend());
+        backends.add(new PhoneBackend());
 
         Registry registry = new Registry();
         registry.register(new ClockTool());

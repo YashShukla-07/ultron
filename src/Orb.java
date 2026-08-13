@@ -1,0 +1,443 @@
+
+
+import javafx.animation.AnimationTimer;
+import javafx.scene.canvas.Canvas;
+import javafx.scene.canvas.GraphicsContext;
+import javafx.scene.paint.Color;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+
+/**
+ * व्योम orb - the approved "Orb 3" design, ported to JavaFX.
+ * Layers (inner -> outer):
+ *   - unstable thin woven spiral cage (skeleton) with blinding center
+ *   - realistic fractal lightning bolts jolting outward from core
+ *   - 4 counter-rotating UNSTABLE rings
+ *   - noise-fire particle shell (hollow: sparse center / dense rim), turbulent
+ * Fire heat scales with state: IDLE (deep red) -> THINKING/working -> SPEAKING/extreme (white hot).
+ * All transitions eased with a spring for smoothness.
+ */
+public class Orb extends Canvas {
+
+    // behavior controller (separate file) drives all status animation
+    private final OrbBehavior behavior = new OrbBehavior();
+    public OrbBehavior behavior(){ return behavior; }
+    public void setVoiceLevel(double v){ this.voiceLevel = Math.max(0,Math.min(1,v)); }
+    public void setVoiceActive(boolean a){ this.voiceActive = a; if(!a) this.voiceLevel=0; }
+
+    private final GraphicsContext g;
+    private final Random rnd = new Random(7);
+    private final SimplexNoise noise = new SimplexNoise(1337);
+
+    // fire palette
+    private static final double[] DARK={40,6,3},EMBER={120,20,9},RED={200,32,16},
+                                  ORANGE={238,88,22},GOLD={255,185,68},WHITE={255,250,232};
+
+    // ---- outer shell particles ----
+    private static final int N=3000;
+    private final double[] ux=new double[N], uy=new double[N], uz=new double[N], seed=new double[N];
+
+    // ---- skeleton woven cage loops ----
+    private double[][][] cage;   // [loop][point][xyz]
+
+    // ---- lightning bolts ----
+    private static class Bolt { double dx,dy,dz,reach,life,maxLife,seed; boolean branch; }
+    private final List<Bolt> bolts=new ArrayList<>();
+    private static final int BOLTS=7;
+
+    private double t=0, rotY=0;
+    private double heat=0.0;      // mirrored from behavior each frame
+    private double absorb=0.0;    // mirrored from behavior each frame
+    // voice reactivity (Siri-like) - set from VoiceInput via the app
+    private volatile double voiceLevel=0.0;   // 0..1 live mic amplitude
+    private volatile boolean voiceActive=false;
+    private double vLevelSmooth=0.0;
+
+    public Orb(double w,double h){
+        super(w,h);
+        this.g=getGraphicsContext2D();
+        double golden=Math.PI*(3-Math.sqrt(5));
+        for (int i=0;i<N;i++){
+            double y=1-(i/(double)(N-1))*2, r=Math.sqrt(1-y*y), th=golden*i;
+            ux[i]=Math.cos(th)*r; uy[i]=y; uz[i]=Math.sin(th)*r; seed[i]=rnd.nextDouble()*10;
+        }
+        buildCage();
+        for (int i=0;i<BOLTS;i++){ Bolt b=newBolt(); b.life=rnd.nextDouble()*b.maxLife; bolts.add(b); }
+        start();
+    }
+
+    // convenience passthroughs to the behavior controller
+    public void setIdle(){ behavior.idle(); }
+    public void setThinking(){ behavior.thinking(); }
+    public void setSpeaking(){ behavior.speaking(); }
+    public void setSearching(){ behavior.searching(); }
+    public void setUnload(){ behavior.modelUnload(); }
+    public void setDownload(){ behavior.modelDownload(); }
+    public void setError(){ behavior.error(); }
+
+    private void buildCage(){
+        int LOOPS=7, SEG=90;
+        cage=new double[LOOPS][SEG+1][3];
+        for (int l=0;l<LOOPS;l++){
+            double incl=(l/(double)LOOPS)*Math.PI;
+            int dir=(l%2==0)?1:-1;
+            for (int i=0;i<=SEG;i++){
+                double u=i/(double)SEG*Math.PI*2;
+                double lat=Math.sin(u)*0.9, lon=u*dir+incl;
+                double clat=Math.cos(lat*Math.PI/2), slat=Math.sin(lat*Math.PI/2);
+                double x=clat*Math.cos(lon), y=slat, z=clat*Math.sin(lon);
+                double ca=Math.cos(incl), sa=Math.sin(incl);
+                double y2=y*ca - z*sa, z2=y*sa + z*ca;
+                cage[l][i][0]=x; cage[l][i][1]=y2; cage[l][i][2]=z2;
+            }
+        }
+    }
+
+    private Bolt newBolt(){
+        Bolt b=new Bolt();
+        double th=rnd.nextDouble()*Math.PI*2, z=2*rnd.nextDouble()-1, r=Math.sqrt(1-z*z);
+        b.dx=r*Math.cos(th); b.dy=z; b.dz=r*Math.sin(th);
+        b.reach=0.55+rnd.nextDouble()*0.18;
+        b.life=0; b.maxLife=0.18+rnd.nextDouble()*0.30;
+        b.seed=rnd.nextDouble()*100; b.branch=rnd.nextDouble()<0.5;
+        return b;
+    }
+
+    private void start(){
+        new AnimationTimer(){ long last=0;
+            @Override public void handle(long now){
+                if (last==0){ last=now; return; }
+                double dt=Math.min(0.05,(now-last)/1e9); last=now;
+                update(dt); draw();
+            }}.start();
+    }
+
+    private void update(double dt){
+        t += 0.010;
+        behavior.step();                 // advance the status controller
+        heat = behavior.getHeat();       // mirror values for rendering
+        absorb = behavior.getAbsorb();
+        // SIRI-LIKE voice reaction: while listening, orb brightens/pulses with the mic level
+        if (voiceActive){
+            vLevelSmooth += (voiceLevel - vLevelSmooth)*0.3;
+            heat = Math.max(heat, 0.4 + vLevelSmooth*0.6);
+        } else {
+            vLevelSmooth += (0 - vLevelSmooth)*0.1;
+        }
+        rotY += 0.0025 + heat*0.004;
+    }
+
+    // ---- color helpers ----
+    private static double[] mix(double[] a,double[] b,double f){
+        return new double[]{a[0]+(b[0]-a[0])*f, a[1]+(b[1]-a[1])*f, a[2]+(b[2]-a[2])*f};
+    }
+    private static double[] fire(double temp){
+        temp=clamp(temp,0,1);
+        if (temp<0.20) return mix(DARK,EMBER,temp/0.20);
+        if (temp<0.48) return mix(EMBER,RED,(temp-0.20)/0.28);
+        if (temp<0.68) return mix(RED,ORANGE,(temp-0.48)/0.20);
+        if (temp<0.86) return mix(ORANGE,GOLD,(temp-0.68)/0.18);
+        return mix(GOLD,WHITE,(temp-0.86)/0.14);
+    }
+    private void setFill(double[] c,double a){ g.setFill(Color.color(c[0]/255,c[1]/255,c[2]/255,clamp(a,0,1))); }
+    private void setStroke(double[] c,double a){ g.setStroke(Color.color(c[0]/255,c[1]/255,c[2]/255,clamp(a,0,1))); }
+
+    private double[] proj(double x,double y,double z,double R,double cx,double cy,double cosY,double sinY){
+        double x1=x*cosY-z*sinY, z1=x*sinY+z*cosY;
+        return new double[]{cx+x1*R, cy+y*R, z1};
+    }
+
+    private void draw(){
+        double w=getWidth(), h=getHeight(); if (w<=0||h<=0) return;
+        double cx=w/2, cy=h/2;
+        double R=Math.min(w,h)*0.34;
+        double cosY=Math.cos(rotY), sinY=Math.sin(rotY);
+
+        // trail fade instead of hard clear
+        g.setFill(Color.color(4/255.0,2/255.0,1/255.0,0.28));
+        g.fillRect(0,0,w,h);
+
+        drawSkeleton(cx,cy,R);
+        drawLightning(cx,cy,R,cosY,sinY);
+        drawRings(cx,cy,R);
+        drawShell(cx,cy,R,cosY,sinY);
+        drawScan(cx,cy,R);
+        drawErrorWaves(cx,cy,R);
+    }
+
+
+    // ---------- searching scan sweep ----------
+    private void drawScan(double cx,double cy,double R){
+        if (!behavior.isScanActive()) return;
+        double ang=behavior.getScanAngle();
+        for (int s2=0;s2<3;s2++){
+            double a2=ang - s2*0.15;
+            double alpha=(1-s2/3.0)*0.5;
+            g.setStroke(Color.color(1,235/255.0,180/255.0,clamp(alpha,0,1)));
+            g.setLineWidth(2.2-s2*0.5);
+            g.strokeArc(cx-R*0.9,cy-R*0.9,R*1.8,R*1.8, Math.toDegrees(a2)-9, 18, javafx.scene.shape.ArcType.OPEN);
+            g.setStroke(Color.color(1,235/255.0,180/255.0,clamp(alpha*0.5,0,1)));
+            g.strokeLine(cx,cy, cx+Math.cos(a2)*R*0.9, cy+Math.sin(a2)*R*0.9);
+        }
+    }
+
+    // ---------- error nuke shockwaves (horizontal, mild, symmetric) ----------
+    private void drawErrorWaves(double cx,double cy,double R){
+        double errTimer=behavior.getErrorTimer();
+        for (OrbBehavior.Wave wv : behavior.getErrorWaves()){
+            double rr0=wv.r*R;                    // wv.r is fraction of R
+            double prog=(rr0 - R*0.3)/(R*1.7);
+            double fade=Math.sin(clamp(prog,0,1)*Math.PI);
+            if (fade<0.02) continue;
+            double ry=rr0*0.5;                    // round-ish oval, up AND down
+            double age=errTimer - wv.born;
+            int STEPS=140;
+            double[][] pts=new double[STEPS+1][2];
+            for (int i=0;i<=STEPS;i++){
+                double ang=Math.PI*2*i/STEPS;
+                double ripple=Math.sin(ang*8+age*10)*0.007 + Math.sin(ang*14-age*7)*0.004;
+                double rrr=rr0*(1+ripple);
+                pts[i][0]=cx+Math.cos(ang)*rrr;
+                pts[i][1]=cy+Math.sin(ang)*ry*(1+ripple);
+            }
+            g.setLineCap(javafx.scene.shape.StrokeLineCap.ROUND);
+            g.setLineJoin(javafx.scene.shape.StrokeLineJoin.ROUND);
+            // soft glow
+            g.setStroke(Color.color(1,55/255.0,28/255.0,clamp(fade*0.10,0,1)));
+            g.setLineWidth(6*fade+1); strokePoly(pts);
+            // leading edge
+            g.setStroke(Color.color(1,70/255.0,35/255.0,clamp(fade*0.28,0,1)));
+            g.setLineWidth(1.6*fade+0.4); strokePoly(pts);
+            // hot highlight
+            g.setStroke(Color.color(1,170/255.0,110/255.0,clamp(fade*0.18,0,1)));
+            g.setLineWidth(0.8*fade+0.2); strokePoly(pts);
+        }
+    }
+    private void strokePoly(double[][] pts){
+        g.beginPath(); g.moveTo(pts[0][0],pts[0][1]);
+        for (int i=1;i<pts.length;i++) g.lineTo(pts[i][0],pts[i][1]);
+        g.stroke();
+    }
+
+    // ---------- skeleton (unstable woven cage) ----------
+    private void drawSkeleton(double cx,double cy,double R){
+        // instability frequency scales with heat: idle = slow/calm, extreme = fast/violent
+        double sf = 0.25 + heat*0.9;   // frequency multiplier
+        double sR=R*0.33*(1 + 0.03*Math.sin(t*23.7*sf) + 0.015*Math.sin(t*41.3*sf));
+        // soft glow bloom under the cage (matches preview)
+        double[] gcol=fire(Math.min(1,0.55+heat*0.4+0.25));
+        double gR=sR*1.9;
+        javafx.scene.paint.RadialGradient skGlow = new javafx.scene.paint.RadialGradient(
+            0,0,cx,cy,gR,false,javafx.scene.paint.CycleMethod.NO_CYCLE,
+            new javafx.scene.paint.Stop(0, Color.color(gcol[0]/255,gcol[1]/255,gcol[2]/255,0.32)),
+            new javafx.scene.paint.Stop(1, Color.color(0,0,0,0)));
+        g.setFill(skGlow);
+        g.fillOval(cx-gR,cy-gR,gR*2,gR*2);
+        double jx=0.18*Math.sin(t*7.3*sf)+0.10*Math.sin(t*19.1*sf);
+        double jy=0.18*Math.cos(t*6.1*sf)+0.10*Math.sin(t*15.7*sf);
+        double amp = 0.35 + heat*0.65;   // idle = smaller wobble
+        double ax=rotY*0.7+0.2+jx*amp, ay=-rotY*1.0+jy*amp;
+        double temp=0.55+heat*0.4;
+        double cosA=Math.cos(ay),sinA=Math.sin(ay),cosX=Math.cos(ax),sinX=Math.sin(ax);
+        double jit=0.006+heat*0.012;
+        for (double[][] loop: cage){
+            double prevx=0,prevy=0,prevz=0; boolean have=false;
+            for (int idx=0; idx<loop.length; idx++){
+                double[] v=loop[idx];
+                // rotate
+                double x1=v[0]*cosA - v[2]*sinA, z1=v[0]*sinA + v[2]*cosA;
+                double y1=v[1]*cosX - z1*sinX, z2=v[1]*sinX + z1*cosX;
+                double tx=Math.sin(t*13*sf+idx*1.7)*jit, ty=Math.cos(t*11*sf+idx*2.1)*jit;
+                double px=cx+(x1+tx)*sR, py=cy+(y1+ty)*sR, pz=z2;
+                if (have){
+                    double depth=((pz+prevz)/2+1)/2;
+                    setStroke(fire(temp+depth*0.18), 0.12+0.5*depth);
+                    g.setLineWidth(0.4+depth*0.7);
+                    g.strokeLine(prevx,prevy,px,py);
+                }
+                prevx=px; prevy=py; prevz=pz; have=true;
+            }
+        }
+        // blinding center - soft radial bloom (matches preview gradient)
+        double brR=sR*0.55;
+        javafx.scene.paint.RadialGradient bloom = new javafx.scene.paint.RadialGradient(
+            0,0,cx,cy,brR,false,javafx.scene.paint.CycleMethod.NO_CYCLE,
+            new javafx.scene.paint.Stop(0, Color.color(1,252/255.0,242/255.0,0.9)),
+            new javafx.scene.paint.Stop(1, Color.color(1,252/255.0,242/255.0,0.0)));
+        g.setFill(bloom);
+        g.fillOval(cx-brR,cy-brR,brR*2,brR*2);
+    }
+
+    // ---------- lightning ----------
+    private void drawLightning(double cx,double cy,double R,double cosY,double sinY){
+        final double INNER=0.33;
+        for (int bi=0; bi<bolts.size(); bi++){
+            Bolt b=bolts.get(bi);
+            b.life+=0.016;
+            if (b.life>b.maxLife){ bolts.set(bi,newBolt()); continue; }
+            double prog=b.life/b.maxLife;
+            double env=Math.pow(1-prog,1.6)*(0.7+0.3*Math.sin(prog*40));
+            if (env<0.04) continue;
+            List<double[]> path=fractalBolt(b.dx,b.dy,b.dz,INNER,b.reach,b.seed,1,R,cx,cy,cosY,sinY);
+            double avgZ=0; for (double[] p: path) avgZ+=p[2]; avgZ/=path.size();
+            double depth=(avgZ+1)/2;
+            double[] glowC=fire(Math.min(1,0.55+heat*0.3));
+            strokeBolt(path, 1.6*env+0.3, 6*env, 0.9*env*(0.55+0.45*depth), 0.16*env*(0.5+depth), glowC);
+            if (b.branch && path.size()>4){
+                int nb=2+rnd.nextInt(2);
+                for (int kk=0;kk<nb;kk++){
+                    int bp=(int)(path.size()*(0.4+rnd.nextDouble()*0.4));
+                    if (bp>=path.size()-1) continue;
+                    double fdx=b.dx+(rnd.nextDouble()-0.5)*0.7, fdy=b.dy+(rnd.nextDouble()-0.5)*0.7, fdz=b.dz+(rnd.nextDouble()-0.5)*0.7;
+                    double fl=Math.sqrt(fdx*fdx+fdy*fdy+fdz*fdz); fdx/=fl;fdy/=fl;fdz/=fl;
+                    double curR=INNER+(b.reach-INNER)*((double)bp/path.size());
+                    List<double[]> fp=fractalBolt(fdx,fdy,fdz,curR,b.reach*0.95,b.seed+kk*31.7,1.7,R,cx,cy,cosY,sinY);
+                    if (fp.size()>1) strokeBolt(fp, 1.0*env+0.2, 3.5*env, 0.7*env*(0.5+depth), 0.10*env, glowC);
+                }
+            }
+        }
+    }
+
+    private List<double[]> fractalBolt(double dx,double dy,double dz,double innerR,double reach,
+                                       double seedB,double jitterT,double R,double cx,double cy,double cosY,double sinY){
+        // basis
+        double uxx=-dy, uyy=dx, uzz=0;
+        if (Math.abs(dx)<1e-3 && Math.abs(dy)<1e-3){ uxx=1;uyy=0;uzz=0; }
+        double ul=Math.sqrt(uxx*uxx+uyy*uyy+uzz*uzz); uxx/=ul;uyy/=ul;uzz/=ul;
+        double vxx=dy*uzz-dz*uyy, vyy=dz*uxx-dx*uzz, vzz=dx*uyy-dy*uxx;
+        double[] start={dx*innerR,dy*innerR,dz*innerR}, end={dx*reach,dy*reach,dz*reach};
+        List<double[]> pts=new ArrayList<>(); pts.add(start); pts.add(end);
+        double displace=0.13*(0.6+heat*0.6);
+        for (int iter=0;iter<5;iter++){
+            List<double[]> np=new ArrayList<>();
+            for (int i=0;i<pts.size()-1;i++){
+                double[] a=pts.get(i), bb=pts.get(i+1);
+                np.add(a);
+                double mx=(a[0]+bb[0])/2, my=(a[1]+bb[1])/2, mz=(a[2]+bb[2])/2;
+                double amp=displace/(iter+1);
+                double r1=Math.sin(seedB+i*13.1+iter*7.7 + t*18*jitterT)*amp;
+                double r2=Math.cos(seedB+i*9.3+iter*5.1 + t*15*jitterT)*amp;
+                mx+=uxx*r1+vxx*r2; my+=uyy*r1+vyy*r2; mz+=uzz*r1+vzz*r2;
+                np.add(new double[]{mx,my,mz});
+            }
+            np.add(pts.get(pts.size()-1));
+            pts=np;
+        }
+        // project
+        List<double[]> P=new ArrayList<>();
+        for (double[] p: pts) P.add(proj(p[0],p[1],p[2],R,cx,cy,cosY,sinY));
+        return P;
+    }
+
+    private void strokeBolt(List<double[]> P,double wCore,double wGlow,double aCore,double aGlow,double[] glowC){
+        g.setLineCap(javafx.scene.shape.StrokeLineCap.ROUND);
+        g.setLineJoin(javafx.scene.shape.StrokeLineJoin.ROUND);
+        // glow
+        setStroke(glowC,aGlow); g.setLineWidth(wGlow);
+        g.beginPath(); g.moveTo(P.get(0)[0],P.get(0)[1]);
+        for (int i=1;i<P.size();i++) g.lineTo(P.get(i)[0],P.get(i)[1]);
+        g.stroke();
+        // hot white core with taper
+        for (int i=0;i<P.size()-1;i++){
+            double u=i/(double)(P.size()-1);
+            double wdt=Math.max(0.3, wCore*(1-u*0.85));
+            g.setStroke(Color.color(1,251/255.0,240/255.0, clamp(aCore*(1-u*0.6),0,1)));
+            g.setLineWidth(wdt);
+            g.strokeLine(P.get(i)[0],P.get(i)[1],P.get(i+1)[0],P.get(i+1)[1]);
+        }
+    }
+
+    // ---------- unstable rings ----------
+    private void drawRings(double cx,double cy,double R){
+        double mid=R*0.72;
+        double temp=0.5+heat*0.35;
+        double[] c=fire(temp);
+        double[][] defs={
+            {mid*1.02, Math.PI/3,  -rotY*1.1, 1.1, 0.42},
+            {mid*1.08, -Math.PI/3,  rotY*0.8, 1.0, 0.36},
+            {mid*1.05, Math.PI/2,   rotY*1.6, 1.0, 0.34},
+            {mid*0.99, -Math.PI/5, -rotY*1.9, 1.1, 0.38}
+        };
+        for (int ri=0; ri<defs.length; ri++){
+            double rad0=defs[ri][0], tilt=defs[ri][1], phase=defs[ri][2], lw=defs[ri][3], alpha=defs[ri][4];
+            double rf = 0.25 + heat*0.9;            // instability frequency (idle slow)
+            double inst=(0.05+heat*0.20);            // amplitude (idle calmer)
+            double tiltW=tilt + inst*Math.sin(t*(2.1+ri*0.7)*rf+ri) + inst*0.5*Math.sin(t*(5.3+ri)*rf);
+            double phaseW=phase + inst*0.6*Math.sin(t*(3.7+ri*1.3)*rf);
+            double radT=1 + (0.01+heat*0.03)*Math.sin(t*(9+ri*2)*rf+ri*2.0);
+            double ringR=rad0*radT;
+            double ct=Math.cos(tiltW),st=Math.sin(tiltW);
+            g.setLineWidth(lw);
+            for (int front=1;front>=0;front--){
+                g.beginPath(); boolean started=false;
+                for (int i=0;i<=160;i++){
+                    double ang=Math.PI*2*i/160;
+                    double vr=ringR*(1+(0.005+heat*0.02)*Math.sin(ang*5+t*7*rf+ri));
+                    double x=Math.cos(ang)*vr, z=Math.sin(ang)*vr, y=0;
+                    double y1=y*ct - z*st, z1=y*st + z*ct;
+                    double xx=x*Math.cos(phaseW)-z1*Math.sin(phaseW);
+                    double zz=x*Math.sin(phaseW)+z1*Math.cos(phaseW);
+                    int isFront=zz>=0?1:0;
+                    double px=cx+xx, py=cy+y1;
+                    if (isFront==front){ if(!started){g.moveTo(px,py);started=true;} else g.lineTo(px,py);} else started=false;
+                }
+                double depth=front==1?1:0.35;
+                setStroke(c, alpha*depth);
+                g.stroke();
+            }
+        }
+    }
+
+    // ---------- outer fire shell ----------
+    private void drawShell(double cx,double cy,double R,double cosY,double sinY){
+        double noiseAmp=0.14+heat*0.28, noiseFreq=1.5;
+        double flow=0.5+heat*0.9;
+        // project into a temp array with sort by z
+        double[][] P=new double[N][7]; // px,py,z,vert,disp,seed,aAmt
+        for (int i=0;i<N;i++){
+            double d=noise.fbm(ux[i]*noiseFreq+t*flow, uy[i]*noiseFreq+t*0.25*flow, uz[i]*noiseFreq+t*flow);
+            double disp=1 + d*noiseAmp + Math.max(0,d)*(0.13+heat*0.35);
+            // VOICE MORPH: orb bulges/ripples with voice (Siri blob)
+            if (vLevelSmooth>0.01){
+                double vm = Math.sin(uy[i]*4 + t*6) * Math.cos(ux[i]*4 - t*4);
+                disp += vLevelSmooth * (0.18 + 0.22*vm);
+            }
+            // ABSORB: pull particle toward core (0) and fade/shrink; stagger per particle
+            double stagger=0.5+0.5*Math.sin(seed[i]*3.1);
+            double aAmt=Math.max(0,Math.min(1, absorb*1.6 - stagger*0.6));
+            disp *= (1-aAmt);                          // 1 shell -> 0 vanished
+            double spiralA=aAmt*3.0;
+            double spx=ux[i], spz=uz[i];
+            if (spiralA>0.01){ double ca=Math.cos(spiralA),sa=Math.sin(spiralA); double nx=spx*ca-spz*sa; spz=spx*sa+spz*ca; spx=nx; }
+            double x=spx*disp, y=uy[i]*disp, z=spz*disp;
+            double x1=x*cosY-z*sinY, z1=x*sinY+z*cosY;
+            P[i][0]=cx+x1*R; P[i][1]=cy+y*R; P[i][2]=z1; P[i][3]=uy[i]; P[i][4]=d; P[i][5]=seed[i]; P[i][6]=aAmt;
+        }
+        Integer[] order=new Integer[N];
+        for (int i=0;i<N;i++) order[i]=i;
+        java.util.Arrays.sort(order,(a,b)->Double.compare(P[a][2],P[b][2]));
+        for (int oi=0; oi<N; oi++){
+            double[] p=P[order[oi]];
+            double depth=(p[2]+1)/2;
+            double rim=1-Math.abs(p[2]);
+            boolean isFront=p[2]>0;
+            double centerFade=rim;
+            double shellVis=Math.pow(centerFade, isFront?1.6:0.9);
+            if (shellVis<0.08 && rnd.nextDouble()>0.55) continue;   // thicker shell: keep more
+            double bottomHot=(1-(p[3]+1)/2);
+            double crest=Math.max(0,p[4]);
+            double temp=bottomHot*0.42 + crest*0.5 + heat*0.5;
+            double[] c=fire(temp);
+            double fl=0.6+0.4*Math.sin(t*4+p[5]*6);
+            double aAmt=p[6];
+            double a=(0.04+0.6*shellVis+0.25*depth)*(0.55+0.45*fl)*(0.15+0.85*Math.pow(1-aAmt,1.5));
+            double s=(0.6+1.8*depth)*(0.85+0.5*Math.max(0,crest))*(0.6+0.6*shellVis)*(0.2+0.8*(1-aAmt));
+            setFill(c, Math.min(0.95,a));
+            g.fillOval(p[0]-s/2,p[1]-s/2,s,s);
+        }
+    }
+
+    private static double clamp(double v,double lo,double hi){ return Math.max(lo,Math.min(hi,v)); }
+}
