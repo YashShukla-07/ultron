@@ -28,6 +28,7 @@ public class VyomUI extends Application {
     private Orb orb;
     private VoiceInput voiceIn;
     private VoiceOutput voiceOut;
+    private final SpeechToText stt = new SpeechToText();
     private VyomEngine vyom;
     private final OllamaManager ollama = new OllamaManager();
 
@@ -144,9 +145,30 @@ public class VyomUI extends Application {
 
     private void toggleVoice(){
         if (voiceIn.isListening()){
+            // stop recording, then transcribe the captured speech and run it as a command
             voiceIn.stopListening(); orb.setVoiceActive(false);
-            voiceState.setText("TAP TO SPEAK"); orb.setIdle();
-            // (real STT would convert captured audio -> command here, then submit())
+            voiceState.setText("TRANSCRIBING…"); orb.setThinking();
+            new Thread(() -> {
+                String text = "";
+                try {
+                    java.nio.file.Path wav = java.nio.file.Files.createTempFile("vyom-voice", ".wav");
+                    java.nio.file.Path saved = voiceIn.saveWav(wav);
+                    if (saved != null) text = stt.transcribe(saved);
+                    java.nio.file.Files.deleteIfExists(wav);
+                } catch (Exception ignored) {}
+                final String heard = text;
+                Platform.runLater(() -> {
+                    voiceState.setText("TAP TO SPEAK");
+                    if (!heard.isBlank()) {
+                        submit(heard);                 // same path as typed input: chat + run() + speak
+                    } else {
+                        orb.setIdle();
+                        addMsg("VYOM", stt.available()
+                                ? "(didn't catch that)"
+                                : "(voice not set up - install whisper-cpp + a model)");
+                    }
+                });
+            }, "vyom-stt").start();
         } else {
             voiceIn.startListening(); orb.setVoiceActive(true);
             voiceState.setText("LISTENING…"); orb.setThinking();
