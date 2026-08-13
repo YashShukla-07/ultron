@@ -4,50 +4,15 @@ import java.util.Scanner;
 public class Main {
     public static void main(String[] args) {
 
-        FileAccess access = new FileAccess();
-        Memory memory = new Memory();
-        Backends backends = new Backends();
-        backends.add(new LocalBackend());
-        backends.add(new DockerBackend("docker"));
-        backends.add(new KaliBackend());
-        backends.add(new PhoneBackend());
-
-        Registry registry = new Registry();
-        registry.register(new ClockTool());
-        registry.register(new WriteTool(access));
-        registry.register(new ReadTool(access));
-        registry.register(new ListTool(access));
-        registry.register(new ShellTool(backends));
-        registry.register(new AskTool());
-        registry.register(new FindTool(access));
-        registry.register(new OpenAppTool(backends));
-        registry.register(new WebSearchTool());
-        registry.register(new MoveTool(access));
-        registry.register(new DeleteTool(access));
-        registry.register(new WebFetchTool());
-        registry.register(new ImageTool());
-        registry.register(new VisionTool(access));
-
-        for (PluginTool p : PluginLoader.load(backends)) {
-            registry.register(p);
-            System.out.println("  plugin loaded: " + p.name());
-        }
-
         Scanner in = new Scanner(System.in);
+        VyomCore core = new VyomCore(in, name -> System.out.println("  plugin loaded: " + name));
 
-        WorkflowEngine engine = new WorkflowEngine(registry, new Gate(in));
-        AiRouter router = new AiRouter()
-                .addCloud(CloudModel.groq())
-                .addCloud(CloudModel.mistral())
-                .addCloud(CloudModel.openrouterSuper())
-                .addCloud(CloudModel.openrouterUltra())
-                .addCloud(CloudModel.openrouterGemma())
-                .addCloud(CloudModel.geminiPro())
-                .addCloud(CloudModel.gemini());
-                
-        Conversation conversation = new Conversation();
-        AiPlanner planner = new AiPlanner(registry, memory, router, conversation);
-        PlanCache planCache = new PlanCache();
+        Memory memory = core.memory;
+        Registry registry = core.registry;
+        WorkflowEngine engine = core.engine;
+        Conversation conversation = core.conversation;
+        AiPlanner planner = core.planner;
+        PlanCache planCache = core.planCache;
 
         System.out.println("vyom ready - " + registry.all().size() + " tools, "
                 + planCache.size() + " remembered tasks");

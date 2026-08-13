@@ -20,12 +20,11 @@ public class VyomEngine {
         void onPhase(String phase);   // "thinking" | "unload" | "download" | "speaking" | "idle"
     }
 
-    private final FileAccess access;
+    private final VyomCore core;
+    // aliases onto the shared core, so run()/toolCount() below read the same
     private final Memory memory;
-    private final Backends backends;
     private final Registry registry;
     private final WorkflowEngine engine;
-    private final AiRouter router;
     private final Conversation conversation;
     private final AiPlanner planner;
     private final PlanCache planCache;
@@ -36,49 +35,14 @@ public class VyomEngine {
     private void phase(String p){ if (listener!=null) listener.onPhase(p); }
 
     public VyomEngine(java.util.Scanner sharedIn) {
-        // ---- identical setup to Main.java ----
-        access = new FileAccess();
-        memory = new Memory();
-        backends = new Backends();
-        backends.add(new LocalBackend());
-        backends.add(new DockerBackend("docker"));
-        backends.add(new KaliBackend());
-        backends.add(new PhoneBackend());
-
-        registry = new Registry();
-        registry.register(new ClockTool());
-        registry.register(new WriteTool(access));
-        registry.register(new ReadTool(access));
-        registry.register(new ListTool(access));
-        registry.register(new ShellTool(backends));
-        registry.register(new AskTool());
-        registry.register(new FindTool(access));
-        registry.register(new OpenAppTool(backends));
-        registry.register(new WebSearchTool());
-        registry.register(new MoveTool(access));
-        registry.register(new DeleteTool(access));
-        registry.register(new WebFetchTool());
-        registry.register(new ImageTool());
-        registry.register(new VisionTool(access));
-
-        for (PluginTool p : PluginLoader.load(backends)) {
-            registry.register(p);
-            status("plugin loaded: " + p.name());
-        }
-
-        engine = new WorkflowEngine(registry, new Gate(sharedIn));
-        router = new AiRouter()
-                .addCloud(CloudModel.groq())
-                .addCloud(CloudModel.mistral())
-                .addCloud(CloudModel.openrouterSuper())
-                .addCloud(CloudModel.openrouterUltra())
-                .addCloud(CloudModel.openrouterGemma())
-                .addCloud(CloudModel.geminiPro())
-                .addCloud(CloudModel.gemini());
-
-        conversation = new Conversation();
-        planner = new AiPlanner(registry, memory, router, conversation);
-        planCache = new PlanCache();
+        // ---- shared setup, defined once in VyomCore ----
+        core = new VyomCore(sharedIn, name -> status("plugin loaded: " + name));
+        memory       = core.memory;
+        registry     = core.registry;
+        engine       = core.engine;
+        conversation = core.conversation;
+        planner      = core.planner;
+        planCache    = core.planCache;
 
         status("vyom ready - " + registry.all().size() + " tools");
     }

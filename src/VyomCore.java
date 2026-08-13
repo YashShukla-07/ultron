@@ -1,0 +1,74 @@
+import java.util.Scanner;
+import java.util.function.Consumer;
+
+/**
+ * VyomCore - the shared engine wiring for both front ends (Main's terminal REPL
+ * and VyomEngine's GUI). The backends, tools, router, planner, conversation,
+ * memory, plan cache, and workflow engine are all defined here ONCE, so adding a
+ * tool or backend is a single edit instead of two that can silently drift.
+ *
+ * Callers construct one VyomCore and read the objects they need off it. Fields
+ * the front ends actually use are public; the glue-only ones (FileAccess, the
+ * AiRouter) stay local to the constructor since only the tools/planner touch them.
+ */
+public class VyomCore {
+
+    public final Memory memory;
+    public final Registry registry;
+    public final WorkflowEngine engine;
+    public final Conversation conversation;
+    public final AiPlanner planner;
+    public final PlanCache planCache;
+    public final Backends backends;
+
+    /**
+     * @param in           shared Scanner used by the approval Gate
+     * @param pluginNotice called once per loaded plugin; callers route it to
+     *                     stdout (terminal) or the HUD (GUI) as they see fit
+     */
+    public VyomCore(Scanner in, Consumer<String> pluginNotice) {
+        FileAccess access = new FileAccess();       // internal: only tools use it
+        memory   = new Memory();
+        backends = new Backends();
+        backends.add(new LocalBackend());
+        backends.add(new DockerBackend("docker"));
+        backends.add(new KaliBackend());
+        backends.add(new PhoneBackend());
+
+        registry = new Registry();
+        registry.register(new ClockTool());
+        registry.register(new WriteTool(access));
+        registry.register(new ReadTool(access));
+        registry.register(new ListTool(access));
+        registry.register(new ShellTool(backends));
+        registry.register(new AskTool());
+        registry.register(new FindTool(access));
+        registry.register(new OpenAppTool(backends));
+        registry.register(new WebSearchTool());
+        registry.register(new MoveTool(access));
+        registry.register(new DeleteTool(access));
+        registry.register(new WebFetchTool());
+        registry.register(new ImageTool());
+        registry.register(new VisionTool(access));
+
+        for (PluginTool p : PluginLoader.load(backends)) {
+            registry.register(p);
+            if (pluginNotice != null) pluginNotice.accept(p.name());
+        }
+
+        engine = new WorkflowEngine(registry, new Gate(in));
+
+        AiRouter router = new AiRouter()             // internal: only planner uses it
+                .addCloud(CloudModel.groq())
+                .addCloud(CloudModel.mistral())
+                .addCloud(CloudModel.openrouterSuper())
+                .addCloud(CloudModel.openrouterUltra())
+                .addCloud(CloudModel.openrouterGemma())
+                .addCloud(CloudModel.geminiPro())
+                .addCloud(CloudModel.gemini());
+
+        conversation = new Conversation();
+        planner   = new AiPlanner(registry, memory, router, conversation);
+        planCache = new PlanCache();
+    }
+}
