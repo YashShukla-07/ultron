@@ -332,9 +332,17 @@ public class VyomUI extends Application {
                 routeLabel.setText(cloud ? (winner.isBlank() ? "CLOUD" : winner.toUpperCase()) : "LOCAL");
                 routeLabel.setTextFill(Color.web(cloud ? BRIGHT : DIM));
                 log("done in " + fmt(ms) + " · " + (cloud ? ("cloud:"+winner) : "local"));
-                addMsg("VYOM", reply);
-                maybeShowImage(reply);        // render any generated image inline
-                voiceOut.speak(reply);
+                if (looksLikeImage(reply)) {
+                    // don't echo the raw "image saved (...): /path" (saving is decided by the prompt);
+                    // show a clean line + the animation, then the save prompt confirms the outcome
+                    addMsg("VYOM", "Here's your image.");
+                    voiceOut.speak("Here is your image");
+                    maybeShowImage(reply);
+                } else {
+                    addMsg("VYOM", reply);
+                    maybeShowImage(reply);    // harmless if there's no image
+                    voiceOut.speak(reply);
+                }
             });
         }, "vyom-run").start();
     }
@@ -375,6 +383,14 @@ public class VyomUI extends Application {
     }
 
     // ---------- generated-image display ----------
+    /** true if the reply carries a real image file path (a generated image result). */
+    private boolean looksLikeImage(String text){
+        if (text == null) return false;
+        Matcher m = IMG_PATH.matcher(text);
+        while (m.find()) if (new File(m.group(1)).isFile()) return true;
+        return false;
+    }
+
     /** Find any saved image path in engine text and show it inline (once each). */
     private void maybeShowImage(String text){
         if (text == null || chat == null) return;
