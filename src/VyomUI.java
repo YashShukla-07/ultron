@@ -227,6 +227,9 @@ public class VyomUI extends Application {
      * chooses. Replaces the terminal's stdin y/n prompt (which the GUI lacks).
      */
     private boolean requestApproval(Tool tool, Step step){
+        // image generation isn't gated up front - we generate, show it, then ask
+        // whether to SAVE it (see askSaveImage). So allow the generate step to run.
+        if (tool.name().equals("image.generate")) return true;
         java.util.concurrent.CompletableFuture<Boolean> f = new java.util.concurrent.CompletableFuture<>();
         Platform.runLater(() -> {
             log("approval needed: " + tool.name() + " [" + tool.risk() + "]");
@@ -371,6 +374,28 @@ public class VyomUI extends Application {
             if (!f.isFile()) continue;
             shownImages.add(path);
             showThumbnail(f);
+            askSaveImage(f);
+        }
+    }
+
+    /** Ask whether to keep the generated image on disk. No -> delete it (the
+     *  thumbnail stays, since it's already loaded into memory). */
+    private void askSaveImage(File f){
+        Alert a = new Alert(Alert.AlertType.CONFIRMATION);
+        a.initOwner(stage);
+        a.setTitle("Vyom");
+        a.setHeaderText("Save this image to your Mac?");
+        a.setContentText(f.getName());
+        ButtonType save = new ButtonType("Save");
+        ButtonType dont = new ButtonType("Don't save", ButtonBar.ButtonData.CANCEL_CLOSE);
+        a.getButtonTypes().setAll(save, dont);
+        a.getDialogPane().setStyle("-fx-background-color:#0b0704;-fx-font-family:"+MONO+";");
+        java.util.Optional<ButtonType> r = a.showAndWait();
+        if (r.isPresent() && r.get() == save){
+            log("saved: " + f.getName());
+        } else {
+            try { java.nio.file.Files.deleteIfExists(f.toPath()); } catch (Exception ignored) {}
+            log("discarded (not saved): " + f.getName());
         }
     }
 
