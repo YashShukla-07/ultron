@@ -49,6 +49,9 @@ public class VyomEngine {
 
     public int toolCount(){ return registry.all().size(); }
 
+    /** true if the most recent run's plan was produced by a cloud model (vs local ollama). */
+    public boolean lastUsedCloud(){ return planner.lastPlanUsedCloud(); }
+
     /** Run a single goal (one iteration of Main's loop). Returns the final output. */
     public synchronized String run(String goal) {
         goal = goal == null ? "" : goal.strip();

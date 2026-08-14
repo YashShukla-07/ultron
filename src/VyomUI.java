@@ -1,29 +1,49 @@
+import javafx.animation.FadeTransition;
 import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextField;
+import javafx.scene.effect.DropShadow;
 import javafx.scene.layout.*;
 import javafx.scene.paint.Color;
+import javafx.scene.shape.Circle;
 import javafx.stage.Stage;
+import javafx.util.Duration;
 
+import java.lang.management.ManagementFactory;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
 import java.util.Scanner;
 
 /**
  * VyomUI - the unified Vyom app. Click the icon -> this opens -> the real Vyom engine
- * runs inside it. The orb is Vyom's face; it reacts to voice and narrates the engine's
- * work through gestures.
+ * runs inside it. The orb is Vyom's face; around it a heads-up display shows live
+ * telemetry, an activity feed of the engine's work, and a chat transcript.
  *
- * Default package so it can construct VyomEngine (which uses the default-package engine
- * classes) directly. Build together with the engine:
- *   cd ~/ALPHAP/ultron && javac --module-path $PATH_TO_FX/lib \
- *       --add-modules javafx.controls -d out src/*.java
- *   java  --module-path $PATH_TO_FX/lib --add-modules javafx.controls -cp out VyomUI
+ * Refined amber-on-black identity: warm near-black base, amber (#F0902E) accents,
+ * translucent "glass" cards with a soft glow. Default package so it can build the
+ * engine classes directly.
  */
 public class VyomUI extends Application {
+
+    // ---- palette (refined amber-on-black) ----
+    private static final String BASE   = "#050302";           // warm near-black
+    private static final String AMBER  = "#F0902E";           // primary accent
+    private static final String BRIGHT = "#FFB25A";           // highlight
+    private static final String DIM    = "#9A5A20";           // muted accent
+    private static final String INK     = "#E8C9A0";          // warm body text
+    private static final String GLASS  = "rgba(22,13,6,0.55)";// card fill
+    private static final String STROKE = "rgba(240,144,46,0.28)"; // card border
+    private static final String OKGRN  = "#57E389";
+    private static final String OFFRED = "#E0603A";
+    private static final String MONO   = "'SF Mono','Menlo',monospace";
+
+    private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss");
 
     private Orb orb;
     private VoiceInput voiceIn;
@@ -32,18 +52,20 @@ public class VyomUI extends Application {
     private VyomEngine vyom;
     private final OllamaManager ollama = new OllamaManager();
 
-    private Label procLabel, procSub, voiceState, modelLabel, toolLabel;
-    private VBox chat;
-    private ScrollPane chatScroll;
+    // HUD nodes
+    private Label procLabel, procSub, voiceState, toolLabel, routeLabel, cpuLabel, ramLabel;
+    private Circle phaseDot, ollamaDot;
+    private VBox chat, activity;
+    private ScrollPane chatScroll, activityScroll;
+    private Label kaliChip, phoneChip;
 
     @Override
     public void start(Stage stage) {
-        ollama.ensureUp();   // start ollama if not already running
+        ollama.ensureUp();
         orb = new Orb(760, 760);
         voiceIn = new VoiceInput();
         voiceOut = new VoiceOutput();
 
-        // build the real engine on a background thread (it starts VMs/plugins etc.)
         Scanner sharedIn = new Scanner(System.in);
         new Thread(() -> {
             vyom = new VyomEngine(sharedIn);
@@ -54,6 +76,7 @@ public class VyomUI extends Application {
             Platform.runLater(() -> {
                 if (toolLabel!=null) toolLabel.setText(vyom.toolCount()+" TOOLS");
                 addMsg("VYOM", "Core online. " + vyom.toolCount() + " tools ready.");
+                log("engine ready - " + vyom.toolCount() + " tools");
             });
         }, "vyom-engine-init").start();
 
@@ -62,92 +85,150 @@ public class VyomUI extends Application {
         stage.setScene(buildScene());
         stage.setTitle("Vyom");
         stage.show();
+
+        startTelemetry();
     }
 
     private void applyPhase(String phase){
         switch (phase){
-            case "thinking" -> { orb.setThinking(); setProc("THINKING","reasoning"); }
-            case "unload"   -> { orb.setUnload();   setProc("UNLOADING","freeing model"); }
-            case "download" -> { orb.setDownload(); setProc("LOADING","loading model"); }
-            case "speaking" -> { orb.setSpeaking(); setProc("WORKING","executing"); }
-            default          -> { orb.setIdle();     setProc("IDLE","all systems nominal"); }
+            case "thinking" -> { orb.setThinking(); setProc("THINKING","reasoning", BRIGHT); }
+            case "unload"   -> { orb.setUnload();   setProc("UNLOADING","freeing model", DIM); }
+            case "download" -> { orb.setDownload(); setProc("LOADING","loading model", DIM); }
+            case "speaking" -> { orb.setSpeaking(); setProc("WORKING","executing", OKGRN); }
+            default          -> { orb.setIdle();     setProc("IDLE","all systems nominal", AMBER); }
         }
     }
 
     private Scene buildScene() {
-        // ORB fills the window (background layer)
         StackPane orbHost = new StackPane(orb);
         orb.widthProperty().bind(orbHost.widthProperty());
         orb.heightProperty().bind(orbHost.heightProperty());
 
-        // ---- HUD overlay ----
-        // top bar
+        // ---------- TOP BAR: brand + global telemetry ----------
         Label brand = new Label("व्योम");
-        brand.setStyle("-fx-font-size:24px;-fx-text-fill:#F0902E;-fx-font-family:'Georgia';");
-        modelLabel = tag("qwen2.5-7b");
-        toolLabel = tag("… tools");
-        HBox top = new HBox(20, brand, spacer(), modelLabel, toolLabel);
+        brand.setStyle("-fx-font-size:26px;-fx-text-fill:"+AMBER+";-fx-font-family:'Georgia';");
+        brand.setEffect(glow(14, 0.5));
+        Label brandSub = new Label("VYOM");
+        brandSub.setStyle("-fx-font-size:9px;-fx-text-fill:"+DIM+";-fx-font-family:"+MONO+";-fx-padding:9 0 0 2;");
+
+        ollamaDot = dot(OFFRED);
+        HBox ollamaChip = chip(ollamaDot, mono("OLLAMA", 10, AMBER));
+        cpuLabel = mono("CPU --", 10, INK);
+        ramLabel = mono("RAM --", 10, INK);
+        toolLabel = mono("… TOOLS", 10, AMBER);
+        routeLabel = mono("LOCAL", 10, DIM);
+        HBox telem = new HBox(8, ollamaChip, pill(cpuLabel), pill(ramLabel), pill(routeLabel), pill(toolLabel));
+        telem.setAlignment(Pos.CENTER_RIGHT);
+
+        HBox top = new HBox(10, brand, brandSub, spacer(), telem);
         top.setAlignment(Pos.CENTER_LEFT);
-        top.setPadding(new Insets(14,20,0,20));
+        top.setPadding(new Insets(16,20,16,22));
+        top.setStyle(cardStyle());
+        top.setEffect(glow(24, 0.25));
+        BorderPane.setMargin(top, new Insets(12,12,0,12));
 
-        // process status (top-right feel via right alignment under top bar)
+        // ---------- PROCESS STATE (under top, right) ----------
+        phaseDot = dot(AMBER);
         procLabel = new Label("BOOTING");
-        procLabel.setStyle("-fx-font-size:13px;-fx-text-fill:#F0902E;-fx-font-family:'monospace';");
+        procLabel.setStyle("-fx-font-size:14px;-fx-text-fill:"+AMBER+";-fx-font-family:"+MONO+";-fx-font-weight:bold;");
         procSub = new Label("starting engine…");
-        procSub.setStyle("-fx-font-size:10px;-fx-text-fill:#b56320;-fx-font-family:'monospace';");
-        VBox proc = new VBox(2, procLabel, procSub);
-        proc.setAlignment(Pos.CENTER_RIGHT);
-        proc.setPadding(new Insets(6,20,0,0));
+        procSub.setStyle("-fx-font-size:10px;-fx-text-fill:"+DIM+";-fx-font-family:"+MONO+";");
+        VBox procText = new VBox(1, procLabel, procSub);
+        HBox proc = new HBox(10, phaseDot, procText);
+        proc.setAlignment(Pos.CENTER_LEFT);
+        proc.setPadding(new Insets(12,16,12,16));
+        proc.setStyle(cardStyle());
 
-        // chat (right side, scrolling)
-        chat = new VBox(8);
-        chat.setPadding(new Insets(10));
-        chatScroll = new ScrollPane(chat);
-        chatScroll.setFitToWidth(true);
-        chatScroll.setPrefWidth(320);
-        chatScroll.setStyle("-fx-background:transparent;-fx-background-color:transparent;");
-        chatScroll.setMaxHeight(280);
+        // ---------- CHAT card ----------
+        chat = new VBox(10);
+        chat.setPadding(new Insets(12));
+        chatScroll = transparentScroll(chat);
+        VBox.setVgrow(chatScroll, Priority.ALWAYS);
+        VBox chatCard = titledCard("TRANSCRIPT", chatScroll);
+        VBox.setVgrow(chatCard, Priority.ALWAYS);
 
-        // voice-first controls
+        // ---------- ACTIVITY feed card ----------
+        activity = new VBox(3);
+        activity.setPadding(new Insets(10));
+        activityScroll = transparentScroll(activity);
+        activityScroll.setMinHeight(150); activityScroll.setMaxHeight(170);
+        VBox activityCard = titledCard("ACTIVITY", activityScroll);
+
+        VBox rail = new VBox(12, proc, chatCard, activityCard);
+        rail.setPadding(new Insets(12));
+        rail.setPrefWidth(360);
+        rail.setPickOnBounds(false);
+
+        // ---------- BOTTOM: backends + voice ----------
+        kaliChip  = backendChip("KALI");
+        phoneChip = backendChip("PHONE");
+        HBox backends = new HBox(8, backendChip("LOCAL"), kaliChip, phoneChip);
+        backends.setAlignment(Pos.CENTER);
+        // LOCAL is always available; kali/phone light up if configured
+        setChip(backends.getChildren().get(0), true);
+        setChip(kaliChip,  hasEnv("KALI_HOST"));
+        setChip(phoneChip, hasEnv("PHONE_HOST"));
+
         voiceState = new Label("TAP TO SPEAK");
-        voiceState.setStyle("-fx-font-size:12px;-fx-text-fill:#F0902E;-fx-font-family:'monospace';");
+        voiceState.setStyle("-fx-font-size:12px;-fx-text-fill:"+AMBER+";-fx-font-family:"+MONO+";");
         Label mic = new Label("◉  SPEAK");
-        mic.setStyle("-fx-border-color:rgba(230,122,34,0.5);-fx-border-radius:24;-fx-text-fill:#F0902E;"
-            +"-fx-padding:12 26;-fx-font-size:13px;-fx-font-family:'monospace';-fx-cursor:hand;");
-        mic.setOnMouseClicked(e -> toggleVoice());
+        mic.setStyle(micStyle(false));
+        mic.setOnMouseEntered(e -> mic.setStyle(micStyle(true)));
+        mic.setOnMouseExited(e -> mic.setStyle(micStyle(voiceIn!=null && voiceIn.isListening())));
+        mic.setOnMouseClicked(e -> { toggleVoice(); mic.setStyle(micStyle(voiceIn.isListening())); });
 
         TextField cmd = new TextField();
-        cmd.setPromptText("type command (secondary)…");
-        cmd.setMaxWidth(360);
-        cmd.setStyle("-fx-background-color:rgba(230,122,34,0.05);-fx-text-fill:#F0902E;"
-            +"-fx-prompt-text-fill:#7a481a;-fx-border-color:transparent transparent rgba(230,122,34,0.35) transparent;");
+        cmd.setPromptText("type command…");
+        cmd.setMaxWidth(400);
+        cmd.setStyle("-fx-background-color:rgba(240,144,46,0.06);-fx-text-fill:"+INK+";-fx-font-family:"+MONO+";"
+            +"-fx-prompt-text-fill:#7a481a;-fx-background-radius:20;-fx-padding:10 16;"
+            +"-fx-border-color:"+STROKE+";-fx-border-radius:20;");
         cmd.setOnAction(e -> { String t=cmd.getText().strip(); if(!t.isEmpty()){ submit(t); cmd.clear(); } });
 
-        VBox voice = new VBox(8, voiceState, mic, cmd);
+        VBox voice = new VBox(10, backends, voiceState, mic, cmd);
         voice.setAlignment(Pos.CENTER);
-        voice.setPadding(new Insets(0,0,18,0));
+        voice.setPadding(new Insets(0,0,22,0));
 
-        // layout: top + proc pinned top; chat pinned right; voice pinned bottom; orb fills
         BorderPane hud = new BorderPane();
-        VBox topStack = new VBox(top, proc);
-        hud.setTop(topStack);
-        hud.setRight(chatScroll);
-        BorderPane.setAlignment(chatScroll, Pos.CENTER_RIGHT);
-        BorderPane.setMargin(chatScroll, new Insets(0,14,0,0));
+        hud.setTop(top);
+        hud.setRight(rail);
         hud.setBottom(voice);
-        hud.setPickOnBounds(false);   // let clicks pass to orb where empty
+        hud.setPickOnBounds(false);
 
         StackPane rootStack = new StackPane(orbHost, hud);
-        rootStack.setBackground(new Background(new BackgroundFill(Color.web("#040201"), CornerRadii.EMPTY, Insets.EMPTY)));
+        rootStack.setBackground(new Background(new BackgroundFill(Color.web(BASE), CornerRadii.EMPTY, Insets.EMPTY)));
+        return new Scene(rootStack, 1040, 920);
+    }
 
-        return new Scene(rootStack, 980, 900);
+    // ---------- telemetry loop ----------
+    private void startTelemetry(){
+        Thread t = new Thread(() -> {
+            com.sun.management.OperatingSystemMXBean os =
+                (com.sun.management.OperatingSystemMXBean) ManagementFactory.getOperatingSystemMXBean();
+            while (true) {
+                boolean up = ollama.isUp();
+                double cpu = os.getCpuLoad();
+                long total = os.getTotalMemorySize(), free = os.getFreeMemorySize();
+                int cpuPct = (Double.isNaN(cpu) || cpu < 0) ? -1 : (int)Math.round(cpu*100);
+                int ramPct = total>0 ? (int)Math.round((total-free)*100.0/total) : -1;
+                Platform.runLater(() -> {
+                    ollamaDot.setFill(Color.web(up ? OKGRN : OFFRED));
+                    ollamaDot.setEffect(glow(10, up?0.8:0.4));
+                    cpuLabel.setText(cpuPct<0 ? "CPU --" : "CPU "+cpuPct+"%");
+                    ramLabel.setText(ramPct<0 ? "RAM --" : "RAM "+ramPct+"%");
+                });
+                try { Thread.sleep(2000); } catch (InterruptedException e){ return; }
+            }
+        }, "vyom-telemetry");
+        t.setDaemon(true);
+        t.start();
     }
 
     private void toggleVoice(){
         if (voiceIn.isListening()){
-            // stop recording, then transcribe the captured speech and run it as a command
             voiceIn.stopListening(); orb.setVoiceActive(false);
             voiceState.setText("TRANSCRIBING…"); orb.setThinking();
+            log("transcribing voice…");
             new Thread(() -> {
                 String text = "";
                 try {
@@ -160,7 +241,7 @@ public class VyomUI extends Application {
                 Platform.runLater(() -> {
                     voiceState.setText("TAP TO SPEAK");
                     if (!heard.isBlank()) {
-                        submit(heard);                 // same path as typed input: chat + run() + speak
+                        submit(heard);
                     } else {
                         orb.setIdle();
                         addMsg("VYOM", stt.available()
@@ -172,40 +253,144 @@ public class VyomUI extends Application {
         } else {
             voiceIn.startListening(); orb.setVoiceActive(true);
             voiceState.setText("LISTENING…"); orb.setThinking();
+            log("listening…");
         }
     }
 
-    /** send a command to the real engine on a worker thread. */
     private void submit(String goal){
         if (vyom == null){ addMsg("VYOM","(engine still starting…)"); return; }
         addMsg("YASH", goal);
+        long t0 = System.nanoTime();
         new Thread(() -> {
             String reply = vyom.run(goal);
+            long ms = (System.nanoTime()-t0)/1_000_000;
+            boolean cloud = vyom.lastUsedCloud();
             Platform.runLater(() -> {
+                routeLabel.setText(cloud ? "CLOUD" : "LOCAL");
+                routeLabel.setTextFill(Color.web(cloud ? BRIGHT : DIM));
+                log("done in " + fmt(ms) + " · " + (cloud?"cloud":"local"));
                 addMsg("VYOM", reply);
                 voiceOut.speak(reply);
             });
         }, "vyom-run").start();
     }
 
-    // ---- helpers ----
-    private void setProc(String a, String b){ procLabel.setText(a); procSub.setText(b); }
-    private void log(String s){ /* could append to a log panel */ }
+    // ---------- chat + activity ----------
     private void addMsg(String who, String text){
-        Label l = new Label(who + " ▸ " + text);
-        l.setWrapText(true);
-        l.setMaxWidth(300);
-        l.setStyle("-fx-font-size:11px;-fx-font-family:'monospace';-fx-text-fill:"
-            + (who.equals("YASH") ? "#a9c4e0;" : "#d99340;"));
-        chat.getChildren().add(l);
+        boolean me = who.equals("YASH");
+        Label body = new Label(text);
+        body.setWrapText(true);
+        body.setMaxWidth(280);
+        body.setStyle("-fx-font-size:12px;-fx-font-family:"+MONO+";-fx-text-fill:"+(me?INK:BRIGHT)+";"
+            +"-fx-background-color:"+(me?"rgba(140,170,210,0.10)":"rgba(240,144,46,0.10)")+";"
+            +"-fx-background-radius:12;-fx-padding:8 12;"
+            +"-fx-border-color:"+(me?"rgba(140,170,210,0.25)":"rgba(240,144,46,0.30)")+";-fx-border-radius:12;");
+        Label meta = new Label((me?"YASH":"VYOM") + " · " + LocalTime.now().format(CLOCK));
+        meta.setStyle("-fx-font-size:8px;-fx-font-family:"+MONO+";-fx-text-fill:"+DIM+";-fx-padding:0 4;");
+        VBox bubble = new VBox(2, body, meta);
+        bubble.setAlignment(me ? Pos.CENTER_RIGHT : Pos.CENTER_LEFT);
+        HBox row = new HBox(bubble);
+        row.setAlignment(me ? Pos.CENTER_RIGHT : Pos.CENTER_LEFT);
+        chat.getChildren().add(row);
+        fadeIn(row);
         if (chatScroll!=null) Platform.runLater(() -> chatScroll.setVvalue(1.0));
     }
-    private Label tag(String t){
+
+    /** live engine feed: wired from onStatus() (previously a no-op). */
+    private void log(String s){
+        if (activity == null) return;
+        Label l = new Label(LocalTime.now().format(CLOCK) + "  " + s);
+        l.setWrapText(true);
+        l.setMaxWidth(320);
+        l.setStyle("-fx-font-size:9.5px;-fx-font-family:"+MONO+";-fx-text-fill:"+DIM+";");
+        activity.getChildren().add(l);
+        while (activity.getChildren().size() > 200) activity.getChildren().remove(0);
+        fadeIn(l);
+        if (activityScroll!=null) Platform.runLater(() -> activityScroll.setVvalue(1.0));
+    }
+
+    // ---------- small helpers ----------
+    private void setProc(String a, String b, String color){
+        procLabel.setText(a); procSub.setText(b);
+        procLabel.setTextFill(Color.web(color));
+        if (phaseDot!=null){ phaseDot.setFill(Color.web(color)); phaseDot.setEffect(glow(10,0.8)); }
+    }
+    private boolean hasEnv(String k){ String v = Env.get(k); return v!=null && !v.isBlank(); }
+
+    private String cardStyle(){
+        return "-fx-background-color:"+GLASS+";-fx-background-radius:16;"
+             + "-fx-border-color:"+STROKE+";-fx-border-radius:16;";
+    }
+    private VBox titledCard(String title, Node content){
+        Label t = mono(title, 9, DIM);
+        t.setStyle(t.getStyle()+"-fx-padding:0 0 2 2;");
+        VBox box = new VBox(6, t, content);
+        box.setPadding(new Insets(12));
+        box.setStyle(cardStyle());
+        box.setEffect(glow(22,0.18));
+        return box;
+    }
+    private ScrollPane transparentScroll(Node content){
+        ScrollPane sp = new ScrollPane(content);
+        sp.setFitToWidth(true);
+        sp.setStyle("-fx-background:transparent;-fx-background-color:transparent;");
+        sp.setPannable(true);
+        return sp;
+    }
+    private Label mono(String t, double size, String color){
         Label l = new Label(t);
-        l.setStyle("-fx-font-size:10px;-fx-text-fill:#F0902E;-fx-font-family:'monospace';"
-            +"-fx-border-color:rgba(230,122,34,0.3);-fx-padding:3 8;");
+        l.setStyle("-fx-font-size:"+size+"px;-fx-text-fill:"+color+";-fx-font-family:"+MONO+";");
         return l;
     }
+    private HBox pill(Node n){
+        HBox h = new HBox(n);
+        h.setAlignment(Pos.CENTER);
+        h.setPadding(new Insets(4,9,4,9));
+        h.setStyle("-fx-background-color:rgba(240,144,46,0.06);-fx-background-radius:11;"
+                 +"-fx-border-color:"+STROKE+";-fx-border-radius:11;");
+        return h;
+    }
+    private HBox chip(Node dot, Node label){
+        HBox h = new HBox(6, dot, label);
+        h.setAlignment(Pos.CENTER);
+        h.setPadding(new Insets(4,10,4,8));
+        h.setStyle("-fx-background-color:rgba(240,144,46,0.06);-fx-background-radius:11;"
+                 +"-fx-border-color:"+STROKE+";-fx-border-radius:11;");
+        return h;
+    }
+    private Label backendChip(String name){
+        Label l = new Label(name);
+        l.setUserData(name);
+        return l;
+    }
+    private void setChip(Node n, boolean on){
+        Label l = (Label) n;
+        l.setStyle("-fx-font-size:10px;-fx-font-family:"+MONO+";-fx-padding:5 12;-fx-background-radius:12;-fx-border-radius:12;"
+            + (on ? "-fx-text-fill:"+BRIGHT+";-fx-background-color:rgba(240,144,46,0.12);-fx-border-color:"+STROKE+";"
+                  : "-fx-text-fill:#5c4526;-fx-background-color:transparent;-fx-border-color:rgba(240,144,46,0.12);"));
+    }
+    private Circle dot(String color){
+        Circle c = new Circle(4, Color.web(color));
+        c.setEffect(glow(8,0.7));
+        return c;
+    }
+    private DropShadow glow(double radius, double intensity){
+        DropShadow d = new DropShadow();
+        d.setColor(Color.web(AMBER, intensity));
+        d.setRadius(radius); d.setSpread(0.2);
+        return d;
+    }
+    private String micStyle(boolean active){
+        String border = active ? BRIGHT : "rgba(240,144,46,0.5)";
+        String bg = active ? "rgba(240,144,46,0.18)" : "rgba(240,144,46,0.04)";
+        return "-fx-border-color:"+border+";-fx-border-radius:26;-fx-background-radius:26;-fx-background-color:"+bg+";"
+             + "-fx-text-fill:"+(active?BRIGHT:AMBER)+";-fx-padding:12 30;-fx-font-size:13px;-fx-font-family:"+MONO+";-fx-cursor:hand;";
+    }
+    private void fadeIn(Node n){
+        FadeTransition f = new FadeTransition(Duration.millis(280), n);
+        f.setFromValue(0); f.setToValue(1); f.play();
+    }
+    private String fmt(long ms){ return ms<1000 ? ms+"ms" : String.format("%.1fs", ms/1000.0); }
     private Region spacer(){ Region r=new Region(); HBox.setHgrow(r, Priority.ALWAYS); return r; }
 
     @Override

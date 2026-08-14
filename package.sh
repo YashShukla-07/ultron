@@ -21,7 +21,7 @@ JDK="$(/usr/bin/dirname "$(/usr/bin/dirname "$(command -v jpackage)")")"
 BUILD=build
 DIST=dist
 APPNAME=Vyom
-MODULES="java.base,java.desktop,java.net.http,jdk.unsupported,jdk.crypto.ec,javafx.controls,javafx.graphics"
+MODULES="java.base,java.desktop,java.management,java.net.http,jdk.unsupported,jdk.crypto.ec,javafx.controls,javafx.graphics"
 
 echo "==> clean"
 rm -rf "$BUILD" "$DIST"
@@ -68,4 +68,9 @@ jpackage --type app-image --name "$APPNAME" \
   ${ICON_ARG[@]+"${ICON_ARG[@]}"} \
   --dest "$DIST"
 
+# ad-hoc sign so Gatekeeper lets it launch from Finder (unsigned/quarantined apps are blocked)
+echo "==> ad-hoc codesign"
+codesign --force --deep -s - "$DIST/$APPNAME.app"
+
 echo "==> done: $DIST/$APPNAME.app"
+echo "   to install:  ditto \"$DIST/$APPNAME.app\" \"/Applications/$APPNAME.app\" && xattr -cr \"/Applications/$APPNAME.app\" && codesign --force --deep -s - \"/Applications/$APPNAME.app\""
