@@ -35,14 +35,36 @@ public class AiRouter {
     public List<String> models() { return localModels; }
     public List<CloudModel> clouds() { return clouds; }
 
-    /** Are we online? Real connection check (ping is often blocked). */
+    private volatile boolean lastOnline = false;
+    private volatile long lastOnlineAt = 0;
+
+    /** Are we online? Real connection check, cached for 15s so repeated calls
+     *  (every plan + every answer) don't each pay a 2s socket connect. */
     public boolean online() {
+        long now = System.currentTimeMillis();
+        if (now - lastOnlineAt < 15_000) return lastOnline;
+        boolean up;
         try (java.net.Socket s = new java.net.Socket()) {
             s.connect(new java.net.InetSocketAddress("api.groq.com", 443), 2000);
-            return true;
+            up = true;
         } catch (Exception e) {
-            return false;
+            up = false;
         }
+        lastOnline = up; lastOnlineAt = now;
+        return up;
+    }
+
+    /** fastest free models first - used for answer generation (not planning). */
+    private static final List<String> FAST_ANSWER =
+        List.of("groq-instant", "groq", "gemini", "or-gemma", "mistral");
+
+    /**
+     * Fast answer path: race the fastest keyed clouds and return the first reply.
+     * Returns "" if offline or no cloud keys, so the caller can fall back to local.
+     */
+    public String askFast(String prompt) {
+        if (clouds.isEmpty() || !online()) return "";
+        return askCloudsRace(prompt, FAST_ANSWER);
     }
 
     /** Ask a specific local model. */

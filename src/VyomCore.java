@@ -36,13 +36,25 @@ public class VyomCore {
         backends.add(new KaliBackend());
         backends.add(new PhoneBackend());
 
+        // router built first so tools that answer with an LLM (AskTool) can use the
+        // fast cloud race instead of only local ollama
+        router = new AiRouter()
+                .addCloud(CloudModel.groqInstant())
+                .addCloud(CloudModel.groq())
+                .addCloud(CloudModel.mistral())
+                .addCloud(CloudModel.openrouterSuper())
+                .addCloud(CloudModel.openrouterUltra())
+                .addCloud(CloudModel.openrouterGemma())
+                .addCloud(CloudModel.geminiPro())
+                .addCloud(CloudModel.gemini());
+
         registry = new Registry();
         registry.register(new ClockTool());
         registry.register(new WriteTool(access));
         registry.register(new ReadTool(access));
         registry.register(new ListTool(access));
         registry.register(new ShellTool(backends));
-        registry.register(new AskTool());
+        registry.register(new AskTool(router));
         registry.register(new FindTool(access));
         registry.register(new OpenAppTool(backends));
         registry.register(new WebSearchTool());
@@ -58,15 +70,6 @@ public class VyomCore {
         }
 
         engine = new WorkflowEngine(registry, new Gate(in));
-
-        router = new AiRouter()
-                .addCloud(CloudModel.groq())
-                .addCloud(CloudModel.mistral())
-                .addCloud(CloudModel.openrouterSuper())
-                .addCloud(CloudModel.openrouterUltra())
-                .addCloud(CloudModel.openrouterGemma())
-                .addCloud(CloudModel.geminiPro())
-                .addCloud(CloudModel.gemini());
 
         conversation = new Conversation();
         planner   = new AiPlanner(registry, memory, router, conversation);

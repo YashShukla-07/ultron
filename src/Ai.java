@@ -8,8 +8,18 @@ public class Ai {
 
     private final HttpClient http = HttpClient.newHttpClient();
     private final String model = "qwen2.5:7b";
+    private final AiRouter router;   // may be null (then local-only)
+
+    public Ai() { this(null); }
+    public Ai(AiRouter router) { this.router = router; }
 
     public String ask(String prompt) {
+        // fast path: answer via the cloud race (Groq etc. ~1s) when online
+        if (router != null) {
+            String cloud = router.askFast(prompt);
+            if (cloud != null && !cloud.isBlank()) return cloud.strip();
+        }
+        // fallback: local ollama (works offline, just slower)
         try {
             String body = "{"
                     + "\"model\":\"" + model + "\","

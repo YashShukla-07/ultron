@@ -22,6 +22,10 @@ public class CloudModel {
         return new CloudModel("groq", "GROQ_API_KEY",
             "https://api.groq.com/openai/v1/chat/completions", "llama-3.3-70b-versatile", false);
     }
+    public static CloudModel groqInstant() {   // 8B - very fast, same free Groq key
+        return new CloudModel("groq-instant", "GROQ_API_KEY",
+            "https://api.groq.com/openai/v1/chat/completions", "llama-3.1-8b-instant", false);
+    }
     public static CloudModel mistral() {
         return new CloudModel("mistral", "MISTRAL_API_KEY",
             "https://api.mistral.ai/v1/chat/completions", "mistral-large-latest", false);

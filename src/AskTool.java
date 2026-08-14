@@ -3,7 +3,9 @@ import java.util.Map;
 
 public class AskTool implements Tool {
 
-    private final Ai ai = new Ai();
+    private final Ai ai;
+
+    public AskTool(AiRouter router) { this.ai = new Ai(router); }
 
     public String name() { return "ask"; }
 
