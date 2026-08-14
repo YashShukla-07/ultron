@@ -2,6 +2,9 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.time.Duration;
 
 /**
@@ -37,13 +40,15 @@ public class OllamaManager {
      */
     public boolean ensureUp() {
         if (isUp()) return true;   // already running (maybe user started it) - leave it alone
+        String bin = resolveOllama();
+        if (bin == null) return false;   // ollama not installed anywhere we know
         try {
-            ProcessBuilder pb = new ProcessBuilder("ollama", "serve");
+            ProcessBuilder pb = new ProcessBuilder(bin, "serve");
+            pb.environment().put("OLLAMA_KEEP_ALIVE", "-1");   // keep the model warm, as the launcher does
             pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
             pb.redirectError(ProcessBuilder.Redirect.DISCARD);
             started = pb.start();
         } catch (Exception e) {
-            // ollama not installed or not on PATH
             return false;
         }
         // wait for it to come up
@@ -65,4 +70,22 @@ public class OllamaManager {
 
     /** did we start ollama ourselves? */
     public boolean startedByUs() { return started != null; }
+
+    /**
+     * Locate the ollama binary. A Finder-launched .app has a minimal PATH that
+     * excludes Homebrew, so we check PATH first, then the usual install locations.
+     * Returns an absolute path (or bare "ollama" if found on PATH), or null.
+     */
+    private static String resolveOllama() {
+        String override = Env.get("OLLAMA_BIN");
+        if (override != null && !override.isBlank()) return override;
+        try {
+            Process p = new ProcessBuilder("which", "ollama").redirectErrorStream(true).start();
+            if (p.waitFor() == 0) return "ollama";   // on PATH (terminal launch)
+        } catch (Exception ignored) {}
+        for (String cand : new String[]{"/opt/homebrew/bin/ollama", "/usr/local/bin/ollama"}) {
+            if (Files.isExecutable(Paths.get(cand))) return cand;
+        }
+        return null;
+    }
 }

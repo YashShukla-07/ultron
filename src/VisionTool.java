@@ -94,7 +94,7 @@ public class VisionTool implements Tool {
     }
 
     private String openrouterVision(String model, String dataUri, String question) {
-        String key = System.getenv("OPENROUTER_API_KEY");
+        String key = Env.get("OPENROUTER_API_KEY");
         if (key == null || key.isBlank()) return "";
         try {
             String body = "{\"model\":\"" + model + "\","
@@ -115,7 +115,7 @@ public class VisionTool implements Tool {
     }
 
     private String geminiVision(String b64, String question) {
-        String key = System.getenv("GEMINI_API_KEY");
+        String key = Env.get("GEMINI_API_KEY");
         if (key == null || key.isBlank()) return "";
         try {
             String body = "{\"contents\":[{\"parts\":["

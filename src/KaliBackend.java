@@ -7,9 +7,9 @@ public class KaliBackend implements Backend {
     private final String vmrun = "/Applications/VMware Fusion.app/Contents/Library/vmrun";
 
     public KaliBackend() {
-        String h = System.getenv("KALI_HOST");
+        String h = Env.get("KALI_HOST");
         this.host = (h == null || h.isBlank()) ? "" : h.strip();
-        String v = System.getenv("KALI_VMX");
+        String v = Env.get("KALI_VMX");
         this.vmx = (v == null || v.isBlank()) ? "" : v.strip();
     }
 

@@ -6,9 +6,9 @@ public class PhoneBackend implements Backend {
     private final String port;   // Termux SSH port, default 8022
 
     public PhoneBackend() {
-        String h = System.getenv("PHONE_HOST");
+        String h = Env.get("PHONE_HOST");
         this.host = (h == null || h.isBlank()) ? "" : h.strip();
-        String p = System.getenv("PHONE_PORT");
+        String p = Env.get("PHONE_PORT");
         this.port = (p == null || p.isBlank()) ? "8022" : p.strip();
     }
 

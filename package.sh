@@ -1,0 +1,71 @@
+#!/bin/bash
+# package.sh - build a standalone, clickable Vyom.app for macOS with jpackage.
+#
+# Produces dist/Vyom.app: a self-contained bundle with its own Java runtime AND
+# the JavaFX modules baked in (jlink'd from the JavaFX maven jars), so it runs
+# without any system Java or JavaFX. Launches VyomUI; OllamaManager auto-starts
+# ollama; keys come from ~/vyom-workspace/keys.env at runtime (never bundled).
+#
+# Usage:   ./package.sh [path/to/icon.png-or-.icns]
+#   - no arg      -> jpackage's default icon
+#   - a .icns     -> used directly
+#   - a .png      -> converted to Vyom.icns via sips/iconutil (square, ideally 1024x1024)
+set -euo pipefail
+cd "$(dirname "$0")"
+
+FX=~/.m2/repository/org/openjfx
+FXVER=21.0.6
+FXMP="$FX/javafx-base/$FXVER/javafx-base-$FXVER-mac-aarch64.jar:$FX/javafx-graphics/$FXVER/javafx-graphics-$FXVER-mac-aarch64.jar:$FX/javafx-controls/$FXVER/javafx-controls-$FXVER-mac-aarch64.jar"
+JDK="$(/usr/bin/dirname "$(/usr/bin/dirname "$(command -v jpackage)")")"
+
+BUILD=build
+DIST=dist
+APPNAME=Vyom
+MODULES="java.base,java.desktop,java.net.http,jdk.unsupported,jdk.crypto.ec,javafx.controls,javafx.graphics"
+
+echo "==> clean"
+rm -rf "$BUILD" "$DIST"
+mkdir -p "$BUILD/classes" "$BUILD/input" "$DIST"
+
+echo "==> compile"
+javac --module-path "$FXMP" --add-modules javafx.controls,javafx.graphics \
+      -d "$BUILD/classes" src/*.java
+
+echo "==> jar (main class VyomUI)"
+jar --create --file "$BUILD/input/vyom.jar" --main-class VyomUI -C "$BUILD/classes" .
+
+echo "==> jlink runtime (java + JavaFX)"
+jlink --module-path "$JDK/jmods:$FXMP" \
+      --add-modules "$MODULES" \
+      --strip-debug --no-header-files --no-man-pages --compress=zip-6 \
+      --output "$BUILD/runtime"
+
+# --- optional icon: convert a PNG to .icns, or use a provided .icns ---
+ICON_ARG=()
+if [[ "${1:-}" != "" ]]; then
+  SRC="$1"
+  if [[ "$SRC" == *.icns ]]; then
+    ICON_ARG=(--icon "$SRC")
+  elif [[ "$SRC" == *.png ]]; then
+    echo "==> convert $SRC -> $BUILD/$APPNAME.icns"
+    ICONSET="$BUILD/$APPNAME.iconset"; rm -rf "$ICONSET"; mkdir -p "$ICONSET"
+    for s in 16 32 64 128 256 512; do
+      sips -z $s $s     "$SRC" --out "$ICONSET/icon_${s}x${s}.png"      >/dev/null
+      sips -z $((s*2)) $((s*2)) "$SRC" --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
+    done
+    iconutil -c icns "$ICONSET" -o "$BUILD/$APPNAME.icns"
+    ICON_ARG=(--icon "$BUILD/$APPNAME.icns")
+  else
+    echo "!! icon must be .png or .icns; ignoring '$SRC'" >&2
+  fi
+fi
+
+echo "==> jpackage app-image"
+jpackage --type app-image --name "$APPNAME" \
+  --input "$BUILD/input" --main-jar vyom.jar --main-class VyomUI \
+  --runtime-image "$BUILD/runtime" \
+  --java-options "--add-modules=javafx.controls,javafx.graphics" \
+  ${ICON_ARG[@]+"${ICON_ARG[@]}"} \
+  --dest "$DIST"
+
+echo "==> done: $DIST/$APPNAME.app"

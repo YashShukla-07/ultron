@@ -1,4 +1,6 @@
 out/
+build/
+dist/
 .DS_Store
 vyom
 .checklink-keys

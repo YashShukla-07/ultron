@@ -49,7 +49,7 @@ public class CloudModel {
             "gemini-2.5-pro", true);
     }
 
-    private String key() { return System.getenv(envKey); }
+    private String key() { return Env.get(envKey); }
 
     public boolean hasKey() {
         String k = key();

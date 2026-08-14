@@ -82,8 +82,8 @@ public class ImageTool implements Tool {
     }
 
     private byte[] cloudflare(String prompt) {
-        String key = System.getenv("CF_API_KEY");
-        String acct = System.getenv("CF_ACCOUNT_ID");
+        String key = Env.get("CF_API_KEY");
+        String acct = Env.get("CF_ACCOUNT_ID");
         if (key == null || key.isBlank() || acct == null || acct.isBlank()) return null;
         try {
             String url = "https://api.cloudflare.com/client/v4/accounts/" + acct
@@ -106,7 +106,7 @@ public class ImageTool implements Tool {
     }
 
     private byte[] huggingface(String prompt) {
-        String key = System.getenv("HF_API_KEY");
+        String key = Env.get("HF_API_KEY");
         if (key == null || key.isBlank()) return null;
         try {
             String url = "https://api-inference.huggingface.co/models/black-forest-labs/FLUX.1-schnell";
