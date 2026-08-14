@@ -42,6 +42,23 @@ public class CloudModel {
         return new CloudModel("or-gemma", "OPENROUTER_API_KEY",
             "https://openrouter.ai/api/v1/chat/completions", "google/gemma-4-31b-it:free", false);
     }
+    // --- extra free models (reuse existing keys; deepen the fallback bench) ---
+    public static CloudModel groqGemma() {      // free Groq key
+        return new CloudModel("groq-gemma", "GROQ_API_KEY",
+            "https://api.groq.com/openai/v1/chat/completions", "gemma2-9b-it", false);
+    }
+    public static CloudModel orDeepseek() {     // free OpenRouter key
+        return new CloudModel("or-deepseek", "OPENROUTER_API_KEY",
+            "https://openrouter.ai/api/v1/chat/completions", "deepseek/deepseek-chat:free", false);
+    }
+    public static CloudModel orLlama() {        // free OpenRouter key
+        return new CloudModel("or-llama", "OPENROUTER_API_KEY",
+            "https://openrouter.ai/api/v1/chat/completions", "meta-llama/llama-3.3-70b-instruct:free", false);
+    }
+    public static CloudModel orQwen() {         // free OpenRouter key
+        return new CloudModel("or-qwen", "OPENROUTER_API_KEY",
+            "https://openrouter.ai/api/v1/chat/completions", "qwen/qwen-2.5-72b-instruct:free", false);
+    }
     public static CloudModel gemini() {
         return new CloudModel("gemini", "GEMINI_API_KEY",
             "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent",

@@ -41,10 +41,14 @@ public class VyomCore {
         router = new AiRouter()
                 .addCloud(CloudModel.groqInstant())
                 .addCloud(CloudModel.groq())
+                .addCloud(CloudModel.groqGemma())
                 .addCloud(CloudModel.mistral())
                 .addCloud(CloudModel.openrouterSuper())
                 .addCloud(CloudModel.openrouterUltra())
                 .addCloud(CloudModel.openrouterGemma())
+                .addCloud(CloudModel.orDeepseek())
+                .addCloud(CloudModel.orLlama())
+                .addCloud(CloudModel.orQwen())
                 .addCloud(CloudModel.geminiPro())
                 .addCloud(CloudModel.gemini());
 

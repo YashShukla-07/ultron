@@ -31,14 +31,14 @@ public class CloudPicker {
         // list / extraction tasks need the sharpest model to pull clean data from messy text
         if (g.contains("list") || g.contains("give me the")
         || g.matches(".*\\b\\d{2,}\\b.*"))
-            return List.of("or-ultra", "or-super", "gemini-pro", "groq", "mistral");
+            return List.of("or-ultra", "or-super", "or-qwen", "gemini-pro", "groq", "mistral");
 
         if (HARD_WORDS.stream().anyMatch(g::contains))
-            return List.of("or-ultra", "gemini-pro", "or-super", "groq", "mistral");
+            return List.of("or-ultra", "or-llama", "gemini-pro", "or-super", "groq", "mistral");
 
         if (CODE_WORDS.stream().anyMatch(g::contains))
-            return List.of("or-super", "groq", "mistral", "or-ultra");
+            return List.of("or-deepseek", "or-super", "groq", "or-llama", "mistral", "or-ultra");
 
-        return List.of("groq", "or-gemma", "or-super", "mistral", "or-ultra");
+        return List.of("groq", "or-gemma", "or-deepseek", "or-super", "mistral", "or-ultra");
     }
 }

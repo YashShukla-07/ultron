@@ -54,9 +54,10 @@ public class AiRouter {
         return up;
     }
 
-    /** fastest free models first - used for answer generation (not planning). */
+    /** fastest free models first - used for answer generation (not planning).
+     *  Top-3 spans two providers (Groq + Google) so one being rate-limited still wins. */
     private static final List<String> FAST_ANSWER =
-        List.of("groq-instant", "groq", "gemini", "or-gemma", "mistral");
+        List.of("groq-instant", "gemini", "groq", "groq-gemma", "or-gemma", "mistral");
 
     /**
      * Fast answer path: race the fastest keyed clouds and return the first reply.
