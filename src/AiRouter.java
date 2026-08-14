@@ -5,6 +5,11 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class AiRouter {
 
@@ -12,6 +17,10 @@ public class AiRouter {
             .connectTimeout(Duration.ofSeconds(5)).build();
     private final List<String> localModels = new ArrayList<>();
     private final List<CloudModel> clouds = new ArrayList<>();
+
+    private volatile String lastCloudWinner = "";
+    /** name of the cloud model that produced the most recent race/askClouds answer. */
+    public String lastCloudWinner() { return lastCloudWinner; }
 
     public AiRouter add(String model) {
         localModels.add(model);
@@ -54,12 +63,57 @@ public class AiRouter {
                 if (!c.hasKey()) continue;
                 String reply = c.ask(prompt);
                 if (reply != null && !reply.isBlank()) {
+                    lastCloudWinner = c.name;
                     System.out.println("  (answered by cloud: " + c.name + ")");
                     return reply;
                 }
             }
         }
         return "";
+    }
+
+    /**
+     * Race the keyed cloud models from `order` in PARALLEL - fire them all at once
+     * and return the first valid (non-blank) reply, then stop waiting on the rest.
+     * Cuts latency to the fastest responder instead of trying them one by one.
+     * Falls back to "" if none of the keyed clouds answer.
+     */
+    public String askCloudsRace(String prompt, List<String> order) {
+        // resolve the ordered names to the actual keyed models, de-duplicated
+        List<CloudModel> cands = new ArrayList<>();
+        for (String want : order)
+            for (CloudModel c : clouds)
+                if (c.name.equals(want) && c.hasKey() && !cands.contains(c)) cands.add(c);
+
+        if (cands.isEmpty()) return "";
+        if (cands.size() == 1) return askClouds(prompt, order);   // nothing to race
+
+        ExecutorService pool = Executors.newFixedThreadPool(cands.size());
+        CompletableFuture<String> winner = new CompletableFuture<>();
+        AtomicInteger remaining = new AtomicInteger(cands.size());
+        System.out.println("  (racing " + cands.size() + " clouds: " + names(cands) + ")");
+        for (CloudModel c : cands) {
+            pool.submit(() -> {
+                String reply = null;
+                try { reply = c.ask(prompt); } catch (Exception ignored) {}
+                if (reply != null && !reply.isBlank() && winner.complete(reply)) {
+                    lastCloudWinner = c.name;
+                    System.out.println("  (race won by cloud: " + c.name + ")");
+                }
+                if (remaining.decrementAndGet() == 0) winner.complete("");  // all done, none valid
+            });
+        }
+        String result;
+        try { result = winner.get(150, TimeUnit.SECONDS); }
+        catch (Exception e) { result = ""; }
+        pool.shutdownNow();   // stop the losing calls
+        return result;
+    }
+
+    private static String names(List<CloudModel> cs) {
+        StringBuilder b = new StringBuilder();
+        for (CloudModel c : cs) { if (b.length()>0) b.append(", "); b.append(c.name); }
+        return b.toString();
     }
 
     private String callOllama(String model, String prompt) {

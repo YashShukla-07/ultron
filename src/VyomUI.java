@@ -265,10 +265,11 @@ public class VyomUI extends Application {
             String reply = vyom.run(goal);
             long ms = (System.nanoTime()-t0)/1_000_000;
             boolean cloud = vyom.lastUsedCloud();
+            String winner = vyom.lastCloudWinner();
             Platform.runLater(() -> {
-                routeLabel.setText(cloud ? "CLOUD" : "LOCAL");
+                routeLabel.setText(cloud ? (winner.isBlank() ? "CLOUD" : winner.toUpperCase()) : "LOCAL");
                 routeLabel.setTextFill(Color.web(cloud ? BRIGHT : DIM));
-                log("done in " + fmt(ms) + " · " + (cloud?"cloud":"local"));
+                log("done in " + fmt(ms) + " · " + (cloud ? ("cloud:"+winner) : "local"));
                 addMsg("VYOM", reply);
                 voiceOut.speak(reply);
             });

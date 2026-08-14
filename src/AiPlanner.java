@@ -69,7 +69,7 @@ public class AiPlanner {
 
                 String prompt = buildPrompt(catalog, goal, errorNote);
                 String reply = isCloud
-                        ? router.askClouds(prompt, CloudPicker.order(goal))
+                        ? router.askCloudsRace(prompt, CloudPicker.order(goal))
                         : router.askModel(model, prompt);
 
                 if (reply == null || reply.isBlank()) break;

@@ -20,6 +20,7 @@ public class VyomCore {
     public final AiPlanner planner;
     public final PlanCache planCache;
     public final Backends backends;
+    public final AiRouter router;
 
     /**
      * @param in           shared Scanner used by the approval Gate
@@ -58,7 +59,7 @@ public class VyomCore {
 
         engine = new WorkflowEngine(registry, new Gate(in));
 
-        AiRouter router = new AiRouter()             // internal: only planner uses it
+        router = new AiRouter()
                 .addCloud(CloudModel.groq())
                 .addCloud(CloudModel.mistral())
                 .addCloud(CloudModel.openrouterSuper())

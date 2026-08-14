@@ -52,6 +52,9 @@ public class VyomEngine {
     /** true if the most recent run's plan was produced by a cloud model (vs local ollama). */
     public boolean lastUsedCloud(){ return planner.lastPlanUsedCloud(); }
 
+    /** name of the cloud model that won the most recent race (empty if local/unknown). */
+    public String lastCloudWinner(){ return core.router.lastCloudWinner(); }
+
     /** Run a single goal (one iteration of Main's loop). Returns the final output. */
     public synchronized String run(String goal) {
         goal = goal == null ? "" : goal.strip();
