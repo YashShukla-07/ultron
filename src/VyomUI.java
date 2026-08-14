@@ -387,7 +387,9 @@ public class VyomUI extends Application {
             shownImages.add(path);
             revealImage(f);                       // orb-emitted image animation
             PauseTransition ask = new PauseTransition(Duration.millis(1200));
-            ask.setOnFinished(e -> askSaveImage(f));   // ask to save once it's visible
+            // runLater: showAndWait() is illegal *inside* an animation pulse, so hop
+            // out of the transition's callback to a normal FX tick before prompting
+            ask.setOnFinished(e -> Platform.runLater(() -> askSaveImage(f)));
             ask.play();
         }
     }
