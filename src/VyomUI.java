@@ -517,9 +517,13 @@ public class VyomUI extends Application {
         java.util.Optional<ButtonType> r = a.showAndWait();
         if (r.isPresent() && r.get() == save){
             log("saved: " + f.getName());
+            addMsg("VYOM", "Image saved.");
+            voiceOut.speak("Image saved");
         } else {
             try { java.nio.file.Files.deleteIfExists(f.toPath()); } catch (Exception ignored) {}
             log("discarded (not saved): " + f.getName());
+            addMsg("VYOM", "Image discarded.");
+            voiceOut.speak("Image discarded");
         }
     }
 
