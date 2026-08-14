@@ -78,12 +78,19 @@ public class AiRouter {
      * Cuts latency to the fastest responder instead of trying them one by one.
      * Falls back to "" if none of the keyed clouds answer.
      */
+    /** how many of the top-priority clouds to race at once (keeps most of the
+     *  latency win while limiting wasted quota vs racing every keyed cloud). */
+    private static final int RACE_LIMIT = 3;
+
     public String askCloudsRace(String prompt, List<String> order) {
-        // resolve the ordered names to the actual keyed models, de-duplicated
+        // resolve the ordered names to the actual keyed models, de-duplicated,
+        // then cap to the top RACE_LIMIT (order is already priority-sorted)
         List<CloudModel> cands = new ArrayList<>();
-        for (String want : order)
+        for (String want : order) {
+            if (cands.size() >= RACE_LIMIT) break;
             for (CloudModel c : clouds)
                 if (c.name.equals(want) && c.hasKey() && !cands.contains(c)) cands.add(c);
+        }
 
         if (cands.isEmpty()) return "";
         if (cands.size() == 1) return askClouds(prompt, order);   // nothing to race
