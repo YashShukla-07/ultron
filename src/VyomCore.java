@@ -21,6 +21,7 @@ public class VyomCore {
     public final PlanCache planCache;
     public final Backends backends;
     public final AiRouter router;
+    public final Gate gate;
 
     /**
      * @param in           shared Scanner used by the approval Gate
@@ -73,7 +74,8 @@ public class VyomCore {
             if (pluginNotice != null) pluginNotice.accept(p.name());
         }
 
-        engine = new WorkflowEngine(registry, new Gate(in));
+        gate = new Gate(in);
+        engine = new WorkflowEngine(registry, gate);
 
         conversation = new Conversation();
         planner   = new AiPlanner(registry, memory, router, conversation);

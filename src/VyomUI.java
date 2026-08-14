@@ -5,6 +5,9 @@ import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.Scene;
+import javafx.scene.control.Alert;
+import javafx.scene.control.ButtonBar;
+import javafx.scene.control.ButtonType;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextField;
@@ -50,6 +53,7 @@ public class VyomUI extends Application {
     private VoiceOutput voiceOut;
     private final SpeechToText stt = new SpeechToText();
     private VyomEngine vyom;
+    private Stage stage;
     private final OllamaManager ollama = new OllamaManager();
 
     // HUD nodes
@@ -61,6 +65,7 @@ public class VyomUI extends Application {
 
     @Override
     public void start(Stage stage) {
+        this.stage = stage;
         ollama.ensureUp();
         orb = new Orb(760, 760);
         voiceIn = new VoiceInput();
@@ -73,6 +78,7 @@ public class VyomUI extends Application {
                 public void onStatus(String line){ Platform.runLater(() -> log(line)); }
                 public void onPhase(String phase){ Platform.runLater(() -> applyPhase(phase)); }
             });
+            vyom.setApprover(this::requestApproval);   // GUI approval dialog instead of stdin
             Platform.runLater(() -> {
                 if (toolLabel!=null) toolLabel.setText(vyom.toolCount()+" TOOLS");
                 addMsg("VYOM", "Core online. " + vyom.toolCount() + " tools ready.");
@@ -198,6 +204,32 @@ public class VyomUI extends Application {
         StackPane rootStack = new StackPane(orbHost, hud);
         rootStack.setBackground(new Background(new BackgroundFill(Color.web(BASE), CornerRadii.EMPTY, Insets.EMPTY)));
         return new Scene(rootStack, 1040, 920);
+    }
+
+    /**
+     * Approval for a risky (WRITE/DANGEROUS) tool. Runs on the engine's worker
+     * thread; shows a modal dialog on the FX thread and blocks until the user
+     * chooses. Replaces the terminal's stdin y/n prompt (which the GUI lacks).
+     */
+    private boolean requestApproval(Tool tool, Step step){
+        java.util.concurrent.CompletableFuture<Boolean> f = new java.util.concurrent.CompletableFuture<>();
+        Platform.runLater(() -> {
+            log("approval needed: " + tool.name() + " [" + tool.risk() + "]");
+            Alert a = new Alert(Alert.AlertType.CONFIRMATION);
+            a.initOwner(stage);
+            a.setTitle("Vyom - approval needed");
+            a.setHeaderText(tool.name() + "   [" + tool.risk() + "]");
+            a.setContentText("Allow this action?\n\n" + step.args());
+            ButtonType allow = new ButtonType("Allow");
+            ButtonType deny  = new ButtonType("Deny", ButtonBar.ButtonData.CANCEL_CLOSE);
+            a.getButtonTypes().setAll(allow, deny);
+            a.getDialogPane().setStyle("-fx-background-color:#0b0704;-fx-font-family:"+MONO+";");
+            java.util.Optional<ButtonType> r = a.showAndWait();
+            boolean ok = r.isPresent() && r.get() == allow;
+            log(ok ? "approved: " + tool.name() : "denied: " + tool.name());
+        f.complete(ok);
+        });
+        try { return f.get(); } catch (Exception e){ return false; }
     }
 
     // ---------- telemetry loop ----------

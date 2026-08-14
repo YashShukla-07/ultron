@@ -31,6 +31,9 @@ public class VyomEngine {
 
     private Listener listener;
     public void setListener(Listener l) { this.listener = l; }
+
+    /** Route approval prompts for risky tools to a custom handler (e.g. a GUI dialog). */
+    public void setApprover(Gate.Approver a) { core.gate.setApprover(a); }
     private void status(String s){ if (listener!=null) listener.onStatus(s); }
     private void phase(String p){ if (listener!=null) listener.onPhase(p); }
 
