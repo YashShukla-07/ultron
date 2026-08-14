@@ -1,4 +1,11 @@
 import javafx.animation.FadeTransition;
+import javafx.animation.Interpolator;
+import javafx.animation.KeyFrame;
+import javafx.animation.KeyValue;
+import javafx.animation.PauseTransition;
+import javafx.animation.ScaleTransition;
+import javafx.animation.Timeline;
+import javafx.animation.TranslateTransition;
 import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
@@ -72,6 +79,8 @@ public class VyomUI extends Application {
     private ScrollPane chatScroll, activityScroll;
     private Label kaliChip, phoneChip;
     private StackPane rootStack;   // scene root, for the full-image overlay
+    private Pane fxLayer;          // absolute-positioned overlay for the image animation
+    private StackPane imageFrame;  // the orb-emitted image frame currently shown (null if none)
 
     // detect a saved image path in engine output, so we can show it inline
     private static final Pattern IMG_PATH =
@@ -216,7 +225,9 @@ public class VyomUI extends Application {
         hud.setBottom(voice);
         hud.setPickOnBounds(false);
 
-        rootStack = new StackPane(orbHost, hud);
+        fxLayer = new Pane();
+        fxLayer.setPickOnBounds(false);   // only the frame/particles catch clicks; empty area passes through
+        rootStack = new StackPane(orbHost, hud, fxLayer);
         rootStack.setBackground(new Background(new BackgroundFill(Color.web(BASE), CornerRadii.EMPTY, Insets.EMPTY)));
         return new Scene(rootStack, 1040, 920);
     }
@@ -309,6 +320,7 @@ public class VyomUI extends Application {
 
     private void submit(String goal){
         if (vyom == null){ addMsg("VYOM","(engine still starting…)"); return; }
+        if (imageFrame != null) dismissImage();   // next command bursts the shown image back into the orb
         addMsg("YASH", goal);
         long t0 = System.nanoTime();
         new Thread(() -> {
@@ -373,8 +385,118 @@ public class VyomUI extends Application {
             File f = new File(path);
             if (!f.isFile()) continue;
             shownImages.add(path);
-            showThumbnail(f);
-            askSaveImage(f);
+            revealImage(f);                       // orb-emitted image animation
+            PauseTransition ask = new PauseTransition(Duration.millis(1200));
+            ask.setOnFinished(e -> askSaveImage(f));   // ask to save once it's visible
+            ask.play();
+        }
+    }
+
+    // ---------- orb-emitted image animation ----------
+    /**
+     * Reveal an image: the orb slides left and shrinks, a particle flies from its
+     * rim to the frame spot, a hollow frame opens there and the image fades in.
+     * If a frame is already showing (a new image), the old one bursts first.
+     * Falls back to a plain chat thumbnail if anything goes wrong.
+     */
+    private void revealImage(File f){
+        try {
+            double W = fxLayer.getWidth(), H = fxLayer.getHeight();
+            if (W <= 0 || H <= 0) { showThumbnail(f); return; }
+            if (imageFrame != null) { StackPane old = imageFrame; imageFrame = null; burst(old); }
+
+            double tx = -W * 0.16;
+            animateOrb(tx, 0.78);                       // orb: shift left + shrink
+
+            double orbR   = Math.min(W, H) * 0.34 * 0.78;
+            double emitX  = W / 2 + tx + orbR * 0.8, emitY = H / 2;
+            double fw     = Math.min(430, W * 0.30), fh = fw * 0.72;
+            double frameCX = W * 0.60, frameCY = H / 2;
+
+            Image img = new Image(f.toURI().toString(), true);
+            ImageView iv = new ImageView(img);
+            iv.setPreserveRatio(true); iv.setSmooth(true);
+            iv.setFitWidth(fw - 16); iv.setFitHeight(fh - 16);
+            StackPane frame = new StackPane(iv);
+            frame.setPadding(new Insets(8));
+            frame.setPrefSize(fw, fh); frame.setMaxSize(fw, fh); frame.setMinSize(fw, fh);
+            frame.setStyle("-fx-background-color:rgba(10,6,3,0.78);-fx-background-radius:14;"
+                         + "-fx-border-color:"+AMBER+";-fx-border-width:1.5;-fx-border-radius:14;");
+            frame.setEffect(glow(34, 0.5));
+            frame.setLayoutX(frameCX - fw / 2); frame.setLayoutY(frameCY - fh / 2);
+            frame.setOpacity(0); frame.setScaleX(0.02); frame.setScaleY(0.02);
+            frame.setTranslateX(emitX - frameCX); frame.setTranslateY(emitY - frameCY);
+            frame.setCursor(Cursor.HAND);
+            frame.setOnMouseClicked(e -> dismissImage());
+            fxLayer.getChildren().add(frame);
+            imageFrame = frame;
+
+            Circle p = new Circle(5, Color.web(BRIGHT));
+            p.setEffect(glow(14, 0.9));
+            p.setLayoutX(emitX); p.setLayoutY(emitY);
+            fxLayer.getChildren().add(p);
+
+            Timeline travel = new Timeline(new KeyFrame(Duration.millis(480),
+                new KeyValue(p.layoutXProperty(), frameCX, Interpolator.EASE_BOTH),
+                new KeyValue(p.layoutYProperty(), frameCY, Interpolator.EASE_BOTH)));
+            travel.setOnFinished(ev -> {
+                fxLayer.getChildren().remove(p);
+                Timeline expand = new Timeline(new KeyFrame(Duration.millis(440),
+                    new KeyValue(frame.translateXProperty(), 0, Interpolator.EASE_BOTH),
+                    new KeyValue(frame.translateYProperty(), 0, Interpolator.EASE_BOTH),
+                    new KeyValue(frame.scaleXProperty(), 1, Interpolator.EASE_BOTH),
+                    new KeyValue(frame.scaleYProperty(), 1, Interpolator.EASE_BOTH),
+                    new KeyValue(frame.opacityProperty(), 1, Interpolator.EASE_BOTH)));
+                expand.play();
+            });
+            travel.play();
+        } catch (Exception e) { showThumbnail(f); }
+    }
+
+    /** animate the orb node (Canvas) - shift and scale, eased. */
+    private void animateOrb(double tx, double scale){
+        TranslateTransition tt = new TranslateTransition(Duration.millis(520), orb);
+        tt.setToX(tx); tt.setInterpolator(Interpolator.EASE_BOTH); tt.play();
+        ScaleTransition sc = new ScaleTransition(Duration.millis(520), orb);
+        sc.setToX(scale); sc.setToY(scale); sc.setInterpolator(Interpolator.EASE_BOTH); sc.play();
+    }
+
+    /** dismiss the shown image: burst into particles, one returns to the orb, orb re-centers. */
+    private void dismissImage(){
+        if (imageFrame == null) return;
+        StackPane fr = imageFrame; imageFrame = null;
+        burst(fr);
+        animateOrb(0, 1);
+    }
+
+    /** collapse a frame and scatter particles; one flies back into the orb. */
+    private void burst(StackPane fr){
+        double W = fxLayer.getWidth(), H = fxLayer.getHeight();
+        double cx = fr.getLayoutX() + fr.getTranslateX() + fr.getWidth() / 2;
+        double cy = fr.getLayoutY() + fr.getTranslateY() + fr.getHeight() / 2;
+
+        Timeline collapse = new Timeline(new KeyFrame(Duration.millis(240),
+            new KeyValue(fr.scaleXProperty(), 0.02, Interpolator.EASE_IN),
+            new KeyValue(fr.scaleYProperty(), 0.02, Interpolator.EASE_IN),
+            new KeyValue(fr.opacityProperty(), 0, Interpolator.EASE_IN)));
+        collapse.setOnFinished(e -> fxLayer.getChildren().remove(fr));
+        collapse.play();
+
+        double orbX = W / 2 + orb.getTranslateX(), orbY = H / 2;
+        for (int i = 0; i < 14; i++){
+            Circle p = new Circle(3 + Math.random() * 2, Color.web(i == 0 ? BRIGHT : AMBER));
+            p.setEffect(glow(10, 0.8));
+            p.setLayoutX(cx); p.setLayoutY(cy);
+            fxLayer.getChildren().add(p);
+            double tX, tY; boolean home = (i == 0);
+            if (home) { tX = orbX; tY = orbY; }
+            else { double a = Math.random() * Math.PI * 2, d = 80 + Math.random() * 170; tX = cx + Math.cos(a) * d; tY = cy + Math.sin(a) * d; }
+            Timeline t = new Timeline(new KeyFrame(Duration.millis(home ? 560 : 440),
+                new KeyValue(p.layoutXProperty(), tX, Interpolator.EASE_OUT),
+                new KeyValue(p.layoutYProperty(), tY, Interpolator.EASE_OUT),
+                new KeyValue(p.opacityProperty(), 0, Interpolator.EASE_OUT)));
+            t.setOnFinished(e -> fxLayer.getChildren().remove(p));
+            t.play();
         }
     }
 
