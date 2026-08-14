@@ -11,12 +11,21 @@ import javafx.scene.control.ButtonType;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextField;
+import javafx.scene.Cursor;
 import javafx.scene.effect.DropShadow;
+import javafx.scene.image.Image;
+import javafx.scene.image.ImageView;
 import javafx.scene.layout.*;
 import javafx.scene.paint.Color;
 import javafx.scene.shape.Circle;
 import javafx.stage.Stage;
 import javafx.util.Duration;
+
+import java.io.File;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import java.lang.management.ManagementFactory;
 import java.time.LocalTime;
@@ -62,6 +71,12 @@ public class VyomUI extends Application {
     private VBox chat, activity;
     private ScrollPane chatScroll, activityScroll;
     private Label kaliChip, phoneChip;
+    private StackPane rootStack;   // scene root, for the full-image overlay
+
+    // detect a saved image path in engine output, so we can show it inline
+    private static final Pattern IMG_PATH =
+        Pattern.compile("(/[^\\s\"']+\\.(?:jpg|jpeg|png|gif|webp))", Pattern.CASE_INSENSITIVE);
+    private final Set<String> shownImages = new HashSet<>();
 
     @Override
     public void start(Stage stage) {
@@ -201,7 +216,7 @@ public class VyomUI extends Application {
         hud.setBottom(voice);
         hud.setPickOnBounds(false);
 
-        StackPane rootStack = new StackPane(orbHost, hud);
+        rootStack = new StackPane(orbHost, hud);
         rootStack.setBackground(new Background(new BackgroundFill(Color.web(BASE), CornerRadii.EMPTY, Insets.EMPTY)));
         return new Scene(rootStack, 1040, 920);
     }
@@ -303,6 +318,7 @@ public class VyomUI extends Application {
                 routeLabel.setTextFill(Color.web(cloud ? BRIGHT : DIM));
                 log("done in " + fmt(ms) + " · " + (cloud ? ("cloud:"+winner) : "local"));
                 addMsg("VYOM", reply);
+                maybeShowImage(reply);        // render any generated image inline
                 voiceOut.speak(reply);
             });
         }, "vyom-run").start();
@@ -331,6 +347,7 @@ public class VyomUI extends Application {
 
     /** live engine feed: wired from onStatus() (previously a no-op). */
     private void log(String s){
+        maybeShowImage(s);   // catch an image saved in an intermediate step
         if (activity == null) return;
         Label l = new Label(LocalTime.now().format(CLOCK) + "  " + s);
         l.setWrapText(true);
@@ -340,6 +357,67 @@ public class VyomUI extends Application {
         while (activity.getChildren().size() > 200) activity.getChildren().remove(0);
         fadeIn(l);
         if (activityScroll!=null) Platform.runLater(() -> activityScroll.setVvalue(1.0));
+    }
+
+    // ---------- generated-image display ----------
+    /** Find any saved image path in engine text and show it inline (once each). */
+    private void maybeShowImage(String text){
+        if (text == null || chat == null) return;
+        Matcher m = IMG_PATH.matcher(text);
+        while (m.find()){
+            String path = m.group(1);
+            if (shownImages.contains(path)) continue;
+            File f = new File(path);
+            if (!f.isFile()) continue;
+            shownImages.add(path);
+            showThumbnail(f);
+        }
+    }
+
+    /** a rounded, amber-framed thumbnail in the chat; click to enlarge in-app. */
+    private void showThumbnail(File f){
+        try {
+            Image img = new Image(f.toURI().toString(), 280, 0, true, true, true); // background load
+            ImageView iv = new ImageView(img);
+            iv.setFitWidth(280); iv.setPreserveRatio(true); iv.setSmooth(true);
+
+            StackPane frame = new StackPane(iv);
+            frame.setPadding(new Insets(3));
+            frame.setStyle("-fx-background-color:rgba(240,144,46,0.08);-fx-background-radius:12;"
+                         + "-fx-border-color:"+STROKE+";-fx-border-radius:12;");
+            frame.setEffect(glow(18, 0.2));
+            frame.setCursor(Cursor.HAND);
+            frame.setOnMouseClicked(e -> showOverlay(f));
+
+            Label cap = mono("image · click to enlarge", 8, DIM);
+            VBox col = new VBox(4, frame, cap);
+            col.setAlignment(Pos.CENTER_LEFT);
+            HBox row = new HBox(col);
+            row.setAlignment(Pos.CENTER_LEFT);
+            chat.getChildren().add(row);
+            fadeIn(row);
+            if (chatScroll!=null) Platform.runLater(() -> chatScroll.setVvalue(1.0));
+        } catch (Exception ignored) {}
+    }
+
+    /** full-size view inside the window (no external Preview); click anywhere to close. */
+    private void showOverlay(File f){
+        try {
+            Image img = new Image(f.toURI().toString(), true);
+            ImageView iv = new ImageView(img);
+            iv.setPreserveRatio(true); iv.setSmooth(true);
+            iv.fitWidthProperty().bind(rootStack.widthProperty().multiply(0.9));
+            iv.fitHeightProperty().bind(rootStack.heightProperty().multiply(0.88));
+
+            Label hint = mono("click to close", 10, DIM);
+            VBox box = new VBox(10, iv, hint);
+            box.setAlignment(Pos.CENTER);
+            StackPane overlay = new StackPane(box);
+            overlay.setStyle("-fx-background-color:rgba(3,2,1,0.94);");
+            overlay.setOnMouseClicked(e -> rootStack.getChildren().remove(overlay));
+            rootStack.getChildren().add(overlay);
+            fadeIn(overlay);
+        } catch (Exception ignored) {}
     }
 
     // ---------- small helpers ----------
