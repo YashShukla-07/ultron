@@ -66,12 +66,17 @@ public class SpeechToText {
      * Transcribe a WAV file to text. Blocking - call off the UI thread.
      * Returns "" on any failure or if nothing intelligible was recognized.
      */
-    public String transcribe(Path wav) {
+    public String transcribe(Path wav) { return transcribe(wav, null); }
+
+    /** @param bias optional initial prompt to bias recognition (e.g. "Hey Vyom." for wake detection). */
+    public String transcribe(Path wav, String bias) {
         if (!available() || wav == null || !Files.exists(wav)) return "";
         try {
             // -nt: no timestamps, plain text to stdout.  -l en: English.  logs go to stderr.
-            ProcessBuilder pb = new ProcessBuilder(
-                    bin, "-m", model.toString(), "-f", wav.toString(), "-nt", "-l", "en");
+            java.util.List<String> args = new java.util.ArrayList<>(java.util.List.of(
+                    bin, "-m", model.toString(), "-f", wav.toString(), "-nt", "-l", "en"));
+            if (bias != null && !bias.isBlank()) { args.add("--prompt"); args.add(bias); }
+            ProcessBuilder pb = new ProcessBuilder(args);
             pb.redirectError(ProcessBuilder.Redirect.DISCARD);
             Process proc = pb.start();
 

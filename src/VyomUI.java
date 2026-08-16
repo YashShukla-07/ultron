@@ -69,6 +69,7 @@ public class VyomUI extends Application {
     private VoiceInput voiceIn;
     private VoiceOutput voiceOut;
     private final SpeechToText stt = new SpeechToText();
+    private WakeWord wake;
     private VyomEngine vyom;
     private Stage stage;
     private final OllamaManager ollama = new OllamaManager();
@@ -96,6 +97,11 @@ public class VyomUI extends Application {
         voiceIn = new VoiceInput();
         voiceOut = new VoiceOutput();
         voiceOut.warmUp();   // preload the voice so speech isn't late on the first reply
+        // pause wake-word listening while Vyom is talking, so it never hears itself say "Vyom"
+        voiceOut.setSpeechListener(new VoiceOutput.SpeechListener(){
+            public void onSpeakStart(){ if (wake != null) wake.setPaused(true); }
+            public void onSpeakEnd(){ if (wake != null) wake.setPaused(false); }
+        });
 
         Scanner sharedIn = new Scanner(System.in);
         new Thread(() -> {
@@ -109,6 +115,7 @@ public class VyomUI extends Application {
                 if (toolLabel!=null) toolLabel.setText(vyom.toolCount()+" TOOLS");
                 addMsg("VYOM", "Core online. " + vyom.toolCount() + " tools ready.");
                 log("engine ready - " + vyom.toolCount() + " tools");
+                startWakeWord();
             });
         }, "vyom-engine-init").start();
 
@@ -287,6 +294,21 @@ public class VyomUI extends Application {
         t.start();
     }
 
+    /** start always-on "Hey Vyom" listening (needs Whisper). */
+    private void startWakeWord(){
+        if (!stt.available()) { log("wake word off - Whisper not set up"); return; }
+        wake = new WakeWord(stt);
+        wake.setListener(new WakeWord.Listener(){
+            public void onCommand(String cmd){ Platform.runLater(() -> { orb.setThinking(); submit(cmd); }); }
+            public void onArmed(){ Platform.runLater(() -> voiceState.setText("LISTENING… say your command")); }
+        });
+        wake.start();
+        voiceState.setText(idlePrompt());
+        log("wake word active - say “Hey Vyom”");
+    }
+
+    private String idlePrompt(){ return (wake != null && wake.isRunning()) ? "SAY “HEY VYOM” or tap" : "TAP TO SPEAK"; }
+
     private void toggleVoice(){
         if (voiceIn.isListening()){
             voiceIn.stopListening(); orb.setVoiceActive(false);
@@ -302,7 +324,8 @@ public class VyomUI extends Application {
                 } catch (Exception ignored) {}
                 final String heard = text;
                 Platform.runLater(() -> {
-                    voiceState.setText("TAP TO SPEAK");
+                    if (wake != null) wake.setPaused(false);   // resume wake listening after SPEAK
+                    voiceState.setText(idlePrompt());
                     if (!heard.isBlank()) {
                         submit(heard);
                     } else {
@@ -314,6 +337,7 @@ public class VyomUI extends Application {
                 });
             }, "vyom-stt").start();
         } else {
+            if (wake != null) wake.setPaused(true);   // one mic user at a time
             voiceIn.startListening(); orb.setVoiceActive(true);
             voiceState.setText("LISTENING…"); orb.setThinking();
             log("listening…");
@@ -735,7 +759,7 @@ public class VyomUI extends Application {
     private Region spacer(){ Region r=new Region(); HBox.setHgrow(r, Priority.ALWAYS); return r; }
 
     @Override
-    public void stop(){ ollama.shutdown(); }
+    public void stop(){ if (wake != null) wake.stop(); ollama.shutdown(); }
 
     public static void main(String[] args){ launch(args); }
 }
