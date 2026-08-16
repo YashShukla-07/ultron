@@ -338,10 +338,10 @@ public class VyomUI extends Application {
                     // don't echo the raw "image saved (...): /path"; show a clean line + animation
                     maybeShowImage(reply);
                     voiceOut.speak("Here is your image",
-                        () -> Platform.runLater(() -> typeMsg("VYOM", "Here's your image.", speechDurationMs("Here is your image"))));
+                        d -> Platform.runLater(() -> typeMsg("VYOM", "Here's your image.", d > 0 ? d : speechDurationMs("Here is your image"))));
                 } else if (worthSpeaking(reply)) {
-                    // type the text out letter-by-letter, in step with the voice
-                    voiceOut.speak(reply, () -> Platform.runLater(() -> typeMsg("VYOM", reply, speechDurationMs(reply))));
+                    // type the text out letter-by-letter, over the voice's exact duration
+                    voiceOut.speak(reply, d -> Platform.runLater(() -> typeMsg("VYOM", reply, d > 0 ? d : speechDurationMs(reply))));
                 } else {
                     addMsg("VYOM", reply);    // not spoken -> show immediately
                 }
@@ -586,13 +586,13 @@ public class VyomUI extends Application {
         save.setOnAction(e -> {
             chat.getChildren().remove(row);
             log("saved: " + f.getName());
-            voiceOut.speak("Image saved", () -> Platform.runLater(() -> typeMsg("VYOM", "Image saved.", speechDurationMs("Image saved"))));
+            voiceOut.speak("Image saved", d -> Platform.runLater(() -> typeMsg("VYOM", "Image saved.", d > 0 ? d : speechDurationMs("Image saved"))));
         });
         dont.setOnAction(e -> {
             chat.getChildren().remove(row);
             try { java.nio.file.Files.deleteIfExists(f.toPath()); } catch (Exception ignored) {}
             log("discarded (not saved): " + f.getName());
-            voiceOut.speak("Image discarded", () -> Platform.runLater(() -> typeMsg("VYOM", "Image discarded.", speechDurationMs("Image discarded"))));
+            voiceOut.speak("Image discarded", d -> Platform.runLater(() -> typeMsg("VYOM", "Image discarded.", d > 0 ? d : speechDurationMs("Image discarded"))));
         });
     }
 

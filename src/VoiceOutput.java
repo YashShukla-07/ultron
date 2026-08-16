@@ -42,30 +42,49 @@ public class VoiceOutput {
     public void speak(String text) { speak(text, null); }
 
     /**
-     * Speak text aloud (non-blocking). onStart (if given) runs the instant speech
-     * begins, so the caller can reveal the matching text at the same time.
+     * Speak text aloud (non-blocking), perfectly in step with the typed text:
+     *   1) synthesize to an audio file (fast, not real-time)
+     *   2) read its exact duration
+     *   3) start playback AND fire onStart(durationMs) at the same instant
+     * so the caller can type the text over exactly the audio's length.
      */
-    public void speak(String text, Runnable onStart) {
+    public void speak(String text, java.util.function.DoubleConsumer onStart) {
         String spoken = cleanForSpeech(text);
-        if (spoken.isBlank()) { if (onStart != null) onStart.run(); return; }  // nothing to say: still show text
+        if (spoken.isBlank()) { if (onStart != null) onStart.accept(0); return; }  // nothing to say: still show text
         stop(); // cancel anything currently speaking
         new Thread(() -> {
+            java.io.File aiff = null;
             try {
-                if (onStart != null) onStart.run();          // reveal text as the voice starts
+                aiff = java.io.File.createTempFile("vyom-say", ".aiff");
+                java.util.List<String> gen = new java.util.ArrayList<>(java.util.List.of("say", "-r", RATE, "-o", aiff.getPath()));
+                if (voice != null) { gen.add("-v"); gen.add(voice); }
+                gen.add(spoken);
+                new ProcessBuilder(gen).redirectErrorStream(true).start().waitFor();   // synthesize to file
+
+                double durMs = durationMs(aiff);
                 if (listener != null) listener.onSpeakStart();
-                java.util.List<String> cmd = new java.util.ArrayList<>(java.util.List.of("say", "-r", RATE));
-                if (voice != null) { cmd.add("-v"); cmd.add(voice); }
-                cmd.add(spoken);
-                ProcessBuilder pb = new ProcessBuilder(cmd);
-                pb.redirectErrorStream(true);
-                current = pb.start();
+                if (onStart != null) onStart.accept(durMs);        // start typing exactly as playback starts
+                current = new ProcessBuilder("afplay", aiff.getPath()).redirectErrorStream(true).start();
                 current.waitFor();
             } catch (Exception ignored) {
             } finally {
                 current = null;
+                if (aiff != null) try { aiff.delete(); } catch (Exception ignored) {}
                 if (listener != null) listener.onSpeakEnd();
             }
         }, "vyom-voice-output").start();
+    }
+
+    /** exact audio length (ms) from afinfo, or 0 if it can't be read. */
+    private static double durationMs(java.io.File f) {
+        try {
+            Process p = new ProcessBuilder("afinfo", f.getPath()).redirectErrorStream(true).start();
+            String out = new String(p.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            p.waitFor();
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("estimated duration:\\s*([0-9.]+)").matcher(out);
+            if (m.find()) return Double.parseDouble(m.group(1)) * 1000.0;
+        } catch (Exception ignored) {}
+        return 0;
     }
 
     /** make text sound natural aloud: no markdown symbols, no raw URLs/paths. */
