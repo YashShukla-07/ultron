@@ -21,6 +21,8 @@ public class Ai {
         "prove", "reason", "calculate", "solve", "list all", "evaluate", "design", "difference between");
     private static final java.util.List<String> GREET = java.util.List.of(
         "hi", "hey", "hello", "yo", "sup", "thanks", "thank you", "good morning", "good evening", "good night");
+    private static final java.util.List<String> FACTUAL = java.util.List.of(
+        "who", "what", "when", "where", "which", "whose", "how many", "how much", "how old", "how tall", "how far");
 
     /** pick local models for this goal, fastest suitable first, with fallbacks. */
     private static java.util.List<String> localFor(String goal) {
@@ -30,7 +32,9 @@ public class Ai {
             return java.util.List.of("qwen2.5-coder:7b", "qwen2.5:14b", "qwen2.5:7b");
         if (words > 12 || HEAVY_WORDS.stream().anyMatch(g::contains))
             return java.util.List.of("qwen2.5:14b", "qwen2.5:7b");
-        boolean trivial = words <= 4 || GREET.stream().anyMatch(w -> g.equals(w) || g.startsWith(w + " "));
+        // factual questions must NOT go to the tiny 3b (it hallucinates) even if short
+        boolean factual = FACTUAL.stream().anyMatch(g::startsWith);
+        boolean trivial = !factual && (words <= 4 || GREET.stream().anyMatch(w -> g.equals(w) || g.startsWith(w + " ")));
         if (trivial)
             return java.util.List.of("qwen2.5:3b", "qwen2.5:7b");
         return java.util.List.of("qwen2.5:7b", "qwen2.5:14b");
