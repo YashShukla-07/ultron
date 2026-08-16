@@ -7,8 +7,24 @@ import java.time.Duration;
 public class Ai {
 
     private final HttpClient http = HttpClient.newHttpClient();
-    private final String model = "qwen2.5:7b";
     private final AiRouter router;   // may be null (then local-only)
+
+    // offline model choice by task weight: easy -> 7b (fast), heavy -> 14b (smarter).
+    // the second model in each list is just a fallback if the first returns nothing.
+    private static final java.util.List<String> HEAVY_WORDS = java.util.List.of(
+        "explain", "detail", "in depth", "analyz", "analyse", "compare", "why ", "how does",
+        "how do", "complex", "essay", "write ", "code", "program", "debug", "script",
+        "summar", "step by step", "research", "deeply", "prove", "reason", "calculate",
+        "solve", "list all", "evaluate", "design", "difference between");
+
+    /** pick local models for this goal: heavy work -> 14b first, otherwise 7b first. */
+    private static java.util.List<String> localFor(String goal) {
+        String g = goal == null ? "" : goal.toLowerCase();
+        boolean heavy = g.trim().split("\\s+").length > 12
+                     || HEAVY_WORDS.stream().anyMatch(g::contains);
+        return heavy ? java.util.List.of("qwen2.5:14b", "qwen2.5:7b")
+                     : java.util.List.of("qwen2.5:7b", "qwen2.5:14b");
+    }
 
     public Ai() { this(null); }
     public Ai(AiRouter router) { this.router = router; }
@@ -22,7 +38,15 @@ public class Ai {
             String cloud = router.askBest(prompt, goalHint);
             if (cloud != null && !cloud.isBlank()) return cloud.strip();
         }
-        // fallback: local ollama (works offline, just slower)
+        // offline / fallback: local ollama - 7b for easy tasks, 14b for heavy ones
+        for (String model : localFor(goalHint)) {
+            String r = callOllama(model, prompt);
+            if (r != null && !r.isBlank()) return r.strip();
+        }
+        return "";
+    }
+
+    private String callOllama(String model, String prompt) {
         try {
             String body = "{"
                     + "\"model\":\"" + model + "\","
@@ -42,10 +66,9 @@ public class Ai {
                     http.send(request, HttpResponse.BodyHandlers.ofString());
 
             if (response.statusCode() != 200) {
-                System.out.println("  ollama error " + response.statusCode());
+                System.out.println("  ollama error " + response.statusCode() + " (" + model + ")");
                 return "";
             }
-
             return field(response.body(), "response");
 
         } catch (Exception e) {
