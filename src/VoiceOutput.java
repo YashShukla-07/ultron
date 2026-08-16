@@ -23,13 +23,19 @@ public class VoiceOutput {
     private SpeechListener listener;
     public void setSpeechListener(SpeechListener l) { this.listener = l; }
 
-    /** speak the given text aloud (non-blocking). */
-    public void speak(String text) {
+    public void speak(String text) { speak(text, null); }
+
+    /**
+     * Speak text aloud (non-blocking). onStart (if given) runs the instant speech
+     * begins, so the caller can reveal the matching text at the same time.
+     */
+    public void speak(String text, Runnable onStart) {
         String spoken = cleanForSpeech(text);
-        if (spoken.isBlank()) return;
+        if (spoken.isBlank()) { if (onStart != null) onStart.run(); return; }  // nothing to say: still show text
         stop(); // cancel anything currently speaking
         new Thread(() -> {
             try {
+                if (onStart != null) onStart.run();          // reveal text as the voice starts
                 if (listener != null) listener.onSpeakStart();
                 java.util.List<String> cmd = new java.util.ArrayList<>(java.util.List.of("say", "-r", RATE));
                 if (voice != null) { cmd.add("-v"); cmd.add(voice); }
@@ -62,7 +68,7 @@ public class VoiceOutput {
         java.util.Set<String> have = installedVoices();
         String env = Env.get("VYOM_VOICE");
         if (env != null && !env.isBlank() && have.contains(env)) return env;
-        for (String v : new String[]{"Samantha", "Ava", "Rishi", "Daniel", "Tara"})
+        for (String v : new String[]{"Daniel", "Rishi", "Aman", "Tom", "Alex", "Fred"})  // natural male voices
             if (have.contains(v)) return v;
         return null;   // system default
     }

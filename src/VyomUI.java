@@ -334,15 +334,15 @@ public class VyomUI extends Application {
                 routeLabel.setTextFill(Color.web(cloud ? BRIGHT : DIM));
                 log("done in " + fmt(ms) + " · " + (cloud ? ("cloud:"+winner) : "local"));
                 if (looksLikeImage(reply)) {
-                    // don't echo the raw "image saved (...): /path" (saving is decided by the prompt);
-                    // show a clean line + the animation, then the save prompt confirms the outcome
-                    addMsg("VYOM", "Here's your image.");
-                    voiceOut.speak("Here is your image");
+                    // don't echo the raw "image saved (...): /path"; show a clean line + animation
                     maybeShowImage(reply);
+                    voiceOut.speak("Here is your image",
+                        () -> Platform.runLater(() -> addMsg("VYOM", "Here's your image.")));
+                } else if (worthSpeaking(reply)) {
+                    // text appears at the same moment the voice starts saying it
+                    voiceOut.speak(reply, () -> Platform.runLater(() -> addMsg("VYOM", reply)));
                 } else {
-                    addMsg("VYOM", reply);
-                    maybeShowImage(reply);    // harmless if there's no image
-                    if (worthSpeaking(reply)) voiceOut.speak(reply);
+                    addMsg("VYOM", reply);    // not spoken -> show immediately
                 }
             });
         }, "vyom-run").start();
@@ -558,15 +558,13 @@ public class VyomUI extends Application {
         save.setOnAction(e -> {
             chat.getChildren().remove(row);
             log("saved: " + f.getName());
-            addMsg("VYOM", "Image saved.");
-            voiceOut.speak("Image saved");
+            voiceOut.speak("Image saved", () -> Platform.runLater(() -> addMsg("VYOM", "Image saved.")));
         });
         dont.setOnAction(e -> {
             chat.getChildren().remove(row);
             try { java.nio.file.Files.deleteIfExists(f.toPath()); } catch (Exception ignored) {}
             log("discarded (not saved): " + f.getName());
-            addMsg("VYOM", "Image discarded.");
-            voiceOut.speak("Image discarded");
+            voiceOut.speak("Image discarded", () -> Platform.runLater(() -> addMsg("VYOM", "Image discarded.")));
         });
     }
 
