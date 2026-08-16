@@ -13,6 +13,7 @@ import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Alert;
+import javafx.scene.control.Button;
 import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.Label;
@@ -518,29 +519,44 @@ public class VyomUI extends Application {
         }
     }
 
-    /** Ask whether to keep the generated image on disk. No -> delete it (the
-     *  thumbnail stays, since it's already loaded into memory). */
+    /** Ask whether to keep the image - inline in the transcript, no popup window.
+     *  No -> delete it (the shown image stays, it's already loaded into memory). */
     private void askSaveImage(File f){
-        Alert a = new Alert(Alert.AlertType.CONFIRMATION);
-        a.initOwner(stage);
-        a.setTitle("Vyom");
-        a.setHeaderText("Save this image to your Mac?");
-        a.setContentText(f.getName());
-        ButtonType save = new ButtonType("Save");
-        ButtonType dont = new ButtonType("Don't save", ButtonBar.ButtonData.CANCEL_CLOSE);
-        a.getButtonTypes().setAll(save, dont);
-        a.getDialogPane().setStyle("-fx-background-color:#0b0704;-fx-font-family:"+MONO+";");
-        java.util.Optional<ButtonType> r = a.showAndWait();
-        if (r.isPresent() && r.get() == save){
+        Label q = mono("Save this image to your Mac?", 11, INK);
+        Button save = pillButton("Save");
+        Button dont = pillButton("Don't save");
+        HBox btns = new HBox(8, save, dont);
+        btns.setAlignment(Pos.CENTER_LEFT);
+        VBox box = new VBox(7, q, btns);
+        box.setPadding(new Insets(10));
+        box.setStyle(cardStyle());
+        HBox row = new HBox(box);
+        row.setAlignment(Pos.CENTER_LEFT);
+        chat.getChildren().add(row);
+        fadeIn(row);
+        if (chatScroll != null) Platform.runLater(() -> chatScroll.setVvalue(1.0));
+
+        save.setOnAction(e -> {
+            chat.getChildren().remove(row);
             log("saved: " + f.getName());
             addMsg("VYOM", "Image saved.");
             voiceOut.speak("Image saved");
-        } else {
+        });
+        dont.setOnAction(e -> {
+            chat.getChildren().remove(row);
             try { java.nio.file.Files.deleteIfExists(f.toPath()); } catch (Exception ignored) {}
             log("discarded (not saved): " + f.getName());
             addMsg("VYOM", "Image discarded.");
             voiceOut.speak("Image discarded");
-        }
+        });
+    }
+
+    private Button pillButton(String text){
+        Button b = new Button(text);
+        b.setStyle("-fx-background-color:rgba(240,144,46,0.12);-fx-text-fill:"+AMBER+";-fx-font-family:"+MONO+";"
+            + "-fx-font-size:11px;-fx-background-radius:14;-fx-border-color:"+STROKE+";-fx-border-radius:14;"
+            + "-fx-padding:6 16;-fx-cursor:hand;");
+        return b;
     }
 
     /** a rounded, amber-framed thumbnail in the chat; click to enlarge in-app. */
