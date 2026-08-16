@@ -13,10 +13,13 @@ public class Ai {
     public Ai() { this(null); }
     public Ai(AiRouter router) { this.router = router; }
 
-    public String ask(String prompt) {
-        // fast path: answer via the cloud race (Groq etc. ~1s) when online
+    public String ask(String prompt) { return ask(prompt, prompt); }
+
+    /** @param goalHint the raw question/goal, used to pick the best models for the task. */
+    public String ask(String prompt, String goalHint) {
+        // quality path: answer via the task-appropriate cloud models when online
         if (router != null) {
-            String cloud = router.askFast(prompt);
+            String cloud = router.askBest(prompt, goalHint);
             if (cloud != null && !cloud.isBlank()) return cloud.strip();
         }
         // fallback: local ollama (works offline, just slower)

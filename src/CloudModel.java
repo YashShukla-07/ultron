@@ -59,6 +59,10 @@ public class CloudModel {
         return new CloudModel("or-qwen", "OPENROUTER_API_KEY",
             "https://openrouter.ai/api/v1/chat/completions", "qwen/qwen-2.5-72b-instruct:free", false);
     }
+    public static CloudModel orQwenCoder() {    // free OpenRouter key - strong at code
+        return new CloudModel("or-coder", "OPENROUTER_API_KEY",
+            "https://openrouter.ai/api/v1/chat/completions", "qwen/qwen-2.5-coder-32b-instruct:free", false);
+    }
     public static CloudModel gemini() {
         return new CloudModel("gemini", "GEMINI_API_KEY",
             "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent",

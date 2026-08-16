@@ -54,18 +54,15 @@ public class AiRouter {
         return up;
     }
 
-    /** fastest free models first - used for answer generation (not planning).
-     *  Top-3 spans two providers (Groq + Google) so one being rate-limited still wins. */
-    private static final List<String> FAST_ANSWER =
-        List.of("groq-instant", "gemini", "groq", "groq-gemma", "or-gemma", "mistral");
-
     /**
-     * Fast answer path: race the fastest keyed clouds and return the first reply.
-     * Returns "" if offline or no cloud keys, so the caller can fall back to local.
+     * Best answer path: race the top models CloudPicker recommends for THIS goal,
+     * so hard / factual / code / list questions get the stronger models instead of
+     * whatever fast model replies first. Returns "" if offline or no cloud keys, so
+     * the caller can fall back to local ollama.
      */
-    public String askFast(String prompt) {
+    public String askBest(String prompt, String goalHint) {
         if (clouds.isEmpty() || !online()) return "";
-        return askCloudsRace(prompt, FAST_ANSWER);
+        return askCloudsRace(prompt, CloudPicker.order(goalHint));
     }
 
     /** Ask a specific local model. */

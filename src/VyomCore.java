@@ -50,6 +50,7 @@ public class VyomCore {
                 .addCloud(CloudModel.orDeepseek())
                 .addCloud(CloudModel.orLlama())
                 .addCloud(CloudModel.orQwen())
+                .addCloud(CloudModel.orQwenCoder())
                 .addCloud(CloudModel.geminiPro())
                 .addCloud(CloudModel.gemini());
 
