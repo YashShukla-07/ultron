@@ -9,21 +9,31 @@ public class Ai {
     private final HttpClient http = HttpClient.newHttpClient();
     private final AiRouter router;   // may be null (then local-only)
 
-    // offline model choice by task weight: easy -> 7b (fast), heavy -> 14b (smarter).
-    // the second model in each list is just a fallback if the first returns nothing.
+    // offline model tiers by task weight - fast + smooth: trivial -> 3b, normal -> 7b,
+    // heavy -> 14b, code -> coder:7b. Each list's later entries are fallbacks used only
+    // if the chosen model is missing/returns nothing (so it degrades gracefully).
+    private static final java.util.List<String> CODE_WORDS = java.util.List.of(
+        "code", "program", "debug", "script", "function", "refactor", "algorithm",
+        "regex", "compile", "java", "python", "javascript", "sql", "bug in", "stack trace");
     private static final java.util.List<String> HEAVY_WORDS = java.util.List.of(
         "explain", "detail", "in depth", "analyz", "analyse", "compare", "why ", "how does",
-        "how do", "complex", "essay", "write ", "code", "program", "debug", "script",
-        "summar", "step by step", "research", "deeply", "prove", "reason", "calculate",
-        "solve", "list all", "evaluate", "design", "difference between");
+        "how do", "complex", "essay", "summar", "step by step", "research", "deeply",
+        "prove", "reason", "calculate", "solve", "list all", "evaluate", "design", "difference between");
+    private static final java.util.List<String> GREET = java.util.List.of(
+        "hi", "hey", "hello", "yo", "sup", "thanks", "thank you", "good morning", "good evening", "good night");
 
-    /** pick local models for this goal: heavy work -> 14b first, otherwise 7b first. */
+    /** pick local models for this goal, fastest suitable first, with fallbacks. */
     private static java.util.List<String> localFor(String goal) {
-        String g = goal == null ? "" : goal.toLowerCase();
-        boolean heavy = g.trim().split("\\s+").length > 12
-                     || HEAVY_WORDS.stream().anyMatch(g::contains);
-        return heavy ? java.util.List.of("qwen2.5:14b", "qwen2.5:7b")
-                     : java.util.List.of("qwen2.5:7b", "qwen2.5:14b");
+        String g = goal == null ? "" : goal.toLowerCase().trim();
+        int words = g.isEmpty() ? 0 : g.split("\\s+").length;
+        if (CODE_WORDS.stream().anyMatch(g::contains))
+            return java.util.List.of("qwen2.5-coder:7b", "qwen2.5:14b", "qwen2.5:7b");
+        if (words > 12 || HEAVY_WORDS.stream().anyMatch(g::contains))
+            return java.util.List.of("qwen2.5:14b", "qwen2.5:7b");
+        boolean trivial = words <= 4 || GREET.stream().anyMatch(w -> g.equals(w) || g.startsWith(w + " "));
+        if (trivial)
+            return java.util.List.of("qwen2.5:3b", "qwen2.5:7b");
+        return java.util.List.of("qwen2.5:7b", "qwen2.5:14b");
     }
 
     public Ai() { this(null); }
