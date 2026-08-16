@@ -21,18 +21,22 @@ JDK="$(/usr/bin/dirname "$(/usr/bin/dirname "$(command -v jpackage)")")"
 BUILD=build
 DIST=dist
 APPNAME=Vyom
-MODULES="java.base,java.desktop,java.management,java.net.http,jdk.unsupported,jdk.crypto.ec,javafx.controls,javafx.graphics"
+MODULES="java.base,java.desktop,java.management,java.logging,java.net.http,jdk.unsupported,jdk.crypto.ec,javafx.controls,javafx.graphics"
+LIBCP="lib/*"   # extra jars (PDFBox) on the app classpath
 
 echo "==> clean"
 rm -rf "$BUILD" "$DIST"
 mkdir -p "$BUILD/classes" "$BUILD/input" "$DIST"
 
 echo "==> compile"
-javac --module-path "$FXMP" --add-modules javafx.controls,javafx.graphics \
+javac --module-path "$FXMP" --add-modules javafx.controls,javafx.graphics -cp "$LIBCP" \
       -d "$BUILD/classes" src/*.java
 
-echo "==> jar (main class VyomUI)"
-jar --create --file "$BUILD/input/vyom.jar" --main-class VyomUI -C "$BUILD/classes" .
+echo "==> jar (main class VyomUI + Class-Path to bundled libs)"
+cp lib/*.jar "$BUILD/input"/                      # ship the extra jars next to vyom.jar
+CP_LINE="Class-Path:"; for j in lib/*.jar; do CP_LINE="$CP_LINE $(basename "$j")"; done
+printf 'Main-Class: VyomUI\n%s\n' "$CP_LINE" > "$BUILD/manifest.txt"
+jar --create --file "$BUILD/input/vyom.jar" --manifest "$BUILD/manifest.txt" -C "$BUILD/classes" .
 
 echo "==> jlink runtime (java + JavaFX)"
 jlink --module-path "$JDK/jmods:$FXMP" \

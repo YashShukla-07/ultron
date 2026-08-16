@@ -10,7 +10,7 @@ public class ReadTool implements Tool {
     public ReadTool(FileAccess access) { this.access = access; }
 
     public String name() { return "fs.read"; }
-    public String description() { return "Read a text file from an allowed folder."; }
+    public String description() { return "Read and extract the text of a file - plain text, code, CSV, JSON, and documents: PDF, Word (.docx/.doc), Excel (.xlsx), PowerPoint (.pptx)."; }
     public List<String> argNames() { return List.of("path"); }
     public Risk risk() { return Risk.SAFE; }
 
@@ -23,9 +23,11 @@ public class ReadTool implements Tool {
         if (!Files.exists(target)) return ToolResult.fail("no such file: " + path);
 
         try {
-            return ToolResult.ok(Files.readString(target).strip());
+            String text = DocText.extract(target);
+            if (text.isBlank()) return ToolResult.fail("no readable text found in " + path);
+            return ToolResult.ok(text);
         } catch (Exception e) {
-            return ToolResult.fail("io error: " + e.getMessage());
+            return ToolResult.fail("could not read " + path + ": " + e.getMessage());
         }
     }
 }

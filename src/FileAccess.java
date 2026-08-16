@@ -11,6 +11,11 @@ public class FileAccess {
         String home = System.getProperty("user.home");
         allow(home + "/vyom-workspace");
         allow(home + "/Desktop/ALPHAP");
+        // common places real documents live, so Vyom can read them (writes/deletes
+        // there still require approval via the Gate)
+        allow(home + "/Documents");
+        allow(home + "/Downloads");
+        allow(home + "/Desktop");
     }
 
     public final void allow(String dir) {
