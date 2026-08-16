@@ -16,6 +16,22 @@ public class VoiceOutput {
 
     public VoiceOutput() { this.voice = resolveVoice(); }
 
+    /**
+     * Pre-load the voice so the first real reply doesn't pay `say`'s cold-start
+     * (which otherwise makes the voice lag well behind the typed text). Speaks a
+     * single space (silent) in the background once at startup.
+     */
+    public void warmUp() {
+        new Thread(() -> {
+            try {
+                java.util.List<String> cmd = new java.util.ArrayList<>(java.util.List.of("say", "-r", RATE));
+                if (voice != null) { cmd.add("-v"); cmd.add(voice); }
+                cmd.add(" ");
+                new ProcessBuilder(cmd).redirectErrorStream(true).start().waitFor();
+            } catch (Exception ignored) {}
+        }, "vyom-voice-warmup").start();
+    }
+
     public interface SpeechListener {
         void onSpeakStart();
         void onSpeakEnd();

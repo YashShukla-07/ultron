@@ -95,6 +95,7 @@ public class VyomUI extends Application {
         orb = new Orb(760, 760);
         voiceIn = new VoiceInput();
         voiceOut = new VoiceOutput();
+        voiceOut.warmUp();   // preload the voice so speech isn't late on the first reply
 
         Scanner sharedIn = new Scanner(System.in);
         new Thread(() -> {
@@ -388,10 +389,12 @@ public class VyomUI extends Application {
         tl.play();
     }
 
-    /** rough spoken duration at say's 180 wpm, so typing keeps pace with the voice. */
+    /** rough spoken duration so typing keeps pace with the voice. Uses ~165 wpm
+     *  (a touch under say's 180) to account for its punctuation pauses, so the text
+     *  tracks the voice instead of racing ahead of it. */
     private double speechDurationMs(String t){
         int words = (t == null || t.isBlank()) ? 1 : t.trim().split("\\s+").length;
-        return words * (60000.0 / 180);
+        return words * (60000.0 / 165);
     }
 
     /** live engine feed: wired from onStatus() (previously a no-op). */
