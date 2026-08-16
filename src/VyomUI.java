@@ -69,6 +69,7 @@ public class VyomUI extends Application {
     private static final String MONO   = "'SF Mono','Menlo',monospace";
 
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss");
+    private static final String[] ACKS = {"Yes?", "Yes, sir?", "Go ahead.", "I'm listening.", "Yes boss?"};
 
     private Orb orb;
     private VoiceInput voiceIn;
@@ -323,7 +324,11 @@ public class VyomUI extends Application {
         wake = new WakeWord(stt);
         wake.setListener(new WakeWord.Listener(){
             public void onCommand(String cmd){ Platform.runLater(() -> { setVoiceGlow(false); orb.setThinking(); submit(cmd); }); }
-            public void onArmed(){ Platform.runLater(() -> { voiceState.setText("LISTENING… say your command"); setVoiceGlow(true); armGlowTimeout(); }); }
+            public void onArmed(){ Platform.runLater(() -> {
+                voiceState.setText("LISTENING…"); setVoiceGlow(true); armGlowTimeout();
+                String ack = ACKS[(int)(Math.random()*ACKS.length)];   // answer when called by name
+                voiceOut.speak(ack, d -> Platform.runLater(() -> typeMsg("VYOM", ack, d > 0 ? d : speechDurationMs(ack))));
+            }); }
         });
         wake.start();
         voiceState.setText(idlePrompt());

@@ -125,7 +125,7 @@ public class WakeWord {
         try {
             Path wav = Files.createTempFile("vyom-wake", ".wav");
             writeWav(pcm, wav);
-            text = stt.transcribe(wav, "Hey Vyom.").toLowerCase().strip();   // bias toward the name
+            text = stt.transcribe(wav, "Vyom. Hey Vyom.").toLowerCase().strip();   // bias toward the name
             Files.deleteIfExists(wav);
         } catch (Exception e) { return; }
         if (text.isEmpty()) return;
