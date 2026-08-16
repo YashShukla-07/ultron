@@ -328,7 +328,8 @@ public class VyomUI extends Application {
             public void onArmed(){ Platform.runLater(() -> {
                 voiceState.setText("LISTENING…"); setVoiceGlow(true); armGlowTimeout();
                 String ack = ACKS[(int)(Math.random()*ACKS.length)];   // answer when called by name
-                voiceOut.speak(ack, d -> Platform.runLater(() -> typeMsg("VYOM", ack, d > 0 ? d : speechDurationMs(ack))));
+                addMsg("VYOM", ack);          // show instantly
+                voiceOut.speakQuick(ack);     // speak instantly (no render delay)
             }); }
             public void onInterrupt(){ Platform.runLater(() -> stopSpeaking()); }
         });

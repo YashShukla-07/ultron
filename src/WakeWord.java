@@ -28,7 +28,8 @@ public class WakeWord {
     }
 
     private static final AudioFormat FORMAT = new AudioFormat(16000f, 16, 1, true, false);
-    private static final int END_SIL_MS = 650, MIN_MS = 320, MAX_MS = 7000, ARM_TIMEOUT_MS = 6000;
+    private static final int END_SIL_MS = 420, MIN_MS = 250, MAX_MS = 7000, ARM_TIMEOUT_MS = 6000;
+    private static final String WAKE_STRIP = "^(hey\\s+|ok\\s+|okay\\s+)?(vyom|viom|vayom|vyaom|byom|beyom|vium|bium)[\\s,\\.!]*";
 
     private final SpeechToText stt;
     private Listener listener;
@@ -125,30 +126,40 @@ public class WakeWord {
 
     private void handle(byte[] pcm) {
         if (pcm.length < 16000 * 2 * MIN_MS / 1000) return;
-        String text;
+        Path wav;
+        try { wav = Files.createTempFile("vyom-wake", ".wav"); writeWav(pcm, wav); }
+        catch (Exception e) { return; }
         try {
-            Path wav = Files.createTempFile("vyom-wake", ".wav");
-            writeWav(pcm, wav);
-            text = stt.transcribe(wav, "Vyom. Hey Vyom.").toLowerCase().strip();   // bias toward the name
-            Files.deleteIfExists(wav);
-        } catch (Exception e) { return; }
-        if (text.isEmpty()) return;
+            // fast pass: tiny model detects the wake word almost instantly
+            String fast = stt.transcribe(wav, "Vyom. Hey Vyom.", true).toLowerCase().strip();
+            if (fast.isEmpty()) return;
 
-        if (speaking) {   // Vyom is talking - only a "stop"/"vyom" barge-in matters
-            if (isInterrupt(text) && listener != null) listener.onInterrupt();
-            return;
-        }
+            if (speaking) {   // Vyom is talking - only a "stop"/"vyom" barge-in matters
+                if (isInterrupt(fast) && listener != null) listener.onInterrupt();
+                return;
+            }
 
-        int idx = wakeIndex(text);
-        if (idx >= 0) {
-            String cmd = text.substring(idx)
-                    .replaceFirst("^(hey\\s+|ok\\s+|okay\\s+)?(vyom|viom|vayom|vyaom|byom|beyom|vium|bium)[\\s,\\.!]*", "")
-                    .strip();
-            if (cmd.isEmpty()) { armed = true; armedAt = System.currentTimeMillis(); if (listener != null) listener.onArmed(); }
-            else { armed = false; if (listener != null) listener.onCommand(cmd); }
-        } else if (armed) {                 // already heard "hey vyom" - this utterance is the command
-            armed = false;
-            if (listener != null && !text.isBlank()) listener.onCommand(text);
+            int idx = wakeIndex(fast);
+            if (idx >= 0) {
+                String cmd = fast.substring(idx).replaceFirst(WAKE_STRIP, "").strip();
+                if (cmd.isEmpty()) {          // bare "Vyom" -> arm + acknowledge instantly
+                    armed = true; armedAt = System.currentTimeMillis();
+                    if (listener != null) listener.onArmed();
+                } else {                     // one-breath command -> re-read accurately with the base model
+                    armed = false;
+                    String acc = stt.transcribe(wav, "Vyom.", false).toLowerCase().strip();
+                    int ai = wakeIndex(acc);
+                    String out = (ai >= 0) ? acc.substring(ai).replaceFirst(WAKE_STRIP, "").strip() : cmd;
+                    if (listener != null && !out.isBlank()) listener.onCommand(out);
+                }
+            } else if (armed) {              // already heard "Vyom" - this utterance is the command
+                armed = false;
+                String acc = stt.transcribe(wav, null, false).toLowerCase().strip();
+                if (listener != null && !acc.isBlank()) listener.onCommand(acc);
+            }
+        } catch (Exception ignored) {
+        } finally {
+            try { Files.deleteIfExists(wav); } catch (Exception ignored) {}
         }
     }
 

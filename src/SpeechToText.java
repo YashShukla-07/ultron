@@ -21,7 +21,8 @@ import java.nio.file.Paths;
 public class SpeechToText {
 
     private final String bin;      // null if none found
-    private final Path model;
+    private final Path model;      // accurate model (base) - answers/commands
+    private final Path wakeModel;  // fast model (tiny) - wake detection; falls back to `model`
 
     public SpeechToText() {
         this.bin = resolveBin();
@@ -29,6 +30,10 @@ public class SpeechToText {
         this.model = (m != null && !m.isBlank())
                 ? Paths.get(m)
                 : Paths.get(System.getProperty("user.home"), "whisper", "models", "ggml-base.en.bin");
+        String wm = System.getenv("WHISPER_WAKE_MODEL");
+        this.wakeModel = (wm != null && !wm.isBlank())
+                ? Paths.get(wm)
+                : Paths.get(System.getProperty("user.home"), "whisper", "models", "ggml-tiny.en.bin");
     }
 
     /** pick the whisper binary: env override, else PATH, else known Homebrew locations. */
@@ -66,15 +71,20 @@ public class SpeechToText {
      * Transcribe a WAV file to text. Blocking - call off the UI thread.
      * Returns "" on any failure or if nothing intelligible was recognized.
      */
-    public String transcribe(Path wav) { return transcribe(wav, null); }
+    public String transcribe(Path wav) { return transcribe(wav, null, false); }
+    public String transcribe(Path wav, String bias) { return transcribe(wav, bias, false); }
 
-    /** @param bias optional initial prompt to bias recognition (e.g. "Hey Vyom." for wake detection). */
-    public String transcribe(Path wav, String bias) {
+    /**
+     * @param bias optional initial prompt to bias recognition (e.g. "Hey Vyom." for wake detection).
+     * @param fast use the small/fast model (tiny) if present - for wake detection; else the accurate one.
+     */
+    public String transcribe(Path wav, String bias, boolean fast) {
         if (!available() || wav == null || !Files.exists(wav)) return "";
+        Path m = (fast && wakeModel != null && Files.exists(wakeModel)) ? wakeModel : model;
         try {
             // -nt: no timestamps, plain text to stdout.  -l en: English.  logs go to stderr.
             java.util.List<String> args = new java.util.ArrayList<>(java.util.List.of(
-                    bin, "-m", model.toString(), "-f", wav.toString(), "-nt", "-l", "en"));
+                    bin, "-m", m.toString(), "-f", wav.toString(), "-nt", "-l", "en"));
             if (bias != null && !bias.isBlank()) { args.add("--prompt"); args.add(bias); }
             ProcessBuilder pb = new ProcessBuilder(args);
             pb.redirectError(ProcessBuilder.Redirect.DISCARD);

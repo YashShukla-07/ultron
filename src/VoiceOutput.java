@@ -75,6 +75,24 @@ public class VoiceOutput {
         }, "vyom-voice-output").start();
     }
 
+    /** quick live speech for short cues (the wake ack) - no file render, lowest latency. */
+    public void speakQuick(String text) {
+        String spoken = cleanForSpeech(text);
+        if (spoken.isBlank()) return;
+        stop();
+        new Thread(() -> {
+            try {
+                if (listener != null) listener.onSpeakStart();
+                java.util.List<String> cmd = new java.util.ArrayList<>(java.util.List.of("say", "-r", RATE));
+                if (voice != null) { cmd.add("-v"); cmd.add(voice); }
+                cmd.add(spoken);
+                current = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+                current.waitFor();
+            } catch (Exception ignored) {
+            } finally { current = null; if (listener != null) listener.onSpeakEnd(); }
+        }, "vyom-voice-quick").start();
+    }
+
     /** exact audio length (ms) from afinfo, or 0 if it can't be read. */
     private static double durationMs(java.io.File f) {
         try {
