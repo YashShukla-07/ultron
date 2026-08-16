@@ -1,3 +1,4 @@
+import javafx.animation.Animation;
 import javafx.animation.FadeTransition;
 import javafx.animation.Interpolator;
 import javafx.animation.KeyFrame;
@@ -21,10 +22,14 @@ import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextField;
 import javafx.scene.Cursor;
 import javafx.scene.effect.DropShadow;
+import javafx.scene.effect.GaussianBlur;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.*;
 import javafx.scene.paint.Color;
+import javafx.scene.paint.CycleMethod;
+import javafx.scene.paint.LinearGradient;
+import javafx.scene.paint.Stop;
 import javafx.scene.shape.Circle;
 import javafx.stage.Stage;
 import javafx.util.Duration;
@@ -82,6 +87,8 @@ public class VyomUI extends Application {
     private Label kaliChip, phoneChip;
     private StackPane rootStack;   // scene root, for the full-image overlay
     private Pane fxLayer;          // absolute-positioned overlay for the image animation
+    private Region voiceGlow;      // Siri-style bottom-edge glow while taking voice input
+    private FadeTransition glowPulse;
     private StackPane imageFrame;  // the orb-emitted image frame currently shown (null if none)
 
     // detect a saved image path in engine output, so we can show it inline
@@ -236,7 +243,23 @@ public class VyomUI extends Application {
 
         fxLayer = new Pane();
         fxLayer.setPickOnBounds(false);   // only the frame/particles catch clicks; empty area passes through
-        rootStack = new StackPane(orbHost, hud, fxLayer);
+
+        // Siri-style glowing light hugging the bottom edge, shown while listening
+        voiceGlow = new Region();
+        voiceGlow.setMouseTransparent(true);
+        voiceGlow.setPrefHeight(150); voiceGlow.setMaxHeight(150);
+        voiceGlow.setBackground(new Background(new BackgroundFill(
+            new LinearGradient(0, 1, 0, 0, true, CycleMethod.NO_CYCLE,
+                new Stop(0.0, Color.web(BRIGHT, 0.90)),
+                new Stop(0.35, Color.web(AMBER, 0.30)),
+                new Stop(1.0, Color.web(AMBER, 0.0))),
+            CornerRadii.EMPTY, Insets.EMPTY)));
+        voiceGlow.setEffect(new GaussianBlur(26));
+        voiceGlow.setOpacity(0);
+        StackPane.setAlignment(voiceGlow, Pos.BOTTOM_CENTER);
+
+        // glow sits behind the HUD so the controls stay crisp on top of it
+        rootStack = new StackPane(orbHost, voiceGlow, hud, fxLayer);
         rootStack.setBackground(new Background(new BackgroundFill(Color.web(BASE), CornerRadii.EMPTY, Insets.EMPTY)));
         return new Scene(rootStack, 1040, 920);
     }
@@ -299,8 +322,8 @@ public class VyomUI extends Application {
         if (!stt.available()) { log("wake word off - Whisper not set up"); return; }
         wake = new WakeWord(stt);
         wake.setListener(new WakeWord.Listener(){
-            public void onCommand(String cmd){ Platform.runLater(() -> { orb.setThinking(); submit(cmd); }); }
-            public void onArmed(){ Platform.runLater(() -> voiceState.setText("LISTENING… say your command")); }
+            public void onCommand(String cmd){ Platform.runLater(() -> { setVoiceGlow(false); orb.setThinking(); submit(cmd); }); }
+            public void onArmed(){ Platform.runLater(() -> { voiceState.setText("LISTENING… say your command"); setVoiceGlow(true); armGlowTimeout(); }); }
         });
         wake.start();
         voiceState.setText(idlePrompt());
@@ -309,9 +332,35 @@ public class VyomUI extends Application {
 
     private String idlePrompt(){ return (wake != null && wake.isRunning()) ? "SAY “HEY VYOM” or tap" : "TAP TO SPEAK"; }
 
+    /** Siri-style bottom glow while Vyom is taking voice input. */
+    private void setVoiceGlow(boolean on){
+        if (voiceGlow == null) return;
+        if (on){
+            if (glowPulse == null){
+                glowPulse = new FadeTransition(Duration.millis(850), voiceGlow);
+                glowPulse.setFromValue(0.45); glowPulse.setToValue(1.0);
+                glowPulse.setCycleCount(Animation.INDEFINITE);
+                glowPulse.setAutoReverse(true);
+                glowPulse.setInterpolator(Interpolator.EASE_BOTH);
+            }
+            glowPulse.playFromStart();
+        } else {
+            if (glowPulse != null) glowPulse.stop();
+            FadeTransition out = new FadeTransition(Duration.millis(300), voiceGlow);
+            out.setToValue(0); out.play();
+        }
+    }
+
+    /** auto-hide the glow if an armed "Hey Vyom" gets no follow-up command. */
+    private void armGlowTimeout(){
+        PauseTransition p = new PauseTransition(Duration.seconds(6.5));
+        p.setOnFinished(e -> setVoiceGlow(false));
+        p.play();
+    }
+
     private void toggleVoice(){
         if (voiceIn.isListening()){
-            voiceIn.stopListening(); orb.setVoiceActive(false);
+            voiceIn.stopListening(); orb.setVoiceActive(false); setVoiceGlow(false);
             voiceState.setText("TRANSCRIBING…"); orb.setThinking();
             log("transcribing voice…");
             new Thread(() -> {
@@ -338,7 +387,7 @@ public class VyomUI extends Application {
             }, "vyom-stt").start();
         } else {
             if (wake != null) wake.setPaused(true);   // one mic user at a time
-            voiceIn.startListening(); orb.setVoiceActive(true);
+            voiceIn.startListening(); orb.setVoiceActive(true); setVoiceGlow(true);
             voiceState.setText("LISTENING…"); orb.setThinking();
             log("listening…");
         }
