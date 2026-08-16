@@ -342,7 +342,7 @@ public class VyomUI extends Application {
                 } else {
                     addMsg("VYOM", reply);
                     maybeShowImage(reply);    // harmless if there's no image
-                    voiceOut.speak(reply);
+                    if (worthSpeaking(reply)) voiceOut.speak(reply);
                 }
             });
         }, "vyom-run").start();
@@ -381,6 +381,25 @@ public class VyomUI extends Application {
         while (activity.getChildren().size() > 200) activity.getChildren().remove(0);
         fadeIn(l);
         if (activityScroll!=null) Platform.runLater(() -> activityScroll.setVvalue(1.0));
+    }
+
+    /**
+     * Only speak conversational answers, not mechanical output. Vyom stays quiet on
+     * file paths, listings, tables, code, and status noise (the chat still shows them).
+     */
+    private boolean worthSpeaking(String r){
+        if (r == null) return false;
+        String s = r.strip();
+        if (s.isEmpty()) return false;
+        String low = s.toLowerCase();
+        if (low.equals("plan complete") || low.equals("plan stopped")
+            || low.equals("no steps produced") || low.equals("no answer")) return false;
+        if (s.startsWith("(") && s.endsWith(")")) return false;          // status like "(engine still starting…)"
+        if (s.contains("```")) return false;                             // code block
+        if (s.contains("/Users/") || IMG_PATH.matcher(s).find()) return false;  // file path / dump
+        if (s.contains(" | ")) return false;                            // tabular data (e.g. a spreadsheet)
+        if (s.length() > 1200) return false;                            // a long dump, not conversation
+        return true;
     }
 
     // ---------- generated-image display ----------
