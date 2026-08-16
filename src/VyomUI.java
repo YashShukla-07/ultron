@@ -337,10 +337,10 @@ public class VyomUI extends Application {
                     // don't echo the raw "image saved (...): /path"; show a clean line + animation
                     maybeShowImage(reply);
                     voiceOut.speak("Here is your image",
-                        () -> Platform.runLater(() -> addMsg("VYOM", "Here's your image.")));
+                        () -> Platform.runLater(() -> typeMsg("VYOM", "Here's your image.", speechDurationMs("Here is your image"))));
                 } else if (worthSpeaking(reply)) {
-                    // text appears at the same moment the voice starts saying it
-                    voiceOut.speak(reply, () -> Platform.runLater(() -> addMsg("VYOM", reply)));
+                    // type the text out letter-by-letter, in step with the voice
+                    voiceOut.speak(reply, () -> Platform.runLater(() -> typeMsg("VYOM", reply, speechDurationMs(reply))));
                 } else {
                     addMsg("VYOM", reply);    // not spoken -> show immediately
                 }
@@ -349,7 +349,10 @@ public class VyomUI extends Application {
     }
 
     // ---------- chat + activity ----------
-    private void addMsg(String who, String text){
+    private void addMsg(String who, String text){ addBubble(who, text); }
+
+    /** build a chat bubble with the given (possibly empty) text; return its body label. */
+    private Label addBubble(String who, String text){
         boolean me = who.equals("YASH");
         Label body = new Label(text);
         body.setWrapText(true);
@@ -367,6 +370,28 @@ public class VyomUI extends Application {
         chat.getChildren().add(row);
         fadeIn(row);
         if (chatScroll!=null) Platform.runLater(() -> chatScroll.setVvalue(1.0));
+        return body;
+    }
+
+    /** type text into a fresh bubble letter-by-letter, paced to finish with the voice. */
+    private void typeMsg(String who, String full, double durationMs){
+        Label body = addBubble(who, "");
+        int len = full.length();
+        double per = Math.max(14, durationMs / Math.max(1, len));   // ms per character
+        final int[] i = {0};
+        Timeline tl = new Timeline(new KeyFrame(Duration.millis(per), e -> {
+            i[0]++;
+            body.setText(full.substring(0, Math.min(i[0], len)));
+            if (chatScroll != null) chatScroll.setVvalue(1.0);
+        }));
+        tl.setCycleCount(len);
+        tl.play();
+    }
+
+    /** rough spoken duration at say's 180 wpm, so typing keeps pace with the voice. */
+    private double speechDurationMs(String t){
+        int words = (t == null || t.isBlank()) ? 1 : t.trim().split("\\s+").length;
+        return words * (60000.0 / 180);
     }
 
     /** live engine feed: wired from onStatus() (previously a no-op). */
@@ -558,13 +583,13 @@ public class VyomUI extends Application {
         save.setOnAction(e -> {
             chat.getChildren().remove(row);
             log("saved: " + f.getName());
-            voiceOut.speak("Image saved", () -> Platform.runLater(() -> addMsg("VYOM", "Image saved.")));
+            voiceOut.speak("Image saved", () -> Platform.runLater(() -> typeMsg("VYOM", "Image saved.", speechDurationMs("Image saved"))));
         });
         dont.setOnAction(e -> {
             chat.getChildren().remove(row);
             try { java.nio.file.Files.deleteIfExists(f.toPath()); } catch (Exception ignored) {}
             log("discarded (not saved): " + f.getName());
-            voiceOut.speak("Image discarded", () -> Platform.runLater(() -> addMsg("VYOM", "Image discarded.")));
+            voiceOut.speak("Image discarded", () -> Platform.runLater(() -> typeMsg("VYOM", "Image discarded.", speechDurationMs("Image discarded"))));
         });
     }
 
