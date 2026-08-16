@@ -90,6 +90,7 @@ public class VyomUI extends Application {
     private Pane fxLayer;          // absolute-positioned overlay for the image animation
     private Region voiceGlow;      // Siri-style bottom-edge glow while taking voice input
     private FadeTransition glowPulse;
+    private Timeline currentType;  // the reply currently typing out (so it can be interrupted)
     private StackPane imageFrame;  // the orb-emitted image frame currently shown (null if none)
 
     // detect a saved image path in engine output, so we can show it inline
@@ -107,8 +108,8 @@ public class VyomUI extends Application {
         voiceOut.warmUp();   // preload the voice so speech isn't late on the first reply
         // pause wake-word listening while Vyom is talking, so it never hears itself say "Vyom"
         voiceOut.setSpeechListener(new VoiceOutput.SpeechListener(){
-            public void onSpeakStart(){ if (wake != null) wake.setPaused(true); }
-            public void onSpeakEnd(){ if (wake != null) wake.setPaused(false); }
+            public void onSpeakStart(){ if (wake != null) wake.setSpeaking(true); }   // keep listening for "stop"
+            public void onSpeakEnd(){ if (wake != null) wake.setSpeaking(false); }
         });
 
         Scanner sharedIn = new Scanner(System.in);
@@ -329,6 +330,7 @@ public class VyomUI extends Application {
                 String ack = ACKS[(int)(Math.random()*ACKS.length)];   // answer when called by name
                 voiceOut.speak(ack, d -> Platform.runLater(() -> typeMsg("VYOM", ack, d > 0 ? d : speechDurationMs(ack))));
             }); }
+            public void onInterrupt(){ Platform.runLater(() -> stopSpeaking()); }
         });
         wake.start();
         voiceState.setText(idlePrompt());
@@ -464,7 +466,18 @@ public class VyomUI extends Application {
             if (chatScroll != null) chatScroll.setVvalue(1.0);
         }));
         tl.setCycleCount(len);
+        if (currentType != null) currentType.stop();
+        currentType = tl;
         tl.play();
+    }
+
+    /** barge-in: stop Vyom talking (and freeze the typing) when the user says "stop"/"vyom". */
+    private void stopSpeaking(){
+        voiceOut.stop();
+        if (currentType != null) currentType.stop();
+        orb.setIdle();
+        setVoiceGlow(false);
+        log("stopped by voice");
     }
 
     /** rough spoken duration so typing keeps pace with the voice. Uses ~165 wpm

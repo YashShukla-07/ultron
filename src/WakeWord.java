@@ -24,6 +24,7 @@ public class WakeWord {
     public interface Listener {
         void onCommand(String command);
         void onArmed();
+        void onInterrupt();   // heard "stop"/"vyom" while Vyom was speaking
     }
 
     private static final AudioFormat FORMAT = new AudioFormat(16000f, 16, 1, true, false);
@@ -32,6 +33,7 @@ public class WakeWord {
     private final SpeechToText stt;
     private Listener listener;
     private volatile boolean running = false, paused = false;
+    private volatile boolean speaking = false;   // Vyom is talking - listen only for interrupts
     private volatile boolean armed = false;
     private volatile long armedAt = 0;
     private Thread capThread, workThread;
@@ -41,6 +43,8 @@ public class WakeWord {
     public void setListener(Listener l) { this.listener = l; }
     public boolean isRunning() { return running; }
     public void setPaused(boolean p) { this.paused = p; }
+    /** while Vyom is speaking: keep listening, but only for an interrupt ("stop"/"vyom"). */
+    public void setSpeaking(boolean s) { this.speaking = s; }
 
     public void start() {
         if (running || stt == null || !stt.available()) return;
@@ -130,6 +134,11 @@ public class WakeWord {
         } catch (Exception e) { return; }
         if (text.isEmpty()) return;
 
+        if (speaking) {   // Vyom is talking - only a "stop"/"vyom" barge-in matters
+            if (isInterrupt(text) && listener != null) listener.onInterrupt();
+            return;
+        }
+
         int idx = wakeIndex(text);
         if (idx >= 0) {
             String cmd = text.substring(idx)
@@ -141,6 +150,10 @@ public class WakeWord {
             armed = false;
             if (listener != null && !text.isBlank()) listener.onCommand(text);
         }
+    }
+
+    private static boolean isInterrupt(String t) {
+        return java.util.regex.Pattern.compile("\\b(stop|vyom|viom|byom|quiet|cancel|enough|shut up|wait|never ?mind)\\b").matcher(t).find();
     }
 
     private static int wakeIndex(String t) {
