@@ -9,9 +9,9 @@ public class Ai {
     private final HttpClient http = HttpClient.newHttpClient();
     private final AiRouter router;   // may be null (then local-only)
 
-    // offline model tiers by task weight: trivial -> 3b, everything else -> 7b, code -> coder:7b.
-    // (14b was dropped - 10GB is too heavy for a 16GB Mac; it swapped and lagged everything.)
-    // Each list's later entries are fallbacks used only if the first is missing/returns nothing.
+    // OFFLINE model tiers by task weight: trivial -> 3b, normal -> 7b, code -> coder:7b,
+    // heavy -> 14b (the big model runs ONLY offline, where no cloud is available). Online, the
+    // cloud is used instead so the 14b never loads. Later entries are fallbacks.
     private static final java.util.List<String> CODE_WORDS = java.util.List.of(
         "code", "program", "debug", "script", "function", "refactor", "algorithm",
         "regex", "compile", "java", "python", "javascript", "sql", "bug in", "stack trace");
@@ -31,7 +31,7 @@ public class Ai {
         if (CODE_WORDS.stream().anyMatch(g::contains))
             return java.util.List.of("qwen2.5-coder:7b", "qwen2.5:7b", "qwen2.5:7b");
         if (words > 12 || HEAVY_WORDS.stream().anyMatch(g::contains))
-            return java.util.List.of("qwen2.5:7b", "qwen2.5:7b");
+            return java.util.List.of("qwen2.5:14b", "qwen2.5:7b");   // heavy work offline -> big model
         // factual questions must NOT go to the tiny 3b (it hallucinates) even if short
         boolean factual = FACTUAL.stream().anyMatch(g::startsWith);
         boolean trivial = !factual && (words <= 4 || GREET.stream().anyMatch(w -> g.equals(w) || g.startsWith(w + " ")));
@@ -47,13 +47,16 @@ public class Ai {
 
     /** @param goalHint the raw question/goal, used to pick the best models for the task. */
     public String ask(String prompt, String goalHint) {
-        // quality path: answer via the task-appropriate cloud models when online
+        // ONLINE: answer with the cloud models (fast) - no local model loads.
         if (router != null) {
             String cloud = router.askBest(prompt, goalHint);
             if (cloud != null && !cloud.isBlank()) return cloud.strip();
         }
-        // offline / fallback: local ollama - 3b for trivial, 7b otherwise (14b dropped: too big for 16GB)
-        for (String model : localFor(goalHint)) {
+        // Online but cloud didn't answer -> a quick 7b (never the heavy 14b, keep it snappy).
+        // OFFLINE -> local tiers: 3b trivial, 7b normal, 14b for heavy.
+        boolean online = router != null && router.online();
+        java.util.List<String> models = online ? java.util.List.of("qwen2.5:7b") : localFor(goalHint);
+        for (String model : models) {
             String r = callOllama(model, prompt);
             if (r != null && !r.isBlank()) return r.strip();
         }
