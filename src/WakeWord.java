@@ -35,6 +35,7 @@ public class WakeWord {
     private Listener listener;
     private volatile boolean running = false, paused = false;
     private volatile boolean speaking = false;   // Vyom is talking - listen only for interrupts
+    private volatile long cooldownUntil = 0;     // ignore audio just after Vyom speaks (its own echo)
     private volatile boolean armed = false;
     private volatile long armedAt = 0;
     private Thread capThread, workThread;
@@ -49,6 +50,8 @@ public class WakeWord {
     /** arm for a follow-up: treat the next utterance as a command, no wake word needed. */
     public void arm() { armed = true; armedAt = System.currentTimeMillis(); }
     public boolean isArmed() { return armed; }
+    /** discard audio for the next `ms` (e.g. right after Vyom speaks, to skip its own echo). */
+    public void cooldown(long ms) { cooldownUntil = System.currentTimeMillis() + ms; queue.clear(); }
 
     public void start() {
         if (running || stt == null || !stt.available()) return;
@@ -135,6 +138,7 @@ public class WakeWord {
 
     private void handle(byte[] pcm) {
         if (pcm.length < 16000 * 2 * MIN_MS / 1000) return;
+        if (!speaking && System.currentTimeMillis() < cooldownUntil) return;   // skip Vyom's own echo
         Path wav;
         try { wav = Files.createTempFile("vyom-wake", ".wav"); writeWav(pcm, wav); }
         catch (Exception e) { return; }
@@ -143,8 +147,8 @@ public class WakeWord {
             String fast = stt.transcribe(wav, "Vyom. Hey Vyom.", true).toLowerCase().strip();
             if (fast.isEmpty()) return;
 
-            if (speaking) {   // Vyom is talking - only a "stop"/"vyom" barge-in matters
-                if (isInterrupt(fast) && listener != null) listener.onInterrupt();
+            if (speaking) {   // Vyom is talking - a SHORT "stop"/"vyom" is a barge-in; ignore its own long reply
+                if (fast.split("\\s+").length <= 3 && isInterrupt(fast) && listener != null) listener.onInterrupt();
                 return;
             }
 
