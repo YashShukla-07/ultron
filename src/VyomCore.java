@@ -47,13 +47,15 @@ public class VyomCore {
                 .addCloud(CloudModel.gemini())
                 .addCloud(CloudModel.geminiPro());
 
+        conversation = new Conversation();   // rolling short-term memory (last 20 turns)
+
         registry = new Registry();
         registry.register(new ClockTool());
         registry.register(new WriteTool(access));
         registry.register(new ReadTool(access));
         registry.register(new ListTool(access));
         registry.register(new ShellTool(backends));
-        registry.register(new AskTool(router));
+        registry.register(new AskTool(router, conversation));   // answers understand the flow
         registry.register(new FindTool(access));
         registry.register(new OpenAppTool(backends));
         registry.register(new WebSearchTool());
@@ -71,7 +73,6 @@ public class VyomCore {
         gate = new Gate(in);
         engine = new WorkflowEngine(registry, gate);
 
-        conversation = new Conversation();
         planner   = new AiPlanner(registry, memory, router, conversation);
         planCache = new PlanCache();
     }

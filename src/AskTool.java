@@ -4,8 +4,13 @@ import java.util.Map;
 public class AskTool implements Tool {
 
     private final Ai ai;
+    private final Conversation conversation;   // recent dialogue, for continuity (may be null)
 
-    public AskTool(AiRouter router) { this.ai = new Ai(router); }
+    public AskTool(AiRouter router) { this(router, null); }
+    public AskTool(AiRouter router, Conversation conversation) {
+        this.ai = new Ai(router);
+        this.conversation = conversation;
+    }
 
     public String name() { return "ask"; }
 
@@ -21,9 +26,13 @@ public class AskTool implements Tool {
         Object question = args.get("question");
         if (question == null) return ToolResult.fail("missing arg: question");
 
+        // recent dialogue so follow-ups understand the flow ("it", "that", "the last one")
+        String flow = conversation != null ? conversation.flowContext() : "";
+
         // speak as Vyom: warm, capable, honest, occasionally witty
         String prompt = Personality.voice(question.toString(),
-                "Answer the following clearly and concisely, in your own voice:\n\nQuestion: " + question);
+                "Answer the following clearly and concisely, in your own voice:" + flow
+                + "\n\nQuestion: " + question);
         String answer = ai.ask(prompt, question.toString());   // route by the actual question
 
         if (answer == null || answer.isBlank()) return ToolResult.fail("no answer");
