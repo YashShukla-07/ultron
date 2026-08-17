@@ -1,6 +1,7 @@
 out/
 build/
 dist/
+native/vyom-listener
 .DS_Store
 vyom
 .checklink-keys

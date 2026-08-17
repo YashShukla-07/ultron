@@ -19,20 +19,14 @@ import java.util.concurrent.TimeUnit;
  * "Hey Vyom, <command>" runs the command in one breath; a bare "Hey Vyom" arms it
  * so the next utterance is the command. Common mishearings are accepted.
  */
-public class WakeWord {
-
-    public interface Listener {
-        void onCommand(String command);
-        void onArmed();
-        void onInterrupt();   // heard "stop"/"vyom" while Vyom was speaking
-    }
+public class WakeWord implements Wake {
 
     private static final AudioFormat FORMAT = new AudioFormat(16000f, 16, 1, true, false);
     private static final int END_SIL_MS = 420, MIN_MS = 200, MAX_MS = 7000, ARM_TIMEOUT_MS = 6000;
     private static final String WAKE_STRIP = "^(hey\\s+|ok\\s+|okay\\s+)?(vyom|viom|vayom|vyaom|byom|beyom|vium|bium)[\\s,\\.!]*";
 
     private final SpeechToText stt;
-    private Listener listener;
+    private Wake.Listener listener;
     private volatile boolean running = false, paused = false;
     private volatile boolean speaking = false;   // Vyom is talking - listen only for interrupts
     private volatile long cooldownUntil = 0;     // ignore audio just after Vyom speaks (its own echo)
@@ -42,7 +36,7 @@ public class WakeWord {
     private final BlockingQueue<byte[]> queue = new ArrayBlockingQueue<>(3);   // captured utterances awaiting transcription
 
     public WakeWord(SpeechToText stt) { this.stt = stt; }
-    public void setListener(Listener l) { this.listener = l; }
+    public void setListener(Wake.Listener l) { this.listener = l; }
     public boolean isRunning() { return running; }
     public void setPaused(boolean p) { this.paused = p; }
     /** while Vyom is speaking: keep listening, but only for an interrupt ("stop"/"vyom"). */

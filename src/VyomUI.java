@@ -75,7 +75,7 @@ public class VyomUI extends Application {
     private VoiceInput voiceIn;
     private VoiceOutput voiceOut;
     private final SpeechToText stt = new SpeechToText();
-    private WakeWord wake;
+    private Wake wake;
     private VyomEngine vyom;
     private Stage stage;
     private final OllamaManager ollama = new OllamaManager();
@@ -352,9 +352,11 @@ public class VyomUI extends Application {
 
     /** start always-on "Hey Vyom" listening (needs Whisper). */
     private void startWakeWord(){
-        if (!stt.available()) { log("wake word off - Whisper not set up"); return; }
-        wake = new WakeWord(stt);
-        wake.setListener(new WakeWord.Listener(){
+        NativeVoice nv = new NativeVoice();
+        if (nv.available()) { wake = nv; log("voice engine: native (on-device + echo cancel)"); }
+        else if (stt.available()) { wake = new WakeWord(stt); log("voice engine: whisper fallback"); }
+        else { log("voice off - no engine available"); return; }
+        wake.setListener(new Wake.Listener(){
             public void onCommand(String cmd){ Platform.runLater(() -> { lastInputVoice = true; setVoiceGlow(false); orb.setThinking(); submit(cmd); }); }
             public void onArmed(){ Platform.runLater(() -> {
                 lastInputVoice = true;
