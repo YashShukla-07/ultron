@@ -148,6 +148,7 @@ public class AiRouter {
             String body = "{"
                     + "\"model\":\"" + model + "\","
                     + "\"stream\":false,"
+                    + "\"keep_alive\":\"5m\","
                     + "\"options\":{\"temperature\":0,\"num_ctx\":8192},"
                     + "\"prompt\":\"" + escape(prompt) + "\""
                     + "}";

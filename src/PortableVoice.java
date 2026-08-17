@@ -41,7 +41,8 @@ public class PortableVoice implements Wake {
     public boolean isRunning() { return running; }
     public void setPaused(boolean p) { this.paused = p; }
     /** keep listening while Vyom speaks, but only for a barge-in (its own words are cancelled by text). */
-    public void setSpeaking(boolean s) { this.speaking = s; if (!s) { cooldownUntil = System.currentTimeMillis() + 300; spokenText = ""; } }
+    // keep spokenText after speech so the auto-listen follow-up can reject Vyom's own echo/reverb
+    public void setSpeaking(boolean s) { this.speaking = s; if (!s) cooldownUntil = System.currentTimeMillis() + 900; }
     public void setSpokenText(String t) { this.spokenText = t == null ? "" : t.toLowerCase(); }
     public void arm() { armed = true; armedAt = System.currentTimeMillis(); }
     public void cooldown(long ms) { cooldownUntil = System.currentTimeMillis() + ms; queue.clear(); }
@@ -163,10 +164,12 @@ public class PortableVoice implements Wake {
                     String out = (ai >= 0) ? acc.substring(ai).replaceFirst(WAKE_STRIP, "").strip() : cmd;
                     if (listener != null && !out.isBlank()) listener.onCommand(out);
                 }
-            } else if (armed) {
+            } else if (armed) {              // follow-up: subtract Vyom's own words so its echo isn't a command
                 armed = false;
                 String acc = stt.transcribe(wav, null, false).toLowerCase().strip();
-                if (listener != null && !acc.isBlank()) listener.onCommand(acc);
+                String cmd = subtractSpoken(acc);
+                spokenText = "";             // consumed
+                if (listener != null && !cmd.isBlank()) listener.onCommand(cmd);
             }
         } catch (Exception ignored) {
         } finally {

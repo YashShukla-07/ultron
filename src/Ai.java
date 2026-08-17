@@ -65,6 +65,7 @@ public class Ai {
             String body = "{"
                     + "\"model\":\"" + model + "\","
                     + "\"stream\":false,"
+                    + "\"keep_alive\":\"5m\","
                     + "\"options\":{\"temperature\":0},"
                     + "\"prompt\":\"" + escape(prompt) + "\""
                     + "}";

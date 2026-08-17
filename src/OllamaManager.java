@@ -44,7 +44,7 @@ public class OllamaManager {
         if (bin == null) return false;   // ollama not installed anywhere we know
         try {
             ProcessBuilder pb = new ProcessBuilder(bin, "serve");
-            pb.environment().put("OLLAMA_KEEP_ALIVE", "-1");   // keep the model warm, as the launcher does
+            pb.environment().put("OLLAMA_KEEP_ALIVE", "5m");   // free the model's RAM after 5 min idle (was -1 = pinned forever)
             pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
             pb.redirectError(ProcessBuilder.Redirect.DISCARD);
             started = pb.start();
