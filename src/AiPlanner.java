@@ -52,7 +52,7 @@ public class AiPlanner {
             order.add("qwen2.5:7b");
         } else if (online) {
             order.add("__CLOUDS__");
-            order.add("qwen2.5:7b");
+            order.add("qwen2.5:3b");   // light fallback: don't load the 5GB 7B just to plan (RAM/lag)
         } else {
             order.add("qwen2.5:7b");
             order.add("qwen2.5:7b");
@@ -65,7 +65,7 @@ public class AiPlanner {
 
             System.out.println("--- using: " + (isCloud ? "clouds" : model) + " ---");
 
-            for (int attempt = 1; attempt <= 3; attempt++) {
+            for (int attempt = 1; attempt <= 2; attempt++) {   // fail over faster, don't hang
 
                 String prompt = buildPrompt(catalog, goal, errorNote);
                 String reply = isCloud
@@ -102,6 +102,10 @@ public class AiPlanner {
         }
 
         System.out.println("  no model could produce a valid plan");
+        // last resort: answer conversationally instead of dead-ending or loading a heavy local
+        // model. AskTool routes to the cloud and has the recent flow, so follow-ups still work.
+        List<Step> ask = parse("ask | question=" + goal.replace("\n", " "));
+        if (!ask.isEmpty()) { lastPlanUsedCloud = online; return ask; }
         return new ArrayList<>();
     }
 
