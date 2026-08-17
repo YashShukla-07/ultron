@@ -57,13 +57,13 @@ public class OrbBehavior {
         final double DT = 0.016;
         procTime += DT;
 
-        // heat spring easing - gentle so state changes glide instead of snapping
-        double k=0.006, damp=0.86;
+        // heat spring easing - very gentle so state changes drift in slowly
+        double k=0.003, damp=0.88;
         heatVel += (heatTarget-heat)*k; heatVel*=damp; heat+=heatVel;
         if (heat<0) heat=0; if (heat>1) heat=1;
 
-        // absorb easing (unload slower) - eased down for a smooth, slow transition
-        double arate = (process==Process.UNLOAD)?0.012 : 0.03;
+        // absorb easing (unload slower) - slow, smooth transition
+        double arate = (process==Process.UNLOAD)?0.006 : 0.015;
         absorb += (absorbTarget-absorb)*arate;
 
         // download: shell reforms as it downloads
