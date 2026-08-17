@@ -352,10 +352,9 @@ public class VyomUI extends Application {
 
     /** start always-on "Hey Vyom" listening (needs Whisper). */
     private void startWakeWord(){
-        NativeVoice nv = new NativeVoice();
-        if (nv.available()) { wake = nv; log("voice engine: native (on-device + echo cancel)"); }
-        else if (stt.available()) { wake = new PortableVoice(stt); log("voice engine: portable (whisper + mute)"); }
-        else { log("voice off - no engine available"); return; }
+        if (!stt.available()) { log("voice off - whisper not set up"); return; }
+        wake = new PortableVoice(stt);
+        log("voice engine: portable (whisper + software barge-in)");
         wake.setListener(new Wake.Listener(){
             public void onCommand(String cmd){ Platform.runLater(() -> { lastInputVoice = true; setVoiceGlow(false); orb.setThinking(); submit(cmd); }); }
             public void onArmed(){ Platform.runLater(() -> {
@@ -453,10 +452,12 @@ public class VyomUI extends Application {
                 if (looksLikeImage(reply)) {
                     // don't echo the raw "image saved (...): /path"; show a clean line + animation
                     maybeShowImage(reply);
+                    if (wake != null) wake.setSpokenText("Here is your image");
                     voiceOut.speak("Here is your image",
                         d -> Platform.runLater(() -> typeMsg("VYOM", "Here's your image.", d > 0 ? d : speechDurationMs("Here is your image"))));
                 } else if (worthSpeaking(reply)) {
                     // type the text out letter-by-letter, over the voice's exact duration
+                    if (wake != null) wake.setSpokenText(reply);   // so it can cancel its own words for barge-in
                     voiceOut.speak(reply, d -> Platform.runLater(() -> typeMsg("VYOM", reply, d > 0 ? d : speechDurationMs(reply))));
                 } else {
                     addMsg("VYOM", reply);    // not spoken -> show immediately

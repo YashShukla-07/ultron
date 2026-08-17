@@ -70,17 +70,6 @@ else
   echo "!! ollama not found - app will use the system one"
 fi
 
-echo "==> build native voice helper (Swift, on-device speech + echo cancellation)"
-if command -v swiftc >/dev/null 2>&1; then
-  ( cd native && swiftc VyomListener.swift -O -o "../$BUILD/input/vyom-listener" \
-        -framework Foundation -framework AVFoundation -framework Speech \
-        -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker Info.plist ) \
-    && codesign --force -s - "$BUILD/input/vyom-listener" 2>/dev/null \
-    && echo "   built + signed vyom-listener" \
-    || echo "!! native helper build failed - app will use the Whisper fallback"
-else
-  echo "!! swiftc not found - app will use the Whisper fallback"
-fi
 
 echo "==> jlink runtime (java + JavaFX)"
 jlink --module-path "$JDK/jmods:$FXMP" \

@@ -28,8 +28,9 @@ public class PortableVoice implements Wake {
     private final SpeechToText stt;
     private Wake.Listener listener;
     private volatile boolean running = false, paused = false;
-    private volatile boolean speaking = false;   // Vyom is talking -> mic muted (no self-hearing)
-    private volatile long cooldownUntil = 0;     // brief skip after unmuting
+    private volatile boolean speaking = false;   // Vyom is talking -> listen only for a barge-in
+    private volatile String spokenText = "";     // what Vyom is saying, to subtract its own words
+    private volatile long cooldownUntil = 0;     // brief skip after Vyom stops
     private volatile boolean armed = false;
     private volatile long armedAt = 0;
     private Thread capThread, workThread;
@@ -39,8 +40,9 @@ public class PortableVoice implements Wake {
     public void setListener(Wake.Listener l) { this.listener = l; }
     public boolean isRunning() { return running; }
     public void setPaused(boolean p) { this.paused = p; }
-    /** mute the mic entirely while Vyom speaks (no echo cancellation, so just don't listen). */
-    public void setSpeaking(boolean s) { this.speaking = s; if (!s) cooldownUntil = System.currentTimeMillis() + 250; }
+    /** keep listening while Vyom speaks, but only for a barge-in (its own words are cancelled by text). */
+    public void setSpeaking(boolean s) { this.speaking = s; if (!s) { cooldownUntil = System.currentTimeMillis() + 300; spokenText = ""; } }
+    public void setSpokenText(String t) { this.spokenText = t == null ? "" : t.toLowerCase(); }
     public void arm() { armed = true; armedAt = System.currentTimeMillis(); }
     public void cooldown(long ms) { cooldownUntil = System.currentTimeMillis() + ms; queue.clear(); }
 
@@ -76,7 +78,7 @@ public class PortableVoice implements Wake {
             double floor = 0.005;
 
             while (running && !Thread.currentThread().isInterrupted()) {
-                if (paused || speaking) {   // muted: drain the line so stale audio doesn't pile up
+                if (paused) {   // SPEAK button active: fully muted
                     line.flush();
                     try { Thread.sleep(60); } catch (InterruptedException e) { return; }
                     seg.reset(); pre.clear(); inSpeech = false; segMs = 0; silMs = 0;
@@ -122,7 +124,7 @@ public class PortableVoice implements Wake {
                 if (armed && System.currentTimeMillis() - armedAt > ARM_TIMEOUT_MS) armed = false;
                 continue;
             }
-            if (paused || speaking) continue;
+            if (paused) continue;
             handle(pcm);
         }
     }
@@ -136,6 +138,14 @@ public class PortableVoice implements Wake {
         try {
             String fast = stt.transcribe(wav, "Vyom. Hey Vyom.", true).toLowerCase().strip();   // tiny model
             if (fast.isEmpty()) return;
+
+            if (speaking) {
+                // our own echo-cancel: remove the words Vyom is saying; if a "stop"/"vyom" is
+                // left over, that's the user barging in (Vyom's own words never survive this).
+                String residual = subtractSpoken(fast);
+                if (!residual.isBlank() && isInterrupt(residual) && listener != null) listener.onInterrupt();
+                return;
+            }
 
             int idx = wakeIndex(fast);
             if (idx >= 0) {
@@ -159,6 +169,19 @@ public class PortableVoice implements Wake {
         } finally {
             try { Files.deleteIfExists(wav); } catch (Exception ignored) {}
         }
+    }
+
+    /** drop every word that appears in Vyom's current spoken text; keep what's left (the user). */
+    private String subtractSpoken(String heard) {
+        if (spokenText.isEmpty()) return heard;
+        java.util.Set<String> mine = new java.util.HashSet<>(java.util.Arrays.asList(spokenText.split("\\W+")));
+        StringBuilder r = new StringBuilder();
+        for (String w : heard.split("\\W+")) if (!w.isEmpty() && !mine.contains(w)) r.append(w).append(' ');
+        return r.toString().strip();
+    }
+
+    private static boolean isInterrupt(String t) {
+        return java.util.regex.Pattern.compile("\\b(stop|vyom|viom|byom|quiet|cancel|enough|wait|shut up)\\b").matcher(t).find();
     }
 
     private static int wakeIndex(String t) {

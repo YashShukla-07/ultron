@@ -16,6 +16,8 @@ public interface Wake {
     boolean isRunning();
     void setPaused(boolean p);
     void setSpeaking(boolean s);
+    /** what Vyom is currently saying - used to cancel its own words from the mic (barge-in). */
+    default void setSpokenText(String text) {}
     void arm();
     void cooldown(long ms);
 }
