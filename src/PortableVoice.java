@@ -89,6 +89,9 @@ public class PortableVoice implements Wake {
                 int chunkMs = n / 32;
                 double rms = rms(buf, n);
                 double thresh = Math.max(0.006, floor * 2.2);
+                // while Vyom is speaking, only capture clearly-loud audio (you barging in), so
+                // whisper isn't run on quiet echo constantly - big CPU saver during replies
+                if (speaking) thresh = Math.max(thresh, 0.028);
 
                 if (rms > thresh) {
                     if (!inSpeech) {

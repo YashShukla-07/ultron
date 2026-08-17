@@ -38,6 +38,9 @@ public class Orb extends Canvas {
     // ---- outer shell particles ----
     private static final int N=3000;
     private final double[] ux=new double[N], uy=new double[N], uz=new double[N], seed=new double[N];
+    // reused every frame in drawShell to avoid allocating ~3000-element arrays 60-120x/sec (GC churn)
+    private final double[][] shellP = new double[N][7];
+    private final Integer[]  shellOrder = new Integer[N];
 
     // ---- skeleton woven cage loops ----
     private double[][][] cage;   // [loop][point][xyz]
@@ -394,8 +397,8 @@ public class Orb extends Canvas {
     private void drawShell(double cx,double cy,double R,double cosY,double sinY){
         double noiseAmp=0.14+heat*0.28, noiseFreq=1.5;
         double flow=0.5+heat*0.9;
-        // project into a temp array with sort by z
-        double[][] P=new double[N][7]; // px,py,z,vert,disp,seed,aAmt
+        // project into a reused array with sort by z (no per-frame allocation)
+        double[][] P=shellP; // px,py,z,vert,disp,seed,aAmt
         for (int i=0;i<N;i++){
             double d=noise.fbm(ux[i]*noiseFreq+t*flow, uy[i]*noiseFreq+t*0.25*flow, uz[i]*noiseFreq+t*flow);
             double disp=1 + d*noiseAmp + Math.max(0,d)*(0.13+heat*0.35);
@@ -415,7 +418,7 @@ public class Orb extends Canvas {
             double x1=x*cosY-z*sinY, z1=x*sinY+z*cosY;
             P[i][0]=cx+x1*R; P[i][1]=cy+y*R; P[i][2]=z1; P[i][3]=uy[i]; P[i][4]=d; P[i][5]=seed[i]; P[i][6]=aAmt;
         }
-        Integer[] order=new Integer[N];
+        Integer[] order=shellOrder;
         for (int i=0;i<N;i++) order[i]=i;
         java.util.Arrays.sort(order,(a,b)->Double.compare(P[a][2],P[b][2]));
         for (int oi=0; oi<N; oi++){
