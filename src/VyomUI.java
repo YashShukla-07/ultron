@@ -338,7 +338,11 @@ public class VyomUI extends Application {
                 double cpu = os.getCpuLoad();
                 long total = os.getTotalMemorySize(), free = os.getFreeMemorySize();
                 int cpuPct = (Double.isNaN(cpu) || cpu < 0) ? -1 : (int)Math.round(cpu*100);
-                int ramPct = total>0 ? (int)Math.round((total-free)*100.0/total) : -1;
+                // honest RAM: macOS keeps "free" ~0 (it caches), so (total-free) always reads ~99%.
+                // Use vm_stat's Activity-Monitor-style used% instead; fall back to the MXBean calc.
+                int ram = macMemUsedPct();
+                if (ram < 0) ram = total > 0 ? (int) Math.round((total - free) * 100.0 / total) : -1;
+                final int ramPct = ram;
                 Platform.runLater(() -> {
                     ollamaDot.setFill(Color.web(up ? OKGRN : OFFRED));
                     ollamaDot.setEffect(glow(10, up?0.8:0.4));
@@ -399,6 +403,25 @@ public class VyomUI extends Application {
         PauseTransition p = new PauseTransition(Duration.seconds(6.5));
         p.setOnFinished(e -> setVoiceGlow(false));
         p.play();
+    }
+
+    /** honest macOS memory usage % (wired+active+compressed)/total via vm_stat; -1 if unavailable. */
+    private static int macMemUsedPct(){
+        try {
+            Process p = new ProcessBuilder("vm_stat").redirectErrorStream(true).start();
+            String out = new String(p.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            p.waitFor();
+            long free = vmVal(out,"Pages free"), active = vmVal(out,"Pages active"),
+                 inactive = vmVal(out,"Pages inactive"), spec = vmVal(out,"Pages speculative"),
+                 wired = vmVal(out,"Pages wired down"), comp = vmVal(out,"occupied by compressor");
+            long tot = free+active+inactive+spec+wired+comp;
+            long used = active+wired+comp;   // Activity Monitor "Memory Used"-style
+            return tot > 0 ? (int)Math.round(used*100.0/tot) : -1;
+        } catch (Exception e){ return -1; }
+    }
+    private static long vmVal(String out, String label){
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(java.util.regex.Pattern.quote(label)+"\\D*(\\d+)").matcher(out);
+        return m.find() ? Long.parseLong(m.group(1)) : 0;
     }
 
     private void toggleVoice(){
