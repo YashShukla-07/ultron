@@ -109,8 +109,13 @@ public class Orb extends Canvas {
     }
 
     private void start(){
-        new AnimationTimer(){ long last=0;
+        // cap to ~60fps: on 120Hz/ProMotion displays this halves the render work AND keeps the
+        // (fixed-step) animation at its intended speed instead of running 2x fast.
+        final long FRAME_NS = 15_500_000L;   // ~60fps
+        new AnimationTimer(){ long last=0, lastRender=0;
             @Override public void handle(long now){
+                if (now - lastRender < FRAME_NS) return;   // skip this refresh (e.g. every other on 120Hz)
+                lastRender = now;
                 if (last==0){ last=now; return; }
                 double dt=Math.min(0.05,(now-last)/1e9); last=now;
                 update(dt); draw();
