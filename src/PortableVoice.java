@@ -42,6 +42,7 @@ public class PortableVoice implements Wake {
     /** mute the mic entirely while Vyom speaks (no echo cancellation - it just doesn't listen). */
     public void setSpeaking(boolean s) { this.speaking = s; if (!s) cooldownUntil = System.currentTimeMillis() + 900; }
     public void arm() { armed = true; armedAt = System.currentTimeMillis(); }
+    public void disarm() { armed = false; }
     public void cooldown(long ms) { cooldownUntil = System.currentTimeMillis() + ms; queue.clear(); }
 
     public void start() {

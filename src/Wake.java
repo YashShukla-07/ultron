@@ -19,5 +19,7 @@ public interface Wake {
     /** what Vyom is currently saying - used to cancel its own words from the mic (barge-in). */
     default void setSpokenText(String text) {}
     void arm();
+    /** cancel any armed follow-up so the wake word ("Vyom") is required again. */
+    default void disarm() {}
     void cooldown(long ms);
 }
