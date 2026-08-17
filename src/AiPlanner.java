@@ -49,13 +49,13 @@ public class AiPlanner {
         List<String> order = new ArrayList<>();
         if (localAction) {
             order.add("qwen2.5:7b");
-            order.add("qwen2.5:14b");
+            order.add("qwen2.5:7b");
         } else if (online) {
             order.add("__CLOUDS__");
-            order.add("qwen2.5:14b");
+            order.add("qwen2.5:7b");
         } else {
             order.add("qwen2.5:7b");
-            order.add("qwen2.5:14b");
+            order.add("qwen2.5:7b");
         }
 
         for (int m = 0; m < order.size(); m++) {

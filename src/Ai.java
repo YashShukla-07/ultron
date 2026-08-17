@@ -9,9 +9,9 @@ public class Ai {
     private final HttpClient http = HttpClient.newHttpClient();
     private final AiRouter router;   // may be null (then local-only)
 
-    // offline model tiers by task weight - fast + smooth: trivial -> 3b, normal -> 7b,
-    // heavy -> 14b, code -> coder:7b. Each list's later entries are fallbacks used only
-    // if the chosen model is missing/returns nothing (so it degrades gracefully).
+    // offline model tiers by task weight: trivial -> 3b, everything else -> 7b, code -> coder:7b.
+    // (14b was dropped - 10GB is too heavy for a 16GB Mac; it swapped and lagged everything.)
+    // Each list's later entries are fallbacks used only if the first is missing/returns nothing.
     private static final java.util.List<String> CODE_WORDS = java.util.List.of(
         "code", "program", "debug", "script", "function", "refactor", "algorithm",
         "regex", "compile", "java", "python", "javascript", "sql", "bug in", "stack trace");
@@ -29,15 +29,15 @@ public class Ai {
         String g = goal == null ? "" : goal.toLowerCase().trim();
         int words = g.isEmpty() ? 0 : g.split("\\s+").length;
         if (CODE_WORDS.stream().anyMatch(g::contains))
-            return java.util.List.of("qwen2.5-coder:7b", "qwen2.5:14b", "qwen2.5:7b");
+            return java.util.List.of("qwen2.5-coder:7b", "qwen2.5:7b", "qwen2.5:7b");
         if (words > 12 || HEAVY_WORDS.stream().anyMatch(g::contains))
-            return java.util.List.of("qwen2.5:14b", "qwen2.5:7b");
+            return java.util.List.of("qwen2.5:7b", "qwen2.5:7b");
         // factual questions must NOT go to the tiny 3b (it hallucinates) even if short
         boolean factual = FACTUAL.stream().anyMatch(g::startsWith);
         boolean trivial = !factual && (words <= 4 || GREET.stream().anyMatch(w -> g.equals(w) || g.startsWith(w + " ")));
         if (trivial)
             return java.util.List.of("qwen2.5:3b", "qwen2.5:7b");
-        return java.util.List.of("qwen2.5:7b", "qwen2.5:14b");
+        return java.util.List.of("qwen2.5:7b", "qwen2.5:7b");
     }
 
     public Ai() { this(null); }
@@ -52,7 +52,7 @@ public class Ai {
             String cloud = router.askBest(prompt, goalHint);
             if (cloud != null && !cloud.isBlank()) return cloud.strip();
         }
-        // offline / fallback: local ollama - 7b for easy tasks, 14b for heavy ones
+        // offline / fallback: local ollama - 3b for trivial, 7b otherwise (14b dropped: too big for 16GB)
         for (String model : localFor(goalHint)) {
             String r = callOllama(model, prompt);
             if (r != null && !r.isBlank()) return r.strip();
