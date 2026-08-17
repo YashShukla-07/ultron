@@ -81,7 +81,9 @@ public class AiRouter {
             for (CloudModel c : clouds) {
                 if (!c.name.equals(wantName)) continue;
                 if (!c.hasKey()) continue;
+                long t0 = System.nanoTime();
                 String reply = c.ask(prompt);
+                FastRouter.record(c.name, (System.nanoTime() - t0) / 1_000_000, reply != null && !reply.isBlank());
                 if (reply != null && !reply.isBlank()) {
                     lastCloudWinner = c.name;
                     System.out.println("  (answered by cloud: " + c.name + ")");
@@ -122,7 +124,9 @@ public class AiRouter {
         for (CloudModel c : cands) {
             pool.submit(() -> {
                 String reply = null;
+                long t0 = System.nanoTime();
                 try { reply = c.ask(prompt); } catch (Exception ignored) {}
+                FastRouter.record(c.name, (System.nanoTime() - t0) / 1_000_000, reply != null && !reply.isBlank());
                 if (reply != null && !reply.isBlank() && winner.complete(reply)) {
                     lastCloudWinner = c.name;
                     System.out.println("  (race won by cloud: " + c.name + ")");

@@ -48,4 +48,23 @@ public class Conversation {
                                .append("\nVyom: ").append(t.outcome()).append("\n");
         return sb.toString();
     }
+
+    /**
+     * CONTEXT BUDGET: the memory a model actually needs for THIS goal.
+     * Sends nothing when the goal doesn't reference the dialogue (a fresh question or an
+     * action needs no history), else only the last {@code maxTurns} turns (a fast recency
+     * relevance filter) - never the whole 20-turn buffer.
+     */
+    public synchronized String contextFor(String goal, int maxTurns) {
+        if (turns.isEmpty() || !FastRouter.isContextual(goal)) return "";
+        java.util.List<Turn> recent = new java.util.ArrayList<>(turns);
+        int from = Math.max(0, recent.size() - Math.max(1, maxTurns));
+        StringBuilder sb = new StringBuilder(
+            "\n\nRecent conversation (oldest first) - use it only to resolve references like "
+          + "'it', 'that', 'the last one', 'more'. Answer the NEW request; do not restate this:\n");
+        for (int i = from; i < recent.size(); i++)
+            sb.append("User: ").append(recent.get(i).user())
+              .append("\nVyom: ").append(recent.get(i).outcome()).append("\n");
+        return sb.toString();
+    }
 }

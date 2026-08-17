@@ -52,8 +52,14 @@ public class VyomEngine {
 
     public int toolCount(){ return registry.all().size(); }
 
-    /** true if the most recent run's plan was produced by a cloud model (vs local ollama). */
-    public boolean lastUsedCloud(){ return planner.lastPlanUsedCloud(); }
+    private boolean lastFastPath = false;      // did the last run skip planning via the fast path?
+    private volatile boolean lastTurnCloud = false;
+
+    /** true if the most recent run answered via a cloud model (vs local ollama). */
+    public boolean lastUsedCloud(){ return lastTurnCloud; }
+
+    /** true if the most recent run took the deterministic fast path (no planning LLM call). */
+    public boolean lastUsedFastPath(){ return lastFastPath; }
 
     /** name of the cloud model that won the most recent race (empty if local/unknown). */
     public String lastCloudWinner(){ return core.router.lastCloudWinner(); }
@@ -89,12 +95,25 @@ public class VyomEngine {
 
         // ---- normal goal: plan then run (mirrors Main.java) ----
         phase("thinking");
-        List<Step> plan = planCache.get(goal);
-        if (plan == null) {
-            plan = planner.plan(goal);
-            if (!plan.isEmpty() && !planner.lastPlanUsedCloud()) planCache.put(goal, plan);
+
+        String winnerBefore = core.router.lastCloudWinner();   // to detect if a cloud answered this turn
+
+        // ULTRA-FAST PATH: obvious requests (open/close an app, time/date, a greeting or a
+        // simple concept question) become steps deterministically - NO planning LLM round-trip.
+        // Validated against the live registry so a rule can never run an unknown tool.
+        List<Step> plan = FastRouter.fastPlan(goal);
+        if (plan != null && registry.get(plan.get(0).tool()) != null) {
+            status("fast path (" + plan.get(0).tool() + ") - no planning needed");
+            lastFastPath = true;
         } else {
-            status("(using remembered plan)");
+            lastFastPath = false;
+            plan = planCache.get(goal);
+            if (plan == null) {
+                plan = planner.plan(goal);
+                if (!plan.isEmpty() && !planner.lastPlanUsedCloud()) planCache.put(goal, plan);
+            } else {
+                status("(using remembered plan)");
+            }
         }
 
         if (plan.isEmpty()) {
@@ -110,6 +129,12 @@ public class VyomEngine {
         phase("speaking");
 
         boolean done = engine.run(plan, journal);
+
+        // cloud vs local for the HUD: fast path -> did a cloud actually answer this turn;
+        // planned path -> keep the existing signal (which model produced the plan).
+        String winnerAfter = core.router.lastCloudWinner();
+        boolean cloudAnswered = !winnerAfter.isBlank() && !winnerAfter.equals(winnerBefore);
+        lastTurnCloud = lastFastPath ? cloudAnswered : planner.lastPlanUsedCloud();
 
         String lastOutput = journal.doneOutputs().values().stream()
                 .reduce((a, b) -> b).orElse("");

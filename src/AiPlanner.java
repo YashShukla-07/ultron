@@ -123,7 +123,7 @@ public class AiPlanner {
         return "You convert a goal into steps for a tool-running system.\n\n"
                 + "Available tools:\n" + catalog + "\n"
                 + memory.forPrompt()
-                + conversation.forPrompt()
+                + conversation.contextFor(goal, 6)   // context budget: only when the goal references it
                 + "Example - goal: save a poem to poem.txt\n"
                 + "fs.write | path=poem.txt | content=Roses are red\\nviolets are blue\n\n"
                 + "Example - goal: explain what a variable is\n"
@@ -179,6 +179,7 @@ public class AiPlanner {
                 + "- To locate a file by name, use fs.find with a plain name (no wildcards like *).\n"
                 + "- To move or rename a file, use fs.move with from and to. To delete a file, use fs.delete with a path.\n"
                 + "- To open a Mac app, use app.open with a name argument, e.g. name=Safari.\n"
+                + "- To close/quit a Mac app, use app.close with a name argument, e.g. name=Spotify.\n"
                 + "- To look at or read an image, use image.look with a path and a question.\n"
                 + "- To generate/create an image, use image.generate with a prompt (and optional quality=best or quality=quick).\n"
                 + "- To save the answer from ask, use ${n} to reference it. Do not rewrite the answer yourself.\n"
@@ -191,7 +192,7 @@ public class AiPlanner {
 
     static final java.util.Set<String> KNOWN_TOOLS = java.util.Set.of(
         "clock.now","fs.read","fs.write","fs.list","fs.find","fs.move","fs.delete",
-        "ask","shell.run","app.open","web.search","web.fetch","disk.free","echo.say",
+        "ask","shell.run","app.open","app.close","web.search","web.fetch","disk.free","echo.say",
         "image.generate","image.look");
 
     static List<Step> parse(String reply) {

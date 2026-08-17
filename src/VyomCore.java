@@ -58,6 +58,7 @@ public class VyomCore {
         registry.register(new AskTool(router, conversation));   // answers understand the flow
         registry.register(new FindTool(access));
         registry.register(new OpenAppTool(backends));
+        registry.register(new CloseAppTool(backends));
         registry.register(new WebSearchTool());
         registry.register(new MoveTool(access));
         registry.register(new DeleteTool(access));

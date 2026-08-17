@@ -1,0 +1,288 @@
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * FastRouter - the ultra-fast, deterministic front of Vyom's request pipeline.
+ *
+ * It runs BEFORE the LLM planner and answers three cheap questions with rules only
+ * (no LLM, no network, microseconds):
+ *   1. fastPlan(goal)   : is this an OBVIOUS request that becomes tool steps directly?
+ *                         -> return steps and skip the whole planning LLM round-trip.
+ *   2. complexity(goal) : how hard is this, so the SMALLEST CAPABLE model wins.
+ *   3. isContextual(goal): does it actually reference the recent dialogue? (context budget)
+ *
+ * It also owns the model capability registry - including the HARD rule that the 14B
+ * model is OFFLINE-ONLY (never a cloud/online candidate) - and lightweight per-model
+ * latency stats used for observability and tie-breaks.
+ *
+ * Everything here is O(length) string matching, and every method is static and
+ * stateless (except the stats map), so a routing decision costs nothing.
+ */
+public final class FastRouter {
+
+    private FastRouter() {}
+
+    // ======================================================================
+    // 1) FAST PATH - obvious requests become steps directly (no planner LLM)
+    // ======================================================================
+
+    /** Canonical macOS names for the apps people actually ask for by nickname. */
+    private static final Map<String, String> APPS = new LinkedHashMap<>();
+    static {
+        String[][] a = {
+            {"chrome","Google Chrome"}, {"google chrome","Google Chrome"},
+            {"vs code","Visual Studio Code"}, {"vscode","Visual Studio Code"},
+            {"code","Visual Studio Code"}, {"visual studio code","Visual Studio Code"},
+            {"safari","Safari"}, {"firefox","Firefox"}, {"brave","Brave Browser"},
+            {"spotify","Spotify"}, {"music","Music"}, {"apple music","Music"},
+            {"terminal","Terminal"}, {"iterm","iTerm"}, {"iterm2","iTerm"},
+            {"finder","Finder"}, {"notes","Notes"}, {"calculator","Calculator"},
+            {"messages","Messages"}, {"mail","Mail"}, {"calendar","Calendar"},
+            {"photos","Photos"}, {"preview","Preview"}, {"slack","Slack"},
+            {"discord","Discord"}, {"whatsapp","WhatsApp"}, {"telegram","Telegram"},
+            {"zoom","zoom.us"}, {"notion","Notion"}, {"obsidian","Obsidian"},
+            {"word","Microsoft Word"}, {"microsoft word","Microsoft Word"},
+            {"excel","Microsoft Excel"}, {"powerpoint","Microsoft PowerPoint"},
+            {"xcode","Xcode"}, {"intellij","IntelliJ IDEA"}, {"system settings","System Settings"},
+            {"settings","System Settings"}, {"activity monitor","Activity Monitor"},
+        };
+        for (String[] p : a) APPS.put(p[0], p[1]);
+    }
+
+    /**
+     * Try to turn an obvious request into steps with rules only. Returns null when
+     * the request is NOT obvious, so the caller falls through to the LLM planner
+     * (never a wrong guess - ambiguous always falls through).
+     */
+    public static List<Step> fastPlan(String goalRaw) {
+        if (goalRaw == null) return null;
+        String g = goalRaw.strip().toLowerCase();
+        if (g.isEmpty()) return null;
+
+        // requests that reference the phone or a URL are handled by the planner (phonectl / web)
+        boolean phoneOrUrl = g.contains("phone") || g.contains(" on my ") || g.contains("http")
+                || g.contains("www.") || g.contains(".com") || g.contains(".org") || g.contains(".net");
+
+        // ---- open / launch an app -> app.open (only apps we can resolve confidently) ----
+        if (!phoneOrUrl) {
+            String target = after(g, "open ", "launch ", "start ");
+            if (target != null) {
+                String app = resolveApp(target);
+                if (app != null) return one("app.open", "name", app);
+            }
+            // ---- close / quit an app -> app.close ----
+            String closeT = after(g, "close ", "quit ", "kill ");
+            if (closeT != null) {
+                String app = resolveApp(closeT);
+                if (app != null) return one("app.close", "name", app);
+            }
+        }
+
+        // ---- time / date -> clock.now (never the LLM). Excludes "timer". ----
+        if (!g.contains("timer") && (mentionsTime(g) || mentionsDate(g)))
+            return one("clock.now");
+
+        // ---- simple greetings / social / general-concept questions -> answer directly ----
+        // (skips the planning round-trip; AskTool + Personality still handle tone/routing)
+        if (isDirectAsk(g))
+            return one("ask", "question", goalRaw.strip());
+
+        return null;   // not obvious -> let the real planner handle it
+    }
+
+    /** the app name after an "open/launch " prefix, or null if the goal isn't that shape. */
+    private static String after(String g, String... prefixes) {
+        for (String p : prefixes) {
+            if (g.startsWith(p)) {
+                String rest = g.substring(p.length()).strip();
+                rest = rest.replaceFirst("^(the\\s+|my\\s+|app\\s+)", "").strip();
+                rest = rest.replaceFirst("\\s+(app|application)$", "").strip();
+                // reject multi-clause goals ("open notes and read it") - planner territory
+                if (rest.isEmpty() || rest.contains(" and ") || rest.contains(" then ")
+                        || rest.contains(",")) return null;
+                return rest;
+            }
+        }
+        return null;
+    }
+
+    private static String resolveApp(String target) { return APPS.get(target.strip()); }
+
+    private static boolean mentionsTime(String g) {
+        return g.contains("what time") || g.contains("what's the time") || g.contains("whats the time")
+            || g.contains("current time") || g.contains("time right now") || g.contains("time now")
+            || g.equals("time") || g.contains("tell me the time") || g.contains("the time is");
+    }
+    private static boolean mentionsDate(String g) {
+        return g.contains("what's the date") || g.contains("whats the date") || g.contains("what date")
+            || g.contains("today's date") || g.contains("todays date") || g.contains("what day is it")
+            || g.contains("what's today") || g.contains("whats today") || g.equals("date");
+    }
+
+    /** signals that a question needs current/specific data and must NOT be answered from memory. */
+    private static final String[] LOOKUP_SIGNALS = {
+        "latest", "news", "current", "today", "tonight", "right now", "weather", "price",
+        "score", "stock", "release", "version", "population", "how many", "how much",
+        "who won", "when did", "when was", "what year", "list all", "list of", "members of",
+        "distance", "tallest", "largest", "richest", "nearest", "schedule", "timings"
+    };
+    private static final String[] GREET = {
+        "hi", "hey", "hello", "yo", "sup", "hiya", "howdy", "namaste",
+        "good morning", "good evening", "good afternoon", "good night",
+        "thanks", "thank you", "thx", "how are you", "who are you", "what are you",
+        "your name", "how's it going", "hows it going", "what's up", "whats up"
+    };
+    private static final String[] CONCEPT_STARTS = {
+        "explain ", "what is ", "what are ", "what's a ", "whats a ", "define ",
+        "how does ", "how do ", "why is ", "why do ", "tell me about ", "difference between"
+    };
+
+    /** true if the goal is a simple greeting/social line or a general-concept question we can
+     *  answer directly without planning or a web lookup. Anything factual/specific -> false. */
+    private static boolean isDirectAsk(String g) {
+        for (String w : GREET) if (g.equals(w) || g.startsWith(w + " ") || g.startsWith(w + ",")) return true;
+        boolean concept = false;
+        for (String s : CONCEPT_STARTS) if (g.startsWith(s)) { concept = true; break; }
+        if (!concept) return false;
+        if (g.matches(".*\\d.*")) return false;                 // any digit -> likely specific
+        for (String s : LOOKUP_SIGNALS) if (g.contains(s)) return false;
+        return true;
+    }
+
+    private static List<Step> one(String tool) {
+        List<Step> s = new ArrayList<>(); s.add(new Step(tool, new LinkedHashMap<>())); return s;
+    }
+    private static List<Step> one(String tool, String k, String v) {
+        Map<String, Object> args = new LinkedHashMap<>(); args.put(k, v);
+        List<Step> s = new ArrayList<>(); s.add(new Step(tool, args)); return s;
+    }
+
+    // ======================================================================
+    // 2) COMPLEXITY - so the smallest capable model wins
+    // ======================================================================
+
+    public enum Complexity { SIMPLE, NORMAL, CODE, COMPLEX }
+
+    private static final String[] CODE_WORDS = {
+        "code", "program", "debug", "script", "function", "refactor", "algorithm",
+        "regex", "compile", "java", "python", "javascript", "sql", "bug in", "stack trace"};
+    private static final String[] HEAVY_WORDS = {
+        "explain", "detail", "in depth", "analyz", "analyse", "compare", "why ", "how does",
+        "how do", "complex", "essay", "summar", "step by step", "research", "deeply",
+        "prove", "reason", "calculate", "solve", "list all", "evaluate", "design", "difference between"};
+    private static final String[] FACTUAL_STARTS = {
+        "who", "what", "when", "where", "which", "whose", "how many", "how much", "how old",
+        "how tall", "how far"};
+
+    /** deterministic difficulty read used to pick the smallest capable model. */
+    public static Complexity complexity(String goalRaw) {
+        String g = goalRaw == null ? "" : goalRaw.toLowerCase().trim();
+        int words = g.isEmpty() ? 0 : g.split("\\s+").length;
+        if (contains(g, CODE_WORDS)) return Complexity.CODE;
+        if (words > 12 || contains(g, HEAVY_WORDS)) return Complexity.COMPLEX;
+        boolean factual = startsWithAny(g, FACTUAL_STARTS);
+        boolean trivial = !factual && (words <= 4 || startsWithAny(g, GREET));
+        return trivial ? Complexity.SIMPLE : Complexity.NORMAL;
+    }
+
+    // ======================================================================
+    // 3) CONTEXT BUDGET - only spend tokens on history when it's referenced
+    // ======================================================================
+
+    private static final String[] REFERENCE_WORDS = {
+        " it", "it ", "that", "this", "those", "these", "previous", "prior", "earlier",
+        "last one", "before", "again", "continue", "same", "the code", "the file",
+        "the design", "the plan", "we discussed", "we decided", "you said", "make it",
+        "change it", "fix it", "improve", "instead", "rewrite", "redo", "as above",
+        "more", "another", "next", "go on", "keep going", "what did we", "what was"};
+
+    /** true if the goal actually leans on the recent dialogue (pronouns/references). */
+    public static boolean isContextual(String goalRaw) {
+        String g = goalRaw == null ? "" : (" " + goalRaw.toLowerCase().trim() + " ");
+        for (String w : REFERENCE_WORDS) if (g.contains(w)) return true;
+        return false;
+    }
+
+    // ======================================================================
+    // 4) MODEL CAPABILITY REGISTRY  (14B is offline-only, enforced)
+    // ======================================================================
+
+    /** capability metadata for one model. ratings are 1 (weak/slow) .. 5 (strong/fast). */
+    public static final class Model {
+        public final String name; public final boolean online;
+        public final int speed, reasoning, coding;
+        Model(String name, boolean online, int speed, int reasoning, int coding) {
+            this.name = name; this.online = online;
+            this.speed = speed; this.reasoning = reasoning; this.coding = coding;
+        }
+    }
+
+    private static final Map<String, Model> REGISTRY = new LinkedHashMap<>();
+    static {
+        reg(new Model("qwen2.5:3b",        false, 5, 2, 2));   // offline fast tier
+        reg(new Model("qwen2.5:7b",        false, 3, 3, 3));   // offline normal tier
+        reg(new Model("qwen2.5-coder:7b",  false, 3, 3, 5));   // offline code tier
+        reg(new Model("qwen2.5:14b",       false, 1, 5, 4));   // OFFLINE ONLY - hard rule
+        reg(new Model("mistral-small",     true,  5, 3, 3));   // online fast tier
+        reg(new Model("gemini",            true,  4, 4, 4));   // online balanced
+        reg(new Model("mistral",           true,  3, 4, 4));   // online strong
+        reg(new Model("gemini-pro",        true,  2, 5, 5));   // online strongest
+    }
+    private static void reg(Model m) { REGISTRY.put(m.name, m); }
+
+    public static Model model(String name) { return REGISTRY.get(name); }
+    public static List<Model> models() { return new ArrayList<>(REGISTRY.values()); }
+
+    /**
+     * THE HARD CONSTRAINT: the 14B model is offline-only. Any model tagged online=false
+     * that is NOT a plain local tier is treated as offline-only; concretely this catches
+     * qwen2.5:14b. Used to strip it from any list the moment we're online.
+     */
+    public static boolean isOfflineOnly(String modelName) {
+        if (modelName == null) return false;
+        return modelName.contains(":14b");   // never route the 14B through a cloud/online path
+    }
+
+    // ======================================================================
+    // 5) LATENCY STATS (lightweight, in-memory) - observability + tie-breaks
+    // ======================================================================
+
+    private static final Map<String, double[]> STATS = new ConcurrentHashMap<>();  // name -> [emaMs, calls, oks]
+
+    /** record one call's latency and outcome for a model (EMA over recent calls). */
+    public static void record(String model, long ms, boolean ok) {
+        if (model == null || model.isBlank()) return;
+        STATS.compute(model, (k, v) -> {
+            if (v == null) return new double[]{ ms, 1, ok ? 1 : 0 };
+            v[0] = v[0] * 0.7 + ms * 0.3;   // exponential moving average
+            v[1] += 1; if (ok) v[2] += 1;
+            return v;
+        });
+    }
+    /** recent average latency for a model in ms, or -1 if never measured. */
+    public static double avgMs(String model) {
+        double[] v = STATS.get(model);
+        return v == null ? -1 : v[0];
+    }
+    public static String statsReport() {
+        StringBuilder b = new StringBuilder();
+        for (Map.Entry<String, double[]> e : STATS.entrySet()) {
+            double[] v = e.getValue();
+            b.append(String.format("%-18s ~%5.0fms  calls=%d  ok=%.0f%%%n",
+                    e.getKey(), v[0], (long) v[1], v[1] == 0 ? 0 : v[2] / v[1] * 100));
+        }
+        return b.toString();
+    }
+
+    // ---- tiny helpers ----
+    private static boolean contains(String g, String[] words) {
+        for (String w : words) if (g.contains(w)) return true; return false;
+    }
+    private static boolean startsWithAny(String g, String[] words) {
+        for (String w : words) if (g.equals(w) || g.startsWith(w + " ") || g.startsWith(w + ",")) return true;
+        return false;
+    }
+}

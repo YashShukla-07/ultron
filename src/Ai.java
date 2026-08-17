@@ -9,35 +9,16 @@ public class Ai {
     private final HttpClient http = HttpClient.newHttpClient();
     private final AiRouter router;   // may be null (then local-only)
 
-    // OFFLINE model tiers by task weight: trivial -> 3b, normal -> 7b, code -> coder:7b,
-    // heavy -> 14b (the big model runs ONLY offline, where no cloud is available). Online, the
-    // cloud is used instead so the 14b never loads. Later entries are fallbacks.
-    private static final java.util.List<String> CODE_WORDS = java.util.List.of(
-        "code", "program", "debug", "script", "function", "refactor", "algorithm",
-        "regex", "compile", "java", "python", "javascript", "sql", "bug in", "stack trace");
-    private static final java.util.List<String> HEAVY_WORDS = java.util.List.of(
-        "explain", "detail", "in depth", "analyz", "analyse", "compare", "why ", "how does",
-        "how do", "complex", "essay", "summar", "step by step", "research", "deeply",
-        "prove", "reason", "calculate", "solve", "list all", "evaluate", "design", "difference between");
-    private static final java.util.List<String> GREET = java.util.List.of(
-        "hi", "hey", "hello", "yo", "sup", "thanks", "thank you", "good morning", "good evening", "good night");
-    private static final java.util.List<String> FACTUAL = java.util.List.of(
-        "who", "what", "when", "where", "which", "whose", "how many", "how much", "how old", "how tall", "how far");
-
-    /** pick local models for this goal, fastest suitable first, with fallbacks. */
+    // OFFLINE model tiers, chosen by FastRouter.complexity so there's ONE source of truth for
+    // "smallest capable model wins": simple -> 3b, normal -> 7b, code -> coder:7b, complex -> 14b.
+    // The 14B is the heavy OFFLINE-ONLY brain (never online); when online the cloud answers instead.
     private static java.util.List<String> localFor(String goal) {
-        String g = goal == null ? "" : goal.toLowerCase().trim();
-        int words = g.isEmpty() ? 0 : g.split("\\s+").length;
-        if (CODE_WORDS.stream().anyMatch(g::contains))
-            return java.util.List.of("qwen2.5-coder:7b", "qwen2.5:7b", "qwen2.5:7b");
-        if (words > 12 || HEAVY_WORDS.stream().anyMatch(g::contains))
-            return java.util.List.of("qwen2.5:14b", "qwen2.5:7b");   // heavy work offline -> big model
-        // factual questions must NOT go to the tiny 3b (it hallucinates) even if short
-        boolean factual = FACTUAL.stream().anyMatch(g::startsWith);
-        boolean trivial = !factual && (words <= 4 || GREET.stream().anyMatch(w -> g.equals(w) || g.startsWith(w + " ")));
-        if (trivial)
-            return java.util.List.of("qwen2.5:3b", "qwen2.5:7b");
-        return java.util.List.of("qwen2.5:7b", "qwen2.5:7b");
+        switch (FastRouter.complexity(goal)) {
+            case CODE:    return java.util.List.of("qwen2.5-coder:7b", "qwen2.5:7b");
+            case COMPLEX: return java.util.List.of("qwen2.5:14b", "qwen2.5:7b");   // heavy offline -> big model
+            case SIMPLE:  return java.util.List.of("qwen2.5:3b", "qwen2.5:7b");
+            default:      return java.util.List.of("qwen2.5:7b", "qwen2.5:7b");
+        }
     }
 
     public Ai() { this(null); }
@@ -57,6 +38,8 @@ public class Ai {
         boolean online = router != null && router.online();
         java.util.List<String> models = online ? java.util.List.of("qwen2.5:7b") : localFor(goalHint);
         for (String model : models) {
+            // HARD RULE: the 14B is OFFLINE-ONLY. If we're online, it must never run.
+            if (online && FastRouter.isOfflineOnly(model)) continue;
             String r = callOllama(model, prompt);
             if (r != null && !r.isBlank()) return r.strip();
         }
@@ -64,6 +47,7 @@ public class Ai {
     }
 
     private String callOllama(String model, String prompt) {
+        long t0 = System.nanoTime();
         try {
             String body = "{"
                     + "\"model\":\"" + model + "\","
@@ -83,13 +67,16 @@ public class Ai {
             HttpResponse<String> response =
                     http.send(request, HttpResponse.BodyHandlers.ofString());
 
-            if (response.statusCode() != 200) {
+            boolean ok = response.statusCode() == 200;
+            FastRouter.record(model, (System.nanoTime() - t0) / 1_000_000, ok);
+            if (!ok) {
                 System.out.println("  ollama error " + response.statusCode() + " (" + model + ")");
                 return "";
             }
             return field(response.body(), "response");
 
         } catch (Exception e) {
+            FastRouter.record(model, (System.nanoTime() - t0) / 1_000_000, false);
             System.out.println("  ollama not reachable: " + e.getMessage());
             return "";
         }
