@@ -34,7 +34,8 @@ public final class DocText {
         String ext = name.contains(".") ? name.substring(name.lastIndexOf('.') + 1) : "";
         String out = switch (ext) {
             case "pdf"                         -> pdf(file);
-            case "docx", "doc", "rtf", "odt", "wordml" -> word(file);
+            case "docx"                        -> docx(file);           // pure Java, no textutil
+            case "doc", "rtf", "odt", "wordml" -> word(file);           // legacy formats: macOS textutil
             case "xlsx"                        -> xlsx(file);
             case "pptx"                        -> pptx(file);
             default                            -> Files.readString(file);   // text-like
@@ -54,7 +55,25 @@ public final class DocText {
         }
     }
 
-    // ---- Word/RTF/ODT via macOS textutil ----
+    // ---- Word .docx: unzip + pull the paragraph text (pure Java, cross-platform) ----
+    private static final Pattern W_T = Pattern.compile("<w:t(?:\\s[^>]*)?>(.*?)</w:t>", Pattern.DOTALL);
+    private static String docx(Path file) throws Exception {
+        try (ZipFile zip = new ZipFile(file.toFile())) {
+            ZipEntry e = zip.getEntry("word/document.xml");
+            if (e == null) return "";
+            String xml = read(zip, e);
+            StringBuilder out = new StringBuilder();
+            for (String para : xml.split("</w:p>")) {          // one paragraph per line
+                Matcher m = W_T.matcher(para);
+                StringBuilder line = new StringBuilder();
+                while (m.find()) line.append(unescape(m.group(1)));
+                if (line.length() > 0) out.append(line).append('\n');
+            }
+            return out.toString();
+        }
+    }
+
+    // ---- legacy Word/RTF/ODT via macOS textutil (fallback for older formats) ----
     private static String word(Path file) throws Exception {
         Process p = new ProcessBuilder("/usr/bin/textutil", "-convert", "txt", "-stdout", file.toString())
                 .redirectError(ProcessBuilder.Redirect.DISCARD).start();

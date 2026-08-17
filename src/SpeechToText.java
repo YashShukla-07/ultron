@@ -36,10 +36,12 @@ public class SpeechToText {
                 : Paths.get(System.getProperty("user.home"), "whisper", "models", "ggml-tiny.en.bin");
     }
 
-    /** pick the whisper binary: env override, else PATH, else known Homebrew locations. */
+    /** pick the whisper binary: env override, else the copy bundled in the app, else PATH/Homebrew. */
     private static String resolveBin() {
         String env = System.getenv("WHISPER_BIN");
         if (env != null && !env.isBlank()) return env;
+        String bundled = bundledBin("whisper/whisper-cli");   // self-contained copy in the app
+        if (bundled != null) return bundled;
         for (String cand : new String[]{"whisper-cli", "whisper-cpp"}) {
             if (onPath(cand)) return cand;
         }
@@ -49,6 +51,17 @@ public class SpeechToText {
                 if (Files.isExecutable(Paths.get(dir, cand))) return Paths.get(dir, cand).toString();
             }
         }
+        return null;
+    }
+
+    /** a binary bundled next to the app jar (Contents/app/&lt;rel&gt;), or null. */
+    private static String bundledBin(String rel) {
+        try {
+            java.io.File jar = new java.io.File(
+                    SpeechToText.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+            java.io.File b = new java.io.File(jar.getParentFile(), rel);
+            if (b.canExecute()) return b.getPath();
+        } catch (Exception ignored) {}
         return null;
     }
 

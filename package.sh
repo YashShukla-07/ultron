@@ -38,6 +38,38 @@ CP_LINE="Class-Path:"; for j in lib/*.jar; do CP_LINE="$CP_LINE $(basename "$j")
 printf 'Main-Class: VyomUI\n%s\n' "$CP_LINE" > "$BUILD/manifest.txt"
 jar --create --file "$BUILD/input/vyom.jar" --manifest "$BUILD/manifest.txt" -C "$BUILD/classes" .
 
+echo "==> bundle standalone whisper-cli (drop the Homebrew dependency)"
+WBIN=$(readlink -f "$(command -v whisper-cli 2>/dev/null)" 2>/dev/null || true)
+if [[ -n "${WBIN:-}" && -f "$WBIN" ]]; then
+  WD="$BUILD/input/whisper"; mkdir -p "$WD"
+  cp "$WBIN" "$WD/whisper-cli"
+  cp -L /opt/homebrew/lib/libwhisper.1.dylib    "$WD/" 2>/dev/null || true
+  cp -L /opt/homebrew/lib/libggml.0.dylib       "$WD/" 2>/dev/null || true
+  cp -L /opt/homebrew/lib/libggml-base.0.dylib  "$WD/" 2>/dev/null || true
+  cp -L /opt/homebrew/opt/libomp/lib/libomp.dylib "$WD/" 2>/dev/null || true
+  chmod +w "$WD"/* 2>/dev/null || true
+  install_name_tool -change @rpath/libwhisper.1.dylib @loader_path/libwhisper.1.dylib \
+    -change /opt/homebrew/opt/ggml/lib/libggml.0.dylib @loader_path/libggml.0.dylib \
+    -change /opt/homebrew/opt/ggml/lib/libggml-base.0.dylib @loader_path/libggml-base.0.dylib "$WD/whisper-cli" 2>/dev/null || true
+  install_name_tool -change /opt/homebrew/opt/ggml/lib/libggml.0.dylib @loader_path/libggml.0.dylib \
+    -change /opt/homebrew/opt/ggml/lib/libggml-base.0.dylib @loader_path/libggml-base.0.dylib "$WD/libwhisper.1.dylib" 2>/dev/null || true
+  install_name_tool -change @rpath/libggml-base.0.dylib @loader_path/libggml-base.0.dylib "$WD/libggml.0.dylib" 2>/dev/null || true
+  install_name_tool -change /opt/homebrew/opt/libomp/lib/libomp.dylib @loader_path/libomp.dylib "$WD/libggml-base.0.dylib" 2>/dev/null || true
+  for f in "$WD"/*; do codesign -f -s - "$f" 2>/dev/null || true; done
+  echo "   bundled whisper-cli + dylibs"
+else
+  echo "!! whisper-cli not found - app will use the system one"
+fi
+
+echo "==> bundle ollama binary (drop the Homebrew dependency)"
+OBIN=$(readlink -f "$(command -v ollama 2>/dev/null)" 2>/dev/null || true)
+if [[ -n "${OBIN:-}" && -f "$OBIN" ]]; then
+  cp "$OBIN" "$BUILD/input/ollama"; codesign -f -s - "$BUILD/input/ollama" 2>/dev/null || true
+  echo "   bundled ollama"
+else
+  echo "!! ollama not found - app will use the system one"
+fi
+
 echo "==> build native voice helper (Swift, on-device speech + echo cancellation)"
 if command -v swiftc >/dev/null 2>&1; then
   ( cd native && swiftc VyomListener.swift -O -o "../$BUILD/input/vyom-listener" \

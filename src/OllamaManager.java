@@ -79,6 +79,12 @@ public class OllamaManager {
     private static String resolveOllama() {
         String override = Env.get("OLLAMA_BIN");
         if (override != null && !override.isBlank()) return override;
+        try {   // self-contained copy bundled in the app (Contents/app/ollama)
+            java.io.File jar = new java.io.File(
+                    OllamaManager.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+            java.io.File b = new java.io.File(jar.getParentFile(), "ollama");
+            if (b.canExecute()) return b.getPath();
+        } catch (Exception ignored) {}
         try {
             Process p = new ProcessBuilder("which", "ollama").redirectErrorStream(true).start();
             if (p.waitFor() == 0) return "ollama";   // on PATH (terminal launch)
