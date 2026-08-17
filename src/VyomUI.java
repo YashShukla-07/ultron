@@ -263,7 +263,9 @@ public class VyomUI extends Application {
         // glow sits behind the HUD so the controls stay crisp on top of it
         rootStack = new StackPane(orbHost, voiceGlow, hud, fxLayer);
         rootStack.setBackground(new Background(new BackgroundFill(Color.web(BASE), CornerRadii.EMPTY, Insets.EMPTY)));
-        return new Scene(rootStack, 1040, 920);
+        Scene scene = new Scene(rootStack, 1040, 920);
+        scene.getStylesheets().add(scrollbarCss());   // amber scrollbars that match the HUD
+        return scene;
     }
 
     /**
@@ -293,6 +295,23 @@ public class VyomUI extends Application {
         f.complete(ok);
         });
         try { return f.get(); } catch (Exception e){ return false; }
+    }
+
+    /** thin amber, HUD-matching scroll bars (no white track/arrows), as an inline stylesheet. */
+    private String scrollbarCss(){
+        String css =
+            ".scroll-pane, .scroll-pane > .viewport { -fx-background-color: transparent; }" +
+            ".scroll-bar:vertical, .scroll-bar:horizontal { -fx-background-color: transparent; }" +
+            ".scroll-bar:vertical { -fx-pref-width: 9; }" +
+            ".scroll-bar:horizontal { -fx-pref-height: 9; }" +
+            ".scroll-bar .track, .scroll-bar .track-background { -fx-background-color: transparent; -fx-border-color: transparent; }" +
+            ".scroll-bar .thumb { -fx-background-color: rgba(240,144,46,0.40); -fx-background-radius: 6; }" +
+            ".scroll-bar .thumb:hover { -fx-background-color: rgba(240,144,46,0.75); }" +
+            ".scroll-bar .increment-button, .scroll-bar .decrement-button { -fx-background-color: transparent; -fx-padding: 0; }" +
+            ".scroll-bar .increment-arrow, .scroll-bar .decrement-arrow { -fx-shape: \" \"; -fx-padding: 0; }" +
+            ".scroll-pane .corner { -fx-background-color: transparent; }";
+        return "data:text/css;base64," +
+            java.util.Base64.getEncoder().encodeToString(css.getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 
     // ---------- telemetry loop ----------
