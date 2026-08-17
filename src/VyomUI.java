@@ -644,8 +644,8 @@ public class VyomUI extends Application {
             double fw = cw + 2 * pad, fh = ch + 2 * pad;
             if (fw < 220 || ch < 120) { showThumbnail(f); return; }   // window too small to stage it big
 
-            // shrink + shift the orb left so it peeks out beside the image (overlap is fine)
-            double scale = 0.60, tx = -W * 0.18;
+            // shrink + shift the orb well left so it sits beside the image (overlap is fine)
+            double scale = 0.60, tx = -W * 0.30;
             double orbR  = Math.min(W, H) * 0.34 * scale;
             double emitX = W / 2 + tx + orbR * 0.8, emitY = H / 2;
             animateOrb(tx, scale);                       // image renders above the orb
@@ -736,7 +736,7 @@ public class VyomUI extends Application {
         imageFrame.setTranslateX(0); imageFrame.setTranslateY(0);
         imageFrame.setLayoutX(cx - fw / 2);
         imageFrame.setLayoutY(cy - fh / 2);
-        orb.setTranslateX(-W * 0.18);   // keep the orb's leftward shift proportional to the new width
+        orb.setTranslateX(-W * 0.30);   // keep the orb's leftward shift proportional to the new width
     }
 
     /** dismiss the shown image: burst into particles, one returns to the orb, orb re-centers. */
