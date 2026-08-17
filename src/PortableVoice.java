@@ -134,10 +134,11 @@ public class PortableVoice implements Wake {
         try { wav = Files.createTempFile("vyom-portable", ".wav"); writeWav(pcm, wav); }
         catch (Exception e) { return; }
         try {
-            String fast = stt.transcribe(wav, "Vyom. Hey Vyom.", true).toLowerCase().strip();   // tiny model
+            String fast = stt.transcribe(wav, "Vyom", true).toLowerCase().strip();   // tiny model, light bias (detects the name, minimal false wakes)
             if (fast.isEmpty()) return;
 
             int idx = wakeIndex(fast);
+            if (idx > 14) idx = -1;   // the wake word must START the utterance, not be buried in ambient speech
             if (idx >= 0) {
                 String cmd = fast.substring(idx).replaceFirst(WAKE_STRIP, "").strip();
                 if (cmd.isEmpty()) {
@@ -145,7 +146,7 @@ public class PortableVoice implements Wake {
                     if (listener != null) listener.onArmed();
                 } else {
                     armed = false;
-                    String acc = stt.transcribe(wav, "Vyom.", false).toLowerCase().strip();   // base model
+                    String acc = stt.transcribe(wav, null, false).toLowerCase().strip();   // base model
                     int ai = wakeIndex(acc);
                     String out = (ai >= 0) ? acc.substring(ai).replaceFirst(WAKE_STRIP, "").strip() : cmd;
                     if (listener != null && !out.isBlank()) listener.onCommand(out);

@@ -241,6 +241,11 @@ public class VyomUI extends Application {
             +"-fx-prompt-text-fill:#7a481a;-fx-background-radius:20;-fx-padding:10 16;"
             +"-fx-border-color:"+STROKE+";-fx-border-radius:20;");
         cmd.setOnAction(e -> { String t=cmd.getText().strip(); if(!t.isEmpty()){ lastInputVoice = false; submit(t); cmd.clear(); } });
+        // while you're typing, close the mic so Vyom doesn't wake; it re-opens when you click away
+        cmd.focusedProperty().addListener((o, was, typing) -> {
+            if (wake != null) wake.setPaused(typing);
+            voiceState.setText(typing ? "MIC OFF — TYPING" : "SAY “VYOM” or tap");
+        });
 
         VBox voice = new VBox(10, backends, voiceState, mic, cmd);
         voice.setAlignment(Pos.CENTER);
