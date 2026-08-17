@@ -200,6 +200,9 @@ public class VyomUI extends Application {
         chat = new VBox(10);
         chat.setPadding(new Insets(12));
         chatScroll = transparentScroll(chat);
+        // auto-scroll to the newest message: fires AFTER layout, so it lands on the true bottom
+        // (covers new bubbles and the letter-by-letter typing which keeps growing the height)
+        chat.heightProperty().addListener((o, old, h) -> chatScroll.setVvalue(1.0));
         VBox.setVgrow(chatScroll, Priority.ALWAYS);
         VBox chatCard = titledCard("TRANSCRIPT", chatScroll);
         VBox.setVgrow(chatCard, Priority.ALWAYS);
