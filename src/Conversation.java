@@ -3,24 +3,44 @@ import java.util.Deque;
 
 /**
  * Rolling short-term memory of the dialogue: the last {@value #MAX_TURNS} turns
- * (each = what the user asked + what Vyom did/said). Kept small and truncated so
- * it fits comfortably in a prompt. Two renderings:
+ * (each = what the user asked + what Vyom did/said). Each turn is COMPACTED (not
+ * hard-truncated) so more real meaning survives per turn while it still fits in a
+ * prompt. Two renderings:
  *   - forPrompt()    : for the PLANNER, to resolve references ("it", "that file").
  *   - flowContext()  : for the ANSWER model, to keep conversational continuity.
  */
 public class Conversation {
 
     private static final int MAX_TURNS = 20;
-    private static final int MAX_OUTCOME = 220;
+    private static final int MAX_OUTCOME = 240;   // per-turn budget after compaction
+    private static final int MAX_USER = 200;
 
     private record Turn(String user, String outcome) {}
     private final Deque<Turn> turns = new ArrayDeque<>();
 
     public synchronized void add(String userGoal, String outcome) {
-        String o = outcome == null ? "" : outcome.strip();
-        if (o.length() > MAX_OUTCOME) o = o.substring(0, MAX_OUTCOME) + "…";
-        turns.addLast(new Turn(userGoal == null ? "" : userGoal.strip(), o));
+        turns.addLast(new Turn(compact(userGoal, MAX_USER), compact(outcome, MAX_OUTCOME)));
         while (turns.size() > MAX_TURNS) turns.removeFirst();
+    }
+
+    /**
+     * Compact a turn instead of blunt-truncating it: collapse whitespace/newlines
+     * (so multi-line answers don't waste the budget on indentation), then, only if
+     * still over budget, trim at a clean SENTENCE end - or failing that a WORD
+     * boundary - near the limit, so the memory reads as a whole thought, not a
+     * mid-word cut. Deterministic and instant: no model call, no extra RAM.
+     */
+    private static String compact(String s, int max) {
+        if (s == null) return "";
+        String c = s.strip().replaceAll("\\s+", " ");
+        if (c.length() <= max) return c;
+        String cut = c.substring(0, max);
+        int sentence = Math.max(cut.lastIndexOf(". "),
+                       Math.max(cut.lastIndexOf("! "), cut.lastIndexOf("? ")));
+        if (sentence >= max * 0.6) return cut.substring(0, sentence + 1) + " …";
+        int space = cut.lastIndexOf(' ');
+        if (space >= max * 0.5) cut = cut.substring(0, space);
+        return cut.strip() + " …";
     }
 
     public synchronized boolean isEmpty() { return turns.isEmpty(); }
