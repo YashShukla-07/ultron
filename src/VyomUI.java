@@ -354,7 +354,7 @@ public class VyomUI extends Application {
     private void startWakeWord(){
         NativeVoice nv = new NativeVoice();
         if (nv.available()) { wake = nv; log("voice engine: native (on-device + echo cancel)"); }
-        else if (stt.available()) { wake = new WakeWord(stt); log("voice engine: whisper fallback"); }
+        else if (stt.available()) { wake = new PortableVoice(stt); log("voice engine: portable (whisper + mute)"); }
         else { log("voice off - no engine available"); return; }
         wake.setListener(new Wake.Listener(){
             public void onCommand(String cmd){ Platform.runLater(() -> { lastInputVoice = true; setVoiceGlow(false); orb.setThinking(); submit(cmd); }); }

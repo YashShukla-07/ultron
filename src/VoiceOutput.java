@@ -1,103 +1,193 @@
-
+import javax.sound.sampled.AudioFormat;
+import javax.sound.sampled.AudioInputStream;
+import javax.sound.sampled.AudioSystem;
+import javax.sound.sampled.DataLine;
+import javax.sound.sampled.SourceDataLine;
+import java.io.File;
+import java.io.OutputStreamWriter;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.DoubleConsumer;
 
 /**
- * VoiceOutput - lets Vyom speak. Uses the macOS `say` command (offline, built-in).
- * Kept separate so the speaking mechanism can be swapped (e.g. a cloud TTS) without
- * touching the orb or HUD.
+ * VoiceOutput - lets Vyom speak.
  *
- * Wiring: when Vyom produces a response, the app calls speak(text). The orb's
- * SPEAKING behavior should be triggered alongside so the orb flares while talking.
+ * Prefers a fully portable, self-owned path: Piper (in the ~/vyom-piper venv)
+ * synthesizes a WAV, which is played back with Java Sound - no macOS tools. If
+ * Piper isn't set up, it falls back to macOS `say` + `afplay`. Either way the
+ * caller gets the exact audio duration up front (onStart) so the typed text can
+ * be paced to the voice.
  */
 public class VoiceOutput {
 
-    private volatile Process current;
-    private final String voice;              // a natural voice if one is installed, else null (system default)
-    private static final String RATE = "180"; // words/min - natural, unhurried
+    private static final String RATE = "180";   // words/min for the `say` fallback
 
-    public VoiceOutput() { this.voice = resolveVoice(); }
+    private volatile Process current;                    // say/afplay/piper subprocess
+    private volatile SourceDataLine playLine;            // Java Sound playback (Piper path)
 
-    /**
-     * Pre-load the voice so the first real reply doesn't pay `say`'s cold-start
-     * (which otherwise makes the voice lag well behind the typed text). Speaks a
-     * single space (silent) in the background once at startup.
-     */
+    private final boolean usePiper;
+    private final String piperPy, piperVoice;
+    private final String voice;                          // `say` voice (fallback)
+
+    public VoiceOutput() {
+        String[] pp = resolvePiper();
+        this.usePiper = pp != null;
+        this.piperPy = pp != null ? pp[0] : null;
+        this.piperVoice = pp != null ? pp[1] : null;
+        this.voice = resolveVoice();
+    }
+
+    public interface SpeechListener { void onSpeakStart(); void onSpeakEnd(); }
+    private SpeechListener listener;
+    public void setSpeechListener(SpeechListener l) { this.listener = l; }
+
+    /** preload the engine so the first reply isn't slow (Piper loads its model; say cold-starts). */
     public void warmUp() {
         new Thread(() -> {
             try {
-                java.util.List<String> cmd = new java.util.ArrayList<>(java.util.List.of("say", "-r", RATE));
-                if (voice != null) { cmd.add("-v"); cmd.add(voice); }
-                cmd.add(" ");
-                new ProcessBuilder(cmd).redirectErrorStream(true).start().waitFor();
+                if (usePiper) { File w = File.createTempFile("vyom-warm", ".wav"); piperSynth("Ready", w); w.delete(); }
+                else {
+                    List<String> cmd = new ArrayList<>(List.of("say", "-r", RATE));
+                    if (voice != null) { cmd.add("-v"); cmd.add(voice); }
+                    cmd.add(" ");
+                    new ProcessBuilder(cmd).redirectErrorStream(true).start().waitFor();
+                }
             } catch (Exception ignored) {}
         }, "vyom-voice-warmup").start();
     }
 
-    public interface SpeechListener {
-        void onSpeakStart();
-        void onSpeakEnd();
-    }
-    private SpeechListener listener;
-    public void setSpeechListener(SpeechListener l) { this.listener = l; }
-
     public void speak(String text) { speak(text, null); }
 
     /**
-     * Speak text aloud (non-blocking), perfectly in step with the typed text:
-     *   1) synthesize to an audio file (fast, not real-time)
-     *   2) read its exact duration
-     *   3) start playback AND fire onStart(durationMs) at the same instant
-     * so the caller can type the text over exactly the audio's length.
+     * Speak text aloud (non-blocking), in step with the typed text: synthesize to a
+     * WAV, read its exact duration, fire onStart(durationMs) as playback begins.
      */
-    public void speak(String text, java.util.function.DoubleConsumer onStart) {
+    public void speak(String text, DoubleConsumer onStart) {
         String spoken = cleanForSpeech(text);
-        if (spoken.isBlank()) { if (onStart != null) onStart.accept(0); return; }  // nothing to say: still show text
-        stop(); // cancel anything currently speaking
+        if (spoken.isBlank()) { if (onStart != null) onStart.accept(0); return; }
+        stop();
         new Thread(() -> {
-            java.io.File aiff = null;
+            File wav = null;
             try {
-                aiff = java.io.File.createTempFile("vyom-say", ".aiff");
-                java.util.List<String> gen = new java.util.ArrayList<>(java.util.List.of("say", "-r", RATE, "-o", aiff.getPath()));
-                if (voice != null) { gen.add("-v"); gen.add(voice); }
-                gen.add(spoken);
-                new ProcessBuilder(gen).redirectErrorStream(true).start().waitFor();   // synthesize to file
-
-                double durMs = durationMs(aiff);
-                if (listener != null) listener.onSpeakStart();
-                if (onStart != null) onStart.accept(durMs);        // start typing exactly as playback starts
-                current = new ProcessBuilder("afplay", aiff.getPath()).redirectErrorStream(true).start();
-                current.waitFor();
+                if (usePiper) {
+                    wav = File.createTempFile("vyom-piper", ".wav");
+                    boolean ok = piperSynth(spoken, wav);
+                    double dur = ok ? wavDurationMs(wav) : 0;
+                    if (listener != null) listener.onSpeakStart();
+                    if (onStart != null) onStart.accept(dur);
+                    if (ok) playWav(wav);
+                } else {
+                    wav = File.createTempFile("vyom-say", ".aiff");
+                    List<String> gen = new ArrayList<>(List.of("say", "-r", RATE, "-o", wav.getPath()));
+                    if (voice != null) { gen.add("-v"); gen.add(voice); }
+                    gen.add(spoken);
+                    new ProcessBuilder(gen).redirectErrorStream(true).start().waitFor();
+                    double dur = sayDurationMs(wav);
+                    if (listener != null) listener.onSpeakStart();
+                    if (onStart != null) onStart.accept(dur);
+                    current = new ProcessBuilder("afplay", wav.getPath()).redirectErrorStream(true).start();
+                    current.waitFor();
+                }
             } catch (Exception ignored) {
             } finally {
                 current = null;
-                if (aiff != null) try { aiff.delete(); } catch (Exception ignored) {}
+                if (wav != null) try { wav.delete(); } catch (Exception ignored) {}
                 if (listener != null) listener.onSpeakEnd();
             }
         }, "vyom-voice-output").start();
     }
 
-    /** quick live speech for short cues (the wake ack) - no file render, lowest latency. */
+    /** quick speech for short cues (the wake ack). */
     public void speakQuick(String text) {
         String spoken = cleanForSpeech(text);
         if (spoken.isBlank()) return;
         stop();
         new Thread(() -> {
+            File wav = null;
             try {
                 if (listener != null) listener.onSpeakStart();
-                java.util.List<String> cmd = new java.util.ArrayList<>(java.util.List.of("say", "-r", RATE));
-                if (voice != null) { cmd.add("-v"); cmd.add(voice); }
-                cmd.add(spoken);
-                current = new ProcessBuilder(cmd).redirectErrorStream(true).start();
-                current.waitFor();
+                if (usePiper) {
+                    wav = File.createTempFile("vyom-piper-q", ".wav");
+                    if (piperSynth(spoken, wav)) playWav(wav);
+                } else {
+                    List<String> cmd = new ArrayList<>(List.of("say", "-r", RATE));
+                    if (voice != null) { cmd.add("-v"); cmd.add(voice); }
+                    cmd.add(spoken);
+                    current = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+                    current.waitFor();
+                }
             } catch (Exception ignored) {
-            } finally { current = null; if (listener != null) listener.onSpeakEnd(); }
+            } finally {
+                current = null;
+                if (wav != null) try { wav.delete(); } catch (Exception ignored) {}
+                if (listener != null) listener.onSpeakEnd();
+            }
         }, "vyom-voice-quick").start();
     }
 
-    /** exact audio length (ms) from afinfo, or 0 if it can't be read. */
-    private static double durationMs(java.io.File f) {
+    public void stop() {
+        if (current != null) { current.destroy(); current = null; }
+        SourceDataLine l = playLine; playLine = null;
+        if (l != null) { try { l.stop(); l.flush(); l.close(); } catch (Exception ignored) {} }
+    }
+
+    // ---- Piper (portable) ----
+    private boolean piperSynth(String text, File wav) {
+        try {
+            Process p = new ProcessBuilder(piperPy, "-m", "piper", "-m", piperVoice, "-f", wav.getPath())
+                    .redirectErrorStream(true).start();
+            try (OutputStreamWriter w = new OutputStreamWriter(p.getOutputStream(), StandardCharsets.UTF_8)) {
+                w.write(text); w.flush();
+            }
+            p.getInputStream().readAllBytes();   // drain so it doesn't block
+            p.waitFor();
+            return wav.length() > 0;
+        } catch (Exception e) { return false; }
+    }
+
+    private void playWav(File f) throws Exception {
+        try (AudioInputStream in = AudioSystem.getAudioInputStream(f)) {
+            AudioFormat fmt = in.getFormat();
+            DataLine.Info info = new DataLine.Info(SourceDataLine.class, fmt);
+            SourceDataLine line = (SourceDataLine) AudioSystem.getLine(info);
+            line.open(fmt); line.start();
+            playLine = line;
+            byte[] buf = new byte[4096]; int n;
+            while ((n = in.read(buf)) != -1) {
+                if (playLine != line) break;   // stopped
+                line.write(buf, 0, n);
+            }
+            if (playLine == line) { line.drain(); playLine = null; }
+            line.stop(); line.close();
+        }
+    }
+
+    private static double wavDurationMs(File f) {
+        try (AudioInputStream in = AudioSystem.getAudioInputStream(f)) {
+            long frames = in.getFrameLength();
+            float rate = in.getFormat().getFrameRate();
+            if (frames > 0 && rate > 0) return frames / rate * 1000.0;
+        } catch (Exception ignored) {}
+        return 0;
+    }
+
+    private static String[] resolvePiper() {
+        String home = System.getProperty("user.home");
+        File py = new File(home, "vyom-piper/bin/python");
+        if (!py.canExecute()) return null;
+        File[] onnx = new File(home, "vyom-piper/voices").listFiles((d, n) -> n.endsWith(".onnx"));
+        if (onnx == null || onnx.length == 0) return null;
+        String env = Env.get("VYOM_PIPER_VOICE");
+        String voicePath = (env != null && new File(env).isFile()) ? env : onnx[0].getPath();
+        return new String[]{ py.getPath(), voicePath };
+    }
+
+    // ---- macOS `say` fallback ----
+    private static double sayDurationMs(File f) {
         try {
             Process p = new ProcessBuilder("afinfo", f.getPath()).redirectErrorStream(true).start();
-            String out = new String(p.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
             p.waitFor();
             java.util.regex.Matcher m = java.util.regex.Pattern.compile("estimated duration:\\s*([0-9.]+)").matcher(out);
             if (m.find()) return Double.parseDouble(m.group(1)) * 1000.0;
@@ -105,44 +195,38 @@ public class VoiceOutput {
         return 0;
     }
 
-    /** make text sound natural aloud: no markdown symbols, no raw URLs/paths. */
-    static String cleanForSpeech(String text) {
-        if (text == null) return "";
-        String s = text.replaceAll("https?://\\S+", " a link ")   // don't read out URLs
-                       .replaceAll("(?:~|/Users)/\\S+", " ")        // don't read out file paths
-                       .replaceAll("[*_`#>|]", " ")                 // markdown / table pipes
-                       .replaceAll("\\s+", " ")
-                       .strip();
-        return s;
-    }
-
-    /** pick a natural voice: $VYOM_VOICE if installed, else the first known-good one present. */
     private static String resolveVoice() {
         java.util.Set<String> have = installedVoices();
         String env = Env.get("VYOM_VOICE");
         if (env != null && !env.isBlank() && have.contains(env)) return env;
-        for (String v : new String[]{"Daniel", "Rishi", "Aman", "Tom", "Alex", "Fred"})  // natural male voices
+        for (String v : new String[]{"Daniel", "Rishi", "Aman", "Tom", "Alex", "Fred"})
             if (have.contains(v)) return v;
-        return null;   // system default
+        return null;
     }
 
     private static java.util.Set<String> installedVoices() {
         java.util.Set<String> s = new java.util.HashSet<>();
         try {
             Process p = new ProcessBuilder("say", "-v", "?").redirectErrorStream(true).start();
-            String out = new String(p.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
             p.waitFor();
             for (String line : out.split("\n")) {
-                String name = line.split("\\s{2,}")[0].trim();     // name is before the 2-space gap
+                String name = line.split("\\s{2,}")[0].trim();
                 int par = name.indexOf(" (");
-                if (par > 0) name = name.substring(0, par);         // "Samantha (English (US))" -> "Samantha"
+                if (par > 0) name = name.substring(0, par);
                 if (!name.isEmpty()) s.add(name);
             }
         } catch (Exception ignored) {}
         return s;
     }
 
-    public void stop() {
-        if (current != null) { current.destroy(); current = null; }
+    /** make text sound natural aloud: no markdown symbols, no raw URLs/paths. */
+    static String cleanForSpeech(String text) {
+        if (text == null) return "";
+        return text.replaceAll("https?://\\S+", " a link ")
+                   .replaceAll("(?:~|/Users)/\\S+", " ")
+                   .replaceAll("[*_`#>|]", " ")
+                   .replaceAll("\\s+", " ")
+                   .strip();
     }
 }

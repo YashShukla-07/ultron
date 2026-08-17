@@ -8,18 +8,18 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 /**
- * WakeWord - hands-free "Hey Vyom" listening, like Siri, fully offline.
+ * PortableVoice - the cross-platform, self-owned voice input engine (a {@link Wake}).
  *
- * Smoothness matters, so capture and transcription run on SEPARATE threads: a
- * capture thread reads the mic continuously (never blocked) and, using an
- * adaptive noise threshold, cuts each spoken utterance into a segment; a worker
- * thread transcribes segments with the local Whisper (biased toward "Vyom").
- * This way the mic is never deaf while Whisper is thinking.
+ * Java Sound captures the mic; whisper.cpp transcribes. Capture and transcription
+ * run on separate threads so the mic is never blocked. Instead of acoustic echo
+ * cancellation, the mic is simply MUTED while Vyom is speaking (setSpeaking) - no
+ * DSP - so Vyom can't hear itself. No macOS frameworks are used, so this works the
+ * same on any platform with Java Sound + whisper.cpp.
  *
- * "Hey Vyom, <command>" runs the command in one breath; a bare "Hey Vyom" arms it
- * so the next utterance is the command. Common mishearings are accepted.
+ * "Hey Vyom, <command>" in one breath, a bare "Vyom" arms it for a follow-up, and
+ * Java can arm() it between turns for continuous conversation.
  */
-public class WakeWord implements Wake {
+public class PortableVoice implements Wake {
 
     private static final AudioFormat FORMAT = new AudioFormat(16000f, 16, 1, true, false);
     private static final int END_SIL_MS = 420, MIN_MS = 200, MAX_MS = 7000, ARM_TIMEOUT_MS = 6000;
@@ -28,30 +28,27 @@ public class WakeWord implements Wake {
     private final SpeechToText stt;
     private Wake.Listener listener;
     private volatile boolean running = false, paused = false;
-    private volatile boolean speaking = false;   // Vyom is talking - listen only for interrupts
-    private volatile long cooldownUntil = 0;     // ignore audio just after Vyom speaks (its own echo)
+    private volatile boolean speaking = false;   // Vyom is talking -> mic muted (no self-hearing)
+    private volatile long cooldownUntil = 0;     // brief skip after unmuting
     private volatile boolean armed = false;
     private volatile long armedAt = 0;
     private Thread capThread, workThread;
-    private final BlockingQueue<byte[]> queue = new ArrayBlockingQueue<>(3);   // captured utterances awaiting transcription
+    private final BlockingQueue<byte[]> queue = new ArrayBlockingQueue<>(3);
 
-    public WakeWord(SpeechToText stt) { this.stt = stt; }
+    public PortableVoice(SpeechToText stt) { this.stt = stt; }
     public void setListener(Wake.Listener l) { this.listener = l; }
     public boolean isRunning() { return running; }
     public void setPaused(boolean p) { this.paused = p; }
-    /** while Vyom is speaking: keep listening, but only for an interrupt ("stop"/"vyom"). */
-    public void setSpeaking(boolean s) { this.speaking = s; }
-    /** arm for a follow-up: treat the next utterance as a command, no wake word needed. */
+    /** mute the mic entirely while Vyom speaks (no echo cancellation, so just don't listen). */
+    public void setSpeaking(boolean s) { this.speaking = s; if (!s) cooldownUntil = System.currentTimeMillis() + 250; }
     public void arm() { armed = true; armedAt = System.currentTimeMillis(); }
-    public boolean isArmed() { return armed; }
-    /** discard audio for the next `ms` (e.g. right after Vyom speaks, to skip its own echo). */
     public void cooldown(long ms) { cooldownUntil = System.currentTimeMillis() + ms; queue.clear(); }
 
     public void start() {
         if (running || stt == null || !stt.available()) return;
         running = true;
-        capThread = new Thread(this::captureLoop, "vyom-wake-capture"); capThread.setDaemon(true); capThread.start();
-        workThread = new Thread(this::workLoop, "vyom-wake-worker");   workThread.setDaemon(true); workThread.start();
+        capThread = new Thread(this::captureLoop, "vyom-portable-capture"); capThread.setDaemon(true); capThread.start();
+        workThread = new Thread(this::workLoop, "vyom-portable-worker");   workThread.setDaemon(true); workThread.start();
     }
 
     public void stop() {
@@ -61,7 +58,7 @@ public class WakeWord implements Wake {
         if (workThread != null) { workThread.interrupt(); workThread = null; }
     }
 
-    // ---- capture: read the mic continuously, cut utterances on silence ----
+    // ---- capture: read the mic continuously (muted while Vyom speaks), cut on silence ----
     private void captureLoop() {
         TargetDataLine line = null;
         try {
@@ -73,38 +70,39 @@ public class WakeWord implements Wake {
 
             byte[] buf = new byte[1024];
             ByteArrayOutputStream seg = new ByteArrayOutputStream();
-            java.util.ArrayDeque<byte[]> pre = new java.util.ArrayDeque<>();   // ~200ms pre-roll of recent audio
+            java.util.ArrayDeque<byte[]> pre = new java.util.ArrayDeque<>();
             boolean inSpeech = false;
             int segMs = 0, silMs = 0;
-            double floor = 0.005;                      // adaptive ambient-noise floor
+            double floor = 0.005;
 
             while (running && !Thread.currentThread().isInterrupted()) {
-                if (paused) {
-                    try { Thread.sleep(80); } catch (InterruptedException e) { return; }
+                if (paused || speaking) {   // muted: drain the line so stale audio doesn't pile up
+                    line.flush();
+                    try { Thread.sleep(60); } catch (InterruptedException e) { return; }
                     seg.reset(); pre.clear(); inSpeech = false; segMs = 0; silMs = 0;
                     continue;
                 }
                 int n = line.read(buf, 0, buf.length);
                 if (n <= 0) continue;
-                int chunkMs = n / 32;                  // 16-bit mono @16kHz: 32 bytes/ms
+                int chunkMs = n / 32;
                 double rms = rms(buf, n);
-                double thresh = Math.max(0.006, floor * 2.2);   // sensitive enough for a soft "Vyom"
+                double thresh = Math.max(0.006, floor * 2.2);
 
                 if (rms > thresh) {
                     if (!inSpeech) {
                         inSpeech = true; seg.reset(); segMs = 0;
-                        for (byte[] c : pre) { seg.write(c, 0, c.length); segMs += c.length / 32; }  // keep the soft onset
+                        for (byte[] c : pre) { seg.write(c, 0, c.length); segMs += c.length / 32; }
                     }
                     seg.write(buf, 0, n); segMs += chunkMs; silMs = 0;
                     if (segMs >= MAX_MS) { queue.offer(seg.toByteArray()); inSpeech = false; seg.reset(); segMs = 0; silMs = 0; }
                 } else {
-                    floor += (rms - floor) * 0.05;     // learn the room while it's quiet
-                    pre.addLast(java.util.Arrays.copyOf(buf, n));           // remember recent quiet audio
+                    floor += (rms - floor) * 0.05;
+                    pre.addLast(java.util.Arrays.copyOf(buf, n));
                     while (pre.size() > 6) pre.removeFirst();
                     if (inSpeech) {
                         seg.write(buf, 0, n); segMs += chunkMs; silMs += chunkMs;
                         if (silMs >= END_SIL_MS) {
-                            if (segMs >= MIN_MS) queue.offer(seg.toByteArray());   // hand off, keep listening
+                            if (segMs >= MIN_MS) queue.offer(seg.toByteArray());
                             inSpeech = false; seg.reset(); segMs = 0; silMs = 0;
                         }
                     }
@@ -116,7 +114,6 @@ public class WakeWord implements Wake {
         }
     }
 
-    // ---- worker: transcribe queued utterances, act on the wake word ----
     private void workLoop() {
         while (running && !Thread.currentThread().isInterrupted()) {
             byte[] pcm;
@@ -125,41 +122,35 @@ public class WakeWord implements Wake {
                 if (armed && System.currentTimeMillis() - armedAt > ARM_TIMEOUT_MS) armed = false;
                 continue;
             }
-            if (paused) continue;
+            if (paused || speaking) continue;
             handle(pcm);
         }
     }
 
     private void handle(byte[] pcm) {
         if (pcm.length < 16000 * 2 * MIN_MS / 1000) return;
-        if (!speaking && System.currentTimeMillis() < cooldownUntil) return;   // skip Vyom's own echo
+        if (System.currentTimeMillis() < cooldownUntil) return;
         Path wav;
-        try { wav = Files.createTempFile("vyom-wake", ".wav"); writeWav(pcm, wav); }
+        try { wav = Files.createTempFile("vyom-portable", ".wav"); writeWav(pcm, wav); }
         catch (Exception e) { return; }
         try {
-            // fast pass: tiny model detects the wake word almost instantly
-            String fast = stt.transcribe(wav, "Vyom. Hey Vyom.", true).toLowerCase().strip();
+            String fast = stt.transcribe(wav, "Vyom. Hey Vyom.", true).toLowerCase().strip();   // tiny model
             if (fast.isEmpty()) return;
-
-            if (speaking) {   // Vyom is talking - a SHORT "stop"/"vyom" is a barge-in; ignore its own long reply
-                if (fast.split("\\s+").length <= 3 && isInterrupt(fast) && listener != null) listener.onInterrupt();
-                return;
-            }
 
             int idx = wakeIndex(fast);
             if (idx >= 0) {
                 String cmd = fast.substring(idx).replaceFirst(WAKE_STRIP, "").strip();
-                if (cmd.isEmpty()) {          // bare "Vyom" -> arm + acknowledge instantly
+                if (cmd.isEmpty()) {
                     armed = true; armedAt = System.currentTimeMillis();
                     if (listener != null) listener.onArmed();
-                } else {                     // one-breath command -> re-read accurately with the base model
+                } else {
                     armed = false;
-                    String acc = stt.transcribe(wav, "Vyom.", false).toLowerCase().strip();
+                    String acc = stt.transcribe(wav, "Vyom.", false).toLowerCase().strip();   // base model
                     int ai = wakeIndex(acc);
                     String out = (ai >= 0) ? acc.substring(ai).replaceFirst(WAKE_STRIP, "").strip() : cmd;
                     if (listener != null && !out.isBlank()) listener.onCommand(out);
                 }
-            } else if (armed) {              // already heard "Vyom" - this utterance is the command
+            } else if (armed) {
                 armed = false;
                 String acc = stt.transcribe(wav, null, false).toLowerCase().strip();
                 if (listener != null && !acc.isBlank()) listener.onCommand(acc);
@@ -168,10 +159,6 @@ public class WakeWord implements Wake {
         } finally {
             try { Files.deleteIfExists(wav); } catch (Exception ignored) {}
         }
-    }
-
-    private static boolean isInterrupt(String t) {
-        return java.util.regex.Pattern.compile("\\b(stop|vyom|viom|byom|quiet|cancel|enough|shut up|wait|never ?mind)\\b").matcher(t).find();
     }
 
     private static int wakeIndex(String t) {
