@@ -62,7 +62,7 @@ public final class FastRouter {
         String g = goalRaw.strip().toLowerCase();
         if (g.isEmpty()) return null;
 
-        // requests that reference the phone or a URL are handled by the planner (phonectl / web)
+        // requests that reference the phone or a URL are handled by the planner (phone backend / web)
         boolean phoneOrUrl = g.contains("phone") || g.contains(" on my ") || g.contains("http")
                 || g.contains("www.") || g.contains(".com") || g.contains(".org") || g.contains(".net");
 
