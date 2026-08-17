@@ -272,6 +272,11 @@ public class VyomUI extends Application {
         // keep a shown image frame + orb-shift correctly placed when the window is resized
         fxLayer.widthProperty().addListener((o, a, b) -> repositionImageFrame());
         fxLayer.heightProperty().addListener((o, a, b) -> repositionImageFrame());
+        // also re-fit once the HUD panels have actually moved/resized (fullscreen <-> windowed),
+        // so the stage uses their fresh positions rather than stale ones
+        hudTop.boundsInParentProperty().addListener((o, a, b) -> repositionImageFrame());
+        hudRail.boundsInParentProperty().addListener((o, a, b) -> repositionImageFrame());
+        hudBottom.boundsInParentProperty().addListener((o, a, b) -> repositionImageFrame());
 
         // Siri-style glowing light hugging the bottom edge, shown while listening
         voiceGlow = new Region();
@@ -712,9 +717,10 @@ public class VyomUI extends Application {
                         ? hudTop.getBoundsInParent().getMaxY() : H * 0.10;
         double botT  = (hudBottom  != null && hudBottom.getBoundsInParent().getHeight() > 0)
                         ? hudBottom.getBoundsInParent().getMinY() : H * 0.86;
-        double stageL = 24, stageR = railL - gap;
-        double stageT = topB + gap, stageB = botT - gap;
-        double availW = (stageR - stageL), availH = (stageB - stageT);
+        // clamp to the window in case a bounds value is momentarily stale during a resize
+        double stageL = 24, stageR = Math.min(railL, W - 8) - gap;
+        double stageT = Math.max(topB, 0) + gap, stageB = Math.min(botT, H - 8) - gap;
+        double availW = Math.max(0, stageR - stageL), availH = Math.max(0, stageB - stageT);
         double cw, ch;
         if (availW / ar <= availH) { cw = availW; ch = availW / ar; }
         else { ch = availH; cw = availH * ar; }
@@ -730,6 +736,7 @@ public class VyomUI extends Application {
         if (W <= 0 || H <= 0) return;
         double[] g = imageStage(imageAr);
         double cw = g[0], ch = g[1], cx = g[2], cy = g[3], pad = g[4];
+        if (cw < 60 || ch < 60) return;   // stage not sensible yet (mid-transition) - try again next tick
         double fw = cw + 2 * pad, fh = ch + 2 * pad;
         if (imageFrame.getChildren().get(0) instanceof ImageView iv) { iv.setFitWidth(cw); iv.setFitHeight(ch); }
         imageFrame.setPrefSize(fw, fh); imageFrame.setMaxSize(fw, fh); imageFrame.setMinSize(fw, fh);
