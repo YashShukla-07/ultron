@@ -30,6 +30,10 @@ public class CloudModel {
         return new CloudModel("mistral", "MISTRAL_API_KEY",
             "https://api.mistral.ai/v1/chat/completions", "mistral-large-latest", false);
     }
+    public static CloudModel mistralSmall() {   // fast, clean output - the reliable default
+        return new CloudModel("mistral-small", "MISTRAL_API_KEY",
+            "https://api.mistral.ai/v1/chat/completions", "mistral-small-latest", false);
+    }
     public static CloudModel openrouterSuper() {
         return new CloudModel("or-super", "OPENROUTER_API_KEY",
             "https://openrouter.ai/api/v1/chat/completions", "nvidia/nemotron-3-super-120b-a12b:free", false);

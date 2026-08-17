@@ -39,20 +39,13 @@ public class VyomCore {
 
         // router built first so tools that answer with an LLM (AskTool) can use the
         // fast cloud race instead of only local ollama
+        // only models that actually work: Groq's IDs are stale and OpenRouter dropped free access,
+        // so the pool is Mistral (fast + reliable) + Gemini.
         router = new AiRouter()
-                .addCloud(CloudModel.groqInstant())
-                .addCloud(CloudModel.groq())
-                .addCloud(CloudModel.groqGemma())
+                .addCloud(CloudModel.mistralSmall())
                 .addCloud(CloudModel.mistral())
-                .addCloud(CloudModel.openrouterSuper())
-                .addCloud(CloudModel.openrouterUltra())
-                .addCloud(CloudModel.openrouterGemma())
-                .addCloud(CloudModel.orDeepseek())
-                .addCloud(CloudModel.orLlama())
-                .addCloud(CloudModel.orQwen())
-                .addCloud(CloudModel.orQwenCoder())
-                .addCloud(CloudModel.geminiPro())
-                .addCloud(CloudModel.gemini());
+                .addCloud(CloudModel.gemini())
+                .addCloud(CloudModel.geminiPro());
 
         registry = new Registry();
         registry.register(new ClockTool());

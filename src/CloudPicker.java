@@ -20,25 +20,26 @@ public class CloudPicker {
 
     public static List<String> order(String goal) {
         String g = goal.toLowerCase().strip();
+        // Working pool only: mistral-small (fast), mistral (large), gemini (flash), gemini-pro.
+        // The race takes the top 3; mistral-small usually wins (~0.5s).
 
         if (IMAGE_WORDS.stream().anyMatch(g::contains))
-            return List.of("gemini", "groq", "or-super", "mistral");
+            return List.of("gemini", "mistral-small", "mistral");
 
-        // chat -> biggest brain for the most alive voice
+        // chat -> a richer model for personality
         if (CHAT_WORDS.stream().anyMatch(w -> g.equals(w) || g.startsWith(w + " ") || g.contains(" " + w)))
-            return List.of("or-ultra", "or-super", "groq", "mistral");
+            return List.of("mistral", "gemini", "mistral-small");
 
-        // list / extraction tasks need the sharpest model to pull clean data from messy text
-        if (g.contains("list") || g.contains("give me the")
-        || g.matches(".*\\b\\d{2,}\\b.*"))
-            return List.of("or-ultra", "or-super", "or-qwen", "gemini-pro", "groq", "mistral");
+        // list / hard / code -> the sharper models first
+        if (g.contains("list") || g.contains("give me the") || g.matches(".*\\b\\d{2,}\\b.*"))
+            return List.of("mistral", "gemini-pro", "gemini", "mistral-small");
 
         if (HARD_WORDS.stream().anyMatch(g::contains))
-            return List.of("or-ultra", "or-llama", "gemini-pro", "or-super", "groq", "mistral");
+            return List.of("mistral", "gemini-pro", "gemini", "mistral-small");
 
         if (CODE_WORDS.stream().anyMatch(g::contains))
-            return List.of("or-coder", "or-deepseek", "or-super", "groq", "or-llama", "mistral", "or-ultra");
+            return List.of("mistral", "gemini-pro", "mistral-small", "gemini");
 
-        return List.of("groq", "or-gemma", "or-deepseek", "or-super", "mistral", "or-ultra");
+        return List.of("mistral-small", "gemini", "mistral");   // default: fastest first
     }
 }
