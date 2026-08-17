@@ -26,9 +26,9 @@ public class AskTool implements Tool {
         Object question = args.get("question");
         if (question == null) return ToolResult.fail("missing arg: question");
 
-        // recent dialogue so follow-ups understand the flow ("it", "that", "the last one"),
-        // budgeted: sent only when the question actually references it, and capped to 8 turns.
-        String flow = conversation != null ? conversation.contextFor(question.toString(), 8) : "";
+        // recent dialogue so answers always understand the flow ("it", "that", "the last one"):
+        // the FULL rolling memory of the last 20 turns, so Vyom keeps continuity across the chat.
+        String flow = conversation != null ? conversation.flowContext() : "";
 
         // speak as Vyom: warm, capable, honest, occasionally witty
         String prompt = Personality.voice(question.toString(),

@@ -123,7 +123,7 @@ public class AiPlanner {
         return "You convert a goal into steps for a tool-running system.\n\n"
                 + "Available tools:\n" + catalog + "\n"
                 + memory.forPrompt()
-                + conversation.contextFor(goal, 6)   // context budget: only when the goal references it
+                + conversation.contextFor(goal, 20)  // full 20-turn context when the goal references earlier turns
                 + "Example - goal: save a poem to poem.txt\n"
                 + "fs.write | path=poem.txt | content=Roses are red\\nviolets are blue\n\n"
                 + "Example - goal: explain what a variable is\n"
