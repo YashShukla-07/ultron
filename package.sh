@@ -21,7 +21,7 @@ JDK="$(/usr/bin/dirname "$(/usr/bin/dirname "$(command -v jpackage)")")"
 BUILD=build
 DIST=dist
 APPNAME=Vyom
-MODULES="java.base,java.desktop,java.management,java.logging,java.net.http,jdk.unsupported,jdk.crypto.ec,javafx.controls,javafx.graphics"
+MODULES="java.base,java.desktop,java.management,jdk.management,java.logging,java.net.http,jdk.unsupported,jdk.crypto.ec,javafx.controls,javafx.graphics"
 LIBCP="lib/*"   # extra jars (PDFBox) on the app classpath
 
 echo "==> clean"
