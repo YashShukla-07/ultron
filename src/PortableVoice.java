@@ -28,9 +28,8 @@ public class PortableVoice implements Wake {
     private final SpeechToText stt;
     private Wake.Listener listener;
     private volatile boolean running = false, paused = false;
-    private volatile boolean speaking = false;   // Vyom is talking -> listen only for a barge-in
-    private volatile String spokenText = "";     // what Vyom is saying, to subtract its own words
-    private volatile long cooldownUntil = 0;     // brief skip after Vyom stops
+    private volatile boolean speaking = false;   // Vyom is talking -> mic muted (it finishes uninterrupted)
+    private volatile long cooldownUntil = 0;     // brief skip after Vyom stops (reverb tail)
     private volatile boolean armed = false;
     private volatile long armedAt = 0;
     private Thread capThread, workThread;
@@ -40,10 +39,8 @@ public class PortableVoice implements Wake {
     public void setListener(Wake.Listener l) { this.listener = l; }
     public boolean isRunning() { return running; }
     public void setPaused(boolean p) { this.paused = p; }
-    /** keep listening while Vyom speaks, but only for a barge-in (its own words are cancelled by text). */
-    // keep spokenText after speech so the auto-listen follow-up can reject Vyom's own echo/reverb
+    /** mute the mic entirely while Vyom speaks (no echo cancellation - it just doesn't listen). */
     public void setSpeaking(boolean s) { this.speaking = s; if (!s) cooldownUntil = System.currentTimeMillis() + 900; }
-    public void setSpokenText(String t) { this.spokenText = t == null ? "" : t.toLowerCase(); }
     public void arm() { armed = true; armedAt = System.currentTimeMillis(); }
     public void cooldown(long ms) { cooldownUntil = System.currentTimeMillis() + ms; queue.clear(); }
 
@@ -79,7 +76,7 @@ public class PortableVoice implements Wake {
             double floor = 0.005;
 
             while (running && !Thread.currentThread().isInterrupted()) {
-                if (paused) {   // SPEAK button active: fully muted
+                if (paused || speaking) {   // SPEAK active or Vyom talking: mic fully muted
                     line.flush();
                     try { Thread.sleep(60); } catch (InterruptedException e) { return; }
                     seg.reset(); pre.clear(); inSpeech = false; segMs = 0; silMs = 0;
@@ -90,9 +87,6 @@ public class PortableVoice implements Wake {
                 int chunkMs = n / 32;
                 double rms = rms(buf, n);
                 double thresh = Math.max(0.006, floor * 2.2);
-                // while Vyom is speaking, only capture clearly-loud audio (you barging in), so
-                // whisper isn't run on quiet echo constantly - big CPU saver during replies
-                if (speaking) thresh = Math.max(thresh, 0.028);
 
                 if (rms > thresh) {
                     if (!inSpeech) {
@@ -128,7 +122,7 @@ public class PortableVoice implements Wake {
                 if (armed && System.currentTimeMillis() - armedAt > ARM_TIMEOUT_MS) armed = false;
                 continue;
             }
-            if (paused) continue;
+            if (paused || speaking) continue;
             handle(pcm);
         }
     }
@@ -143,14 +137,6 @@ public class PortableVoice implements Wake {
             String fast = stt.transcribe(wav, "Vyom. Hey Vyom.", true).toLowerCase().strip();   // tiny model
             if (fast.isEmpty()) return;
 
-            if (speaking) {
-                // our own echo-cancel: remove the words Vyom is saying; if a "stop"/"vyom" is
-                // left over, that's the user barging in (Vyom's own words never survive this).
-                String residual = subtractSpoken(fast);
-                if (!residual.isBlank() && isInterrupt(residual) && listener != null) listener.onInterrupt();
-                return;
-            }
-
             int idx = wakeIndex(fast);
             if (idx >= 0) {
                 String cmd = fast.substring(idx).replaceFirst(WAKE_STRIP, "").strip();
@@ -164,30 +150,15 @@ public class PortableVoice implements Wake {
                     String out = (ai >= 0) ? acc.substring(ai).replaceFirst(WAKE_STRIP, "").strip() : cmd;
                     if (listener != null && !out.isBlank()) listener.onCommand(out);
                 }
-            } else if (armed) {              // follow-up: subtract Vyom's own words so its echo isn't a command
+            } else if (armed) {              // follow-up after "Vyom" - this utterance is the command
                 armed = false;
                 String acc = stt.transcribe(wav, null, false).toLowerCase().strip();
-                String cmd = subtractSpoken(acc);
-                spokenText = "";             // consumed
-                if (listener != null && !cmd.isBlank()) listener.onCommand(cmd);
+                if (listener != null && !acc.isBlank()) listener.onCommand(acc);
             }
         } catch (Exception ignored) {
         } finally {
             try { Files.deleteIfExists(wav); } catch (Exception ignored) {}
         }
-    }
-
-    /** drop every word that appears in Vyom's current spoken text; keep what's left (the user). */
-    private String subtractSpoken(String heard) {
-        if (spokenText.isEmpty()) return heard;
-        java.util.Set<String> mine = new java.util.HashSet<>(java.util.Arrays.asList(spokenText.split("\\W+")));
-        StringBuilder r = new StringBuilder();
-        for (String w : heard.split("\\W+")) if (!w.isEmpty() && !mine.contains(w)) r.append(w).append(' ');
-        return r.toString().strip();
-    }
-
-    private static boolean isInterrupt(String t) {
-        return java.util.regex.Pattern.compile("\\b(stop|vyom|viom|byom|quiet|cancel|enough|wait|shut up)\\b").matcher(t).find();
     }
 
     private static int wakeIndex(String t) {

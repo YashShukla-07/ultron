@@ -111,8 +111,13 @@ public class VyomUI extends Application {
         voiceOut.setSpeechListener(new VoiceOutput.SpeechListener(){
             public void onSpeakStart(){ if (wake != null) wake.setSpeaking(true); }   // keep listening for "stop"
             public void onSpeakEnd(){
-                // Vyom only responds when you say "Vyom" - no auto-listen loop that hears its own echo
                 if (wake != null) { wake.setSpeaking(false); wake.cooldown(900); }
+                // continuous conversation: listen for a follow-up. Safe now - the mic was muted the
+                // whole time Vyom spoke, so there's no echo to loop on.
+                if (wake != null && wake.isRunning() && lastInputVoice
+                        && (voiceIn == null || !voiceIn.isListening())) {
+                    Platform.runLater(() -> { wake.arm(); voiceState.setText("LISTENING…"); setVoiceGlow(true); armGlowTimeout(); });
+                }
             }
         });
 
@@ -444,12 +449,10 @@ public class VyomUI extends Application {
                 if (looksLikeImage(reply)) {
                     // don't echo the raw "image saved (...): /path"; show a clean line + animation
                     maybeShowImage(reply);
-                    if (wake != null) wake.setSpokenText("Here is your image");
                     voiceOut.speak("Here is your image",
                         d -> Platform.runLater(() -> typeMsg("VYOM", "Here's your image.", d > 0 ? d : speechDurationMs("Here is your image"))));
                 } else if (worthSpeaking(reply)) {
                     // type the text out letter-by-letter, over the voice's exact duration
-                    if (wake != null) wake.setSpokenText(reply);   // so it can cancel its own words for barge-in
                     voiceOut.speak(reply, d -> Platform.runLater(() -> typeMsg("VYOM", reply, d > 0 ? d : speechDurationMs(reply))));
                 } else {
                     addMsg("VYOM", reply);    // not spoken -> show immediately
