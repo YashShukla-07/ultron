@@ -28,7 +28,7 @@ public class WakeWord {
     }
 
     private static final AudioFormat FORMAT = new AudioFormat(16000f, 16, 1, true, false);
-    private static final int END_SIL_MS = 420, MIN_MS = 250, MAX_MS = 7000, ARM_TIMEOUT_MS = 6000;
+    private static final int END_SIL_MS = 420, MIN_MS = 200, MAX_MS = 7000, ARM_TIMEOUT_MS = 6000;
     private static final String WAKE_STRIP = "^(hey\\s+|ok\\s+|okay\\s+)?(vyom|viom|vayom|vyaom|byom|beyom|vium|bium)[\\s,\\.!]*";
 
     private final SpeechToText stt;
@@ -76,28 +76,34 @@ public class WakeWord {
 
             byte[] buf = new byte[1024];
             ByteArrayOutputStream seg = new ByteArrayOutputStream();
+            java.util.ArrayDeque<byte[]> pre = new java.util.ArrayDeque<>();   // ~200ms pre-roll of recent audio
             boolean inSpeech = false;
             int segMs = 0, silMs = 0;
-            double floor = 0.006;                      // adaptive ambient-noise floor
+            double floor = 0.005;                      // adaptive ambient-noise floor
 
             while (running && !Thread.currentThread().isInterrupted()) {
                 if (paused) {
                     try { Thread.sleep(80); } catch (InterruptedException e) { return; }
-                    seg.reset(); inSpeech = false; segMs = 0; silMs = 0;
+                    seg.reset(); pre.clear(); inSpeech = false; segMs = 0; silMs = 0;
                     continue;
                 }
                 int n = line.read(buf, 0, buf.length);
                 if (n <= 0) continue;
                 int chunkMs = n / 32;                  // 16-bit mono @16kHz: 32 bytes/ms
                 double rms = rms(buf, n);
-                double thresh = Math.max(0.010, floor * 3.5);   // speak = clearly above the noise floor
+                double thresh = Math.max(0.006, floor * 2.2);   // sensitive enough for a soft "Vyom"
 
                 if (rms > thresh) {
-                    if (!inSpeech) { inSpeech = true; seg.reset(); segMs = 0; }
+                    if (!inSpeech) {
+                        inSpeech = true; seg.reset(); segMs = 0;
+                        for (byte[] c : pre) { seg.write(c, 0, c.length); segMs += c.length / 32; }  // keep the soft onset
+                    }
                     seg.write(buf, 0, n); segMs += chunkMs; silMs = 0;
                     if (segMs >= MAX_MS) { queue.offer(seg.toByteArray()); inSpeech = false; seg.reset(); segMs = 0; silMs = 0; }
                 } else {
                     floor += (rms - floor) * 0.05;     // learn the room while it's quiet
+                    pre.addLast(java.util.Arrays.copyOf(buf, n));           // remember recent quiet audio
+                    while (pre.size() > 6) pre.removeFirst();
                     if (inSpeech) {
                         seg.write(buf, 0, n); segMs += chunkMs; silMs += chunkMs;
                         if (silMs >= END_SIL_MS) {
