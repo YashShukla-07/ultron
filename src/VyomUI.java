@@ -266,6 +266,9 @@ public class VyomUI extends Application {
 
         fxLayer = new Pane();
         fxLayer.setPickOnBounds(false);   // only the frame/particles catch clicks; empty area passes through
+        // keep a shown image frame + orb-shift correctly placed when the window is resized
+        fxLayer.widthProperty().addListener((o, a, b) -> repositionImageFrame());
+        fxLayer.heightProperty().addListener((o, a, b) -> repositionImageFrame());
 
         // Siri-style glowing light hugging the bottom edge, shown while listening
         voiceGlow = new Region();
@@ -683,6 +686,19 @@ public class VyomUI extends Application {
         tt.setToX(tx); tt.setInterpolator(Interpolator.EASE_BOTH); tt.play();
         ScaleTransition sc = new ScaleTransition(Duration.millis(520), orb);
         sc.setToX(scale); sc.setToY(scale); sc.setInterpolator(Interpolator.EASE_BOTH); sc.play();
+    }
+
+    /** keep a shown image frame (and the orb's shift) placed correctly after a window resize. */
+    private void repositionImageFrame(){
+        if (imageFrame == null) return;
+        double W = fxLayer.getWidth(), H = fxLayer.getHeight();
+        if (W <= 0 || H <= 0) return;
+        double fw = imageFrame.getWidth() > 0 ? imageFrame.getWidth() : imageFrame.getPrefWidth();
+        double fh = imageFrame.getHeight() > 0 ? imageFrame.getHeight() : imageFrame.getPrefHeight();
+        imageFrame.setTranslateX(0); imageFrame.setTranslateY(0);
+        imageFrame.setLayoutX(W * 0.60 - fw / 2);
+        imageFrame.setLayoutY(H / 2 - fh / 2);
+        orb.setTranslateX(-W * 0.16);   // keep the orb's leftward shift proportional to the new width
     }
 
     /** dismiss the shown image: burst into particles, one returns to the orb, orb re-centers. */
