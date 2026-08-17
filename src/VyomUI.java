@@ -91,6 +91,7 @@ public class VyomUI extends Application {
     private Region voiceGlow;      // Siri-style bottom-edge glow while taking voice input
     private FadeTransition glowPulse;
     private Timeline currentType;  // the reply currently typing out (so it can be interrupted)
+    private volatile boolean lastInputVoice = false;   // was the current turn started by voice? (for auto follow-up)
     private StackPane imageFrame;  // the orb-emitted image frame currently shown (null if none)
 
     // detect a saved image path in engine output, so we can show it inline
@@ -109,7 +110,18 @@ public class VyomUI extends Application {
         // pause wake-word listening while Vyom is talking, so it never hears itself say "Vyom"
         voiceOut.setSpeechListener(new VoiceOutput.SpeechListener(){
             public void onSpeakStart(){ if (wake != null) wake.setSpeaking(true); }   // keep listening for "stop"
-            public void onSpeakEnd(){ if (wake != null) wake.setSpeaking(false); }
+            public void onSpeakEnd(){
+                if (wake != null) wake.setSpeaking(false);
+                // continuous conversation: after a voice-driven reply, keep listening for a follow-up
+                if (wake != null && wake.isRunning() && lastInputVoice
+                        && (voiceIn == null || !voiceIn.isListening())) {
+                    Platform.runLater(() -> {
+                        wake.arm();
+                        voiceState.setText("LISTENING…");
+                        setVoiceGlow(true); armGlowTimeout();
+                    });
+                }
+            }
         });
 
         Scanner sharedIn = new Scanner(System.in);
@@ -231,7 +243,7 @@ public class VyomUI extends Application {
         cmd.setStyle("-fx-background-color:rgba(240,144,46,0.06);-fx-text-fill:"+INK+";-fx-font-family:"+MONO+";"
             +"-fx-prompt-text-fill:#7a481a;-fx-background-radius:20;-fx-padding:10 16;"
             +"-fx-border-color:"+STROKE+";-fx-border-radius:20;");
-        cmd.setOnAction(e -> { String t=cmd.getText().strip(); if(!t.isEmpty()){ submit(t); cmd.clear(); } });
+        cmd.setOnAction(e -> { String t=cmd.getText().strip(); if(!t.isEmpty()){ lastInputVoice = false; submit(t); cmd.clear(); } });
 
         VBox voice = new VBox(10, backends, voiceState, mic, cmd);
         voice.setAlignment(Pos.CENTER);
@@ -343,8 +355,9 @@ public class VyomUI extends Application {
         if (!stt.available()) { log("wake word off - Whisper not set up"); return; }
         wake = new WakeWord(stt);
         wake.setListener(new WakeWord.Listener(){
-            public void onCommand(String cmd){ Platform.runLater(() -> { setVoiceGlow(false); orb.setThinking(); submit(cmd); }); }
+            public void onCommand(String cmd){ Platform.runLater(() -> { lastInputVoice = true; setVoiceGlow(false); orb.setThinking(); submit(cmd); }); }
             public void onArmed(){ Platform.runLater(() -> {
+                lastInputVoice = true;
                 voiceState.setText("LISTENING…"); setVoiceGlow(true); armGlowTimeout();
                 String ack = ACKS[(int)(Math.random()*ACKS.length)];   // answer when called by name
                 addMsg("VYOM", ack);          // show instantly
@@ -403,6 +416,7 @@ public class VyomUI extends Application {
                     if (wake != null) wake.setPaused(false);   // resume wake listening after SPEAK
                     voiceState.setText(idlePrompt());
                     if (!heard.isBlank()) {
+                        lastInputVoice = true;
                         submit(heard);
                     } else {
                         orb.setIdle();

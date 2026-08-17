@@ -46,6 +46,9 @@ public class WakeWord {
     public void setPaused(boolean p) { this.paused = p; }
     /** while Vyom is speaking: keep listening, but only for an interrupt ("stop"/"vyom"). */
     public void setSpeaking(boolean s) { this.speaking = s; }
+    /** arm for a follow-up: treat the next utterance as a command, no wake word needed. */
+    public void arm() { armed = true; armedAt = System.currentTimeMillis(); }
+    public boolean isArmed() { return armed; }
 
     public void start() {
         if (running || stt == null || !stt.available()) return;
