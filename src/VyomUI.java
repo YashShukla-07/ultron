@@ -93,6 +93,8 @@ public class VyomUI extends Application {
     private Timeline currentType;  // the reply currently typing out (so it can be interrupted)
     private volatile boolean lastInputVoice = false;   // was the current turn started by voice? (for auto follow-up)
     private StackPane imageFrame;  // the orb-emitted image frame currently shown (null if none)
+    private Node hudTop, hudRail, hudBottom;   // HUD regions the image must not cover
+    private double imageAr = 1.0;  // aspect ratio of the shown image (for re-layout on resize)
 
     // detect a saved image path in engine output, so we can show it inline
     private static final Pattern IMG_PATH =
@@ -263,6 +265,7 @@ public class VyomUI extends Application {
         hud.setRight(rail);
         hud.setBottom(voice);
         hud.setPickOnBounds(false);
+        hudTop = top; hudRail = rail; hudBottom = voice;   // the image is staged clear of these
 
         fxLayer = new Pane();
         fxLayer.setPickOnBounds(false);   // only the frame/particles catch clicks; empty area passes through
@@ -632,25 +635,20 @@ public class VyomUI extends Application {
             if (W <= 0 || H <= 0) { showThumbnail(f); return; }
             if (imageFrame != null) { StackPane old = imageFrame; imageFrame = null; burst(old); }
 
-            double scale = 0.58;                        // shrink the orb down so the image is the hero
-            double tx = -W * 0.24;                       // push it left (a little overlap with the image is fine)
-            double orbR   = Math.min(W, H) * 0.34 * scale;
-            double orbCX  = W / 2 + tx;
-            double emitX  = orbCX + orbR * 0.8, emitY = H / 2;
-            double frameCX = W * 0.62, frameCY = H / 2;
-
-            // size the frame to the image's OWN aspect ratio (no empty bars) and make it big
+            // size the frame to the image's OWN aspect ratio (no empty bars), staged clear of the HUD
             Image img = new Image(f.toURI().toString());        // sync load: we need its real dimensions now
             double ar = (img.getWidth() > 0 && img.getHeight() > 0) ? img.getWidth() / img.getHeight() : 1.0;
-            double pad = 10;
-            double boxW = Math.min(W * 0.46, (W - frameCX - 20) * 2);   // fill the right area, stay inside the edge
-            double boxH = H * 0.80;
-            double cw, ch;
-            if (boxW / ar <= boxH) { cw = boxW; ch = boxW / ar; } else { ch = boxH; cw = boxH * ar; }
+            imageAr = ar;
+            double[] g = imageStage(ar);
+            double cw = g[0], ch = g[1], frameCX = g[2], frameCY = g[3], pad = g[4];
             double fw = cw + 2 * pad, fh = ch + 2 * pad;
-            if (fw < 220) { showThumbnail(f); return; }         // window too small to stage it big
+            if (fw < 220 || ch < 120) { showThumbnail(f); return; }   // window too small to stage it big
 
-            animateOrb(tx, scale);                       // orb: shift left + shrink (image renders above it)
+            // shrink + shift the orb left so it peeks out beside the image (overlap is fine)
+            double scale = 0.60, tx = -W * 0.18;
+            double orbR  = Math.min(W, H) * 0.34 * scale;
+            double emitX = W / 2 + tx + orbR * 0.8, emitY = H / 2;
+            animateOrb(tx, scale);                       // image renders above the orb
 
             ImageView iv = new ImageView(img);
             iv.setPreserveRatio(true); iv.setSmooth(true);
@@ -699,17 +697,46 @@ public class VyomUI extends Application {
         sc.setToX(scale); sc.setToY(scale); sc.setInterpolator(Interpolator.EASE_BOTH); sc.play();
     }
 
+    /**
+     * Geometry for the shown image, staged in the open area LEFT of the transcript/activity rail,
+     * ABOVE the bottom voice bar, and BELOW the top telemetry bar. It may overlap the orb (which
+     * lives in that open area) but never the HUD panels. Returns [contentW, contentH, cx, cy, pad].
+     */
+    private double[] imageStage(double ar){
+        double W = fxLayer.getWidth(), H = fxLayer.getHeight();
+        double pad = 10, gap = 18;
+        // real edges of the HUD panels (fall back to fractions before they've been laid out)
+        double railL = (hudRail    != null && hudRail.getBoundsInParent().getWidth()  > 0)
+                        ? hudRail.getBoundsInParent().getMinX() : W * 0.80;
+        double topB  = (hudTop     != null && hudTop.getBoundsInParent().getHeight()  > 0)
+                        ? hudTop.getBoundsInParent().getMaxY() : H * 0.10;
+        double botT  = (hudBottom  != null && hudBottom.getBoundsInParent().getHeight() > 0)
+                        ? hudBottom.getBoundsInParent().getMinY() : H * 0.86;
+        double stageL = 24, stageR = railL - gap;
+        double stageT = topB + gap, stageB = botT - gap;
+        double availW = (stageR - stageL), availH = (stageB - stageT);
+        double cw, ch;
+        if (availW / ar <= availH) { cw = availW; ch = availW / ar; }
+        else { ch = availH; cw = availH * ar; }
+        double cx = stageR - cw / 2 - pad;          // hug the right of the stage (just left of the rail)
+        double cy = (stageT + stageB) / 2;
+        return new double[]{ cw, ch, cx, cy, pad };
+    }
+
     /** keep a shown image frame (and the orb's shift) placed correctly after a window resize. */
     private void repositionImageFrame(){
         if (imageFrame == null) return;
         double W = fxLayer.getWidth(), H = fxLayer.getHeight();
         if (W <= 0 || H <= 0) return;
-        double fw = imageFrame.getWidth() > 0 ? imageFrame.getWidth() : imageFrame.getPrefWidth();
-        double fh = imageFrame.getHeight() > 0 ? imageFrame.getHeight() : imageFrame.getPrefHeight();
+        double[] g = imageStage(imageAr);
+        double cw = g[0], ch = g[1], cx = g[2], cy = g[3], pad = g[4];
+        double fw = cw + 2 * pad, fh = ch + 2 * pad;
+        if (imageFrame.getChildren().get(0) instanceof ImageView iv) { iv.setFitWidth(cw); iv.setFitHeight(ch); }
+        imageFrame.setPrefSize(fw, fh); imageFrame.setMaxSize(fw, fh); imageFrame.setMinSize(fw, fh);
         imageFrame.setTranslateX(0); imageFrame.setTranslateY(0);
-        imageFrame.setLayoutX(W * 0.62 - fw / 2);
-        imageFrame.setLayoutY(H / 2 - fh / 2);
-        orb.setTranslateX(-W * 0.24);   // keep the orb's leftward shift proportional to the new width
+        imageFrame.setLayoutX(cx - fw / 2);
+        imageFrame.setLayoutY(cy - fh / 2);
+        orb.setTranslateX(-W * 0.18);   // keep the orb's leftward shift proportional to the new width
     }
 
     /** dismiss the shown image: burst into particles, one returns to the orb, orb re-centers. */
