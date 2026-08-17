@@ -632,26 +632,31 @@ public class VyomUI extends Application {
             if (W <= 0 || H <= 0) { showThumbnail(f); return; }
             if (imageFrame != null) { StackPane old = imageFrame; imageFrame = null; burst(old); }
 
-            double scale = 0.58;                        // shrink the orb well down so the image can be the hero
-            double tx = -W * 0.24;                       // and push it further left to clear the frame
-            double orbR   = Math.min(W, H) * 0.34 * scale;   // orb radius on screen after the shrink
+            double scale = 0.58;                        // shrink the orb down so the image is the hero
+            double tx = -W * 0.24;                       // push it left (a little overlap with the image is fine)
+            double orbR   = Math.min(W, H) * 0.34 * scale;
             double orbCX  = W / 2 + tx;
             double emitX  = orbCX + orbR * 0.8, emitY = H / 2;
-            double frameCX = W * 0.64, frameCY = H / 2;
+            double frameCX = W * 0.62, frameCY = H / 2;
 
-            // image is the hero: clearly bigger than the orb, but kept clear of it and inside the window edge
-            double maxHalf = Math.min(frameCX - (orbCX + orbR + 26), W - frameCX - 26);
-            if (maxHalf < 150) { showThumbnail(f); return; }   // window too small to stage it big
-            double fw = Math.min(Math.min(W * 0.46, H * 0.82), maxHalf * 2), fh = fw * 0.72;
+            // size the frame to the image's OWN aspect ratio (no empty bars) and make it big
+            Image img = new Image(f.toURI().toString());        // sync load: we need its real dimensions now
+            double ar = (img.getWidth() > 0 && img.getHeight() > 0) ? img.getWidth() / img.getHeight() : 1.0;
+            double pad = 10;
+            double boxW = Math.min(W * 0.46, (W - frameCX - 20) * 2);   // fill the right area, stay inside the edge
+            double boxH = H * 0.80;
+            double cw, ch;
+            if (boxW / ar <= boxH) { cw = boxW; ch = boxW / ar; } else { ch = boxH; cw = boxH * ar; }
+            double fw = cw + 2 * pad, fh = ch + 2 * pad;
+            if (fw < 220) { showThumbnail(f); return; }         // window too small to stage it big
 
-            animateOrb(tx, scale);                       // orb: shift left + shrink
+            animateOrb(tx, scale);                       // orb: shift left + shrink (image renders above it)
 
-            Image img = new Image(f.toURI().toString(), true);
             ImageView iv = new ImageView(img);
             iv.setPreserveRatio(true); iv.setSmooth(true);
-            iv.setFitWidth(fw - 16); iv.setFitHeight(fh - 16);
+            iv.setFitWidth(cw); iv.setFitHeight(ch);
             StackPane frame = new StackPane(iv);
-            frame.setPadding(new Insets(8));
+            frame.setPadding(new Insets(pad));
             frame.setPrefSize(fw, fh); frame.setMaxSize(fw, fh); frame.setMinSize(fw, fh);
             frame.setStyle("-fx-background-color:rgba(10,6,3,0.78);-fx-background-radius:14;"
                          + "-fx-border-color:"+AMBER+";-fx-border-width:1.5;-fx-border-radius:14;");
@@ -702,7 +707,7 @@ public class VyomUI extends Application {
         double fw = imageFrame.getWidth() > 0 ? imageFrame.getWidth() : imageFrame.getPrefWidth();
         double fh = imageFrame.getHeight() > 0 ? imageFrame.getHeight() : imageFrame.getPrefHeight();
         imageFrame.setTranslateX(0); imageFrame.setTranslateY(0);
-        imageFrame.setLayoutX(W * 0.64 - fw / 2);
+        imageFrame.setLayoutX(W * 0.62 - fw / 2);
         imageFrame.setLayoutY(H / 2 - fh / 2);
         orb.setTranslateX(-W * 0.24);   // keep the orb's leftward shift proportional to the new width
     }
