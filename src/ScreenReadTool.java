@@ -70,12 +70,28 @@ public class ScreenReadTool implements Tool {
 
             Map<String, Object> vArgs = new LinkedHashMap<>();
             vArgs.put("path", temp.toString());
-            vArgs.put("question", question);
+            vArgs.put("question", ground(question));   // forbid invented content - report only what's visible
             return vision.run(vArgs);
 
         } finally {
             try { Files.deleteIfExists(temp); } catch (Exception ignored) {}
         }
+    }
+
+    /**
+     * Wrap the user's request with strict grounding so a small vision model reports ONLY what is
+     * literally on the screen instead of inventing plausible-sounding content (the fabrication the
+     * user hit: fake "Inbox" messages). If it can't see what was asked, it must say so.
+     */
+    private static String ground(String question) {
+        String req = (question == null || question.isBlank())
+                ? "Describe what is currently on the screen and read the visible text."
+                : question.strip();
+        return "This is a screenshot of the user's Mac screen right now. Answer their request using ONLY "
+             + "what is actually visible in THIS image. Read any text, names, numbers, and messages EXACTLY "
+             + "as they appear - do not paraphrase or guess them. If what they asked about is not visible on "
+             + "the screen, say so plainly (e.g. 'I don't see any messages open'). NEVER invent, assume, or "
+             + "describe anything that is not literally shown in this screenshot.\n\nUser's request: " + req;
     }
 
     /** In-process grab via AWT Robot. Returns false if it throws or the frame is blank/black. */

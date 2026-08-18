@@ -76,13 +76,16 @@ public class VisionTool implements Tool {
 
         String dataUri = "data:image/jpeg;base64," + b64;
 
+        // Prefer Gemini: it's the most reliable/accurate at actually reading a screen. The small free
+        // OpenRouter models are fallbacks only - they tend to invent content when unsure (the "fake
+        // Inbox" fabrication), so we don't lead with them.
+        String g = geminiVision(b64, question);
+        if (!g.isBlank()) return ToolResult.ok("(gemini) " + g);
+
         for (String model : OR_VISION) {
             String ans = openrouterVision(model, dataUri, question);
             if (!ans.isBlank()) return ToolResult.ok("(" + shortName(model) + ") " + ans);
         }
-        String g = geminiVision(b64, question);
-        if (!g.isBlank()) return ToolResult.ok("(gemini) " + g);
-
         return ToolResult.fail("all vision models were unavailable (busy or rate-limited) - try again shortly");
     }
 
