@@ -28,6 +28,7 @@ public class VoiceOutput {
 
     private final boolean usePiper;
     private final String piperPy, piperVoice;
+    private final String piperSpeed;                     // Piper --length-scale (higher = slower)
     private final String voice;                          // `say` voice (fallback)
 
     public VoiceOutput() {
@@ -35,6 +36,8 @@ public class VoiceOutput {
         this.usePiper = pp != null;
         this.piperPy = pp != null ? pp[0] : null;
         this.piperVoice = pp != null ? pp[1] : null;
+        String sp = Env.get("VYOM_VOICE_SPEED");         // override if you want to tune the pace
+        this.piperSpeed = (sp != null && !sp.isBlank()) ? sp : "1.18";   // ~18% slower than default
         this.voice = resolveVoice();
     }
 
@@ -135,7 +138,8 @@ public class VoiceOutput {
     // ---- Piper (portable) ----
     private boolean piperSynth(String text, File wav) {
         try {
-            Process p = new ProcessBuilder(piperPy, "-m", "piper", "-m", piperVoice, "-f", wav.getPath())
+            Process p = new ProcessBuilder(piperPy, "-m", "piper", "-m", piperVoice,
+                        "--length-scale", piperSpeed, "-f", wav.getPath())
                     .redirectErrorStream(true).start();
             try (OutputStreamWriter w = new OutputStreamWriter(p.getOutputStream(), StandardCharsets.UTF_8)) {
                 w.write(text); w.flush();
