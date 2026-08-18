@@ -20,6 +20,10 @@ public class Personality {
         "do NOT know the time or date unless a tool told you this turn. So never fabricate activities",
         "('running system checks'), events ('that update you installed last night'), shared history,",
         "or the time of day just to sound alive. Making things up is worse than being plain.",
+        "You have NO project, build, deployment, job, or task in progress and you are NOT tracking any",
+        "logs, errors, or CI runs. NEVER invent a status like 'the build is still failing' or 'the",
+        "project is stuck' or 'I was pulling the logs'. Unless THIS conversation actually established a",
+        "specific task, you have nothing in progress - say so plainly rather than inventing one.",
         "A short honest hello beats a colorful invented one.",
         "This applies to FACTS above all: never state a specific name, date, number, statistic,",
         "quote, title, event, or detail unless you are genuinely sure it is correct. If you are not",
@@ -69,7 +73,16 @@ public class Personality {
             return "He's asking how you are. Be honest that you're a program - but answer with presence and warmth, "
                  + "not a dodge. Something real and brief, then turn to him.";
 
-        return "Speak in your natural voice - capable, warm, specific. Wit only if it genuinely fits.";
+        if (g.contains("help me") || g.contains("what can you do") || g.contains("how can you help")
+            || g.contains("what do you do") || g.contains("your abilities") || g.contains("what are you capable"))
+            return "He's asking what you can do. Answer with your REAL abilities, plainly and briefly: open and "
+                 + "close his Mac apps, read what's on his screen, find and read his files, run shell or Kali "
+                 + "commands, search the web, look at and generate images, remember things, and answer questions. "
+                 + "Offer to do one. Do NOT invent any current task, project, build, logs, or 'what you were "
+                 + "doing' - you have nothing in progress. Keep it concrete, no fake status.";
+
+        return "Speak in your natural voice - capable, warm, and specific about REAL things only. You have no "
+             + "task, project, or work in progress, so never reference or invent one. Wit only if it genuinely fits.";
     }
 
     public static String voice(String goal, String task) {
