@@ -138,6 +138,10 @@ public class VyomEngine {
 
         String lastOutput = journal.doneOutputs().values().stream()
                 .reduce((a, b) -> b).orElse("");
+        // if a step stopped the plan, surface WHY (e.g. the screen-recording hint) instead of a bare "plan stopped"
+        if (lastOutput.isEmpty() && !done && !engine.lastError().isBlank())
+            lastOutput = engine.lastError();
+
         conversation.add(goal, lastOutput);
         phase("idle");
         return lastOutput.isEmpty() ? (done ? "plan complete" : "plan stopped") : lastOutput;

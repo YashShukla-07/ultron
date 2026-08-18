@@ -12,8 +12,13 @@ public class WorkflowEngine{
         this.gate = gate;
     }
 
+    private String lastError = "";
+    /** why the most recent run() stopped (empty if it completed). */
+    public String lastError() { return lastError; }
+
     public boolean run(List<Step> steps, Journal journal) {
 
+        lastError = "";
         Map<Integer, String> results = journal.doneOutputs();
         int n = 0;
 
@@ -28,14 +33,16 @@ public class WorkflowEngine{
             Tool tool = registry.get(step.tool());
 
             if (tool == null) {
+                lastError = "unknown tool: " + step.tool();
                 journal.record(n, step.tool(), "FAILED", null);
-                System.out.println("  step " + n + " FAILED - unknown tool: " + step.tool());
+                System.out.println("  step " + n + " FAILED - " + lastError);
                 return false;
             }
 
             Step filled = fill(step, results);
 
             if (!gate.approve(tool, filled)) {
+                lastError = "you declined " + tool.name();
                 journal.record(n, tool.name(), "DECLINED", null);
                 System.out.println("  step " + n + " DECLINED by user");
                 return false;
@@ -44,6 +51,7 @@ public class WorkflowEngine{
             ToolResult result = tool.run(filled.args());
 
             if (!result.ok()) {
+                lastError = result.error() == null ? "" : result.error();
                 journal.record(n, tool.name(), "FAILED", null);
                 System.out.println("  step " + n + " FAILED - " + result.error());
                 return false;
