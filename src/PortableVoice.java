@@ -147,14 +147,14 @@ public class PortableVoice implements Wake {
                     if (listener != null) listener.onArmed();
                 } else {
                     armed = false;
-                    String acc = stt.transcribe(wav, null, false).toLowerCase().strip();   // base model
+                    String acc = stt.transcribeCommand(wav).toLowerCase().strip();   // online: Groq, else local
                     int ai = wakeIndex(acc);
                     String out = (ai >= 0) ? acc.substring(ai).replaceFirst(WAKE_STRIP, "").strip() : cmd;
                     if (listener != null && !out.isBlank()) listener.onCommand(out);
                 }
             } else if (armed) {              // follow-up after "Vyom" - this utterance is the command
                 armed = false;
-                String acc = stt.transcribe(wav, null, false).toLowerCase().strip();
+                String acc = stt.transcribeCommand(wav).toLowerCase().strip();
                 if (listener != null && !acc.isBlank()) listener.onCommand(acc);
             }
         } catch (Exception ignored) {

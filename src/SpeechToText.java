@@ -1,9 +1,15 @@
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.InputStreamReader;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.time.Duration;
 
 /**
  * SpeechToText - turns a recorded WAV into text using local whisper.cpp, fully
@@ -23,6 +29,13 @@ public class SpeechToText {
     private final String bin;      // null if none found
     private final Path model;      // accurate model (base) - answers/commands
     private final Path wakeModel;  // fast model (tiny) - wake detection; falls back to `model`
+
+    // online command transcription (Groq Whisper - free, fast, accurate). Wake detection and the
+    // offline path never use this: continuous mic audio stays 100% local.
+    private static final String GROQ_STT_URL = "https://api.groq.com/openai/v1/audio/transcriptions";
+    private static final String GROQ_STT_MODEL = "whisper-large-v3-turbo";
+    private final HttpClient http = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(4)).build();   // fails fast when offline -> local
 
     public SpeechToText() {
         this.bin = resolveBin();
@@ -111,6 +124,51 @@ public class SpeechToText {
             }
             proc.waitFor();
             return clean(out.toString());
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /**
+     * Transcribe a COMMAND utterance (the words after the wake word). Prefers Groq Whisper when
+     * online - much more accurate than the local base model - and falls back to local whisper if
+     * Groq has no key, is offline, or errors. Only this one utterance leaves the machine, and only
+     * when online; wake detection and everything offline stay local via transcribe().
+     */
+    public String transcribeCommand(Path wav) {
+        if (wav == null || !Files.exists(wav)) return "";
+        String g = groqTranscribe(wav);
+        if (g != null && !g.isBlank()) return clean(g);
+        return transcribe(wav, null, false);   // offline / fallback -> local base model
+    }
+
+    /** Groq Whisper transcription via a hand-built multipart POST. "" on any failure. */
+    private String groqTranscribe(Path wav) {
+        String key = Env.get("GROQ_API_KEY");
+        if (key == null || key.isBlank()) return "";
+        try {
+            byte[] audio = Files.readAllBytes(wav);
+            String boundary = "----vyom" + System.currentTimeMillis();
+            ByteArrayOutputStream b = new ByteArrayOutputStream();
+            b.write(("--" + boundary + "\r\n"
+                   + "Content-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\n"
+                   + "Content-Type: audio/wav\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+            b.write(audio);
+            b.write(("\r\n--" + boundary + "\r\n"
+                   + "Content-Disposition: form-data; name=\"model\"\r\n\r\n" + GROQ_STT_MODEL + "\r\n"
+                   + "--" + boundary + "\r\n"
+                   + "Content-Disposition: form-data; name=\"response_format\"\r\n\r\ntext\r\n"
+                   + "--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(GROQ_STT_URL))
+                    .timeout(Duration.ofSeconds(20))
+                    .header("Authorization", "Bearer " + key)
+                    .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(b.toByteArray()))
+                    .build();
+            HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
+            return res.statusCode() == 200 ? res.body().strip() : "";
         } catch (Exception e) {
             return "";
         }
