@@ -179,7 +179,17 @@ public class VoiceOutput {
         File[] onnx = new File(home, "vyom-piper/voices").listFiles((d, n) -> n.endsWith(".onnx"));
         if (onnx == null || onnx.length == 0) return null;
         String env = Env.get("VYOM_PIPER_VOICE");
-        String voicePath = (env != null && new File(env).isFile()) ? env : onnx[0].getPath();
+        String voicePath;
+        if (env != null && new File(env).isFile()) {
+            voicePath = env;                       // explicit override wins
+        } else {
+            // prefer the most natural model available: a "-high" voice, else "-medium", else any
+            File best = onnx[0];
+            for (File f : onnx) if (f.getName().contains("-high"))   { best = f; break; }
+            if (!best.getName().contains("-high"))
+                for (File f : onnx) if (f.getName().contains("-medium")) { best = f; break; }
+            voicePath = best.getPath();
+        }
         return new String[]{ py.getPath(), voicePath };
     }
 
