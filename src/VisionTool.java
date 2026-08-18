@@ -32,10 +32,16 @@ public class VisionTool implements Tool {
       + "Read ALL visible text word-for-word. Identify every window, app, button, menu, and UI element. "
       + "Describe the layout and what each part shows. Be thorough - miss nothing.";
 
+    // Free OpenRouter vision fallbacks (used only if Gemini is down/rate-limited), strongest first.
+    // All verified live against a probe image; nano-vl is kept last (it's the weakest / most prone
+    // to inventing), and openrouter/free is a catch-all last resort.
     private static final List<String> OR_VISION = List.of(
-        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
         "google/gemma-4-31b-it:free",
-        "nvidia/nemotron-nano-12b-v2-vl:free");
+        "google/gemma-4-26b-a4b-it:free",
+        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+        "dots-studio/dots-3-note-preview:free",
+        "nvidia/nemotron-nano-12b-v2-vl:free",
+        "openrouter/free");
 
     public ToolResult run(Map<String, Object> args) {
         Object pathObj = args.get("path");
@@ -90,9 +96,12 @@ public class VisionTool implements Tool {
     }
 
     private String shortName(String m) {
-        if (m.contains("gemma")) return "gemma";
+        if (m.contains("gemma-4-31b")) return "gemma-31b";
+        if (m.contains("gemma")) return "gemma-26b";
         if (m.contains("omni")) return "omni";
         if (m.contains("nano-12b")) return "nano-vl";
+        if (m.contains("dots")) return "dots";
+        if (m.contains("openrouter/free")) return "auto";
         return m;
     }
 
