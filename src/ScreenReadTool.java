@@ -21,9 +21,9 @@ import javax.imageio.ImageIO;
  * it's kept only as a fallback. The screenshot is then read by the existing
  * {@link VisionTool} (image.look) pipeline, and the temp image is always deleted.
  *
- * Screen capture is privacy-sensitive, so this is a permissioned (non-SAFE) tool:
- * the Gate asks before each capture. If the capture comes back empty/black (Screen
- * Recording permission not granted), we return a clear message on how to grant it.
+ * macOS's own Screen Recording permission (granted once) is the real gate for capture,
+ * so this tool is SAFE - it does not add a per-use in-app approval. If the capture comes
+ * back empty/black (permission not granted), we return a clear message on how to grant it.
  */
 public class ScreenReadTool implements Tool {
 
@@ -41,7 +41,9 @@ public class ScreenReadTool implements Tool {
     }
     public List<String> argNames() { return List.of("question"); }
     public List<String> requiredArgs() { return List.of(); }   // question is optional
-    public Risk risk() { return Risk.WRITE; }   // privacy-sensitive -> goes through the Gate
+    // SAFE: no per-use Gate prompt. macOS's own Screen Recording permission (granted once) is the
+    // real gate for capturing the screen, so an extra in-app approval each time is just friction.
+    public Risk risk() { return Risk.SAFE; }
 
     private static final String PERMISSION_MSG =
         "Couldn't capture the screen (came back empty). macOS needs Screen Recording permission for "
