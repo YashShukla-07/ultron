@@ -105,9 +105,20 @@ jpackage --type app-image --name "$APPNAME" \
   ${ICON_ARG[@]+"${ICON_ARG[@]}"} \
   --dest "$DIST"
 
-# ad-hoc sign so Gatekeeper lets it launch from Finder (unsigned/quarantined apps are blocked)
-echo "==> ad-hoc codesign"
-codesign --force --deep -s - "$DIST/$APPNAME.app"
+# Sign with a STABLE self-signed identity ("Vyom Local Signing") instead of ad-hoc.
+# Ad-hoc changes the code hash every build, so macOS TCC grants (Screen Recording, etc.)
+# are lost on each rebuild. A fixed cert keeps the designated requirement constant, so a
+# permission granted once survives all future rebuilds. Falls back to ad-hoc if the
+# signing keychain is missing (run scripts/setup-signing.sh once to create it).
+SIGN_KC="$HOME/Library/Keychains/vyom-signing.keychain-db"
+if security find-identity -p codesigning "$SIGN_KC" 2>/dev/null | grep -q "Vyom Local Signing"; then
+  echo "==> codesign (stable identity: Vyom Local Signing)"
+  security unlock-keychain -p "vyom-local-signing" "$SIGN_KC" 2>/dev/null || true
+  codesign --force --deep -s "Vyom Local Signing" --keychain "$SIGN_KC" "$DIST/$APPNAME.app"
+else
+  echo "==> ad-hoc codesign (no signing keychain - run scripts/setup-signing.sh for a permanent grant)"
+  codesign --force --deep -s - "$DIST/$APPNAME.app"
+fi
 
 echo "==> done: $DIST/$APPNAME.app"
-echo "   to install:  ditto \"$DIST/$APPNAME.app\" \"/Applications/$APPNAME.app\" && xattr -cr \"/Applications/$APPNAME.app\" && codesign --force --deep -s - \"/Applications/$APPNAME.app\""
+echo "   to install:  ditto \"$DIST/$APPNAME.app\" \"/Applications/$APPNAME.app\" && xattr -cr \"/Applications/$APPNAME.app\""
