@@ -61,8 +61,9 @@ public class ScreenReadTool implements Tool {
         }
 
         try {
-            // in-process capture first (attributed to Vyom.app's grant); command as a fallback
-            if (!captureWithRobot(temp) && !captureWithCommand(temp))
+            // `screencapture` captures the WHOLE display (Robot's in-process path returns only
+            // our own windows on macOS). Robot stays as a headless/non-mac fallback.
+            if (!captureWithCommand(temp) && !captureWithRobot(temp))
                 return ToolResult.fail(PERMISSION_MSG);
 
             Map<String, Object> vArgs = new LinkedHashMap<>();
