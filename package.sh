@@ -102,6 +102,7 @@ jpackage --type app-image --name "$APPNAME" \
   --input "$BUILD/input" --main-jar vyom.jar --main-class VyomUI \
   --runtime-image "$BUILD/runtime" \
   --java-options "--add-modules=javafx.controls,javafx.graphics" \
+  --java-options "-Djava.awt.headless=false" \
   ${ICON_ARG[@]+"${ICON_ARG[@]}"} \
   --dest "$DIST"
 

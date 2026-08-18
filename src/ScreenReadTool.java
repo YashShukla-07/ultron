@@ -1,26 +1,34 @@
+import java.awt.GraphicsEnvironment;
+import java.awt.Rectangle;
+import java.awt.Robot;
+import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import javax.imageio.ImageIO;
 
 /**
  * ScreenReadTool - capture the current screen and answer a question about it.
  *
- * Reuses the existing pieces rather than adding anything: macOS's built-in
- * `screencapture` (no new dependency) grabs the screen to a temp PNG inside an
- * allowed folder, then the existing {@link VisionTool} (image.look) reads it and
- * answers. The temp image is always deleted afterwards.
+ * Capture happens IN-PROCESS with AWT Robot (no new dependency - java.awt is
+ * already used by VisionTool). That matters on macOS: Screen Recording permission
+ * is granted to Vyom.app, and an in-process Robot grab is attributed to Vyom.app,
+ * so the grant actually applies. Spawning the `screencapture` command instead runs
+ * a detached Apple binary whose capture macOS does NOT attribute to Vyom's grant -
+ * it's kept only as a fallback. The screenshot is then read by the existing
+ * {@link VisionTool} (image.look) pipeline, and the temp image is always deleted.
  *
  * Screen capture is privacy-sensitive, so this is a permissioned (non-SAFE) tool:
- * the Gate asks before each capture. macOS also needs Screen Recording permission;
- * if the capture comes back empty we return a clear message on how to grant it.
+ * the Gate asks before each capture. If the capture comes back empty/black (Screen
+ * Recording permission not granted), we return a clear message on how to grant it.
  */
 public class ScreenReadTool implements Tool {
 
     private final VisionTool vision;    // reused: does the actual image understanding
-    private final Backends backends;    // reused: LocalBackend runs `screencapture`
+    private final Backends backends;    // reused: LocalBackend runs the `screencapture` fallback
 
     public ScreenReadTool(VisionTool vision, Backends backends) {
         this.vision = vision;
@@ -34,6 +42,10 @@ public class ScreenReadTool implements Tool {
     public List<String> argNames() { return List.of("question"); }
     public List<String> requiredArgs() { return List.of(); }   // question is optional
     public Risk risk() { return Risk.WRITE; }   // privacy-sensitive -> goes through the Gate
+
+    private static final String PERMISSION_MSG =
+        "Couldn't capture the screen (came back empty). macOS needs Screen Recording permission for "
+      + "Vyom - open System Settings > Privacy & Security > Screen Recording, enable Vyom, then try again.";
 
     public ToolResult run(Map<String, Object> args) {
         Object qObj = args == null ? null : args.get("question");
@@ -49,17 +61,10 @@ public class ScreenReadTool implements Tool {
         }
 
         try {
-            // -x = silent, -t png = crisp text; non-interactive full-screen capture
-            ToolResult cap = backends.get("local").run("screencapture -x -t png '" + temp + "'");
+            // in-process capture first (attributed to Vyom.app's grant); command as a fallback
+            if (!captureWithRobot(temp) && !captureWithCommand(temp))
+                return ToolResult.fail(PERMISSION_MSG);
 
-            if (!cap.ok() || !Files.exists(temp) || fileSize(temp) < 1000) {
-                return ToolResult.fail(
-                    "Couldn't capture the screen. macOS needs Screen Recording permission for Vyom - "
-                  + "open System Settings > Privacy & Security > Screen Recording, enable Vyom (or the "
-                  + "terminal running it), then try again.");
-            }
-
-            // hand the screenshot to the existing vision pipeline (image.look)
             Map<String, Object> vArgs = new LinkedHashMap<>();
             vArgs.put("path", temp.toString());
             vArgs.put("question", question);
@@ -70,7 +75,42 @@ public class ScreenReadTool implements Tool {
         }
     }
 
-    private static long fileSize(Path p) {
-        try { return Files.size(p); } catch (Exception e) { return 0; }
+    /** In-process grab via AWT Robot. Returns false if it throws or the frame is blank/black. */
+    private boolean captureWithRobot(Path temp) {
+        try {
+            if (GraphicsEnvironment.isHeadless()) return false;
+            Rectangle bounds = GraphicsEnvironment.getLocalGraphicsEnvironment()
+                    .getDefaultScreenDevice().getDefaultConfiguration().getBounds();
+            BufferedImage img = new Robot().createScreenCapture(bounds);
+            if (img == null || isBlank(img)) return false;   // all-black -> permission not applied
+            ImageIO.write(img, "png", temp.toFile());
+            return Files.exists(temp) && Files.size(temp) > 1000;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** Fallback: the macOS `screencapture` command (kept for non-mac/headless cases). */
+    private boolean captureWithCommand(Path temp) {
+        try {
+            ToolResult cap = backends.get("local").run("screencapture -x -t png '" + temp + "'");
+            return cap.ok() && Files.exists(temp) && Files.size(temp) > 1000;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** true if the image is essentially all-black (what a denied capture looks like). */
+    private static boolean isBlank(BufferedImage img) {
+        int w = img.getWidth(), h = img.getHeight();
+        int step = Math.max(1, Math.min(w, h) / 48);
+        for (int y = 0; y < h; y += step) {
+            for (int x = 0; x < w; x += step) {
+                int rgb = img.getRGB(x, y);
+                int lum = Math.max((rgb >> 16) & 0xff, Math.max((rgb >> 8) & 0xff, rgb & 0xff));
+                if (lum >= 24) return false;   // a real screen has bright pixels (menu bar, text, ...)
+            }
+        }
+        return true;
     }
 }
