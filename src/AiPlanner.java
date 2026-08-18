@@ -148,6 +148,8 @@ public class AiPlanner {
                 + "shell.run | command=python3 ~/ALPHAP/ultron/scripts/checklink.py <url>\n\n"
                 + "Example - goal: connect oppo (or: connect my oppo, oppo, open oppo)\n"
                 + "shell.run | command=~/ALPHAP/ultron/scripts/pass.sh\n\n"
+                + "Example - goal: what's on my screen (or: read the error on my screen, what does my screen say)\n"
+                + "screen.read | question=What is currently shown on the screen? Read all visible text and describe it.\n\n"
                 + "Example - goal: find my notes file and tell me what's in it\n"
                 + "fs.find | name=notes\n"
                 + "fs.read | path=${1}\n"
@@ -174,6 +176,7 @@ public class AiPlanner {
                 + "- To open a Mac app, use app.open with a name argument, e.g. name=Safari.\n"
                 + "- To close/quit a Mac app, use app.close with a name argument, e.g. name=Spotify.\n"
                 + "- To look at or read an image, use image.look with a path and a question.\n"
+                + "- To read what is CURRENTLY ON THE SCREEN (goal mentions 'my screen', 'on screen', 'the error on my screen'), use screen.read with a question. It captures the screen and reads it. Do NOT use image.look for the live screen.\n"
                 + "- To generate/create an image, use image.generate with a prompt (and optional quality=best or quality=quick).\n"
                 + "- To save the answer from ask, use ${n} to reference it. Do not rewrite the answer yourself.\n"
                 + "- Do not number your lines. Do not use $(...) or backticks.\n"
@@ -186,7 +189,7 @@ public class AiPlanner {
     static final java.util.Set<String> KNOWN_TOOLS = java.util.Set.of(
         "clock.now","fs.read","fs.write","fs.list","fs.find","fs.move","fs.delete",
         "ask","shell.run","app.open","app.close","web.search","web.fetch","disk.free","echo.say",
-        "image.generate","image.look");
+        "image.generate","image.look","screen.read");
 
     static List<Step> parse(String reply) {
         StringBuilder alt = new StringBuilder();

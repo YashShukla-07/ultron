@@ -64,7 +64,9 @@ public class VyomCore {
         registry.register(new DeleteTool(access));
         registry.register(new WebFetchTool());
         registry.register(new ImageTool());
-        registry.register(new VisionTool(access));
+        VisionTool vision = new VisionTool(access);
+        registry.register(vision);
+        registry.register(new ScreenReadTool(vision, backends));   // capture screen -> reuse the vision pipeline
 
         for (PluginTool p : PluginLoader.load(backends)) {
             registry.register(p);
