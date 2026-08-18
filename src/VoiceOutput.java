@@ -21,7 +21,7 @@ import java.util.function.DoubleConsumer;
  */
 public class VoiceOutput {
 
-    private static final String RATE = "180";   // words/min for the `say` fallback
+    private static final String RATE = "170";   // words/min for the `say` engine (calm pace)
 
     private volatile Process current;                    // say/afplay/piper subprocess
     private volatile SourceDataLine playLine;            // Java Sound playback (Piper path)
@@ -33,7 +33,12 @@ public class VoiceOutput {
 
     public VoiceOutput() {
         String[] pp = resolvePiper();
-        this.usePiper = pp != null;
+        // VYOM_TTS=say (or mac/macos) forces the macOS `say` engine over Piper - e.g. for the
+        // Indian-English voices (Aman/Rishi/Veena) that Piper doesn't have.
+        String tts = Env.get("VYOM_TTS");
+        boolean forceSay = tts != null && (tts.equalsIgnoreCase("say")
+                || tts.equalsIgnoreCase("mac") || tts.equalsIgnoreCase("macos"));
+        this.usePiper = pp != null && !forceSay;
         this.piperPy = pp != null ? pp[0] : null;
         this.piperVoice = pp != null ? pp[1] : null;
         String sp = Env.get("VYOM_VOICE_SPEED");         // override if you want to tune the pace
