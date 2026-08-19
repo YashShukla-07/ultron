@@ -69,13 +69,13 @@ public class CloudModel {
     }
     public static CloudModel gemini() {
         return new CloudModel("gemini", "GEMINI_API_KEY",
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent",
-            "gemini-flash-latest", true);
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent",
+            "gemini-3.6-flash", true);
     }
-    public static CloudModel geminiPro() {
+    public static CloudModel geminiPro() {   // older pro models are gone for new keys; 3.6-flash is the live one
         return new CloudModel("gemini-pro", "GEMINI_API_KEY",
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent",
-            "gemini-2.5-pro", true);
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent",
+            "gemini-3.6-flash", true);
     }
 
     private String key() { return Env.get(envKey); }

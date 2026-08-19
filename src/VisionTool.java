@@ -82,16 +82,30 @@ public class VisionTool implements Tool {
 
         String dataUri = "data:image/jpeg;base64," + b64;
 
-        // Prefer Gemini: it's the most reliable/accurate at actually reading a screen. The small free
-        // OpenRouter models are fallbacks only - they tend to invent content when unsure (the "fake
-        // Inbox" fabrication), so we don't lead with them.
-        String g = geminiVision(b64, question);
-        if (!g.isBlank()) return ToolResult.ok("(gemini) " + g);
+        // RACE Gemini + all the free OpenRouter vision models IN PARALLEL - the first valid answer
+        // wins and we stop waiting on the rest. This cuts latency to the fastest responder instead
+        // of trying slow/dead models one-by-one (which is what made screen reads take ~50s), and
+        // makes any single model being down or rate-limited invisible.
+        java.util.List<String> pool = new java.util.ArrayList<>();
+        pool.add("gemini");
+        pool.addAll(OR_VISION);
 
-        for (String model : OR_VISION) {
-            String ans = openrouterVision(model, dataUri, question);
-            if (!ans.isBlank()) return ToolResult.ok("(" + shortName(model) + ") " + ans);
+        java.util.concurrent.ExecutorService ex = java.util.concurrent.Executors.newFixedThreadPool(pool.size());
+        java.util.concurrent.CompletableFuture<String[]> winner = new java.util.concurrent.CompletableFuture<>();
+        java.util.concurrent.atomic.AtomicInteger left = new java.util.concurrent.atomic.AtomicInteger(pool.size());
+        for (String m : pool) {
+            ex.submit(() -> {
+                String ans = m.equals("gemini") ? geminiVision(b64, question) : openrouterVision(m, dataUri, question);
+                if (ans != null && !ans.isBlank()) winner.complete(new String[]{ shortName(m), ans });
+                if (left.decrementAndGet() == 0) winner.complete(null);   // all done, none valid
+            });
         }
+        String[] res;
+        try { res = winner.get(40, java.util.concurrent.TimeUnit.SECONDS); }
+        catch (Exception e) { res = null; }
+        ex.shutdownNow();   // stop the losing calls
+
+        if (res != null) return ToolResult.ok("(" + res[0] + ") " + res[1]);
         return ToolResult.fail("all vision models were unavailable (busy or rate-limited) - try again shortly");
     }
 
@@ -116,7 +130,7 @@ public class VisionTool implements Tool {
                 + "]}]}";
             HttpRequest req = HttpRequest.newBuilder()
                     .uri(URI.create("https://openrouter.ai/api/v1/chat/completions"))
-                    .timeout(Duration.ofSeconds(120))
+                    .timeout(Duration.ofSeconds(35))
                     .header("Authorization", "Bearer " + key)
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(body)).build();
@@ -135,8 +149,8 @@ public class VisionTool implements Tool {
                 + "{\"inline_data\":{\"mime_type\":\"image/jpeg\",\"data\":\"" + b64 + "\"}}"
                 + "]}]}";
             HttpRequest req = HttpRequest.newBuilder()
-                    .uri(URI.create("https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=" + key))
-                    .timeout(Duration.ofSeconds(120))
+                    .uri(URI.create("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent?key=" + key))
+                    .timeout(Duration.ofSeconds(35))
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(body)).build();
             HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
