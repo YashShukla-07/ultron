@@ -3,7 +3,10 @@ import javax.sound.sampled.AudioInputStream;
 import javax.sound.sampled.AudioSystem;
 import javax.sound.sampled.DataLine;
 import javax.sound.sampled.SourceDataLine;
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
 import java.io.File;
+import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -11,50 +14,80 @@ import java.util.List;
 import java.util.function.DoubleConsumer;
 
 /**
- * VoiceOutput - lets Vyom speak.
+ * VoiceOutput - lets Vyom speak, fully self-owned (no macOS voices by default).
  *
- * Prefers a fully portable, self-owned path: Piper (in the ~/vyom-piper venv)
- * synthesizes a WAV, which is played back with Java Sound - no macOS tools. If
- * Piper isn't set up, it falls back to macOS `say` + `afplay`. Either way the
- * caller gets the exact audio duration up front (onStart) so the typed text can
- * be paced to the voice.
+ * Engine priority (highest quality first), each a local, portable option:
+ *   1. Kokoro  - near-neural quality, run as a PERSISTENT daemon (model loaded once,
+ *                held warm) in the ~/vyom-kokoro venv. Best sounding.
+ *   2. Piper   - the ~/vyom-piper venv; solid and light.
+ *   3. macOS `say` - last-resort fallback, or forced with VYOM_TTS=say.
+ * Kokoro/Piper synth to a WAV that Java Sound plays; if synth fails at runtime it
+ * falls through to the next engine, so voice never breaks. The caller gets the exact
+ * audio duration up front (onStart) so the typed text can be paced to the voice.
+ *
+ * Env: VYOM_TTS (say|mac|piper|kokoro to force one), VYOM_KOKORO_VOICE (default
+ * am_michael), VYOM_KOKORO_SPEED (default 0.95), VYOM_VOICE_SPEED (Piper length-scale),
+ * VYOM_VOICE (the `say` voice).
  */
 public class VoiceOutput {
 
-    private static final String RATE = "170";   // words/min for the `say` engine (calm pace)
+    private static final String RATE = "170";   // words/min for the `say` engine
 
-    private volatile Process current;                    // say/afplay/piper subprocess
-    private volatile SourceDataLine playLine;            // Java Sound playback (Piper path)
+    private volatile Process current;                    // say/afplay subprocess
+    private volatile SourceDataLine playLine;            // Java Sound playback
 
+    // ---- Kokoro (persistent daemon) ----
+    private final boolean useKokoro;
+    private final String kokoroPy, kokoroScript, kokoroVoice, kokoroSpeed;
+    private Process kokoroProc;
+    private BufferedWriter kokoroIn;
+    private BufferedReader kokoroOut;
+    private final Object kokoroLock = new Object();
+
+    // ---- Piper / say ----
     private final boolean usePiper;
-    private final String piperPy, piperVoice;
-    private final String piperSpeed;                     // Piper --length-scale (higher = slower)
+    private final String piperPy, piperVoice, piperSpeed;
     private final String voice;                          // `say` voice (fallback)
 
     public VoiceOutput() {
-        String[] pp = resolvePiper();
-        // VYOM_TTS=say (or mac/macos) forces the macOS `say` engine over Piper - e.g. for the
-        // Indian-English voices (Aman/Rishi/Veena) that Piper doesn't have.
         String tts = Env.get("VYOM_TTS");
-        boolean forceSay = tts != null && (tts.equalsIgnoreCase("say")
-                || tts.equalsIgnoreCase("mac") || tts.equalsIgnoreCase("macos"));
-        this.usePiper = pp != null && !forceSay;
+        boolean forceSay   = eq(tts, "say") || eq(tts, "mac") || eq(tts, "macos");
+        boolean forcePiper = eq(tts, "piper");
+        boolean forceKokoro = eq(tts, "kokoro");
+
+        String[] kk = forceSay || forcePiper ? null : resolveKokoro();
+        this.useKokoro = kk != null;
+        this.kokoroPy = kk != null ? kk[0] : null;
+        this.kokoroScript = kk != null ? kk[1] : null;
+        String kv = Env.get("VYOM_KOKORO_VOICE");
+        this.kokoroVoice = (kv != null && !kv.isBlank()) ? kv : "am_michael";
+        String ks = Env.get("VYOM_KOKORO_SPEED");
+        this.kokoroSpeed = (ks != null && !ks.isBlank()) ? ks : "0.95";   // slightly slower = clearer
+
+        String[] pp = (forceSay || (forceKokoro && useKokoro)) ? null : resolvePiper();
+        this.usePiper = pp != null;
         this.piperPy = pp != null ? pp[0] : null;
         this.piperVoice = pp != null ? pp[1] : null;
-        String sp = Env.get("VYOM_VOICE_SPEED");         // override if you want to tune the pace
-        this.piperSpeed = (sp != null && !sp.isBlank()) ? sp : "1.18";   // ~18% slower than default
+        String sp = Env.get("VYOM_VOICE_SPEED");
+        this.piperSpeed = (sp != null && !sp.isBlank()) ? sp : "1.18";
+
         this.voice = resolveVoice();
+        // never leave the Kokoro daemon orphaned if the JVM is killed (stdin EOF also stops it)
+        if (useKokoro) Runtime.getRuntime().addShutdownHook(new Thread(this::killKokoro));
     }
+
+    private static boolean eq(String a, String b) { return a != null && a.equalsIgnoreCase(b); }
 
     public interface SpeechListener { void onSpeakStart(); void onSpeakEnd(); }
     private SpeechListener listener;
     public void setSpeechListener(SpeechListener l) { this.listener = l; }
 
-    /** preload the engine so the first reply isn't slow (Piper loads its model; say cold-starts). */
+    /** preload the engine so the first reply isn't slow (Kokoro/Piper load their model). */
     public void warmUp() {
         new Thread(() -> {
             try {
-                if (usePiper) { File w = File.createTempFile("vyom-warm", ".wav"); piperSynth("Ready", w); w.delete(); }
+                if (useKokoro) { synchronized (kokoroLock) { ensureKokoro(); } }
+                else if (usePiper) { File w = File.createTempFile("vyom-warm", ".wav"); piperSynth("Ready", w); w.delete(); }
                 else {
                     List<String> cmd = new ArrayList<>(List.of("say", "-r", RATE));
                     if (voice != null) { cmd.add("-v"); cmd.add(voice); }
@@ -78,24 +111,15 @@ public class VoiceOutput {
         new Thread(() -> {
             File wav = null;
             try {
-                if (usePiper) {
-                    wav = File.createTempFile("vyom-piper", ".wav");
-                    boolean ok = piperSynth(spoken, wav);
-                    double dur = ok ? wavDurationMs(wav) : 0;
+                wav = (useKokoro || usePiper) ? File.createTempFile("vyom-tts", ".wav") : null;
+                boolean wavOk = wav != null && synthWav(spoken, wav);
+                if (wavOk) {
+                    double dur = wavDurationMs(wav);
                     if (listener != null) listener.onSpeakStart();
                     if (onStart != null) onStart.accept(dur);
-                    if (ok) playWav(wav);
+                    playWav(wav);
                 } else {
-                    wav = File.createTempFile("vyom-say", ".aiff");
-                    List<String> gen = new ArrayList<>(List.of("say", "-r", RATE, "-o", wav.getPath()));
-                    if (voice != null) { gen.add("-v"); gen.add(voice); }
-                    gen.add(spoken);
-                    new ProcessBuilder(gen).redirectErrorStream(true).start().waitFor();
-                    double dur = sayDurationMs(wav);
-                    if (listener != null) listener.onSpeakStart();
-                    if (onStart != null) onStart.accept(dur);
-                    current = new ProcessBuilder("afplay", wav.getPath()).redirectErrorStream(true).start();
-                    current.waitFor();
+                    saySpeak(spoken, onStart);   // no wav engine, or synth failed -> macOS say
                 }
             } catch (Exception ignored) {
             } finally {
@@ -115,9 +139,9 @@ public class VoiceOutput {
             File wav = null;
             try {
                 if (listener != null) listener.onSpeakStart();
-                if (usePiper) {
-                    wav = File.createTempFile("vyom-piper-q", ".wav");
-                    if (piperSynth(spoken, wav)) playWav(wav);
+                wav = (useKokoro || usePiper) ? File.createTempFile("vyom-tts-q", ".wav") : null;
+                if (wav != null && synthWav(spoken, wav)) {
+                    playWav(wav);
                 } else {
                     List<String> cmd = new ArrayList<>(List.of("say", "-r", RATE));
                     if (voice != null) { cmd.add("-v"); cmd.add(voice); }
@@ -138,6 +162,64 @@ public class VoiceOutput {
         if (current != null) { current.destroy(); current = null; }
         SourceDataLine l = playLine; playLine = null;
         if (l != null) { try { l.stop(); l.flush(); l.close(); } catch (Exception ignored) {} }
+        // note: the Kokoro daemon is intentionally left running (kept warm)
+    }
+
+    /** synth a WAV using the best available engine; Kokoro first, then Piper. */
+    private boolean synthWav(String text, File wav) {
+        if (useKokoro && kokoroSynth(text, wav)) return true;
+        if (usePiper && piperSynth(text, wav)) return true;
+        return false;
+    }
+
+    // ---- Kokoro (persistent daemon) ----
+    private boolean kokoroSynth(String text, File wav) {
+        synchronized (kokoroLock) {
+            try {
+                if (!ensureKokoro()) return false;
+                String req = "{\"text\":\"" + jsonEsc(text) + "\",\"voice\":\"" + kokoroVoice
+                           + "\",\"speed\":" + kokoroSpeed + ",\"out\":\"" + jsonEsc(wav.getPath()) + "\"}";
+                kokoroIn.write(req); kokoroIn.write("\n"); kokoroIn.flush();
+                String line;
+                while ((line = kokoroOut.readLine()) != null) {
+                    if (line.startsWith("OK"))  return wav.length() > 0;
+                    if (line.startsWith("ERR")) return false;
+                }
+                return false;   // daemon closed its output
+            } catch (Exception e) {
+                killKokoro();    // restart cleanly next time
+                return false;
+            }
+        }
+    }
+
+    /** ensure the daemon is up and has loaded its model (waits for READY). Call under kokoroLock. */
+    private boolean ensureKokoro() {
+        if (kokoroProc != null && kokoroProc.isAlive()) return true;
+        killKokoro();
+        try {
+            Process p = new ProcessBuilder(kokoroPy, kokoroScript)
+                    .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+            BufferedReader out = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8));
+            BufferedWriter in = new BufferedWriter(new OutputStreamWriter(p.getOutputStream(), StandardCharsets.UTF_8));
+            String line;
+            while ((line = out.readLine()) != null) { if (line.startsWith("READY")) break; }
+            if (line == null) { p.destroy(); return false; }
+            kokoroProc = p; kokoroIn = in; kokoroOut = out;
+            return true;
+        } catch (Exception e) {
+            killKokoro();
+            return false;
+        }
+    }
+
+    private void killKokoro() {
+        if (kokoroProc != null) { try { kokoroProc.destroyForcibly(); } catch (Exception ignored) {} }
+        kokoroProc = null; kokoroIn = null; kokoroOut = null;
+    }
+
+    private static String jsonEsc(String s) {
+        return s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ").replace("\r", " ").replace("\t", " ");
     }
 
     // ---- Piper (portable) ----
@@ -172,6 +254,24 @@ public class VoiceOutput {
         }
     }
 
+    /** macOS `say` playback path (fallback or VYOM_TTS=say). */
+    private void saySpeak(String spoken, DoubleConsumer onStart) throws Exception {
+        File aiff = File.createTempFile("vyom-say", ".aiff");
+        try {
+            List<String> gen = new ArrayList<>(List.of("say", "-r", RATE, "-o", aiff.getPath()));
+            if (voice != null) { gen.add("-v"); gen.add(voice); }
+            gen.add(spoken);
+            new ProcessBuilder(gen).redirectErrorStream(true).start().waitFor();
+            double dur = sayDurationMs(aiff);
+            if (listener != null) listener.onSpeakStart();
+            if (onStart != null) onStart.accept(dur);
+            current = new ProcessBuilder("afplay", aiff.getPath()).redirectErrorStream(true).start();
+            current.waitFor();
+        } finally {
+            try { aiff.delete(); } catch (Exception ignored) {}
+        }
+    }
+
     private static double wavDurationMs(File f) {
         try (AudioInputStream in = AudioSystem.getAudioInputStream(f)) {
             long frames = in.getFrameLength();
@@ -179,6 +279,17 @@ public class VoiceOutput {
             if (frames > 0 && rate > 0) return frames / rate * 1000.0;
         } catch (Exception ignored) {}
         return 0;
+    }
+
+    private static String[] resolveKokoro() {
+        String home = System.getProperty("user.home");
+        File py = new File(home, "vyom-kokoro/bin/python");
+        File script = new File(home, "vyom-kokoro/kokoro_daemon.py");
+        File model = new File(home, "vyom-kokoro/kokoro-v1.0.onnx");
+        File voices = new File(home, "vyom-kokoro/voices-v1.0.bin");
+        if (py.canExecute() && script.isFile() && model.isFile() && voices.isFile())
+            return new String[]{ py.getPath(), script.getPath() };
+        return null;
     }
 
     private static String[] resolvePiper() {
