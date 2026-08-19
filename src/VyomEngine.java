@@ -47,8 +47,12 @@ public class VyomEngine {
         planner      = core.planner;
         planCache    = core.planCache;
 
+        core.prahari.setLog(this::status);   // watchdog state changes -> HUD activity feed (fail loud)
         status("vyom ready - " + registry.all().size() + " tools");
     }
+
+    /** compact health summary for the HUD, e.g. "clouds 3/4 · ollama up". */
+    public String healthSummary(){ return core.prahari.summary(); }
 
     public int toolCount(){ return registry.all().size(); }
 

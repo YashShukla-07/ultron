@@ -112,6 +112,35 @@ public class CloudModel {
         }
     }
 
+    /**
+     * Lightweight health probe for Prahari: a models-list GET (NO generation, no quota burn).
+     * Returns rough latency (ms) if the list is reachable AND this model id is present; -2 if
+     * reachable but the model is absent (e.g. deprecated); -1 on any unreachable/parse error.
+     * -1 means "no data" - callers must NOT treat it as a failure.
+     */
+    public long probe() {
+        if (!hasKey()) return -1;
+        try {
+            HttpRequest.Builder b;
+            if (gemini) {
+                int i = url.indexOf("/models/");
+                String listUrl = (i > 0 ? url.substring(0, i) : url) + "/models?key=" + key();
+                b = HttpRequest.newBuilder().uri(URI.create(listUrl));
+            } else {
+                b = HttpRequest.newBuilder().uri(URI.create(url.replace("/chat/completions", "/models")))
+                        .header("Authorization", "Bearer " + key());
+            }
+            long t0 = System.nanoTime();
+            HttpResponse<String> res = http.send(
+                    b.timeout(Duration.ofSeconds(5)).GET().build(), HttpResponse.BodyHandlers.ofString());
+            if (res.statusCode() != 200) return -1;              // unreachable/auth -> no-data
+            long ms = (System.nanoTime() - t0) / 1_000_000;
+            return res.body().contains(model) ? ms : -2;         // model present? else deprecated/absent
+        } catch (Exception e) {
+            return -1;                                            // no-data (never a DOWN signal)
+        }
+    }
+
     private String extractOpenAI(String json) {
         int c = json.indexOf("\"content\":\"");
         if (c < 0) return "";

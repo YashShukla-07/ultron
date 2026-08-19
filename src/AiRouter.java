@@ -22,6 +22,10 @@ public class AiRouter {
     /** name of the cloud model that produced the most recent race/askClouds answer. */
     public String lastCloudWinner() { return lastCloudWinner; }
 
+    // optional health watchdog (Prahari). null -> every model is usable (safe default).
+    private volatile ModelHealth health;
+    public void setHealth(ModelHealth h) { this.health = h; }
+
     public AiRouter add(String model) {
         localModels.add(model);
         return this;
@@ -83,7 +87,7 @@ public class AiRouter {
                 if (!c.hasKey()) continue;
                 long t0 = System.nanoTime();
                 String reply = c.ask(prompt);
-                FastRouter.record(c.name, (System.nanoTime() - t0) / 1_000_000, reply != null && !reply.isBlank());
+                reportOutcome(c.name, reply, (System.nanoTime() - t0) / 1_000_000);
                 if (reply != null && !reply.isBlank()) {
                     lastCloudWinner = c.name;
                     System.out.println("  (answered by cloud: " + c.name + ")");
@@ -105,17 +109,21 @@ public class AiRouter {
     private static final int RACE_LIMIT = 3;
 
     public String askCloudsRace(String prompt, List<String> order) {
-        // resolve the ordered names to the actual keyed models, de-duplicated,
-        // then cap to the top RACE_LIMIT (order is already priority-sorted)
-        List<CloudModel> cands = new ArrayList<>();
-        for (String want : order) {
-            if (cands.size() >= RACE_LIMIT) break;
-            for (CloudModel c : clouds)
-                if (c.name.equals(want) && c.hasKey() && !cands.contains(c)) cands.add(c);
-        }
+        // Resolve names -> keyed models, capped to RACE_LIMIT. Prefer models Prahari says are
+        // healthy; if that leaves NONE, fall back to the full set (safe default - never block).
+        List<CloudModel> cands = resolveCands(order, true);
+        if (cands.isEmpty()) cands = resolveCands(order, false);
 
         if (cands.isEmpty()) return "";
-        if (cands.size() == 1) return askClouds(prompt, order);   // nothing to race
+        if (cands.size() == 1) {                       // nothing to race - call the one healthy model
+            CloudModel c = cands.get(0);
+            long t0 = System.nanoTime();
+            String reply = null;
+            try { reply = c.ask(prompt); } catch (Exception ignored) {}
+            reportOutcome(c.name, reply, (System.nanoTime() - t0) / 1_000_000);
+            if (reply != null && !reply.isBlank()) { lastCloudWinner = c.name; return reply; }
+            return "";
+        }
 
         ExecutorService pool = Executors.newFixedThreadPool(cands.size());
         CompletableFuture<String> winner = new CompletableFuture<>();
@@ -126,7 +134,7 @@ public class AiRouter {
                 String reply = null;
                 long t0 = System.nanoTime();
                 try { reply = c.ask(prompt); } catch (Exception ignored) {}
-                FastRouter.record(c.name, (System.nanoTime() - t0) / 1_000_000, reply != null && !reply.isBlank());
+                reportOutcome(c.name, reply, (System.nanoTime() - t0) / 1_000_000);   // stats + Prahari, per racer
                 if (reply != null && !reply.isBlank() && winner.complete(reply)) {
                     lastCloudWinner = c.name;
                     System.out.println("  (race won by cloud: " + c.name + ")");
@@ -139,6 +147,27 @@ public class AiRouter {
         catch (Exception e) { result = ""; }
         pool.shutdownNow();   // stop the losing calls
         return result;
+    }
+
+    /** resolve ordered names to keyed models (<= RACE_LIMIT); when useHealth, skip models Prahari marks DOWN. */
+    private List<CloudModel> resolveCands(List<String> order, boolean useHealth) {
+        ModelHealth h = health;
+        List<CloudModel> cands = new ArrayList<>();
+        for (String want : order) {
+            if (cands.size() >= RACE_LIMIT) break;
+            for (CloudModel c : clouds)
+                if (c.name.equals(want) && c.hasKey() && !cands.contains(c)
+                        && (!useHealth || h == null || h.usable(c.name))) cands.add(c);
+        }
+        return cands;
+    }
+
+    /** record latency/success for stats AND feed Prahari the real outcome (fires for every racer). */
+    private void reportOutcome(String name, String reply, long ms) {
+        boolean ok = reply != null && !reply.isBlank();
+        FastRouter.record(name, ms, ok);
+        ModelHealth h = health;
+        if (h != null) h.observe(name, ok, ms);
     }
 
     private static String names(List<CloudModel> cs) {

@@ -21,6 +21,7 @@ public class VyomCore {
     public final PlanCache planCache;
     public final Backends backends;
     public final AiRouter router;
+    public final Prahari prahari;   // background health watchdog; advises the router
     public final Gate gate;
 
     /**
@@ -46,6 +47,12 @@ public class VyomCore {
                 .addCloud(CloudModel.mistral())
                 .addCloud(CloudModel.gemini())
                 .addCloud(CloudModel.geminiPro());
+
+        // Prahari: background health watchdog. Advises the router only; safe defaults until its
+        // first check, and the answer path (incl. local/14B) works even if it never runs.
+        prahari = new Prahari(router);
+        router.setHealth(prahari);
+        prahari.start();
 
         conversation = new Conversation();   // rolling short-term memory (last 20 turns)
 
