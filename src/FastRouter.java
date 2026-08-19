@@ -85,6 +85,11 @@ public final class FastRouter {
         if (!g.contains("timer") && (mentionsTime(g) || mentionsDate(g)))
             return one("clock.now");
 
+        // ---- read the screen -> screen.read. BEFORE greeting detection, so "hey what's on my
+        // screen" isn't mistaken for a greeting and sent to ask. ----
+        if (mentionsScreen(g))
+            return one("screen.read", "question", goalRaw.strip());
+
         // ---- simple greetings / social / general-concept questions -> answer directly ----
         // (skips the planning round-trip; AskTool + Personality still handle tone/routing)
         if (isDirectAsk(g))
@@ -115,6 +120,13 @@ public final class FastRouter {
         return g.contains("what time") || g.contains("what's the time") || g.contains("whats the time")
             || g.contains("current time") || g.contains("time right now") || g.contains("time now")
             || g.equals("time") || g.contains("tell me the time") || g.contains("the time is");
+    }
+    /** true if the request is about reading the live screen (not the phone). */
+    private static boolean mentionsScreen(String g) {
+        if (g.contains("phone")) return false;
+        return g.contains("my screen") || g.contains("on screen") || g.contains("on the screen")
+            || g.contains("the screen") || g.contains("read the screen") || g.contains("see the screen")
+            || g.contains("see my screen") || g.contains("this screen") || g.contains("screen right now");
     }
     private static boolean mentionsDate(String g) {
         return g.contains("what's the date") || g.contains("whats the date") || g.contains("what date")
