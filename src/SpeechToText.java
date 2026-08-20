@@ -37,6 +37,21 @@ public class SpeechToText {
     private final HttpClient http = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(4)).build();   // fails fast when offline -> local
 
+    // Vaani OWNS STT provider selection/fallback; SpeechToText only executes what it directs.
+    // Injected by VyomUI; lazily defaulted so STT never breaks if unset (safe default).
+    private Vaani vaani;
+    public void setVaani(Vaani v) { this.vaani = v; }
+    private Vaani vaani() { if (vaani == null) vaani = new Vaani(this, null, null); return vaani; }
+
+    /** is the cloud STT provider (Groq Whisper) configured? Vaani skips it entirely if not. */
+    public boolean hasGroq() { String k = Env.get("GROQ_API_KEY"); return k != null && !k.isBlank(); }
+
+    /** EXECUTOR: carry out one STT provider's transcription for the provider Vaani directs. */
+    String callModel(String provider, Path wav) {
+        if ("groq".equals(provider)) return clean(groqTranscribe(wav));   // cloud, via Kavach
+        return transcribe(wav, null, false);                              // local whisper (base)
+    }
+
     public SpeechToText() {
         this.bin = resolveBin();
         String m = System.getenv("WHISPER_MODEL");
@@ -137,9 +152,7 @@ public class SpeechToText {
      */
     public String transcribeCommand(Path wav) {
         if (wav == null || !Files.exists(wav)) return "";
-        String g = groqTranscribe(wav);
-        if (g != null && !g.isBlank()) return clean(g);
-        return transcribe(wav, null, false);   // offline / fallback -> local base model
+        return vaani().hear(wav);   // Vaani owns provider order/health/fallback; executes via callModel
     }
 
     /** Groq Whisper transcription via a hand-built multipart POST. "" on any failure. */

@@ -59,6 +59,15 @@ public class VyomEngine {
     public String netraSummary(){ return core.netra.summary(); }
     public boolean netraOk(){ return core.netra.ok(); }
 
+    /** Prahari instance, so the voice front-end (which owns the STT/TTS executors) can wire Vaani. */
+    public Prahari prahari(){ return core.prahari; }
+
+    // Vaani (voice agent) lives with the STT/TTS executors in the GUI; set here for the HUD.
+    private Vaani vaani;
+    public void setVaani(Vaani v){ this.vaani = v; if (v != null) v.setLog(this::status); }
+    public String vaaniSummary(){ return vaani != null ? vaani.summary() : "vaani …"; }
+    public boolean vaaniOk(){ return vaani == null || vaani.ok(); }
+
     public int toolCount(){ return registry.all().size(); }
 
     private boolean lastFastPath = false;      // did the last run skip planning via the fast path?

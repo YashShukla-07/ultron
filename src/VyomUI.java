@@ -82,8 +82,8 @@ public class VyomUI extends Application {
 
     // HUD nodes
     private Label procLabel, procSub, voiceState, toolLabel, routeLabel, cpuLabel, ramLabel;
-    private Label prahariLabel, kavachLabel, netraLabel;   // agent HUD chips (Prahari, Kavach, Netra)
-    private HBox kavachPill, netraPill;                     // kept, so they can take a warning tint
+    private Label prahariLabel, kavachLabel, netraLabel, vaaniLabel;   // agent HUD chips
+    private HBox kavachPill, netraPill, vaaniPill;                     // kept, so they can take a warning tint
     private Circle phaseDot, ollamaDot;
     private VBox chat, activity;
     private ScrollPane chatScroll, activityScroll;
@@ -128,6 +128,12 @@ public class VyomUI extends Application {
         Scanner sharedIn = new Scanner(System.in);
         new Thread(() -> {
             vyom = new VyomEngine(sharedIn);
+            // Vaani owns voice; SpeechToText/VoiceOutput are its executors. Wired here because the
+            // executors live in the GUI (not VyomCore). Injected into both + the engine (for the HUD).
+            Vaani vaani = new Vaani(stt, voiceOut, vyom.prahari());
+            stt.setVaani(vaani);
+            voiceOut.setVaani(vaani);
+            vyom.setVaani(vaani);
             vyom.setListener(new VyomEngine.Listener() {
                 public void onStatus(String line){ Platform.runLater(() -> log(line)); }
                 public void onPhase(String phase){ Platform.runLater(() -> applyPhase(phase)); }
@@ -181,10 +187,12 @@ public class VyomUI extends Application {
         prahariLabel = mono("clouds …", 10, DIM);   // agent #1: Prahari health watchdog
         kavachLabel  = mono("kavach …", 10, DIM);    // agent #2: Kavach security shield
         netraLabel   = mono("netra …", 10, DIM);     // agent #3: Netra vision agent
+        vaaniLabel   = mono("vaani …", 10, DIM);      // agent #4: Vaani voice agent
         kavachPill   = pill(kavachLabel);
         netraPill    = pill(netraLabel);
+        vaaniPill    = pill(vaaniLabel);
         HBox telem = new HBox(8, ollamaChip, pill(cpuLabel), pill(ramLabel), pill(routeLabel),
-                              pill(toolLabel), pill(prahariLabel), kavachPill, netraPill);
+                              pill(toolLabel), pill(prahariLabel), kavachPill, netraPill, vaaniPill);
         telem.setAlignment(Pos.CENTER_RIGHT);
 
         HBox top = new HBox(10, brand, brandSub, spacer(), telem);
@@ -387,6 +395,12 @@ public class VyomUI extends Application {
                         netraLabel.setText(vyom.netraSummary());
                         netraLabel.setTextFill(Color.web(warn ? OFFRED : DIM));
                         netraPill.setStyle(warn ? warnPill() : okPill());
+                    }
+                    if (vaaniLabel != null && vyom != null) {
+                        boolean warn = !vyom.vaaniOk();   // preferred STT/TTS provider in cooldown-DOWN
+                        vaaniLabel.setText(vyom.vaaniSummary());
+                        vaaniLabel.setTextFill(Color.web(warn ? OFFRED : DIM));
+                        vaaniPill.setStyle(warn ? warnPill() : okPill());
                     }
                 });
                 try { Thread.sleep(2000); } catch (InterruptedException e){ return; }

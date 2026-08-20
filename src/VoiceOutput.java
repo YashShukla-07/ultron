@@ -78,6 +78,26 @@ public class VoiceOutput {
 
     private static boolean eq(String a, String b) { return a != null && a.equalsIgnoreCase(b); }
 
+    // Vaani OWNS TTS engine selection/fallback; VoiceOutput only executes what it directs, and keeps
+    // all playback/timing/listener logic. Injected by VyomUI; lazily defaulted so TTS never breaks.
+    private Vaani vaani;
+    public void setVaani(Vaani v) { this.vaani = v; }
+    private Vaani vaani() { if (vaani == null) vaani = new Vaani(null, this, null); return vaani; }
+
+    /** which WAV engines are available here (say is the always-present local floor, not a wav engine). */
+    boolean hasEngine(String name) {
+        if ("kokoro".equals(name)) return useKokoro;
+        if ("piper".equals(name)) return usePiper;
+        return "say".equals(name);
+    }
+
+    /** EXECUTOR: synth text into wav with the ONE engine Vaani directs. true if a WAV was produced. */
+    boolean callModel(String engine, String text, File wav) {
+        if ("kokoro".equals(engine)) return kokoroSynth(text, wav);
+        if ("piper".equals(engine)) return piperSynth(text, wav);
+        return false;
+    }
+
     public interface SpeechListener { void onSpeakStart(); void onSpeakEnd(); }
     private SpeechListener listener;
     public void setSpeechListener(SpeechListener l) { this.listener = l; }
@@ -112,14 +132,15 @@ public class VoiceOutput {
             File wav = null;
             try {
                 wav = (useKokoro || usePiper) ? File.createTempFile("vyom-tts", ".wav") : null;
-                boolean wavOk = wav != null && synthWav(spoken, wav);
+                boolean wavOk = wav != null && vaani().synth(spoken, wav) != null;   // Vaani picks the engine
                 if (wavOk) {
                     double dur = wavDurationMs(wav);
                     if (listener != null) listener.onSpeakStart();
                     if (onStart != null) onStart.accept(dur);
                     playWav(wav);
                 } else {
-                    saySpeak(spoken, onStart);   // no wav engine, or synth failed -> macOS say
+                    vaani().recordTts("say");
+                    saySpeak(spoken, onStart);   // no wav engine, or synth failed -> macOS say floor
                 }
             } catch (Exception ignored) {
             } finally {
@@ -140,9 +161,10 @@ public class VoiceOutput {
             try {
                 if (listener != null) listener.onSpeakStart();
                 wav = (useKokoro || usePiper) ? File.createTempFile("vyom-tts-q", ".wav") : null;
-                if (wav != null && synthWav(spoken, wav)) {
+                if (wav != null && vaani().synth(spoken, wav) != null) {
                     playWav(wav);
                 } else {
+                    vaani().recordTts("say");
                     List<String> cmd = new ArrayList<>(List.of("say", "-r", RATE));
                     if (voice != null) { cmd.add("-v"); cmd.add(voice); }
                     cmd.add(spoken);
@@ -163,13 +185,6 @@ public class VoiceOutput {
         SourceDataLine l = playLine; playLine = null;
         if (l != null) { try { l.stop(); l.flush(); l.close(); } catch (Exception ignored) {} }
         // note: the Kokoro daemon is intentionally left running (kept warm)
-    }
-
-    /** synth a WAV using the best available engine; Kokoro first, then Piper. */
-    private boolean synthWav(String text, File wav) {
-        if (useKokoro && kokoroSynth(text, wav)) return true;
-        if (usePiper && piperSynth(text, wav)) return true;
-        return false;
     }
 
     // ---- Kokoro (persistent daemon) ----
