@@ -20,6 +20,13 @@ public class VisionTool implements Tool {
     private final HttpClient http = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10)).build();
 
+    // Netra OWNS vision (model pool, health/fallback, status); VisionTool only executes what it
+    // directs. Injected by VyomCore; if absent (standalone/test), a default is lazily created so
+    // vision never breaks (safe default).
+    private Netra netra;
+    public void setNetra(Netra n) { this.netra = n; }
+    private Netra netra() { if (netra == null) netra = new Netra(this, null); return netra; }
+
     public VisionTool(FileAccess access) { this.access = access; }
 
     public String name() { return "image.look"; }
@@ -31,17 +38,6 @@ public class VisionTool implements Tool {
         "Look at this image carefully and describe EVERYTHING you can see. "
       + "Read ALL visible text word-for-word. Identify every window, app, button, menu, and UI element. "
       + "Describe the layout and what each part shows. Be thorough - miss nothing.";
-
-    // Free OpenRouter vision fallbacks (used only if Gemini is down/rate-limited), strongest first.
-    // All verified live against a probe image; nano-vl is kept last (it's the weakest / most prone
-    // to inventing), and openrouter/free is a catch-all last resort.
-    private static final List<String> OR_VISION = List.of(
-        "google/gemma-4-31b-it:free",
-        "google/gemma-4-26b-a4b-it:free",
-        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-        "dots-studio/dots-3-note-preview:free",
-        "nvidia/nemotron-nano-12b-v2-vl:free",
-        "openrouter/free");
 
     public ToolResult run(Map<String, Object> args) {
         Object pathObj = args.get("path");
@@ -82,41 +78,19 @@ public class VisionTool implements Tool {
 
         String dataUri = "data:image/jpeg;base64," + b64;
 
-        // RACE Gemini + all the free OpenRouter vision models IN PARALLEL - the first valid answer
-        // wins and we stop waiting on the rest. This cuts latency to the fastest responder instead
-        // of trying slow/dead models one-by-one (which is what made screen reads take ~50s), and
-        // makes any single model being down or rate-limited invisible.
-        java.util.List<String> pool = new java.util.ArrayList<>();
-        pool.add("gemini");
-        pool.addAll(OR_VISION);
-
-        java.util.concurrent.ExecutorService ex = java.util.concurrent.Executors.newFixedThreadPool(pool.size());
-        java.util.concurrent.CompletableFuture<String[]> winner = new java.util.concurrent.CompletableFuture<>();
-        java.util.concurrent.atomic.AtomicInteger left = new java.util.concurrent.atomic.AtomicInteger(pool.size());
-        for (String m : pool) {
-            ex.submit(() -> {
-                String ans = m.equals("gemini") ? geminiVision(b64, question) : openrouterVision(m, dataUri, question);
-                if (ans != null && !ans.isBlank()) winner.complete(new String[]{ shortName(m), ans });
-                if (left.decrementAndGet() == 0) winner.complete(null);   // all done, none valid
-            });
-        }
-        String[] res;
-        try { res = winner.get(40, java.util.concurrent.TimeUnit.SECONDS); }
-        catch (Exception e) { res = null; }
-        ex.shutdownNow();   // stop the losing calls
-
-        if (res != null) return ToolResult.ok("(" + res[0] + ") " + res[1]);
+        // Hand off to Netra: it OWNS the model pool, health-aware selection, fallback and status.
+        // VisionTool has prepared the image; Netra decides which model(s) and directs the calls.
+        Netra.Result r = netra().see(b64, dataUri, question);
+        if (r != null) return ToolResult.ok("(" + r.tag() + ") " + r.answer());
         return ToolResult.fail("all vision models were unavailable (busy or rate-limited) - try again shortly");
     }
 
-    private String shortName(String m) {
-        if (m.contains("gemma-4-31b")) return "gemma-31b";
-        if (m.contains("gemma")) return "gemma-26b";
-        if (m.contains("omni")) return "omni";
-        if (m.contains("nano-12b")) return "nano-vl";
-        if (m.contains("dots")) return "dots";
-        if (m.contains("openrouter/free")) return "auto";
-        return m;
+    /**
+     * EXECUTOR: carry out the actual vision API call for the model Netra directs (routed through
+     * Kavach). Returns the answer, or "" on any failure. Netra owns which model and the ordering.
+     */
+    String callModel(String model, String b64, String dataUri, String question) {
+        return "gemini".equals(model) ? geminiVision(b64, question) : openrouterVision(model, dataUri, question);
     }
 
     private String openrouterVision(String model, String dataUri, String question) {

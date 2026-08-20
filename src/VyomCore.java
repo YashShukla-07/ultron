@@ -22,6 +22,7 @@ public class VyomCore {
     public final Backends backends;
     public final AiRouter router;
     public final Prahari prahari;   // background health watchdog; advises the router
+    public final Netra netra;       // vision agent; owns the vision model pool + fallback + status
     public final Gate gate;
 
     /**
@@ -72,7 +73,9 @@ public class VyomCore {
         registry.register(new WebFetchTool());
         registry.register(new ImageTool());
         VisionTool vision = new VisionTool(access);
-        registry.register(vision);
+        netra = new Netra(vision, prahari);   // Netra owns vision; VisionTool is its executor
+        vision.setNetra(netra);
+        registry.register(vision);            // still registered as image.look (planner/Gate unchanged)
         registry.register(new ScreenReadTool(vision, backends));   // capture screen -> reuse the vision pipeline
 
         for (PluginTool p : PluginLoader.load(backends)) {

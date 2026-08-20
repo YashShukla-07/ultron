@@ -55,6 +55,10 @@ public class VyomEngine {
     /** compact health summary for the HUD, e.g. "clouds 3/4 · ollama up". */
     public String healthSummary(){ return core.prahari.summary(); }
 
+    /** Netra (vision agent) status for the HUD, e.g. "netra gemini" / "netra no vision". */
+    public String netraSummary(){ return core.netra.summary(); }
+    public boolean netraOk(){ return core.netra.ok(); }
+
     public int toolCount(){ return registry.all().size(); }
 
     private boolean lastFastPath = false;      // did the last run skip planning via the fast path?

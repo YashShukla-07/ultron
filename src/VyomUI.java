@@ -82,8 +82,8 @@ public class VyomUI extends Application {
 
     // HUD nodes
     private Label procLabel, procSub, voiceState, toolLabel, routeLabel, cpuLabel, ramLabel;
-    private Label prahariLabel, kavachLabel;   // agent HUD chips (Prahari health, Kavach shield)
-    private HBox kavachPill;                    // kept, so it can take a warning tint on blocks
+    private Label prahariLabel, kavachLabel, netraLabel;   // agent HUD chips (Prahari, Kavach, Netra)
+    private HBox kavachPill, netraPill;                     // kept, so they can take a warning tint
     private Circle phaseDot, ollamaDot;
     private VBox chat, activity;
     private ScrollPane chatScroll, activityScroll;
@@ -180,9 +180,11 @@ public class VyomUI extends Application {
         routeLabel = mono("LOCAL", 10, DIM);
         prahariLabel = mono("clouds …", 10, DIM);   // agent #1: Prahari health watchdog
         kavachLabel  = mono("kavach …", 10, DIM);    // agent #2: Kavach security shield
+        netraLabel   = mono("netra …", 10, DIM);     // agent #3: Netra vision agent
         kavachPill   = pill(kavachLabel);
+        netraPill    = pill(netraLabel);
         HBox telem = new HBox(8, ollamaChip, pill(cpuLabel), pill(ramLabel), pill(routeLabel),
-                              pill(toolLabel), pill(prahariLabel), kavachPill);
+                              pill(toolLabel), pill(prahariLabel), kavachPill, netraPill);
         telem.setAlignment(Pos.CENTER_RIGHT);
 
         HBox top = new HBox(10, brand, brandSub, spacer(), telem);
@@ -378,9 +380,13 @@ public class VyomUI extends Application {
                         boolean warn = Kavach.I.blockedCount() > 0;
                         kavachLabel.setText(Kavach.I.summary());
                         kavachLabel.setTextFill(Color.web(warn ? OFFRED : DIM));
-                        kavachPill.setStyle(warn
-                            ? "-fx-background-color:rgba(224,96,58,0.10);-fx-background-radius:11;-fx-border-color:rgba(224,96,58,0.55);-fx-border-radius:11;"
-                            : "-fx-background-color:rgba(240,144,46,0.06);-fx-background-radius:11;-fx-border-color:"+STROKE+";-fx-border-radius:11;");
+                        kavachPill.setStyle(warn ? warnPill() : okPill());
+                    }
+                    if (netraLabel != null && vyom != null) {
+                        boolean warn = !vyom.netraOk();   // DEGRADED/FAILED -> subtle warning tint
+                        netraLabel.setText(vyom.netraSummary());
+                        netraLabel.setTextFill(Color.web(warn ? OFFRED : DIM));
+                        netraPill.setStyle(warn ? warnPill() : okPill());
                     }
                 });
                 try { Thread.sleep(2000); } catch (InterruptedException e){ return; }
@@ -922,10 +928,12 @@ public class VyomUI extends Application {
         HBox h = new HBox(n);
         h.setAlignment(Pos.CENTER);
         h.setPadding(new Insets(4,9,4,9));
-        h.setStyle("-fx-background-color:rgba(240,144,46,0.06);-fx-background-radius:11;"
-                 +"-fx-border-color:"+STROKE+";-fx-border-radius:11;");
+        h.setStyle(okPill());
         return h;
     }
+    // shared chip styles: normal (burnt-orange) and a subtle warning tint for agent chips.
+    private String okPill(){ return "-fx-background-color:rgba(240,144,46,0.06);-fx-background-radius:11;-fx-border-color:"+STROKE+";-fx-border-radius:11;"; }
+    private String warnPill(){ return "-fx-background-color:rgba(224,96,58,0.10);-fx-background-radius:11;-fx-border-color:rgba(224,96,58,0.55);-fx-border-radius:11;"; }
     private HBox chip(Node dot, Node label){
         HBox h = new HBox(6, dot, label);
         h.setAlignment(Pos.CENTER);
