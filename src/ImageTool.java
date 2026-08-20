@@ -72,7 +72,7 @@ public class ImageTool implements Tool {
                     + URLEncoder.encode(prompt, StandardCharsets.UTF_8);
             HttpRequest req = HttpRequest.newBuilder().uri(URI.create(url))
                     .timeout(Duration.ofSeconds(60)).GET().build();
-            HttpResponse<byte[]> res = http.send(req, HttpResponse.BodyHandlers.ofByteArray());
+            HttpResponse<byte[]> res = Kavach.I.callApi(http, req, HttpResponse.BodyHandlers.ofByteArray());
             return res.statusCode() == 200 ? res.body() : null;
         } catch (Exception e) { return null; }
     }
@@ -90,7 +90,7 @@ public class ImageTool implements Tool {
                     .header("Authorization", "Bearer " + key)
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(body)).build();
-            HttpResponse<byte[]> res = http.send(req, HttpResponse.BodyHandlers.ofByteArray());
+            HttpResponse<byte[]> res = Kavach.I.callApi(http, req, HttpResponse.BodyHandlers.ofByteArray());
             if (res.statusCode() != 200) return null;
             String s = new String(res.body(), StandardCharsets.UTF_8);
             int i = s.indexOf("\"image\":\"");
@@ -112,7 +112,7 @@ public class ImageTool implements Tool {
                     .header("Authorization", "Bearer " + key)
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(body)).build();
-            HttpResponse<byte[]> res = http.send(req, HttpResponse.BodyHandlers.ofByteArray());
+            HttpResponse<byte[]> res = Kavach.I.callApi(http, req, HttpResponse.BodyHandlers.ofByteArray());
             return res.statusCode() == 200 ? res.body() : null;
         } catch (Exception e) { return null; }
     }

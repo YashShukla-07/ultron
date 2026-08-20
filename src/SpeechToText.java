@@ -167,7 +167,7 @@ public class SpeechToText {
                     .header("Content-Type", "multipart/form-data; boundary=" + boundary)
                     .POST(HttpRequest.BodyPublishers.ofByteArray(b.toByteArray()))
                     .build();
-            HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> res = Kavach.I.callApi(http, req, HttpResponse.BodyHandlers.ofString());
             return res.statusCode() == 200 ? res.body().strip() : "";
         } catch (Exception e) {
             return "";

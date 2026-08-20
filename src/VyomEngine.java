@@ -48,6 +48,7 @@ public class VyomEngine {
         planCache    = core.planCache;
 
         core.prahari.setLog(this::status);   // watchdog state changes -> HUD activity feed (fail loud)
+        Kavach.I.setLog(this::status);       // security shield: blocked requests -> HUD activity feed
         status("vyom ready - " + registry.all().size() + " tools");
     }
 

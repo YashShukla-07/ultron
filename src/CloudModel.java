@@ -104,7 +104,7 @@ public class CloudModel {
                     .POST(HttpRequest.BodyPublishers.ofString(body));
             if (!gemini) b.header("Authorization", "Bearer " + key());
 
-            HttpResponse<String> res = http.send(b.build(), HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> res = Kavach.I.callApi(http, b.build(), HttpResponse.BodyHandlers.ofString());
             if (res.statusCode() != 200) return "";
             return gemini ? extractGemini(res.body()) : extractOpenAI(res.body());
         } catch (Exception e) {
@@ -131,7 +131,7 @@ public class CloudModel {
                         .header("Authorization", "Bearer " + key());
             }
             long t0 = System.nanoTime();
-            HttpResponse<String> res = http.send(
+            HttpResponse<String> res = Kavach.I.callApi(http,
                     b.timeout(Duration.ofSeconds(5)).GET().build(), HttpResponse.BodyHandlers.ofString());
             if (res.statusCode() != 200) return -1;              // unreachable/auth -> no-data
             long ms = (System.nanoTime() - t0) / 1_000_000;

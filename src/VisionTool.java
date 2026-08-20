@@ -134,7 +134,7 @@ public class VisionTool implements Tool {
                     .header("Authorization", "Bearer " + key)
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(body)).build();
-            HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> res = Kavach.I.callApi(http, req, HttpResponse.BodyHandlers.ofString());
             if (res.statusCode() != 200) return "";
             return field(res.body(), "\"content\":\"");
         } catch (Exception e) { return ""; }
@@ -153,7 +153,7 @@ public class VisionTool implements Tool {
                     .timeout(Duration.ofSeconds(35))
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(body)).build();
-            HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> res = Kavach.I.callApi(http, req, HttpResponse.BodyHandlers.ofString());
             if (res.statusCode() != 200) return "";
             return field(res.body(), "\"text\":\"");
         } catch (Exception e) { return ""; }

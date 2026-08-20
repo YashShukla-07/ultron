@@ -40,7 +40,7 @@ public class WebFetchTool implements Tool {
                     .timeout(Duration.ofSeconds(15))
                     .header("User-Agent", "Mozilla/5.0")
                     .GET().build();
-            HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> res = Kavach.I.browse(http, req, HttpResponse.BodyHandlers.ofString());
             if (res.statusCode() != 200)
                 return ToolResult.fail("fetch failed: HTTP " + res.statusCode());
 

@@ -37,7 +37,7 @@ public class WebSearchTool implements Tool {
                     .header("User-Agent", "Mozilla/5.0")
                     .GET()
                     .build();
-            HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> res = Kavach.I.callApi(http, req, HttpResponse.BodyHandlers.ofString());
             if (res.statusCode() != 200)
                 return ToolResult.fail("search failed: HTTP " + res.statusCode());
 
