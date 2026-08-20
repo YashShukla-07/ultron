@@ -82,6 +82,8 @@ public class VyomUI extends Application {
 
     // HUD nodes
     private Label procLabel, procSub, voiceState, toolLabel, routeLabel, cpuLabel, ramLabel;
+    private Label prahariLabel, kavachLabel;   // agent HUD chips (Prahari health, Kavach shield)
+    private HBox kavachPill;                    // kept, so it can take a warning tint on blocks
     private Circle phaseDot, ollamaDot;
     private VBox chat, activity;
     private ScrollPane chatScroll, activityScroll;
@@ -176,7 +178,11 @@ public class VyomUI extends Application {
         ramLabel = mono("RAM --", 10, INK);
         toolLabel = mono("… TOOLS", 10, AMBER);
         routeLabel = mono("LOCAL", 10, DIM);
-        HBox telem = new HBox(8, ollamaChip, pill(cpuLabel), pill(ramLabel), pill(routeLabel), pill(toolLabel));
+        prahariLabel = mono("clouds …", 10, DIM);   // agent #1: Prahari health watchdog
+        kavachLabel  = mono("kavach …", 10, DIM);    // agent #2: Kavach security shield
+        kavachPill   = pill(kavachLabel);
+        HBox telem = new HBox(8, ollamaChip, pill(cpuLabel), pill(ramLabel), pill(routeLabel),
+                              pill(toolLabel), pill(prahariLabel), kavachPill);
         telem.setAlignment(Pos.CENTER_RIGHT);
 
         HBox top = new HBox(10, brand, brandSub, spacer(), telem);
@@ -366,6 +372,16 @@ public class VyomUI extends Application {
                     ollamaDot.setEffect(glow(10, up?0.8:0.4));
                     cpuLabel.setText(cpuPct<0 ? "CPU --" : "CPU "+cpuPct+"%");
                     ramLabel.setText(ramPct<0 ? "RAM --" : "RAM "+ramPct+"%");
+                    // agent chips: display what each agent ALREADY tracks (no new polling/data path)
+                    if (prahariLabel != null && vyom != null) prahariLabel.setText(vyom.healthSummary());
+                    if (kavachLabel != null) {
+                        boolean warn = Kavach.I.blockedCount() > 0;
+                        kavachLabel.setText(Kavach.I.summary());
+                        kavachLabel.setTextFill(Color.web(warn ? OFFRED : DIM));
+                        kavachPill.setStyle(warn
+                            ? "-fx-background-color:rgba(224,96,58,0.10);-fx-background-radius:11;-fx-border-color:rgba(224,96,58,0.55);-fx-border-radius:11;"
+                            : "-fx-background-color:rgba(240,144,46,0.06);-fx-background-radius:11;-fx-border-color:"+STROKE+";-fx-border-radius:11;");
+                    }
                 });
                 try { Thread.sleep(2000); } catch (InterruptedException e){ return; }
             }
