@@ -65,6 +65,7 @@ public class VyomCore {
         registry.register(new ShellTool(backends));
         registry.register(new AskTool(router, conversation));   // answers understand the flow
         registry.register(new FindTool(access));
+        registry.register(new PhotoShowTool(access));   // preview an existing photo in the HUD frame (stage 1)
         registry.register(new OpenAppTool(backends));
         registry.register(new CloseAppTool(backends));
         registry.register(new WebSearchTool());

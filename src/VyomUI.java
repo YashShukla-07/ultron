@@ -105,6 +105,9 @@ public class VyomUI extends Application {
     // detect a saved image path in engine output, so we can show it inline
     private static final Pattern IMG_PATH =
         Pattern.compile("(/[^\\s\"']+\\.(?:jpg|jpeg|png|gif|webp))", Pattern.CASE_INSENSITIVE);
+    // photo.show marks a path to PREVIEW (display only, no save/discard prompt)
+    private static final Pattern VIEW_PATH =
+        Pattern.compile("VYOM_VIEW\\s+(/[^\\s\"']+\\.(?:jpg|jpeg|png|gif|webp))", Pattern.CASE_INSENSITIVE);
     private final Set<String> shownImages = new HashSet<>();
 
     @Override
@@ -702,6 +705,17 @@ public class VyomUI extends Application {
     /** Find any saved image path in engine text and show it inline (once each). */
     private void maybeShowImage(String text){
         if (text == null || chat == null) return;
+        // PHOTO PREVIEW (photo.show): display the marked file in the SAME frame, but NO save/discard prompt.
+        // Marking it shown also makes the generated-image loop below skip it, so askSaveImage never fires.
+        Matcher pv = VIEW_PATH.matcher(text);
+        while (pv.find()){
+            String path = pv.group(1);
+            if (shownImages.contains(path)) continue;
+            File f = new File(path);
+            if (!f.isFile()) continue;
+            shownImages.add(path);
+            revealImage(f);                       // reuse the existing image frame (Quick-Look style)
+        }
         Matcher m = IMG_PATH.matcher(text);
         while (m.find()){
             String path = m.group(1);

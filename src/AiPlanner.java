@@ -176,6 +176,7 @@ public class AiPlanner {
                 + "- To open a Mac app, use app.open with a name argument, e.g. name=Safari.\n"
                 + "- To close/quit a Mac app, use app.close with a name argument, e.g. name=Spotify.\n"
                 + "- To look at or read an image, use image.look with a path and a question.\n"
+                + "- To DISPLAY/SHOW an existing photo or image file to the user (goal like 'show me my <photo>' or 'open <file>.jpg'), use photo.show with a query argument (the file name or path). This only previews an existing image; it does NOT generate or analyze it.\n"
                 + "- To read what is CURRENTLY ON THE SCREEN (goal mentions 'my screen', 'on screen', 'the error on my screen'), use screen.read with a question. It captures the screen and reads it. Do NOT use image.look for the live screen.\n"
                 + "- To generate/create an image, use image.generate with a prompt (and optional quality=best or quality=quick).\n"
                 + "- To save the answer from ask, use ${n} to reference it. Do not rewrite the answer yourself.\n"
@@ -189,7 +190,7 @@ public class AiPlanner {
     static final java.util.Set<String> KNOWN_TOOLS = java.util.Set.of(
         "clock.now","fs.read","fs.write","fs.list","fs.find","fs.move","fs.delete",
         "ask","shell.run","app.open","app.close","web.search","web.fetch","disk.free","echo.say",
-        "image.generate","image.look","screen.read");
+        "image.generate","image.look","screen.read","photo.show");
 
     static List<Step> parse(String reply) {
         StringBuilder alt = new StringBuilder();

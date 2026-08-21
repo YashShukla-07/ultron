@@ -81,6 +81,24 @@ public final class FastRouter {
             }
         }
 
+        // ---- show / open a PHOTO -> photo.show. Triggers ONLY on a real image request: an image
+        //      extension is present, OR a photo word ("photo/image/picture/pic/screenshot/…") together
+        //      with a view verb ("show/open/display/view/preview"). A plain non-photo command never
+        //      matches. Placed before screen.read so "screenshot" (contains "screen") isn't hijacked. ----
+        if (!g.contains("http") && !g.contains("www.")) {
+            boolean hasImgExt = g.matches(".*\\.(?:jpg|jpeg|png|gif|webp)\\b.*");
+            boolean photoWord = g.contains("photo") || g.contains("image") || g.contains("picture")
+                    || g.matches(".*\\bpic\\b.*") || g.contains("screenshot") || g.contains("selfie")
+                    || g.contains("wallpaper");
+            boolean viewVerb = g.startsWith("show ") || g.contains("show me ") || g.startsWith("open ")
+                    || g.startsWith("display ") || g.startsWith("view ") || g.startsWith("preview ")
+                    || g.startsWith("let me see") || g.startsWith("pull up ");
+            if (hasImgExt || (photoWord && viewVerb)) {
+                String query = photoQuery(goalRaw.strip());
+                if (!query.isEmpty()) return one("photo.show", "query", query);
+            }
+        }
+
         // ---- time / date -> clock.now (never the LLM). Excludes "timer". ----
         if (!g.contains("timer") && (mentionsTime(g) || mentionsDate(g)))
             return one("clock.now");
@@ -162,6 +180,29 @@ public final class FastRouter {
         if (g.matches(".*\\d.*")) return false;                 // any digit -> likely specific
         for (String s : LOOKUP_SIGNALS) if (g.contains(s)) return false;
         return true;
+    }
+
+    /** Extract the file the user wants shown: an explicit "<name>.<imgext>" token if present, else the
+     *  goal minus the leading view-verb/filler and any trailing generic photo noun ("beach photo" -> "beach"). */
+    private static String photoQuery(String goal) {
+        java.util.regex.Matcher m = java.util.regex.Pattern
+            .compile("(\\S+\\.(?:jpg|jpeg|png|gif|webp))", java.util.regex.Pattern.CASE_INSENSITIVE)
+            .matcher(goal);
+        if (m.find()) return m.group(1);
+
+        String s = goal.toLowerCase().strip();
+        String[] verbs = {"can you ", "could you ", "please ", "let me see ", "pull up ",
+                          "show me ", "show ", "open ", "display ", "view ", "preview "};
+        boolean changed = true;
+        while (changed) { changed = false;
+            for (String v : verbs) if (s.startsWith(v)) { s = s.substring(v.length()).strip(); changed = true; } }
+        String[] fillers = {"the ", "my ", "a ", "an ", "that ", "this "};
+        changed = true;
+        while (changed) { changed = false;
+            for (String f : fillers) if (s.startsWith(f)) { s = s.substring(f.length()).strip(); changed = true; } }
+        String noNoun = s.replaceAll("\\b(?:photos?|images?|pictures?|pics?|screenshot|selfie|wallpaper)\\b", "")
+                         .replaceAll("\\s+", " ").strip();
+        return noNoun.isEmpty() ? s : noNoun;
     }
 
     private static List<Step> one(String tool) {
