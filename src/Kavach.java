@@ -59,6 +59,13 @@ public final class Kavach {
     public long blockedCount() { return blocked.get(); }
     public String summary() { long b = blocked.get(); return b == 0 ? "kavach ok" : "kavach blocked " + b; }
 
+    // ---- read-only introspection for the detail view (ALLOW is already an immutable Set.of) ----
+    public java.util.Set<String> allowlist()   { return ALLOW; }
+    public long apiTimeoutMs()    { return API_TIMEOUT_MS; }
+    public long browseTimeoutMs() { return BROWSE_TIMEOUT_MS; }
+    public long apiMaxBytes()     { return API_MAX_BYTES; }
+    public long browseMaxBytes()  { return BROWSE_MAX_BYTES; }
+
     /** thrown to DENY a request. Unchecked so callers' existing catch(Exception) handles it as a normal failure. */
     public static final class KavachException extends RuntimeException {
         public KavachException(String m) { super(m); }

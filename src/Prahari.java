@@ -186,6 +186,12 @@ public class Prahari implements ModelHealth {
     public Map<String, Health> snapshot() { return snapshot; }
     public boolean isOllamaUp() { return ollamaUp; }
 
+    /** OK unless any tracked model is currently DOWN (cheap cached read; for the orb/chip tint). */
+    public boolean ok() {
+        for (Health h : snapshot.values()) if (h.state() == State.DOWN) return false;
+        return true;
+    }
+
     /** compact one-liner for a HUD chip, e.g. "clouds 3/4 · ollama up". */
     public String summary() {
         Map<String, Health> snap = snapshot;

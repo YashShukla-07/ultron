@@ -61,12 +61,15 @@ public class VyomEngine {
 
     /** Prahari instance, so the voice front-end (which owns the STT/TTS executors) can wire Vaani. */
     public Prahari prahari(){ return core.prahari; }
+    public boolean prahariOk(){ return core.prahari.ok(); }
+    public Netra netra(){ return core.netra; }   // for the detail view's read-only accessors
 
     // Vaani (voice agent) lives with the STT/TTS executors in the GUI; set here for the HUD.
     private Vaani vaani;
     public void setVaani(Vaani v){ this.vaani = v; if (v != null) v.setLog(this::status); }
     public String vaaniSummary(){ return vaani != null ? vaani.summary() : "vaani …"; }
     public boolean vaaniOk(){ return vaani == null || vaani.ok(); }
+    public Vaani vaani(){ return vaani; }   // for the detail view's read-only accessors
 
     public int toolCount(){ return registry.all().size(); }
 

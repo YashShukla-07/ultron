@@ -26,6 +26,8 @@ public class Orb extends Canvas {
     public OrbBehavior behavior(){ return behavior; }
     public void setVoiceLevel(double v){ this.voiceLevel = Math.max(0,Math.min(1,v)); }
     public void setVoiceActive(boolean a){ this.voiceActive = a; if(!a) this.voiceLevel=0; }
+    /** live tint: an RGB multiplier on the fire palette (mutated in place; reference stays final). */
+    public void setTint(double r,double g,double b){ tint[0]=r; tint[1]=g; tint[2]=b; }
 
     private final GraphicsContext g;
     private final Random rnd = new Random(7);
@@ -36,11 +38,11 @@ public class Orb extends Canvas {
                                   ORANGE={238,88,22},GOLD={255,185,68},WHITE={255,250,232};
 
     // ---- outer shell particles ----
-    private static final int N=3000;
-    private final double[] ux=new double[N], uy=new double[N], uz=new double[N], seed=new double[N];
-    // reused every frame in drawShell to avoid allocating ~3000-element arrays 60-120x/sec (GC churn)
-    private final double[][] shellP = new double[N][7];
-    private final Integer[]  shellOrder = new Integer[N];
+    private final int N;                       // particle count (parameterized; main orb = 3000)
+    private final double[] ux, uy, uz, seed;
+    // reused every frame in drawShell to avoid allocating N-element arrays 60-120x/sec (GC churn)
+    private final double[][] shellP;
+    private final Integer[]  shellOrder;
 
     // ---- skeleton woven cage loops ----
     private double[][][] cage;   // [loop][point][xyz]
@@ -48,7 +50,9 @@ public class Orb extends Canvas {
     // ---- lightning bolts ----
     private static class Bolt { double dx,dy,dz,reach,life,maxLife,seed; boolean branch; }
     private final List<Bolt> bolts=new ArrayList<>();
-    private static final int BOLTS=7;
+    private final int BOLTS;                    // lightning bolt count (main orb = 7)
+    private final int cageLoops;                // woven cage loops (main orb = 7)
+    private final double[] tint;                // RGB multiplier on the fire palette ({1,1,1} = unchanged)
 
     private double t=0, rotY=0;
     private double heat=0.0;      // mirrored from behavior each frame
@@ -58,9 +62,17 @@ public class Orb extends Canvas {
     private volatile boolean voiceActive=false;
     private double vLevelSmooth=0.0;
 
-    public Orb(double w,double h){
+    /** the main orb: full detail, untinted - byte-identical to before this extract. */
+    public Orb(double w,double h){ this(w,h,3000,7,7,null); }
+
+    /** parameterized orb: particle / bolt / cage-loop counts + an optional RGB tint on the fire palette. */
+    public Orb(double w,double h,int particles,int boltCount,int loops,double[] rgbTint){
         super(w,h);
         this.g=getGraphicsContext2D();
+        this.N=particles; this.BOLTS=boltCount; this.cageLoops=loops;
+        this.tint=(rgbTint!=null)?rgbTint:new double[]{1,1,1};
+        this.ux=new double[N]; this.uy=new double[N]; this.uz=new double[N]; this.seed=new double[N];
+        this.shellP=new double[N][7]; this.shellOrder=new Integer[N];
         double golden=Math.PI*(3-Math.sqrt(5));
         for (int i=0;i<N;i++){
             double y=1-(i/(double)(N-1))*2, r=Math.sqrt(1-y*y), th=golden*i;
@@ -81,7 +93,7 @@ public class Orb extends Canvas {
     public void setError(){ behavior.error(); }
 
     private void buildCage(){
-        int LOOPS=7, SEG=90;
+        int LOOPS=cageLoops, SEG=90;
         cage=new double[LOOPS][SEG+1][3];
         for (int l=0;l<LOOPS;l++){
             double incl=(l/(double)LOOPS)*Math.PI;
@@ -149,8 +161,8 @@ public class Orb extends Canvas {
         if (temp<0.86) return mix(ORANGE,GOLD,(temp-0.68)/0.18);
         return mix(GOLD,WHITE,(temp-0.86)/0.14);
     }
-    private void setFill(double[] c,double a){ g.setFill(Color.color(c[0]/255,c[1]/255,c[2]/255,clamp(a,0,1))); }
-    private void setStroke(double[] c,double a){ g.setStroke(Color.color(c[0]/255,c[1]/255,c[2]/255,clamp(a,0,1))); }
+    private void setFill(double[] c,double a){ g.setFill(Color.color(clamp(c[0]*tint[0]/255,0,1),clamp(c[1]*tint[1]/255,0,1),clamp(c[2]*tint[2]/255,0,1),clamp(a,0,1))); }
+    private void setStroke(double[] c,double a){ g.setStroke(Color.color(clamp(c[0]*tint[0]/255,0,1),clamp(c[1]*tint[1]/255,0,1),clamp(c[2]*tint[2]/255,0,1),clamp(a,0,1))); }
 
     private double[] proj(double x,double y,double z,double R,double cx,double cy,double cosY,double sinY){
         double x1=x*cosY-z*sinY, z1=x*sinY+z*cosY;

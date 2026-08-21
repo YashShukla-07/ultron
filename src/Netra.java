@@ -107,6 +107,12 @@ public final class Netra {
     public boolean ok() { return status == Status.OK; }
     public String activeModel() { return activeModel; }
 
+    // ---- read-only introspection for the detail view ----
+    public List<String> pool() { return POOL; }                 // POOL is an immutable List.of
+    /** per-model health as Netra sees it: gemini is Prahari-tracked; the free bench is optimistic. */
+    public boolean modelUsable(String model) { return prahari == null || prahari.usable(model); }
+    public String label(String model) { return shortName(model); }   // short display name
+
     /** compact one-liner for the HUD chip. */
     public String summary() {
         switch (status) {

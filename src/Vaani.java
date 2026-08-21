@@ -131,6 +131,17 @@ public final class Vaani {
     public String activeStt() { return activeStt; }
     public String activeTts() { return activeTts; }
 
+    // ---- read-only introspection for the detail view ----
+    public List<String> sttPool() { return List.of("groq", "local"); }
+    public List<String> ttsPool() { return List.of("kokoro", "piper", "say"); }
+    public int  failCount(String provider) { return fails.getOrDefault(provider, 0); }
+    public boolean isDown(String provider)  { return down(provider); }
+    /** milliseconds left in this provider's cooldown (0 if not in cooldown). */
+    public long cooldownRemainingMs(String provider) {
+        Long u = downTil.get(provider);
+        return u == null ? 0 : Math.max(0, u - System.currentTimeMillis());
+    }
+
     /** combined chip: "vaani <stt>·<tts>", e.g. "vaani groq·kokoro". */
     public String summary() { return "vaani " + activeStt + "·" + activeTts; }
 

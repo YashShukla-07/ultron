@@ -83,7 +83,10 @@ public class VyomUI extends Application {
     // HUD nodes
     private Label procLabel, procSub, voiceState, toolLabel, routeLabel, cpuLabel, ramLabel;
     private Label prahariLabel, kavachLabel, netraLabel, vaaniLabel;   // agent HUD chips
-    private HBox kavachPill, netraPill, vaaniPill;                     // kept, so they can take a warning tint
+    private HBox prahariPill, kavachPill, netraPill, vaaniPill;        // kept, so they can take a warning tint
+    private VBox orbColumn;                                            // left-edge agent-orb column
+    private AgentOrb[] agentOrbs;                                      // distinct emblems: prahari, kavach, netra, vaani
+    private AgentOrb vaaniOrb;                                         // the equalizer emblem, driven by Vyom's voice
     private Circle phaseDot, ollamaDot;
     private VBox chat, activity;
     private ScrollPane chatScroll, activityScroll;
@@ -97,6 +100,7 @@ public class VyomUI extends Application {
     private StackPane imageFrame;  // the orb-emitted image frame currently shown (null if none)
     private Node hudTop, hudRail, hudBottom;   // HUD regions the image must not cover
     private double imageAr = 1.0;  // aspect ratio of the shown image (for re-layout on resize)
+    private boolean frameIsDetail; // is the current frame an agent-detail panel (content-sized) vs an image?
 
     // detect a saved image path in engine output, so we can show it inline
     private static final Pattern IMG_PATH =
@@ -113,9 +117,13 @@ public class VyomUI extends Application {
         voiceOut.warmUp();   // preload the voice so speech isn't late on the first reply
         // pause wake-word listening while Vyom is talking, so it never hears itself say "Vyom"
         voiceOut.setSpeechListener(new VoiceOutput.SpeechListener(){
-            public void onSpeakStart(){ if (wake != null) wake.setSpeaking(true); }   // keep listening for "stop"
+            public void onSpeakStart(){
+                if (wake != null) wake.setSpeaking(true);   // keep listening for "stop"
+                if (vaaniOrb != null) vaaniOrb.setSpeaking(true);   // the equalizer swells while Vyom talks
+            }
             public void onSpeakEnd(){
                 if (wake != null) { wake.setSpeaking(false); wake.cooldown(900); }
+                if (vaaniOrb != null) vaaniOrb.setSpeaking(false);
                 // continuous conversation: listen for a follow-up. Safe now - the mic was muted the
                 // whole time Vyom spoke, so there's no echo to loop on.
                 if (wake != null && wake.isRunning() && lastInputVoice
@@ -188,11 +196,12 @@ public class VyomUI extends Application {
         kavachLabel  = mono("kavach …", 10, DIM);    // agent #2: Kavach security shield
         netraLabel   = mono("netra …", 10, DIM);     // agent #3: Netra vision agent
         vaaniLabel   = mono("vaani …", 10, DIM);      // agent #4: Vaani voice agent
+        prahariPill  = pill(prahariLabel);
         kavachPill   = pill(kavachLabel);
         netraPill    = pill(netraLabel);
         vaaniPill    = pill(vaaniLabel);
         HBox telem = new HBox(8, ollamaChip, pill(cpuLabel), pill(ramLabel), pill(routeLabel),
-                              pill(toolLabel), pill(prahariLabel), kavachPill, netraPill, vaaniPill);
+                              pill(toolLabel), prahariPill, kavachPill, netraPill, vaaniPill);
         telem.setAlignment(Pos.CENTER_RIGHT);
 
         HBox top = new HBox(10, brand, brandSub, spacer(), telem);
@@ -282,6 +291,42 @@ public class VyomUI extends Application {
         hud.setBottom(voice);
         hud.setPickOnBounds(false);
         hudTop = top; hudRail = rail; hudBottom = voice;   // the image is staged clear of these
+
+        // ---- LEFT: agent-orb column - a DISTINCT animated emblem per agent (radar/shield/eye/equalizer) ----
+        String[] agentNames = { "prahari", "kavach", "netra", "vaani" };
+        AgentOrb.Kind[] agentKinds = { AgentOrb.Kind.PRAHARI, AgentOrb.Kind.KAVACH, AgentOrb.Kind.NETRA, AgentOrb.Kind.VAANI };
+        agentOrbs = new AgentOrb[agentNames.length];
+        orbColumn = new VBox(14);
+        orbColumn.setAlignment(Pos.CENTER);
+        orbColumn.setPadding(new Insets(0, 6, 0, 6));
+        orbColumn.setMaxWidth(150); orbColumn.setPrefWidth(150);
+        orbColumn.setPickOnBounds(false);
+        for (int i = 0; i < agentNames.length; i++) {
+            AgentOrb mini = new AgentOrb(130, agentKinds[i]);   // each agent draws its own motif
+            agentOrbs[i] = mini;
+            if (agentKinds[i] == AgentOrb.Kind.VAANI) vaaniOrb = mini;   // the voice-reactive equalizer
+            Label lbl = mono(agentNames[i], 9, DIM);
+            VBox cell = new VBox(4, mini, lbl);
+            cell.setAlignment(Pos.CENTER);
+            cell.setPickOnBounds(true);
+            cell.setCursor(Cursor.HAND);
+            final String agentName = agentNames[i];
+            cell.setOnMouseClicked(e -> showAgentDetail(agentName, mini));   // opens beside this orb
+            orbColumn.getChildren().add(cell);
+        }
+        hud.setLeft(orbColumn);
+        BorderPane.setMargin(orbColumn, new Insets(12, 0, 12, 10));
+
+        // narrow-window guard: hide the column if the centered main orb's left extent would reach it
+        Runnable orbColumnGuard = () -> {
+            double w = orb.getWidth(), h = orb.getHeight();
+            double orbLeftExtent = w / 2 - Math.min(w, h) * 0.34;   // matches Orb.draw(): R = min(w,h)*0.34
+            boolean room = orbLeftExtent > 172;                     // column ~150 + ~22 gap
+            orbColumn.setVisible(room); orbColumn.setManaged(room);
+        };
+        orb.widthProperty().addListener((o, a, b) -> orbColumnGuard.run());
+        orb.heightProperty().addListener((o, a, b) -> orbColumnGuard.run());
+        orbColumnGuard.run();
 
         fxLayer = new Pane();
         fxLayer.setPickOnBounds(false);   // only the frame/particles catch clicks; empty area passes through
@@ -382,25 +427,35 @@ public class VyomUI extends Application {
                     ollamaDot.setEffect(glow(10, up?0.8:0.4));
                     cpuLabel.setText(cpuPct<0 ? "CPU --" : "CPU "+cpuPct+"%");
                     ramLabel.setText(ramPct<0 ? "RAM --" : "RAM "+ramPct+"%");
-                    // agent chips: display what each agent ALREADY tracks (no new polling/data path)
-                    if (prahariLabel != null && vyom != null) prahariLabel.setText(vyom.healthSummary());
+                    // agent chips + mini-orbs: read each agent's CACHED status only (no new polling/data path)
+                    boolean prahariWarn = vyom != null && !vyom.prahariOk();
+                    boolean kavachWarn  = Kavach.I.blockedCount() > 0;
+                    boolean netraWarn   = vyom != null && !vyom.netraOk();
+                    boolean vaaniWarn   = vyom != null && !vyom.vaaniOk();
+                    if (prahariLabel != null && vyom != null) {
+                        prahariLabel.setText(vyom.healthSummary());
+                        prahariLabel.setTextFill(Color.web(prahariWarn ? OFFRED : DIM));
+                        prahariPill.setStyle(prahariWarn ? warnPill() : okPill());
+                    }
                     if (kavachLabel != null) {
-                        boolean warn = Kavach.I.blockedCount() > 0;
                         kavachLabel.setText(Kavach.I.summary());
-                        kavachLabel.setTextFill(Color.web(warn ? OFFRED : DIM));
-                        kavachPill.setStyle(warn ? warnPill() : okPill());
+                        kavachLabel.setTextFill(Color.web(kavachWarn ? OFFRED : DIM));
+                        kavachPill.setStyle(kavachWarn ? warnPill() : okPill());
                     }
                     if (netraLabel != null && vyom != null) {
-                        boolean warn = !vyom.netraOk();   // DEGRADED/FAILED -> subtle warning tint
                         netraLabel.setText(vyom.netraSummary());
-                        netraLabel.setTextFill(Color.web(warn ? OFFRED : DIM));
-                        netraPill.setStyle(warn ? warnPill() : okPill());
+                        netraLabel.setTextFill(Color.web(netraWarn ? OFFRED : DIM));
+                        netraPill.setStyle(netraWarn ? warnPill() : okPill());
                     }
                     if (vaaniLabel != null && vyom != null) {
-                        boolean warn = !vyom.vaaniOk();   // preferred STT/TTS provider in cooldown-DOWN
                         vaaniLabel.setText(vyom.vaaniSummary());
-                        vaaniLabel.setTextFill(Color.web(warn ? OFFRED : DIM));
-                        vaaniPill.setStyle(warn ? warnPill() : okPill());
+                        vaaniLabel.setTextFill(Color.web(vaaniWarn ? OFFRED : DIM));
+                        vaaniPill.setStyle(vaaniWarn ? warnPill() : okPill());
+                    }
+                    // agent emblems go OFFRED in agreement with their chips (order: prahari, kavach, netra, vaani)
+                    if (agentOrbs != null) {
+                        boolean[] warns = { prahariWarn, kavachWarn, netraWarn, vaaniWarn };
+                        for (int i = 0; i < agentOrbs.length; i++) agentOrbs[i].setWarn(warns[i]);
                     }
                 });
                 try { Thread.sleep(2000); } catch (InterruptedException e){ return; }
@@ -706,7 +761,7 @@ public class VyomUI extends Application {
             frame.setCursor(Cursor.HAND);
             frame.setOnMouseClicked(e -> dismissImage());
             fxLayer.getChildren().add(frame);
-            imageFrame = frame;
+            imageFrame = frame; frameIsDetail = false;
 
             Circle p = new Circle(5, Color.web(BRIGHT));
             p.setEffect(glow(14, 0.9));
@@ -743,19 +798,25 @@ public class VyomUI extends Application {
      * ABOVE the bottom voice bar, and BELOW the top telemetry bar. It may overlap the orb (which
      * lives in that open area) but never the HUD panels. Returns [contentW, contentH, cx, cy, pad].
      */
-    private double[] imageStage(double ar){
+    /** [stageL, stageR, stageT, stageB] - the open area between the HUD panels, clamped to the window. */
+    private double[] stageBounds(){
         double W = fxLayer.getWidth(), H = fxLayer.getHeight();
-        double pad = 10, gap = 18;
-        // real edges of the HUD panels (fall back to fractions before they've been laid out)
+        double gap = 18;
         double railL = (hudRail    != null && hudRail.getBoundsInParent().getWidth()  > 0)
                         ? hudRail.getBoundsInParent().getMinX() : W * 0.80;
         double topB  = (hudTop     != null && hudTop.getBoundsInParent().getHeight()  > 0)
                         ? hudTop.getBoundsInParent().getMaxY() : H * 0.10;
         double botT  = (hudBottom  != null && hudBottom.getBoundsInParent().getHeight() > 0)
                         ? hudBottom.getBoundsInParent().getMinY() : H * 0.86;
-        // clamp to the window in case a bounds value is momentarily stale during a resize
         double stageL = 24, stageR = Math.min(railL, W - 8) - gap;
         double stageT = Math.max(topB, 0) + gap, stageB = Math.min(botT, H - 8) - gap;
+        return new double[]{ stageL, stageR, stageT, stageB };
+    }
+
+    private double[] imageStage(double ar){
+        double[] s = stageBounds();
+        double stageL = s[0], stageR = s[1], stageT = s[2], stageB = s[3];
+        double pad = 10;
         double availW = Math.max(0, stageR - stageL), availH = Math.max(0, stageB - stageT);
         double cw, ch;
         if (availW / ar <= availH) { cw = availW; ch = availW / ar; }
@@ -770,6 +831,14 @@ public class VyomUI extends Application {
         if (imageFrame == null) return;
         double W = fxLayer.getWidth(), H = fxLayer.getHeight();
         if (W <= 0 || H <= 0) return;
+        if (frameIsDetail) {   // content-sized panel: keep its size + roughly its spot, clamp into the stage
+            double[] s = stageBounds();
+            double fw = imageFrame.getWidth(), fh = imageFrame.getHeight();
+            double lx = Math.max(s[0], Math.min(imageFrame.getLayoutX(), s[1] - fw));
+            double ly = Math.max(s[2], Math.min(imageFrame.getLayoutY(), s[3] - fh));
+            imageFrame.setLayoutX(lx); imageFrame.setLayoutY(ly);
+            return;
+        }
         double[] g = imageStage(imageAr);
         double cw = g[0], ch = g[1], cx = g[2], cy = g[3], pad = g[4];
         if (cw < 60 || ch < 60) return;   // stage not sensible yet (mid-transition) - try again next tick
@@ -791,6 +860,120 @@ public class VyomUI extends Application {
     }
 
     /** collapse a frame and scatter particles; one flies back into the orb. */
+    /**
+     * Open an AGENT DETAIL panel in the SAME frame the image display uses: reuse fxLayer + imageStage
+     * for position/size, the same styling, and dismissImage() for dismissal. Content is plain text
+     * pulled ONLY from the agents' read-only accessors. Clicking another orb swaps content (single
+     * frame, exactly like showing a new image replaces the old).
+     */
+    private void showAgentDetail(String agent, javafx.scene.Node anchor){
+        if (fxLayer == null || fxLayer.getWidth() <= 0) return;
+        if (imageFrame != null) { StackPane old = imageFrame; imageFrame = null; burst(old); }   // replace like a new image
+
+        double pad = 14, textW = 340;
+        Label title = new Label(agent.toUpperCase());
+        title.setStyle("-fx-font-size:12px;-fx-font-family:"+MONO+";-fx-text-fill:"+BRIGHT+";-fx-font-weight:bold;");
+        Label body = new Label(agentDetailText(agent));
+        body.setWrapText(true); body.setMinWidth(textW); body.setPrefWidth(textW); body.setMaxWidth(textW);
+        body.setStyle("-fx-font-size:10px;-fx-font-family:"+MONO+";-fx-text-fill:"+INK+";");
+        VBox content = new VBox(8, title, body);
+        content.setAlignment(Pos.TOP_LEFT);
+
+        StackPane frame = new StackPane(content);
+        StackPane.setAlignment(content, Pos.TOP_LEFT);
+        frame.setPadding(new Insets(pad));
+        frame.setMaxWidth(textW + 2 * pad);   // bound the width; height is FREE so it sizes to the content
+        frame.setStyle("-fx-background-color:rgba(10,6,3,0.92);-fx-background-radius:14;"
+                     + "-fx-border-color:"+AMBER+";-fx-border-width:1.5;-fx-border-radius:14;");
+        frame.setEffect(glow(30, 0.5));
+        frame.setOpacity(0); frame.setScaleX(0.06); frame.setScaleY(0.06);
+        frame.setCursor(Cursor.HAND);
+        frame.setOnMouseClicked(e -> dismissImage());   // dismiss exactly like the image frame
+        frame.setLayoutX(stageBounds()[0]); frame.setLayoutY(stageBounds()[2]);   // temp, until laid out
+        fxLayer.getChildren().add(frame);
+        imageFrame = frame; frameIsDetail = true;
+
+        // JavaFX now needs one pulse to lay the frame out; THEN we know its real size and can place
+        // it beside the clicked orb (so nothing clips and it opens next to its orb, not center).
+        Platform.runLater(() -> {
+            if (imageFrame != frame) return;   // dismissed or replaced meanwhile
+            double[] st = stageBounds();
+            double stageL = st[0], stageR = st[1], stageT = st[2], stageB = st[3];
+            double fw = frame.getWidth(), fh = frame.getHeight();
+            double ax = stageL, ayC = (stageT + stageB) / 2;
+            if (anchor != null && anchor.getScene() != null) {
+                javafx.geometry.Bounds b = anchor.localToScene(anchor.getBoundsInLocal());
+                javafx.geometry.Point2D p = fxLayer.sceneToLocal(b.getMaxX(), b.getCenterY());
+                ax = p.getX() + 16;   // just to the right of the orb
+                ayC = p.getY();       // orb's vertical center
+            }
+            double lx = Math.max(stageL, Math.min(ax, stageR - fw));                 // stay inside the stage / left of rail
+            double ly = Math.max(stageT, Math.min(ayC - fh / 2, stageB - fh));       // centered on the orb, clamped
+            frame.setLayoutX(lx); frame.setLayoutY(ly);
+            Timeline expand = new Timeline(new KeyFrame(Duration.millis(220),
+                new KeyValue(frame.scaleXProperty(), 1, Interpolator.EASE_BOTH),
+                new KeyValue(frame.scaleYProperty(), 1, Interpolator.EASE_BOTH),
+                new KeyValue(frame.opacityProperty(), 1, Interpolator.EASE_BOTH)));
+            expand.play();
+        });
+    }
+
+    /** agent detail as plain text - pulled ONLY from the Step-3 read-only accessors (no invented data). */
+    private String agentDetailText(String agent){
+        StringBuilder b = new StringBuilder();
+        long now = System.currentTimeMillis();
+        switch (agent) {
+            case "prahari": {
+                Prahari p = (vyom != null) ? vyom.prahari() : null;
+                if (p == null) { b.append("(starting…)"); break; }
+                b.append(vyom.healthSummary()).append("\n");
+                b.append("ollama: ").append(p.isOllamaUp() ? "up" : "down").append("\n\nmodels:\n");
+                for (Prahari.Health h : p.snapshot().values()) {
+                    long age = h.lastCheck() > 0 ? (now - h.lastCheck()) / 1000 : -1;
+                    b.append("  ").append(h.name()).append(": ").append(h.state())
+                     .append("  ~").append(h.latencyMs()).append("ms  fails=").append(h.consecFails())
+                     .append(age >= 0 ? "  last=" + age + "s" : "").append("\n");
+                }
+                b.append("\nthresholds: fail=3 · cooldown=20s · degraded>9s");
+                break;
+            }
+            case "kavach": {
+                b.append(Kavach.I.summary()).append("\nblocked: ").append(Kavach.I.blockedCount()).append("\n\nallowlist:\n");
+                for (String host : Kavach.I.allowlist()) b.append("  ").append(host).append("\n");
+                b.append("\ntimeouts: api ").append(Kavach.I.apiTimeoutMs() / 1000).append("s · browse ")
+                 .append(Kavach.I.browseTimeoutMs() / 1000).append("s\n");
+                b.append("max size: api ").append(Kavach.I.apiMaxBytes() / (1024 * 1024)).append("MB · browse ")
+                 .append(Kavach.I.browseMaxBytes() / (1024 * 1024)).append("MB");
+                break;
+            }
+            case "netra": {
+                Netra n = (vyom != null) ? vyom.netra() : null;
+                if (n == null) { b.append("(starting…)"); break; }
+                b.append("active: ").append(n.activeModel()).append("   status: ").append(n.status()).append("\n\npool:\n");
+                for (String m : n.pool())
+                    b.append("  ").append(n.label(m)).append(": ").append(n.modelUsable(m) ? "usable" : "down")
+                     .append(n.label(m).equals(n.activeModel()) ? "  ← active" : "").append("\n");
+                break;
+            }
+            case "vaani": {
+                Vaani v = (vyom != null) ? vyom.vaani() : null;
+                if (v == null) { b.append("(starting…)"); break; }
+                b.append("STT active: ").append(v.activeStt()).append("\nTTS active: ").append(v.activeTts()).append("\n\nSTT pool:\n");
+                for (String pr : v.sttPool())
+                    b.append("  ").append(pr).append(": fails=").append(v.failCount(pr))
+                     .append(" down=").append(v.isDown(pr)).append(" cd=").append(v.cooldownRemainingMs(pr) / 1000).append("s\n");
+                b.append("\nTTS pool:\n");
+                for (String pr : v.ttsPool())
+                    b.append("  ").append(pr).append(": fails=").append(v.failCount(pr))
+                     .append(" down=").append(v.isDown(pr)).append(" cd=").append(v.cooldownRemainingMs(pr) / 1000).append("s\n");
+                b.append("\nthresholds: fail=3 · cooldown=20s");
+                break;
+            }
+            default: b.append("(unknown agent)");
+        }
+        return b.toString();
+    }
+
     private void burst(StackPane fr){
         double W = fxLayer.getWidth(), H = fxLayer.getHeight();
         double cx = fr.getLayoutX() + fr.getTranslateX() + fr.getWidth() / 2;
