@@ -103,6 +103,11 @@ public class VyomUI extends Application {
     private volatile boolean lastInputVoice = false;   // was the current turn started by voice? (for auto follow-up)
     private StackPane imageFrame;  // the orb-emitted image/video/detail frame currently shown (null if none)
     private MediaPlayer activeVideo;  // the MediaPlayer backing a shown video (null if none) - always released on dismiss
+    private boolean videoFullscreen = false;                   // is the shown video filling the screen?
+    private VBox videoBar; private Button videoClose;          // the video controls to auto-hide (fade together)
+    private javafx.animation.PauseTransition videoIdle;        // fullscreen idle-hide timer
+    private javafx.event.EventHandler<javafx.scene.input.MouseEvent> videoFsMove;   // scene move-filter (fullscreen)
+    private javafx.beans.value.ChangeListener<Boolean> videoFsListener;             // stage.fullScreenProperty driver
     private Node hudTop, hudRail, hudBottom;   // HUD regions the image must not cover
     private double imageAr = 1.0;  // aspect ratio of the shown image (for re-layout on resize)
     private boolean frameIsDetail; // is the current frame an agent-detail panel (content-sized) vs an image?
@@ -881,12 +886,14 @@ public class VyomUI extends Application {
         Button back = new Button("⏪ 10");  back.setStyle(btn);
         Button pp   = new Button("⏸");      pp.setStyle(btn);
         Button fwd  = new Button("10 ⏩");  fwd.setStyle(btn);
+        Button full = new Button("⛶");      full.setStyle(btn);
         pp.setOnAction(e -> {
             if (mp.getStatus() == MediaPlayer.Status.PLAYING) { mp.pause(); pp.setText("▶"); }
             else { mp.play(); pp.setText("⏸"); }
         });
         back.setOnAction(e -> seekRelative(mp, -10));
         fwd.setOnAction(e -> seekRelative(mp, +10));
+        full.setOnAction(e -> toggleFullscreen());
 
         Label time = new Label("0:00 / 0:00");
         time.setStyle("-fx-text-fill:"+INK+";-fx-font-family:"+MONO+";-fx-font-size:11px;");
@@ -905,23 +912,28 @@ public class VyomUI extends Application {
         seek.setOnMouseClicked(e -> { mp.seek(Duration.seconds(seek.getValue())); e.consume(); });   // click track -> seek
 
         Region spacer = new Region(); HBox.setHgrow(spacer, Priority.ALWAYS);
-        HBox row = new HBox(8, back, pp, fwd, spacer, time);
+        HBox row = new HBox(8, back, pp, fwd, spacer, time, full);
         row.setAlignment(Pos.CENTER_LEFT);
         VBox bar = new VBox(4, seek, row);
         bar.setMaxWidth(Double.MAX_VALUE);
-        bar.setPadding(new Insets(6, 10, 8, 10));
-        bar.setStyle("-fx-background-color:rgba(8,4,2,0.55);-fx-background-radius:0 0 12 12;");
-        bar.setPickOnBounds(false);
+        bar.setPadding(new Insets(6, 12, 8, 12));
+        bar.setStyle("-fx-background-color:rgba(8,4,2,0.62);-fx-background-radius:0 0 12 12;");
+        bar.setOnMousePressed(e -> e.consume());   // consume so bar clicks never reach the frame's double-click
         bar.setOnMouseClicked(e -> e.consume());
 
-        // ✕ close: the ONLY frame dismiss for video -> dismissImage() (same clean teardown: releaseVideo()).
+        // Pin ALL controls to the BOTTOM via a mouse-transparent overlay: its empty center lets a
+        // double-click reach the video (fullscreen), and only the bottom bar intercepts clicks.
+        BorderPane overlay = new BorderPane();
+        overlay.setPickOnBounds(false);
+        overlay.setBottom(bar);
+
+        // ✕ close (stays TOP-RIGHT): the ONLY frame dismiss for video -> dismissImage() (clean releaseVideo()).
         Button close = new Button("✕");
         close.setStyle(btn);
         close.setOnAction(e -> dismissImage());
         close.setOnMouseClicked(e -> e.consume());
 
-        StackPane frame = new StackPane(mv, bar, close);   // MediaView is child(0) so repositionImageFrame refits it
-        StackPane.setAlignment(bar, Pos.BOTTOM_CENTER);
+        StackPane frame = new StackPane(mv, overlay, close);   // MediaView is child(0) so repositionImageFrame refits it
         StackPane.setAlignment(close, Pos.TOP_RIGHT);
         StackPane.setMargin(close, new Insets(6, 6, 0, 0));
         frame.setPadding(new Insets(pad));
@@ -932,9 +944,24 @@ public class VyomUI extends Application {
         frame.setLayoutX(frameCX - fw / 2); frame.setLayoutY(frameCY - fh / 2);
         frame.setOpacity(0); frame.setScaleX(0.02); frame.setScaleY(0.02);
         frame.setTranslateX(emitX - frameCX); frame.setTranslateY(emitY - frameCY);
-        // NOTE: no frame.setOnMouseClicked here - clicking a VIDEO must reach the controls, not dismiss.
+        // A VIDEO frame is NOT dismissed by clicking (unlike photos): a single click reaches the controls;
+        // only a DOUBLE click toggles fullscreen. Dismiss is via the ✕ button or the next command.
+        frame.setOnMouseClicked(e -> { if (e.getClickCount() == 2) toggleFullscreen(); });
         fxLayer.getChildren().add(frame);
         imageFrame = frame; frameIsDetail = false;
+
+        // auto-hide + fullscreen wiring (video only). One fullScreenProperty listener drives enter/exit for
+        // the button, the double-click, AND Esc (JavaFX's native fullscreen-exit key), so all three agree.
+        videoBar = bar; videoClose = close;
+        frame.hoverProperty().addListener((o, was, hov) -> { if (!videoFullscreen) setControlsVisible(hov); });
+        if (stage != null) {
+            stage.setFullScreenExitHint("");   // suppress the default "Press Esc" hint; Esc still exits
+            videoFsListener = (o, was, isFs) -> {
+                if (activeVideo == null || imageFrame == null) return;
+                if (isFs) enterVideoFullscreen(); else exitVideoFullscreen();
+            };
+            stage.fullScreenProperty().addListener(videoFsListener);
+        }
 
         // once ready: snap the frame to the video's REAL aspect ratio, size the seek bar, then play
         mp.setOnReady(() -> {
@@ -985,8 +1012,98 @@ public class VyomUI extends Application {
         mp.seek(Duration.seconds(target));
     }
 
-    /** stop + dispose the shown video's MediaPlayer (idempotent) - no leak, no lingering audio. */
+    // ---------- video fullscreen + auto-hiding controls (video only; photos never touch this) ----------
+
+    /** toggle the primary Stage's fullscreen; the fullScreenProperty listener runs the enter/exit layout. */
+    private void toggleFullscreen(){
+        if (stage == null || activeVideo == null) return;
+        stage.setFullScreen(!stage.isFullScreen());
+    }
+
+    private void enterVideoFullscreen(){
+        if (imageFrame == null) return;
+        videoFullscreen = true;
+        imageFrame.setStyle("-fx-background-color:#000;");   // edge-to-edge black, no border
+        fillVideoFrame();
+        startIdleHide();                                     // idle-timer + cursor-hide replaces hover-fade
+        setControlsVisible(true);
+    }
+
+    private void exitVideoFullscreen(){
+        videoFullscreen = false;
+        stopIdleHide();
+        if (rootStack != null) rootStack.setCursor(Cursor.DEFAULT);
+        if (imageFrame != null) {
+            imageFrame.setPadding(new Insets(10));
+            imageFrame.setStyle("-fx-background-color:rgba(10,6,3,0.85);-fx-background-radius:14;"
+                              + "-fx-border-color:"+AMBER+";-fx-border-width:1.5;-fx-border-radius:14;");
+        }
+        repositionImageFrame();                              // back to the HUD frame via imageStage
+        setControlsVisible(true);
+    }
+
+    /** fill the whole window with the video frame (fxLayer covers rootStack, which fills the fullscreen window). */
+    private void fillVideoFrame(){
+        if (imageFrame == null) return;
+        double W = fxLayer.getWidth(), H = fxLayer.getHeight();
+        if (W <= 0 || H <= 0) return;
+        imageFrame.setPadding(Insets.EMPTY);
+        imageFrame.setPrefSize(W, H); imageFrame.setMaxSize(W, H); imageFrame.setMinSize(W, H);
+        imageFrame.setTranslateX(0); imageFrame.setTranslateY(0);
+        imageFrame.setLayoutX(0); imageFrame.setLayoutY(0);
+        if (imageFrame.getChildren().get(0) instanceof MediaView mv) { mv.setFitWidth(W); mv.setFitHeight(H); }
+    }
+
+    /** fade the video controls in/out together; hidden controls stop intercepting clicks. */
+    private void setControlsVisible(boolean show){ fade(videoBar, show); fade(videoClose, show); }
+    private void fade(javafx.scene.Node n, boolean show){
+        if (n == null) return;
+        FadeTransition ft = new FadeTransition(Duration.millis(220), n);
+        ft.setToValue(show ? 1 : 0); ft.play();
+        n.setMouseTransparent(!show);
+    }
+
+    /** fullscreen idle-hide: hide controls + cursor after ~2.5s of stillness; any move brings both back. */
+    private void startIdleHide(){
+        stopIdleHide();
+        videoIdle = new PauseTransition(Duration.seconds(2.5));
+        videoIdle.setOnFinished(e -> {
+            if (videoBar != null && (videoBar.isHover() || (videoClose != null && videoClose.isHover()))) {
+                videoIdle.playFromStart(); return;   // don't hide while the mouse is on the controls
+            }
+            setControlsVisible(false);
+            if (rootStack != null) rootStack.setCursor(Cursor.NONE);
+        });
+        videoFsMove = ev -> {
+            setControlsVisible(true);
+            if (rootStack != null) rootStack.setCursor(Cursor.DEFAULT);
+            videoIdle.playFromStart();
+        };
+        if (stage != null && stage.getScene() != null)
+            stage.getScene().addEventFilter(javafx.scene.input.MouseEvent.MOUSE_MOVED, videoFsMove);
+        videoIdle.playFromStart();
+    }
+    private void stopIdleHide(){
+        if (videoIdle != null) { videoIdle.stop(); videoIdle = null; }
+        if (videoFsMove != null && stage != null && stage.getScene() != null)
+            stage.getScene().removeEventFilter(javafx.scene.input.MouseEvent.MOUSE_MOVED, videoFsMove);
+        videoFsMove = null;
+    }
+
+    /** stop + dispose the shown video's MediaPlayer, AND tear down all its UI (idempotent). This is the one
+     *  teardown for every close path (✕, next command, replace, error): it leaves fullscreen, stops the idle
+     *  timer, restores the cursor, then stops audio + disposes - so no leak, no lingering audio, no stuck
+     *  fullscreen window, no hidden cursor left behind. */
     private void releaseVideo(){
+        stopIdleHide();
+        if (rootStack != null) rootStack.setCursor(Cursor.DEFAULT);
+        if (videoFsListener != null && stage != null) {   // remove BEFORE setFullScreen so no exit-callback fires mid-teardown
+            stage.fullScreenProperty().removeListener(videoFsListener);
+            videoFsListener = null;
+        }
+        if (stage != null && stage.isFullScreen()) stage.setFullScreen(false);
+        videoFullscreen = false;
+        videoBar = null; videoClose = null;
         MediaPlayer mp = activeVideo; activeVideo = null;
         if (mp != null) {
             try { mp.stop(); } catch (Exception ignored) {}
@@ -1055,6 +1172,7 @@ public class VyomUI extends Application {
             imageFrame.setLayoutX(lx); imageFrame.setLayoutY(ly);
             return;
         }
+        if (videoFullscreen) { fillVideoFrame(); return; }   // a fullscreen video: keep it filling the window on resize
         double[] g = imageStage(imageAr);
         double cw = g[0], ch = g[1], cx = g[2], cy = g[3], pad = g[4];
         if (cw < 60 || ch < 60) return;   // stage not sensible yet (mid-transition) - try again next tick
