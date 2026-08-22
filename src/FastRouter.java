@@ -104,7 +104,8 @@ public final class FastRouter {
         //      the word "youtube", OR "recent/latest/newest video of <...>". The whole goal is passed so the
         //      tool can pick its mode (direct URL / channel / search). ----
         if (g.contains("youtube.com") || g.contains("youtu.be") || g.contains("youtube")
-                || g.matches(".*\\b(?:recent|latest|newest)\\s+videos?\\s+of\\s+.+")) {
+                || g.matches(".*\\b(?:recent|latest|newest)\\s+videos?\\s+of\\s+.+")
+                || isChannelFreshness(g, goalRaw)) {   // "<name> latest/recent/newest video" (no "of")
             return one("youtube.play", "query", goalRaw.strip());
         }
 
@@ -229,6 +230,30 @@ public final class FastRouter {
         String noNoun = s.replaceAll("\\b(?:photos?|images?|pictures?|pics?|screenshot|selfie|wallpaper)\\b", "")
                          .replaceAll("\\s+", " ").strip();
         return noNoun.isEmpty() ? s : noNoun;
+    }
+
+    /** "<name> latest/recent/newest video" -> YouTube channel mode, WITHOUT stealing local video. Requires a
+     *  freshness word + "video", no file extension, no "my" (local signal), and a real channel name left over
+     *  after stripping the verb/freshness/"video"/"youtube"/leading determiner. Ambiguous (no name) -> local. */
+    private static boolean isChannelFreshness(String g, String goalRaw){
+        if (!g.matches(".*\\b(?:latest|recent|newest)\\b.*")) return false;
+        if (!g.matches(".*\\bvideos?\\b.*")) return false;
+        if (g.matches(".*\\.(?:mp4|mov|m4v|mkv|avi|webm|wmv|flv|hevc|mpg|mpeg)\\b.*")) return false;  // a local file
+        if (g.matches(".*\\bmy\\b.*")) return false;   // "my ..." -> prefer local (safer)
+        return !channelNameGuess(goalRaw).isEmpty();
+    }
+
+    /** what's left of the goal after removing the verb, freshness words, "video(s)", "youtube", and a leading
+     *  determiner - i.e. the channel/creator name (empty if there is none). */
+    private static String channelNameGuess(String goal){
+        String s = goal.toLowerCase().strip();
+        s = s.replaceAll("^(?:can you |could you |please |let me see |pull up )+", "");
+        s = s.replaceAll("^(?:play|watch|show me|show|open|view|find)\\s+", "");
+        s = s.replaceAll("\\b(?:latest|recent|newest)\\b", "");
+        s = s.replaceAll("\\bvideos?\\b", "");
+        s = s.replaceAll("\\b(?:on|from)\\s+youtube\\b", "").replaceAll("\\byoutube\\b", "");
+        s = s.replaceAll("^\\s*(?:the|a|an|this|that)\\s+", "");
+        return s.replaceAll("\\s+", " ").strip();
     }
 
     /** Extract the video the user wants played: an explicit "<name>.<vidext>" token if present, else the

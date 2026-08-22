@@ -180,10 +180,21 @@ public class YouTubeTool implements Tool {
     // ===================== query parsing =====================
 
     private String channelName(String q) {
-        Matcher m = Pattern.compile("(?i)\\b(?:recent|latest|newest)\\s+videos?\\s+of\\s+(.+)$").matcher(q.strip());
-        if (!m.find()) return null;
-        String name = m.group(1).replaceAll("(?i)\\b(?:on|from)\\s+youtube\\b", "").strip();
-        return name.isEmpty() ? null : name;
+        String s = q.strip();
+        // form A: "... latest/recent/newest video(s) of <name>"
+        Matcher a = Pattern.compile("(?i)\\b(?:recent|latest|newest)\\s+videos?\\s+of\\s+(.+)$").matcher(s);
+        if (a.find()) return cleanChannel(a.group(1));
+        // form B: "<name> latest/recent/newest video(s)" (name before, no "of")
+        Matcher b = Pattern.compile("(?i)^(.*?)\\s+(?:recent|latest|newest)\\s+videos?\\b").matcher(s);
+        if (b.find()) {
+            String name = cleanChannel(b.group(1).replaceAll("(?i)^(?:play|watch|show me|show|open|view|find|pull up|let me see)\\s+", ""));
+            return name.isEmpty() ? null : name;
+        }
+        return null;
+    }
+    private String cleanChannel(String name) {
+        return name.replaceAll("(?i)\\b(?:on|from)\\s+youtube\\b", "").replaceAll("(?i)\\byoutube\\b", "")
+                   .replaceAll("(?i)^(?:the|a|an|my|this|that)\\s+", "").replaceAll("\\s+", " ").strip();
     }
 
     private String searchTerms(String q) {
