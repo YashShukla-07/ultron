@@ -19,6 +19,7 @@ import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
+import javafx.scene.control.Slider;
 import javafx.scene.control.TextField;
 import javafx.scene.Cursor;
 import javafx.scene.effect.DropShadow;
@@ -872,22 +873,57 @@ public class VyomUI extends Application {
         double emitX = W / 2 + tx + orbR * 0.8, emitY = H / 2;
         animateOrb(tx, scale);
 
-        // play/pause control - consumes its own clicks so it never dismisses the frame
-        Button pp = new Button("⏸");
-        pp.setStyle("-fx-background-color:rgba(10,6,3,0.72);-fx-text-fill:"+BRIGHT+";-fx-font-size:13px;"
-                  + "-fx-background-radius:20;-fx-border-color:"+AMBER+";-fx-border-width:1;-fx-border-radius:20;-fx-cursor:hand;");
+        // ---- playback controls (burnt-orange). Each consumes its own clicks; the VIDEO frame itself has
+        //      NO click-to-dismiss (unlike photos) - a video is dismissed via the ✕ button or next command. ----
+        String btn = "-fx-background-color:rgba(10,6,3,0.72);-fx-text-fill:"+BRIGHT+";-fx-font-size:12px;"
+                   + "-fx-background-radius:18;-fx-border-color:"+AMBER+";-fx-border-width:1;-fx-border-radius:18;"
+                   + "-fx-cursor:hand;-fx-padding:3 9 3 9;";
+        Button back = new Button("⏪ 10");  back.setStyle(btn);
+        Button pp   = new Button("⏸");      pp.setStyle(btn);
+        Button fwd  = new Button("10 ⏩");  fwd.setStyle(btn);
         pp.setOnAction(e -> {
             if (mp.getStatus() == MediaPlayer.Status.PLAYING) { mp.pause(); pp.setText("▶"); }
             else { mp.play(); pp.setText("⏸"); }
         });
-        HBox bar = new HBox(pp);
-        bar.setAlignment(Pos.CENTER);
-        bar.setPadding(new Insets(0, 0, 8, 0));
+        back.setOnAction(e -> seekRelative(mp, -10));
+        fwd.setOnAction(e -> seekRelative(mp, +10));
+
+        Label time = new Label("0:00 / 0:00");
+        time.setStyle("-fx-text-fill:"+INK+";-fx-font-family:"+MONO+";-fx-font-size:11px;");
+
+        Slider seek = new Slider(0, 1, 0);
+        seek.setMaxWidth(Double.MAX_VALUE);
+        seek.setStyle("-fx-base:#2a160b;-fx-control-inner-background:#3a1e0e;");
+        // live position -> slider + time (fires ~4x/sec; skip while the user is dragging so it isn't fought)
+        mp.currentTimeProperty().addListener((o, ov, nv) -> {
+            if (!seek.isValueChanging()) seek.setValue(nv.toSeconds());
+            time.setText(fmtTime(nv) + " / " + fmtTime(mp.getTotalDuration()));
+        });
+        seek.valueChangingProperty().addListener((o, was, changing) -> {   // drag release -> seek
+            if (!changing) mp.seek(Duration.seconds(seek.getValue()));
+        });
+        seek.setOnMouseClicked(e -> { mp.seek(Duration.seconds(seek.getValue())); e.consume(); });   // click track -> seek
+
+        Region spacer = new Region(); HBox.setHgrow(spacer, Priority.ALWAYS);
+        HBox row = new HBox(8, back, pp, fwd, spacer, time);
+        row.setAlignment(Pos.CENTER_LEFT);
+        VBox bar = new VBox(4, seek, row);
+        bar.setMaxWidth(Double.MAX_VALUE);
+        bar.setPadding(new Insets(6, 10, 8, 10));
+        bar.setStyle("-fx-background-color:rgba(8,4,2,0.55);-fx-background-radius:0 0 12 12;");
         bar.setPickOnBounds(false);
         bar.setOnMouseClicked(e -> e.consume());
 
-        StackPane frame = new StackPane(mv, bar);   // MediaView is child(0) so repositionImageFrame refits it
+        // ✕ close: the ONLY frame dismiss for video -> dismissImage() (same clean teardown: releaseVideo()).
+        Button close = new Button("✕");
+        close.setStyle(btn);
+        close.setOnAction(e -> dismissImage());
+        close.setOnMouseClicked(e -> e.consume());
+
+        StackPane frame = new StackPane(mv, bar, close);   // MediaView is child(0) so repositionImageFrame refits it
         StackPane.setAlignment(bar, Pos.BOTTOM_CENTER);
+        StackPane.setAlignment(close, Pos.TOP_RIGHT);
+        StackPane.setMargin(close, new Insets(6, 6, 0, 0));
         frame.setPadding(new Insets(pad));
         frame.setPrefSize(fw, fh); frame.setMaxSize(fw, fh); frame.setMinSize(fw, fh);
         frame.setStyle("-fx-background-color:rgba(10,6,3,0.85);-fx-background-radius:14;"
@@ -896,15 +932,17 @@ public class VyomUI extends Application {
         frame.setLayoutX(frameCX - fw / 2); frame.setLayoutY(frameCY - fh / 2);
         frame.setOpacity(0); frame.setScaleX(0.02); frame.setScaleY(0.02);
         frame.setTranslateX(emitX - frameCX); frame.setTranslateY(emitY - frameCY);
-        frame.setCursor(Cursor.HAND);
-        frame.setOnMouseClicked(e -> dismissImage());   // click elsewhere on the frame dismisses (like photos)
+        // NOTE: no frame.setOnMouseClicked here - clicking a VIDEO must reach the controls, not dismiss.
         fxLayer.getChildren().add(frame);
         imageFrame = frame; frameIsDetail = false;
 
-        // once ready: snap the frame to the video's REAL aspect ratio, then start playing
+        // once ready: snap the frame to the video's REAL aspect ratio, size the seek bar, then play
         mp.setOnReady(() -> {
             int vw = mp.getMedia().getWidth(), vh = mp.getMedia().getHeight();
             if (vw > 0 && vh > 0) { imageAr = (double) vw / vh; repositionImageFrame(); }
+            Duration total = mp.getTotalDuration();
+            if (total != null && !total.isUnknown() && total.toSeconds() > 0) seek.setMax(total.toSeconds());
+            time.setText("0:00 / " + fmtTime(total));
             mp.play();
         });
 
@@ -926,6 +964,25 @@ public class VyomUI extends Application {
             expand.play();
         });
         travel.play();
+    }
+
+    /** m:ss (or h:mm:ss when long) for the time display; unknown/indefinite -> 0:00. */
+    private static String fmtTime(Duration d){
+        if (d == null || d.isUnknown() || d.isIndefinite()) return "0:00";
+        long s = (long) Math.max(0, d.toSeconds());
+        long h = s / 3600, m = (s % 3600) / 60, sec = s % 60;
+        return h > 0 ? String.format("%d:%02d:%02d", h, m, sec) : String.format("%d:%02d", m, sec);
+    }
+
+    /** seek by delta seconds, clamped to [0, total]. */
+    private void seekRelative(MediaPlayer mp, double delta){
+        if (mp == null) return;
+        Duration total = mp.getTotalDuration();
+        double max = (total != null && !total.isUnknown()) ? total.toSeconds() : Double.MAX_VALUE;
+        double target = mp.getCurrentTime().toSeconds() + delta;
+        if (target < 0) target = 0;
+        if (target > max) target = max;
+        mp.seek(Duration.seconds(target));
     }
 
     /** stop + dispose the shown video's MediaPlayer (idempotent) - no leak, no lingering audio. */
