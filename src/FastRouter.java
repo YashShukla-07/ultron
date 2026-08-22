@@ -99,6 +99,15 @@ public final class FastRouter {
             }
         }
 
+        // ---- YouTube -> youtube.play. Runs BEFORE local video.show so "recent video of <channel>" and
+        //      pasted youtube URLs go here, not to local video. Triggers on: a youtube.com/youtu.be URL,
+        //      the word "youtube", OR "recent/latest/newest video of <...>". The whole goal is passed so the
+        //      tool can pick its mode (direct URL / channel / search). ----
+        if (g.contains("youtube.com") || g.contains("youtu.be") || g.contains("youtube")
+                || g.matches(".*\\b(?:recent|latest|newest)\\s+videos?\\s+of\\s+.+")) {
+            return one("youtube.play", "query", goalRaw.strip());
+        }
+
         // ---- play / show a VIDEO -> video.show. Triggers ONLY on a real video request: a video
         //      extension (incl. unsupported ones, so the tool can explain), OR a video word
         //      ("video/movie/clip/film/footage") + a view verb. Photos were handled just above (so

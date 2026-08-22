@@ -30,6 +30,9 @@ import javafx.scene.layout.*;
 import javafx.scene.media.Media;
 import javafx.scene.media.MediaPlayer;
 import javafx.scene.media.MediaView;
+import javafx.scene.web.WebEngine;
+import javafx.scene.web.WebView;
+import javafx.concurrent.Worker;
 import javafx.scene.paint.Color;
 import javafx.scene.paint.CycleMethod;
 import javafx.scene.paint.LinearGradient;
@@ -108,6 +111,7 @@ public class VyomUI extends Application {
     private javafx.animation.PauseTransition videoIdle;        // fullscreen idle-hide timer
     private javafx.event.EventHandler<javafx.scene.input.MouseEvent> videoFsMove;   // scene move-filter (fullscreen)
     private javafx.beans.value.ChangeListener<Boolean> videoFsListener;             // stage.fullScreenProperty driver
+    private WebView activeWeb;   // the WebView backing a shown YouTube video (null if none) - released on dismiss
     private Node hudTop, hudRail, hudBottom;   // HUD regions the image must not cover
     private double imageAr = 1.0;  // aspect ratio of the shown image (for re-layout on resize)
     private boolean frameIsDetail; // is the current frame an agent-detail panel (content-sized) vs an image?
@@ -121,6 +125,9 @@ public class VyomUI extends Application {
     // video.show marks a path to PLAY in the HUD frame
     private static final Pattern PLAY_PATH =
         Pattern.compile("VYOM_PLAY\\s+(/[^\\s\"']+\\.(?:mp4|mov|m4v))", Pattern.CASE_INSENSITIVE);
+    // youtube.play markers: play an id in the WebView frame, or open a blocked video in the browser
+    private static final Pattern YT_PLAY    = Pattern.compile("VYOM_YT_PLAY\\s+([A-Za-z0-9_-]{11})");
+    private static final Pattern YT_BROWSER = Pattern.compile("VYOM_YT_BROWSER\\s+(\\S+)");
     private final Set<String> shownImages = new HashSet<>();
 
     @Override
@@ -599,7 +606,19 @@ public class VyomUI extends Application {
                 routeLabel.setText(cloud ? (winner.isBlank() ? "CLOUD" : winner.toUpperCase()) : "LOCAL");
                 routeLabel.setTextFill(Color.web(cloud ? BRIGHT : DIM));
                 log("done in " + fmt(ms) + " · " + (cloud ? ("cloud:"+winner) : "local"));
-                if (looksLikeVideo(reply)) {
+                if (reply.contains("VYOM_YT_PICK")) {
+                    showYouTubePicker(reply);
+                    voiceOut.speak("Here's what I found",
+                        d -> Platform.runLater(() -> typeMsg("VYOM", "Here's what I found on YouTube.", d > 0 ? d : speechDurationMs("Here's what I found on YouTube"))));
+                } else if (looksLikeYouTubePlay(reply)) {
+                    maybePlayYouTube(reply);
+                    voiceOut.speak("Playing from YouTube",
+                        d -> Platform.runLater(() -> typeMsg("VYOM", "Playing from YouTube.", d > 0 ? d : speechDurationMs("Playing from YouTube"))));
+                } else if (reply.contains("VYOM_YT_BROWSER")) {
+                    openYouTubeInBrowser(reply);
+                    voiceOut.speak("That one won't embed, opening it in your browser",
+                        d -> Platform.runLater(() -> typeMsg("VYOM", "That one won't embed — opened it in your browser.", d > 0 ? d : speechDurationMs("opening in your browser"))));
+                } else if (looksLikeVideo(reply)) {
                     // play the located video in the HUD frame; speak a clean line (not the marker/path)
                     maybePlayVideo(reply);
                     voiceOut.speak("Here is your video",
@@ -1012,11 +1031,206 @@ public class VyomUI extends Application {
         mp.seek(Duration.seconds(target));
     }
 
+    // ---------- YouTube (stage 3): play in a WebView, or a results picker ----------
+
+    private boolean looksLikeYouTubePlay(String text){ return text != null && YT_PLAY.matcher(text).find(); }
+
+    /** play the youtube.play-marked id in the WebView frame. */
+    private void maybePlayYouTube(String text){
+        if (text == null) return;
+        Matcher m = YT_PLAY.matcher(text);
+        if (m.find()) revealYouTube(m.group(1));
+    }
+
+    /** open a non-embeddable video's watch URL in the system browser (the fallback, never a black frame). */
+    private void openYouTubeInBrowser(String text){
+        if (text == null) return;
+        Matcher m = YT_BROWSER.matcher(text);
+        if (m.find()) openBrowser(m.group(1));
+    }
+
+    private void openBrowser(String url){
+        try {
+            if (java.awt.Desktop.isDesktopSupported()
+                    && java.awt.Desktop.getDesktop().isSupported(java.awt.Desktop.Action.BROWSE))
+                java.awt.Desktop.getDesktop().browse(java.net.URI.create(url));
+            else new ProcessBuilder("open", url).start();
+        } catch (Exception e) {
+            try { new ProcessBuilder("open", url).start(); } catch (Exception ignored) {}
+        }
+    }
+
+    /** Play a YouTube video in a WebView, framed in fxLayer like local video (same staging, fullscreen,
+     *  auto-hide, ✕/next-command dismiss). Controls are minimal (⛶ fullscreen, ⧉ open-in-browser) since the
+     *  embed has its own play/seek. If the embed fails to load, fall back to the browser (never a black frame).
+     *  The WebView is tracked in activeWeb and released (about:blank -> audio stops) by releaseVideo(). */
+    private void revealYouTube(String id){
+        double W = fxLayer.getWidth(), H = fxLayer.getHeight();
+        if (W <= 0 || H <= 0) { addMsg("VYOM", "Can't open the video frame right now."); return; }
+        releaseVideo();   // free any prior player/web + shared UI teardown
+        if (imageFrame != null) { StackPane old = imageFrame; imageFrame = null; burst(old); }
+
+        WebView web = new WebView();
+        activeWeb = web;
+        WebEngine eng = web.getEngine();
+        String watchUrl = "https://www.youtube.com/watch?v=" + id;
+        eng.getLoadWorker().stateProperty().addListener((o, os, ns) -> {
+            if (ns == Worker.State.FAILED) {   // embed couldn't load -> browser fallback, no black frame
+                openBrowser(watchUrl);
+                addMsg("VYOM", "Couldn't embed that video - opened it in your browser.");
+                if (imageFrame != null) dismissImage();
+            }
+        });
+        // a modern UA + loading the embed inside an iframe on a real (loopback) origin sends a valid
+        // Referer, which avoids YouTube's "error 153" that a top-level /embed/ load triggers.
+        eng.setUserAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
+                       + "(KHTML, like Gecko) Version/17.0 Safari/605.1.15");
+        eng.load(EmbedServer.urlFor(id));
+
+        imageAr = 16.0 / 9.0;
+        double[] g = imageStage(imageAr);
+        double cw = g[0], ch = g[1], frameCX = g[2], frameCY = g[3], pad = g[4];
+        double fw = cw + 2 * pad, fh = ch + 2 * pad;
+        if (fw < 220 || ch < 120) { releaseVideo(); addMsg("VYOM", "Window's too small to play the video."); return; }
+        web.setPrefSize(cw, ch); web.setMaxSize(cw, ch); web.setMinSize(cw, ch);
+
+        double scale = 0.60, tx = -W * 0.30;
+        double orbR = Math.min(W, H) * 0.34 * scale;
+        double emitX = W / 2 + tx + orbR * 0.8, emitY = H / 2;
+        animateOrb(tx, scale);
+
+        String btn = "-fx-background-color:rgba(10,6,3,0.72);-fx-text-fill:"+BRIGHT+";-fx-font-size:12px;"
+                   + "-fx-background-radius:18;-fx-border-color:"+AMBER+";-fx-border-width:1;-fx-border-radius:18;"
+                   + "-fx-cursor:hand;-fx-padding:3 9 3 9;";
+        Button full  = new Button("⛶");         full.setStyle(btn);  full.setOnAction(e -> toggleFullscreen());
+        Button openb = new Button("⧉ browser"); openb.setStyle(btn); openb.setOnAction(e -> openBrowser(watchUrl));
+        HBox row = new HBox(8, full, openb); row.setAlignment(Pos.CENTER_LEFT);
+        VBox bar = new VBox(row);
+        bar.setPadding(new Insets(6, 12, 8, 12));
+        bar.setStyle("-fx-background-color:rgba(8,4,2,0.62);-fx-background-radius:0 0 12 12;");
+        bar.setOnMousePressed(e -> e.consume()); bar.setOnMouseClicked(e -> e.consume());
+        BorderPane overlay = new BorderPane(); overlay.setPickOnBounds(false); overlay.setBottom(bar);
+
+        Button close = new Button("✕"); close.setStyle(btn);
+        close.setOnAction(e -> dismissImage()); close.setOnMouseClicked(e -> e.consume());
+
+        StackPane frame = new StackPane(web, overlay, close);   // WebView is child(0) so reposition/fill refits it
+        StackPane.setAlignment(close, Pos.TOP_RIGHT);
+        StackPane.setMargin(close, new Insets(6, 6, 0, 0));
+        frame.setPadding(new Insets(pad));
+        frame.setPrefSize(fw, fh); frame.setMaxSize(fw, fh); frame.setMinSize(fw, fh);
+        frame.setStyle("-fx-background-color:rgba(10,6,3,0.85);-fx-background-radius:14;"
+                     + "-fx-border-color:"+AMBER+";-fx-border-width:1.5;-fx-border-radius:14;");
+        frame.setEffect(glow(34, 0.5));
+        frame.setLayoutX(frameCX - fw / 2); frame.setLayoutY(frameCY - fh / 2);
+        frame.setOpacity(0); frame.setScaleX(0.02); frame.setScaleY(0.02);
+        frame.setTranslateX(emitX - frameCX); frame.setTranslateY(emitY - frameCY);
+        frame.setOnMouseClicked(e -> { if (e.getClickCount() == 2) toggleFullscreen(); });
+        fxLayer.getChildren().add(frame);
+        imageFrame = frame; frameIsDetail = false;
+
+        // fullscreen + auto-hide wiring (shared with local video)
+        videoBar = bar; videoClose = close;
+        frame.hoverProperty().addListener((o, was, hov) -> { if (!videoFullscreen) setControlsVisible(hov); });
+        if (stage != null) {
+            stage.setFullScreenExitHint("");
+            videoFsListener = (o, was, isFs) -> {
+                if (imageFrame == null) return;
+                if (isFs) enterVideoFullscreen(); else exitVideoFullscreen();
+            };
+            stage.fullScreenProperty().addListener(videoFsListener);
+        }
+
+        Circle p = new Circle(5, Color.web(BRIGHT)); p.setEffect(glow(14, 0.9));
+        p.setLayoutX(emitX); p.setLayoutY(emitY); fxLayer.getChildren().add(p);
+        Timeline travel = new Timeline(new KeyFrame(Duration.millis(480),
+            new KeyValue(p.layoutXProperty(), frameCX, Interpolator.EASE_BOTH),
+            new KeyValue(p.layoutYProperty(), frameCY, Interpolator.EASE_BOTH)));
+        travel.setOnFinished(ev -> {
+            fxLayer.getChildren().remove(p);
+            Timeline expand = new Timeline(new KeyFrame(Duration.millis(440),
+                new KeyValue(frame.translateXProperty(), 0, Interpolator.EASE_BOTH),
+                new KeyValue(frame.translateYProperty(), 0, Interpolator.EASE_BOTH),
+                new KeyValue(frame.scaleXProperty(), 1, Interpolator.EASE_BOTH),
+                new KeyValue(frame.scaleYProperty(), 1, Interpolator.EASE_BOTH),
+                new KeyValue(frame.opacityProperty(), 1, Interpolator.EASE_BOTH)));
+            expand.play();
+        });
+        travel.play();
+    }
+
+    /** Show a YouTube results picker (modes 2/3): 3-5 clickable rows (title + channel); picking one plays it.
+     *  A content panel in fxLayer in the same burnt-orange style as the agent detail panel. */
+    private void showYouTubePicker(String text){
+        if (fxLayer == null || fxLayer.getWidth() <= 0) return;
+        releaseVideo();
+        if (imageFrame != null) { StackPane old = imageFrame; imageFrame = null; burst(old); }
+
+        java.util.List<String[]> rows = new java.util.ArrayList<>();
+        boolean started = false;
+        for (String line : text.split("\n")){
+            if (line.strip().equals("VYOM_YT_PICK")) { started = true; continue; }
+            if (!started) continue;
+            String[] parts = line.split("\\|", 3);
+            if (parts.length >= 1 && parts[0].strip().matches("[A-Za-z0-9_-]{11}"))
+                rows.add(new String[]{ parts[0].strip(), parts.length > 1 ? parts[1].strip() : "", parts.length > 2 ? parts[2].strip() : "" });
+        }
+        if (rows.isEmpty()) return;
+
+        double pad = 14, textW = 360;
+        Label title = new Label("YOUTUBE");
+        title.setStyle("-fx-font-size:12px;-fx-font-family:"+MONO+";-fx-text-fill:"+BRIGHT+";-fx-font-weight:bold;");
+        VBox list = new VBox(6);
+        for (String[] r : rows){
+            Label t = new Label(r[1]); t.setWrapText(true); t.setMaxWidth(textW - 16);
+            t.setStyle("-fx-font-size:11px;-fx-font-family:"+MONO+";-fx-text-fill:"+INK+";");
+            Label c = new Label(r[2]); c.setStyle("-fx-font-size:9px;-fx-font-family:"+MONO+";-fx-text-fill:"+DIM+";");
+            VBox cell = new VBox(1, t, c);
+            cell.setPadding(new Insets(6, 8, 6, 8));
+            cell.setStyle("-fx-background-color:rgba(20,10,4,0.6);-fx-background-radius:8;"
+                        + "-fx-border-color:"+AMBER+";-fx-border-width:1;-fx-border-radius:8;");
+            cell.setCursor(Cursor.HAND);
+            final String vid = r[0];
+            cell.setOnMouseClicked(e -> { e.consume(); revealYouTube(vid); });   // pick -> play (consumes; no dismiss)
+            list.getChildren().add(cell);
+        }
+        VBox content = new VBox(8, title, list);
+        content.setAlignment(Pos.TOP_LEFT);
+
+        StackPane frame = new StackPane(content);
+        StackPane.setAlignment(content, Pos.TOP_LEFT);
+        frame.setPadding(new Insets(pad));
+        frame.setMaxWidth(textW + 2 * pad);
+        frame.setStyle("-fx-background-color:rgba(10,6,3,0.92);-fx-background-radius:14;"
+                     + "-fx-border-color:"+AMBER+";-fx-border-width:1.5;-fx-border-radius:14;");
+        frame.setEffect(glow(30, 0.5));
+        frame.setOpacity(0); frame.setScaleX(0.06); frame.setScaleY(0.06);
+        frame.setCursor(Cursor.HAND);
+        frame.setOnMouseClicked(e -> dismissImage());   // click outside a row dismisses the picker
+        frame.setLayoutX(stageBounds()[0]); frame.setLayoutY(stageBounds()[2]);
+        fxLayer.getChildren().add(frame);
+        imageFrame = frame; frameIsDetail = true;
+
+        Platform.runLater(() -> {
+            if (imageFrame != frame) return;
+            double[] st = stageBounds();
+            double stageR = st[1], stageT = st[2], stageB = st[3];
+            double ffw = frame.getWidth(), ffh = frame.getHeight();
+            frame.setLayoutX(stageR - pad - ffw);
+            frame.setLayoutY(Math.max(stageT, (stageT + stageB) / 2 - ffh / 2));
+            Timeline expand = new Timeline(new KeyFrame(Duration.millis(220),
+                new KeyValue(frame.scaleXProperty(), 1, Interpolator.EASE_BOTH),
+                new KeyValue(frame.scaleYProperty(), 1, Interpolator.EASE_BOTH),
+                new KeyValue(frame.opacityProperty(), 1, Interpolator.EASE_BOTH)));
+            expand.play();
+        });
+    }
+
     // ---------- video fullscreen + auto-hiding controls (video only; photos never touch this) ----------
 
     /** toggle the primary Stage's fullscreen; the fullScreenProperty listener runs the enter/exit layout. */
     private void toggleFullscreen(){
-        if (stage == null || activeVideo == null) return;
+        if (stage == null || (activeVideo == null && activeWeb == null)) return;
         stage.setFullScreen(!stage.isFullScreen());
     }
 
@@ -1052,6 +1266,7 @@ public class VyomUI extends Application {
         imageFrame.setTranslateX(0); imageFrame.setTranslateY(0);
         imageFrame.setLayoutX(0); imageFrame.setLayoutY(0);
         if (imageFrame.getChildren().get(0) instanceof MediaView mv) { mv.setFitWidth(W); mv.setFitHeight(H); }
+        else if (imageFrame.getChildren().get(0) instanceof WebView wv) { wv.setPrefSize(W, H); wv.setMaxSize(W, H); wv.setMinSize(W, H); }
     }
 
     /** fade the video controls in/out together; hidden controls stop intercepting clicks. */
@@ -1109,6 +1324,8 @@ public class VyomUI extends Application {
             try { mp.stop(); } catch (Exception ignored) {}
             try { mp.dispose(); } catch (Exception ignored) {}
         }
+        WebView w = activeWeb; activeWeb = null;   // YouTube: load about:blank to STOP the embed + its audio
+        if (w != null) { try { w.getEngine().load("about:blank"); } catch (Exception ignored) {} }
     }
 
     /** a MediaPlayer runtime error: tear the frame down cleanly and tell the user (never crash). */
@@ -1179,6 +1396,7 @@ public class VyomUI extends Application {
         double fw = cw + 2 * pad, fh = ch + 2 * pad;
         if (imageFrame.getChildren().get(0) instanceof ImageView iv) { iv.setFitWidth(cw); iv.setFitHeight(ch); }
         else if (imageFrame.getChildren().get(0) instanceof MediaView mv) { mv.setFitWidth(cw); mv.setFitHeight(ch); }
+        else if (imageFrame.getChildren().get(0) instanceof WebView wv) { wv.setPrefSize(cw, ch); wv.setMaxSize(cw, ch); wv.setMinSize(cw, ch); }
         imageFrame.setPrefSize(fw, fh); imageFrame.setMaxSize(fw, fh); imageFrame.setMinSize(fw, fh);
         imageFrame.setTranslateX(0); imageFrame.setTranslateY(0);
         imageFrame.setLayoutX(cx - fw / 2);

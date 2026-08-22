@@ -41,7 +41,14 @@ public final class Kavach {
         "image.pollinations.ai",
         "api.cloudflare.com",
         "api-inference.huggingface.co",
-        "html.duckduckgo.com");
+        "html.duckduckgo.com",
+        // YouTube Data API v3 (youtube.play search/channel/embeddable checks go through callApi).
+        // NOTE: the WebView embed loads via WebKit's OWN networking, which does NOT pass through Kavach.
+        "www.googleapis.com",
+        "youtube.googleapis.com",
+        "www.youtube.com",
+        "youtube.com",
+        "youtu.be");
 
     // hard backstops (set ABOVE the callers' own timeouts so they never preempt a legit call -
     // they only catch a true hang) + max response size.

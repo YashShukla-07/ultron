@@ -15,13 +15,13 @@ cd "$(dirname "$0")"
 
 FX=~/.m2/repository/org/openjfx
 FXVER=21.0.6
-FXMP="$FX/javafx-base/$FXVER/javafx-base-$FXVER-mac-aarch64.jar:$FX/javafx-graphics/$FXVER/javafx-graphics-$FXVER-mac-aarch64.jar:$FX/javafx-controls/$FXVER/javafx-controls-$FXVER-mac-aarch64.jar:$FX/javafx-media/$FXVER/javafx-media-$FXVER-mac-aarch64.jar"
+FXMP="$FX/javafx-base/$FXVER/javafx-base-$FXVER-mac-aarch64.jar:$FX/javafx-graphics/$FXVER/javafx-graphics-$FXVER-mac-aarch64.jar:$FX/javafx-controls/$FXVER/javafx-controls-$FXVER-mac-aarch64.jar:$FX/javafx-media/$FXVER/javafx-media-$FXVER-mac-aarch64.jar:$FX/javafx-web/$FXVER/javafx-web-$FXVER-mac-aarch64.jar"
 JDK="$(/usr/bin/dirname "$(/usr/bin/dirname "$(command -v jpackage)")")"
 
 BUILD=build
 DIST=dist
 APPNAME=Vyom
-MODULES="java.base,java.desktop,java.management,jdk.management,java.logging,java.net.http,jdk.unsupported,jdk.crypto.ec,javafx.controls,javafx.graphics,javafx.media"
+MODULES="java.base,java.desktop,java.management,jdk.management,java.logging,java.net.http,jdk.unsupported,jdk.crypto.ec,jdk.httpserver,javafx.controls,javafx.graphics,javafx.media,javafx.web"
 LIBCP="lib/*"   # extra jars (PDFBox) on the app classpath
 
 echo "==> clean"
@@ -29,7 +29,7 @@ rm -rf "$BUILD" "$DIST"
 mkdir -p "$BUILD/classes" "$BUILD/input" "$DIST"
 
 echo "==> compile"
-javac --module-path "$FXMP" --add-modules javafx.controls,javafx.graphics,javafx.media -cp "$LIBCP" \
+javac --module-path "$FXMP" --add-modules javafx.controls,javafx.graphics,javafx.media,javafx.web -cp "$LIBCP" \
       -d "$BUILD/classes" src/*.java
 
 echo "==> jar (main class VyomUI + Class-Path to bundled libs)"
@@ -101,7 +101,7 @@ echo "==> jpackage app-image"
 jpackage --type app-image --name "$APPNAME" \
   --input "$BUILD/input" --main-jar vyom.jar --main-class VyomUI \
   --runtime-image "$BUILD/runtime" \
-  --java-options "--add-modules=javafx.controls,javafx.graphics,javafx.media" \
+  --java-options "--add-modules=javafx.controls,javafx.graphics,javafx.media,javafx.web" \
   --java-options "-Djava.awt.headless=false" \
   ${ICON_ARG[@]+"${ICON_ARG[@]}"} \
   --dest "$DIST"
