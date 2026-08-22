@@ -26,6 +26,9 @@ import javafx.scene.effect.GaussianBlur;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.*;
+import javafx.scene.media.Media;
+import javafx.scene.media.MediaPlayer;
+import javafx.scene.media.MediaView;
 import javafx.scene.paint.Color;
 import javafx.scene.paint.CycleMethod;
 import javafx.scene.paint.LinearGradient;
@@ -97,7 +100,8 @@ public class VyomUI extends Application {
     private FadeTransition glowPulse;
     private Timeline currentType;  // the reply currently typing out (so it can be interrupted)
     private volatile boolean lastInputVoice = false;   // was the current turn started by voice? (for auto follow-up)
-    private StackPane imageFrame;  // the orb-emitted image frame currently shown (null if none)
+    private StackPane imageFrame;  // the orb-emitted image/video/detail frame currently shown (null if none)
+    private MediaPlayer activeVideo;  // the MediaPlayer backing a shown video (null if none) - always released on dismiss
     private Node hudTop, hudRail, hudBottom;   // HUD regions the image must not cover
     private double imageAr = 1.0;  // aspect ratio of the shown image (for re-layout on resize)
     private boolean frameIsDetail; // is the current frame an agent-detail panel (content-sized) vs an image?
@@ -108,6 +112,9 @@ public class VyomUI extends Application {
     // photo.show marks a path to PREVIEW (display only, no save/discard prompt)
     private static final Pattern VIEW_PATH =
         Pattern.compile("VYOM_VIEW\\s+(/[^\\s\"']+\\.(?:jpg|jpeg|png|gif|webp))", Pattern.CASE_INSENSITIVE);
+    // video.show marks a path to PLAY in the HUD frame
+    private static final Pattern PLAY_PATH =
+        Pattern.compile("VYOM_PLAY\\s+(/[^\\s\"']+\\.(?:mp4|mov|m4v))", Pattern.CASE_INSENSITIVE);
     private final Set<String> shownImages = new HashSet<>();
 
     @Override
@@ -586,7 +593,12 @@ public class VyomUI extends Application {
                 routeLabel.setText(cloud ? (winner.isBlank() ? "CLOUD" : winner.toUpperCase()) : "LOCAL");
                 routeLabel.setTextFill(Color.web(cloud ? BRIGHT : DIM));
                 log("done in " + fmt(ms) + " · " + (cloud ? ("cloud:"+winner) : "local"));
-                if (looksLikeImage(reply)) {
+                if (looksLikeVideo(reply)) {
+                    // play the located video in the HUD frame; speak a clean line (not the marker/path)
+                    maybePlayVideo(reply);
+                    voiceOut.speak("Here is your video",
+                        d -> Platform.runLater(() -> typeMsg("VYOM", "Here's your video.", d > 0 ? d : speechDurationMs("Here is your video"))));
+                } else if (looksLikeImage(reply)) {
                     // don't echo the raw "image saved (...): /path"; show a clean line + animation
                     maybeShowImage(reply);
                     voiceOut.speak("Here is your image",
@@ -702,6 +714,24 @@ public class VyomUI extends Application {
         return false;
     }
 
+    /** true if the reply carries a video.show marker pointing at a real file. */
+    private boolean looksLikeVideo(String text){
+        if (text == null) return false;
+        Matcher m = PLAY_PATH.matcher(text);
+        while (m.find()) if (new File(m.group(1)).isFile()) return true;
+        return false;
+    }
+
+    /** Play the video.show-marked file in the HUD frame (first marker in the reply). */
+    private void maybePlayVideo(String text){
+        if (text == null) return;
+        Matcher m = PLAY_PATH.matcher(text);
+        if (m.find()){
+            File f = new File(m.group(1));
+            if (f.isFile()) revealVideo(f);
+        }
+    }
+
     /** Find any saved image path in engine text and show it inline (once each). */
     private void maybeShowImage(String text){
         if (text == null || chat == null) return;
@@ -743,6 +773,7 @@ public class VyomUI extends Application {
         try {
             double W = fxLayer.getWidth(), H = fxLayer.getHeight();
             if (W <= 0 || H <= 0) { showThumbnail(f); return; }
+            releaseVideo();                                      // if a video was playing, free it before showing the image
             if (imageFrame != null) { StackPane old = imageFrame; imageFrame = null; burst(old); }
 
             // size the frame to the image's OWN aspect ratio (no empty bars), staged clear of the HUD
@@ -797,6 +828,120 @@ public class VyomUI extends Application {
             });
             travel.play();
         } catch (Exception e) { showThumbnail(f); }
+    }
+
+    // ---------- orb-emitted video playback (stage 2) ----------
+    /**
+     * Play a local video in the SAME frame photos use: the orb slides left + shrinks, a particle flies
+     * over, a framed MediaView opens and starts playing. Reuses imageStage() geometry and dismissImage().
+     * The MediaPlayer is tracked in activeVideo and ALWAYS released (stop+dispose) on dismiss/replace, so
+     * no player leaks and audio never continues after the frame closes. Load/decode failures are caught
+     * (MediaException + setOnError) and reported cleanly - the app never hangs or crashes.
+     */
+    private void revealVideo(File f){
+        double W = fxLayer.getWidth(), H = fxLayer.getHeight();
+        if (W <= 0 || H <= 0) { addMsg("VYOM", "Can't open the video frame right now."); return; }
+        releaseVideo();                                   // free any previous player first
+        if (imageFrame != null) { StackPane old = imageFrame; imageFrame = null; burst(old); }
+
+        MediaPlayer mp;
+        try {
+            Media media = new Media(f.toURI().toString());
+            mp = new MediaPlayer(media);
+        } catch (Exception ex) {
+            addMsg("VYOM", "Couldn't play that video (unsupported or unreadable file).");
+            return;
+        }
+        activeVideo = mp;
+        mp.setCycleCount(1);
+        mp.setOnError(() -> Platform.runLater(() -> videoError(mp)));
+
+        MediaView mv = new MediaView(mp);
+        mv.setPreserveRatio(true); mv.setSmooth(true);
+
+        // open at 16:9 (the real dimensions arrive async on READY), staged clear of the HUD panels
+        imageAr = 16.0 / 9.0;
+        double[] g = imageStage(imageAr);
+        double cw = g[0], ch = g[1], frameCX = g[2], frameCY = g[3], pad = g[4];
+        double fw = cw + 2 * pad, fh = ch + 2 * pad;
+        if (fw < 220 || ch < 120) { releaseVideo(); addMsg("VYOM", "Window's too small to play the video."); return; }
+        mv.setFitWidth(cw); mv.setFitHeight(ch);
+
+        double scale = 0.60, tx = -W * 0.30;
+        double orbR = Math.min(W, H) * 0.34 * scale;
+        double emitX = W / 2 + tx + orbR * 0.8, emitY = H / 2;
+        animateOrb(tx, scale);
+
+        // play/pause control - consumes its own clicks so it never dismisses the frame
+        Button pp = new Button("⏸");
+        pp.setStyle("-fx-background-color:rgba(10,6,3,0.72);-fx-text-fill:"+BRIGHT+";-fx-font-size:13px;"
+                  + "-fx-background-radius:20;-fx-border-color:"+AMBER+";-fx-border-width:1;-fx-border-radius:20;-fx-cursor:hand;");
+        pp.setOnAction(e -> {
+            if (mp.getStatus() == MediaPlayer.Status.PLAYING) { mp.pause(); pp.setText("▶"); }
+            else { mp.play(); pp.setText("⏸"); }
+        });
+        HBox bar = new HBox(pp);
+        bar.setAlignment(Pos.CENTER);
+        bar.setPadding(new Insets(0, 0, 8, 0));
+        bar.setPickOnBounds(false);
+        bar.setOnMouseClicked(e -> e.consume());
+
+        StackPane frame = new StackPane(mv, bar);   // MediaView is child(0) so repositionImageFrame refits it
+        StackPane.setAlignment(bar, Pos.BOTTOM_CENTER);
+        frame.setPadding(new Insets(pad));
+        frame.setPrefSize(fw, fh); frame.setMaxSize(fw, fh); frame.setMinSize(fw, fh);
+        frame.setStyle("-fx-background-color:rgba(10,6,3,0.85);-fx-background-radius:14;"
+                     + "-fx-border-color:"+AMBER+";-fx-border-width:1.5;-fx-border-radius:14;");
+        frame.setEffect(glow(34, 0.5));
+        frame.setLayoutX(frameCX - fw / 2); frame.setLayoutY(frameCY - fh / 2);
+        frame.setOpacity(0); frame.setScaleX(0.02); frame.setScaleY(0.02);
+        frame.setTranslateX(emitX - frameCX); frame.setTranslateY(emitY - frameCY);
+        frame.setCursor(Cursor.HAND);
+        frame.setOnMouseClicked(e -> dismissImage());   // click elsewhere on the frame dismisses (like photos)
+        fxLayer.getChildren().add(frame);
+        imageFrame = frame; frameIsDetail = false;
+
+        // once ready: snap the frame to the video's REAL aspect ratio, then start playing
+        mp.setOnReady(() -> {
+            int vw = mp.getMedia().getWidth(), vh = mp.getMedia().getHeight();
+            if (vw > 0 && vh > 0) { imageAr = (double) vw / vh; repositionImageFrame(); }
+            mp.play();
+        });
+
+        Circle p = new Circle(5, Color.web(BRIGHT));
+        p.setEffect(glow(14, 0.9));
+        p.setLayoutX(emitX); p.setLayoutY(emitY);
+        fxLayer.getChildren().add(p);
+        Timeline travel = new Timeline(new KeyFrame(Duration.millis(480),
+            new KeyValue(p.layoutXProperty(), frameCX, Interpolator.EASE_BOTH),
+            new KeyValue(p.layoutYProperty(), frameCY, Interpolator.EASE_BOTH)));
+        travel.setOnFinished(ev -> {
+            fxLayer.getChildren().remove(p);
+            Timeline expand = new Timeline(new KeyFrame(Duration.millis(440),
+                new KeyValue(frame.translateXProperty(), 0, Interpolator.EASE_BOTH),
+                new KeyValue(frame.translateYProperty(), 0, Interpolator.EASE_BOTH),
+                new KeyValue(frame.scaleXProperty(), 1, Interpolator.EASE_BOTH),
+                new KeyValue(frame.scaleYProperty(), 1, Interpolator.EASE_BOTH),
+                new KeyValue(frame.opacityProperty(), 1, Interpolator.EASE_BOTH)));
+            expand.play();
+        });
+        travel.play();
+    }
+
+    /** stop + dispose the shown video's MediaPlayer (idempotent) - no leak, no lingering audio. */
+    private void releaseVideo(){
+        MediaPlayer mp = activeVideo; activeVideo = null;
+        if (mp != null) {
+            try { mp.stop(); } catch (Exception ignored) {}
+            try { mp.dispose(); } catch (Exception ignored) {}
+        }
+    }
+
+    /** a MediaPlayer runtime error: tear the frame down cleanly and tell the user (never crash). */
+    private void videoError(MediaPlayer mp){
+        String why = (mp != null && mp.getError() != null) ? mp.getError().getMessage() : "playback error";
+        if (imageFrame != null) dismissImage(); else releaseVideo();
+        addMsg("VYOM", "Couldn't play that video (" + why + ").");
     }
 
     /** animate the orb node (Canvas) - shift and scale, eased. */
@@ -858,6 +1003,7 @@ public class VyomUI extends Application {
         if (cw < 60 || ch < 60) return;   // stage not sensible yet (mid-transition) - try again next tick
         double fw = cw + 2 * pad, fh = ch + 2 * pad;
         if (imageFrame.getChildren().get(0) instanceof ImageView iv) { iv.setFitWidth(cw); iv.setFitHeight(ch); }
+        else if (imageFrame.getChildren().get(0) instanceof MediaView mv) { mv.setFitWidth(cw); mv.setFitHeight(ch); }
         imageFrame.setPrefSize(fw, fh); imageFrame.setMaxSize(fw, fh); imageFrame.setMinSize(fw, fh);
         imageFrame.setTranslateX(0); imageFrame.setTranslateY(0);
         imageFrame.setLayoutX(cx - fw / 2);
@@ -868,6 +1014,7 @@ public class VyomUI extends Application {
     /** dismiss the shown image: burst into particles, one returns to the orb, orb re-centers. */
     private void dismissImage(){
         if (imageFrame == null) return;
+        releaseVideo();                     // stop + free any video player (no leak, no lingering audio)
         StackPane fr = imageFrame; imageFrame = null;
         burst(fr);
         animateOrb(0, 1);
@@ -882,6 +1029,7 @@ public class VyomUI extends Application {
      */
     private void showAgentDetail(String agent, javafx.scene.Node anchor){
         if (fxLayer == null || fxLayer.getWidth() <= 0) return;
+        releaseVideo();                                      // if a video was playing, free it before the detail panel
         if (imageFrame != null) { StackPane old = imageFrame; imageFrame = null; burst(old); }   // replace like a new image
 
         double pad = 14, textW = 340;

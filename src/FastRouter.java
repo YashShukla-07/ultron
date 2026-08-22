@@ -99,6 +99,23 @@ public final class FastRouter {
             }
         }
 
+        // ---- play / show a VIDEO -> video.show. Triggers ONLY on a real video request: a video
+        //      extension (incl. unsupported ones, so the tool can explain), OR a video word
+        //      ("video/movie/clip/film/footage") + a view verb. Photos were handled just above (so
+        //      they never reach here); YouTube and web URLs are excluded (that's stage 3). ----
+        if (!g.contains("http") && !g.contains("www.") && !g.contains("youtube") && !g.contains("youtu.be")) {
+            boolean hasVidExt = g.matches(".*\\.(?:mp4|mov|m4v|mkv|avi|webm|wmv|flv|hevc|mpg|mpeg)\\b.*");
+            boolean videoWord = g.contains("video") || g.contains("movie") || g.contains("clip")
+                    || g.contains("film") || g.contains("footage");
+            boolean viewVerb = g.startsWith("play ") || g.startsWith("watch ") || g.startsWith("show ")
+                    || g.contains("show me ") || g.startsWith("open ") || g.startsWith("view ")
+                    || g.startsWith("let me see") || g.startsWith("pull up ");
+            if (hasVidExt || (videoWord && viewVerb)) {
+                String query = videoQuery(goalRaw.strip());
+                if (!query.isEmpty()) return one("video.show", "query", query);
+            }
+        }
+
         // ---- time / date -> clock.now (never the LLM). Excludes "timer". ----
         if (!g.contains("timer") && (mentionsTime(g) || mentionsDate(g)))
             return one("clock.now");
@@ -201,6 +218,29 @@ public final class FastRouter {
         while (changed) { changed = false;
             for (String f : fillers) if (s.startsWith(f)) { s = s.substring(f.length()).strip(); changed = true; } }
         String noNoun = s.replaceAll("\\b(?:photos?|images?|pictures?|pics?|screenshot|selfie|wallpaper)\\b", "")
+                         .replaceAll("\\s+", " ").strip();
+        return noNoun.isEmpty() ? s : noNoun;
+    }
+
+    /** Extract the video the user wants played: an explicit "<name>.<vidext>" token if present, else the
+     *  goal minus the leading view-verb/filler and any trailing generic video noun ("beach clip" -> "beach"). */
+    private static String videoQuery(String goal) {
+        java.util.regex.Matcher m = java.util.regex.Pattern
+            .compile("(\\S+\\.(?:mp4|mov|m4v|mkv|avi|webm|wmv|flv|hevc|mpg|mpeg))", java.util.regex.Pattern.CASE_INSENSITIVE)
+            .matcher(goal);
+        if (m.find()) return m.group(1);
+
+        String s = goal.toLowerCase().strip();
+        String[] verbs = {"can you ", "could you ", "please ", "let me see ", "pull up ",
+                          "show me ", "show ", "play ", "watch ", "open ", "view "};
+        boolean changed = true;
+        while (changed) { changed = false;
+            for (String v : verbs) if (s.startsWith(v)) { s = s.substring(v.length()).strip(); changed = true; } }
+        String[] fillers = {"the ", "my ", "a ", "an ", "that ", "this "};
+        changed = true;
+        while (changed) { changed = false;
+            for (String f : fillers) if (s.startsWith(f)) { s = s.substring(f.length()).strip(); changed = true; } }
+        String noNoun = s.replaceAll("\\b(?:videos?|movies?|clips?|films?|footage)\\b", "")
                          .replaceAll("\\s+", " ").strip();
         return noNoun.isEmpty() ? s : noNoun;
     }
