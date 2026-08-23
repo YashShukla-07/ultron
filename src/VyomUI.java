@@ -114,6 +114,9 @@ public class VyomUI extends Application {
     private WebView activeWeb;   // the WebView backing a shown YouTube video (null if none) - released on dismiss
     private boolean mediaHoldsMic = false;   // did media playback pause the mic? (only then do we resume it)
     private boolean cmdFocused = false;      // is the command box focused (typing)? - so mic-resume respects typing
+    private boolean frameUserPlaced = false; // has the user dragged/resized the media frame? (stop auto-reposition)
+    private boolean frameDragging = false;   // is a frame-move drag in progress? (so it doesn't count as a click)
+    private Region videoStrip, videoGrip;    // the drag-to-move title strip + the resize grip (faded with controls)
     private Node hudTop, hudRail, hudBottom;   // HUD regions the image must not cover
     private double imageAr = 1.0;  // aspect ratio of the shown image (for re-layout on resize)
     private boolean frameIsDetail; // is the current frame an agent-detail panel (content-sized) vs an image?
@@ -834,9 +837,10 @@ public class VyomUI extends Application {
             frame.setOpacity(0); frame.setScaleX(0.02); frame.setScaleY(0.02);
             frame.setTranslateX(emitX - frameCX); frame.setTranslateY(emitY - frameCY);
             frame.setCursor(Cursor.HAND);
-            frame.setOnMouseClicked(e -> dismissImage());
+            frame.setOnMouseClicked(e -> { if (!frameDragging) dismissImage(); });   // a drag must not dismiss
             fxLayer.getChildren().add(frame);
             imageFrame = frame; frameIsDetail = false;
+            addFrameChrome(frame, true);   // drag-move (anywhere) + resize grip + a ✕ (photos have none otherwise)
 
             Circle p = new Circle(5, Color.web(BRIGHT));
             p.setEffect(glow(14, 0.9));
@@ -941,7 +945,7 @@ public class VyomUI extends Application {
         row.setAlignment(Pos.CENTER_LEFT);
         VBox bar = new VBox(4, seek, row);
         bar.setMaxWidth(Double.MAX_VALUE);
-        bar.setPadding(new Insets(6, 12, 8, 12));
+        bar.setPadding(new Insets(6, 30, 8, 12));   // extra right pad so ⛶ clears the bottom-right resize grip
         bar.setStyle("-fx-background-color:rgba(8,4,2,0.62);-fx-background-radius:0 0 12 12;");
         bar.setOnMousePressed(e -> e.consume());   // consume so bar clicks never reach the frame's double-click
         bar.setOnMouseClicked(e -> e.consume());
@@ -971,9 +975,10 @@ public class VyomUI extends Application {
         frame.setTranslateX(emitX - frameCX); frame.setTranslateY(emitY - frameCY);
         // A VIDEO frame is NOT dismissed by clicking (unlike photos): a single click reaches the controls;
         // only a DOUBLE click toggles fullscreen. Dismiss is via the ✕ button or the next command.
-        frame.setOnMouseClicked(e -> { if (e.getClickCount() == 2) toggleFullscreen(); });
+        frame.setOnMouseClicked(e -> { if (e.getClickCount() == 2 && !frameDragging) toggleFullscreen(); });
         fxLayer.getChildren().add(frame);
         imageFrame = frame; frameIsDetail = false;
+        addFrameChrome(frame, false);   // drag-move strip + resize grip (✕ already present)
 
         // auto-hide + fullscreen wiring (video only). One fullScreenProperty listener drives enter/exit for
         // the button, the double-click, AND Esc (JavaFX's native fullscreen-exit key), so all three agree.
@@ -1132,9 +1137,10 @@ public class VyomUI extends Application {
         frame.setLayoutX(frameCX - fw / 2); frame.setLayoutY(frameCY - fh / 2);
         frame.setOpacity(0); frame.setScaleX(0.02); frame.setScaleY(0.02);
         frame.setTranslateX(emitX - frameCX); frame.setTranslateY(emitY - frameCY);
-        frame.setOnMouseClicked(e -> { if (e.getClickCount() == 2) toggleFullscreen(); });
+        frame.setOnMouseClicked(e -> { if (e.getClickCount() == 2 && !frameDragging) toggleFullscreen(); });
         fxLayer.getChildren().add(frame);
         imageFrame = frame; frameIsDetail = false;
+        addFrameChrome(frame, false);   // drag-move strip + resize grip (✕ already present)
 
         // fullscreen + auto-hide wiring (shared with local video)
         videoBar = bar; videoClose = close;
@@ -1277,7 +1283,7 @@ public class VyomUI extends Application {
     }
 
     /** fade the video controls in/out together; hidden controls stop intercepting clicks. */
-    private void setControlsVisible(boolean show){ fade(videoBar, show); fade(videoClose, show); }
+    private void setControlsVisible(boolean show){ fade(videoBar, show); fade(videoClose, show); fade(videoStrip, show); fade(videoGrip, show); }
     private void fade(javafx.scene.Node n, boolean show){
         if (n == null) return;
         FadeTransition ft = new FadeTransition(Duration.millis(220), n);
@@ -1350,7 +1356,7 @@ public class VyomUI extends Application {
         }
         if (stage != null && stage.isFullScreen()) stage.setFullScreen(false);
         videoFullscreen = false;
-        videoBar = null; videoClose = null;
+        videoBar = null; videoClose = null; videoStrip = null; videoGrip = null;
         MediaPlayer mp = activeVideo; activeVideo = null;
         if (mp != null) {
             try { mp.stop(); } catch (Exception ignored) {}
@@ -1422,18 +1428,124 @@ public class VyomUI extends Application {
             return;
         }
         if (videoFullscreen) { fillVideoFrame(); return; }   // a fullscreen video: keep it filling the window on resize
+        if (frameUserPlaced) {   // user dragged/resized: keep their geometry, only clamp back into the window
+            double fw2 = imageFrame.getWidth(), fh2 = imageFrame.getHeight();
+            imageFrame.setTranslateX(0); imageFrame.setTranslateY(0);
+            imageFrame.setLayoutX(Math.max(0, Math.min(imageFrame.getLayoutX(), Math.max(0, W - fw2))));
+            imageFrame.setLayoutY(Math.max(0, Math.min(imageFrame.getLayoutY(), Math.max(0, H - fh2))));
+            return;
+        }
         double[] g = imageStage(imageAr);
         double cw = g[0], ch = g[1], cx = g[2], cy = g[3], pad = g[4];
         if (cw < 60 || ch < 60) return;   // stage not sensible yet (mid-transition) - try again next tick
         double fw = cw + 2 * pad, fh = ch + 2 * pad;
-        if (imageFrame.getChildren().get(0) instanceof ImageView iv) { iv.setFitWidth(cw); iv.setFitHeight(ch); }
-        else if (imageFrame.getChildren().get(0) instanceof MediaView mv) { mv.setFitWidth(cw); mv.setFitHeight(ch); }
-        else if (imageFrame.getChildren().get(0) instanceof WebView wv) { wv.setPrefSize(cw, ch); wv.setMaxSize(cw, ch); wv.setMinSize(cw, ch); }
+        fitMediaTo(cw, ch);
         imageFrame.setPrefSize(fw, fh); imageFrame.setMaxSize(fw, fh); imageFrame.setMinSize(fw, fh);
         imageFrame.setTranslateX(0); imageFrame.setTranslateY(0);
         imageFrame.setLayoutX(cx - fw / 2);
         imageFrame.setLayoutY(cy - fh / 2);
         orb.setTranslateX(-W * 0.30);   // keep the orb's leftward shift proportional to the new width
+    }
+
+    /** refit the media node (frame child 0) to a content box; shared by resize + repositionImageFrame. */
+    private void fitMediaTo(double cw, double ch){
+        if (imageFrame == null || imageFrame.getChildren().isEmpty()) return;
+        var node = imageFrame.getChildren().get(0);
+        if (node instanceof ImageView iv) { iv.setFitWidth(cw); iv.setFitHeight(ch); }
+        else if (node instanceof MediaView mv) { mv.setFitWidth(cw); mv.setFitHeight(ch); }
+        else if (node instanceof WebView wv) { wv.setPrefSize(cw, ch); wv.setMaxSize(cw, ch); wv.setMinSize(cw, ch); }
+    }
+
+    // ---------- drag-to-move + drag-to-resize the media frame (windowed only; aspect-locked) ----------
+
+    private static final double FRAME_PAD = 10, FRAME_MIN_CW = 200;   // media frames use pad=10 (imageStage)
+
+    /** Make a media frame draggable from ANYWHERE on its body (press+hold+drag) and resizable from a
+     *  bottom-right grip. Move uses a translate transform while dragging (no per-frame layout -> smooth),
+     *  committed to layout on release. A top strip stays as a visual grab handle (esp. for YouTube, whose
+     *  WebView eats body clicks). photoClose adds a ✕ (photos otherwise have none). */
+    private void addFrameChrome(StackPane frame, boolean photoClose){
+        frameUserPlaced = false;   // a fresh open -> auto-position until the user adjusts
+
+        // --- drag-to-move from anywhere on the frame; translate = cheap render-only move, baked on release ---
+        final double[] d = new double[4];   // startSceneX, startSceneY, startLayoutX, startLayoutY
+        frame.setOnMousePressed(e -> {
+            frameDragging = false;
+            d[0] = e.getSceneX(); d[1] = e.getSceneY(); d[2] = frame.getLayoutX(); d[3] = frame.getLayoutY();
+        });
+        frame.setOnMouseDragged(e -> {
+            if (videoFullscreen) return;
+            if (!frameDragging && Math.hypot(e.getSceneX() - d[0], e.getSceneY() - d[1]) < 3) return;   // ignore click jitter
+            frameDragging = true; frameUserPlaced = true;
+            double W = fxLayer.getWidth(), H = fxLayer.getHeight(), fw = frame.getWidth(), fh = frame.getHeight();
+            double nx = clampd(d[2] + (e.getSceneX() - d[0]), 0, Math.max(0, W - fw));
+            double ny = clampd(d[3] + (e.getSceneY() - d[1]), 0, Math.max(0, H - fh));
+            frame.setTranslateX(nx - frame.getLayoutX());
+            frame.setTranslateY(ny - frame.getLayoutY());
+        });
+        frame.setOnMouseReleased(e -> {
+            if (frame.getTranslateX() != 0 || frame.getTranslateY() != 0) {   // bake the drag into layout
+                double nx = frame.getLayoutX() + frame.getTranslateX(), ny = frame.getLayoutY() + frame.getTranslateY();
+                frame.setTranslateX(0); frame.setTranslateY(0);
+                frame.setLayoutX(nx); frame.setLayoutY(ny);
+            }
+        });
+
+        // top strip: a visible grab handle. Its press/drag bubble to the frame's drag; it only swallows a
+        // CLICK so a click on it can't dismiss a photo.
+        Region strip = new Region();
+        strip.setPrefHeight(20); strip.setMaxHeight(20); strip.setMaxWidth(Double.MAX_VALUE);
+        strip.setStyle("-fx-background-color:rgba(8,4,2,0.5);-fx-background-radius:12 12 0 0;");
+        strip.setCursor(Cursor.MOVE);
+        strip.setOnMouseClicked(e -> e.consume());
+        StackPane.setAlignment(strip, Pos.TOP_CENTER);
+
+        // resize grip (bottom-right, aspect-locked). Consumes its own events so it resizes, never moves.
+        Region grip = new Region();
+        grip.setPrefSize(18, 18); grip.setMaxSize(18, 18);
+        grip.setStyle("-fx-border-color:"+AMBER+";-fx-border-width:0 3 3 0;-fx-border-radius:0 0 12 0;");
+        grip.setCursor(Cursor.SE_RESIZE);
+        final double[] rz = new double[2];
+        grip.setOnMousePressed(e -> { rz[0] = e.getSceneX(); rz[1] = imageFrame.getWidth() - 2 * FRAME_PAD; e.consume(); });
+        grip.setOnMouseDragged(e -> {
+            if (videoFullscreen) return;
+            frameUserPlaced = true; resizeFrameTo(rz[1] + (e.getSceneX() - rz[0])); e.consume();
+        });
+        grip.setOnMouseReleased(e -> e.consume());
+        grip.setOnMouseClicked(e -> e.consume());
+        StackPane.setAlignment(grip, Pos.BOTTOM_RIGHT);
+        StackPane.setMargin(grip, new Insets(0, 2, 2, 0));
+
+        // z-order: strip just above the media (below the control bar + ✕); grip on TOP so it's clickable at
+        // the corner even over the control bar. ✕ (already present for video/YouTube) stays above the strip.
+        frame.getChildren().add(1, strip);
+        frame.getChildren().add(grip);
+        videoStrip = strip; videoGrip = grip;
+
+        if (photoClose) {   // photos have no ✕ of their own - give them one (top-right), like video
+            Button x = new Button("✕");
+            x.setStyle("-fx-background-color:rgba(10,6,3,0.72);-fx-text-fill:"+BRIGHT+";-fx-font-size:12px;"
+                     + "-fx-background-radius:18;-fx-border-color:"+AMBER+";-fx-border-width:1;-fx-border-radius:18;"
+                     + "-fx-cursor:hand;-fx-padding:3 9 3 9;");
+            x.setOnAction(e -> dismissImage()); x.setOnMouseClicked(e -> e.consume());
+            StackPane.setAlignment(x, Pos.TOP_RIGHT); StackPane.setMargin(x, new Insets(6, 6, 0, 0));
+            frame.getChildren().add(x);
+        }
+    }
+
+    private static double clampd(double v, double lo, double hi){ return v < lo ? lo : (v > hi ? hi : v); }
+
+    /** resize the frame to content-width cw (aspect-locked via imageAr), clamped to [min, window], media refit. */
+    private void resizeFrameTo(double cw){
+        if (imageFrame == null || imageAr <= 0) return;
+        double W = fxLayer.getWidth(), H = fxLayer.getHeight();
+        double maxCw = Math.min(W - 2 * FRAME_PAD, (H - 2 * FRAME_PAD) * imageAr);   // fit within the window both ways
+        cw = Math.max(FRAME_MIN_CW, Math.min(cw, maxCw));
+        double ch = cw / imageAr, fw = cw + 2 * FRAME_PAD, fh = ch + 2 * FRAME_PAD;
+        fitMediaTo(cw, ch);
+        imageFrame.setPrefSize(fw, fh); imageFrame.setMaxSize(fw, fh); imageFrame.setMinSize(fw, fh);
+        imageFrame.setLayoutX(Math.max(0, Math.min(imageFrame.getLayoutX(), Math.max(0, W - fw))));
+        imageFrame.setLayoutY(Math.max(0, Math.min(imageFrame.getLayoutY(), Math.max(0, H - fh))));
     }
 
     /** dismiss the shown image: burst into particles, one returns to the orb, orb re-centers. */
