@@ -112,6 +112,8 @@ public class VyomUI extends Application {
     private javafx.event.EventHandler<javafx.scene.input.MouseEvent> videoFsMove;   // scene move-filter (fullscreen)
     private javafx.beans.value.ChangeListener<Boolean> videoFsListener;             // stage.fullScreenProperty driver
     private WebView activeWeb;   // the WebView backing a shown YouTube video (null if none) - released on dismiss
+    private boolean mediaHoldsMic = false;   // did media playback pause the mic? (only then do we resume it)
+    private boolean cmdFocused = false;      // is the command box focused (typing)? - so mic-resume respects typing
     private Node hudTop, hudRail, hudBottom;   // HUD regions the image must not cover
     private double imageAr = 1.0;  // aspect ratio of the shown image (for re-layout on resize)
     private boolean frameIsDetail; // is the current frame an agent-detail panel (content-sized) vs an image?
@@ -297,7 +299,10 @@ public class VyomUI extends Application {
         // while you're typing: close the mic AND cancel any auto-listen follow-up, so afterwards
         // Vyom waits for the wake word again (not a lingering armed state).
         cmd.focusedProperty().addListener((o, was, typing) -> {
-            if (wake != null) { wake.setPaused(typing); if (typing) wake.disarm(); }
+            cmdFocused = typing;
+            // keep the mic paused while typing OR while media is holding it (so ending typing mid-video
+            // doesn't re-open the mic and re-muffle playback)
+            if (wake != null) { wake.setPaused(typing || mediaHoldsMic); if (typing) wake.disarm(); }
             voiceState.setText(typing ? "MIC OFF — TYPING" : "SAY “VYOM” or tap");
         });
         cmd.textProperty().addListener((o, old, txt) -> {   // every keystroke re-asserts it, not just on focus
@@ -868,6 +873,7 @@ public class VyomUI extends Application {
         if (W <= 0 || H <= 0) { addMsg("VYOM", "Can't open the video frame right now."); return; }
         releaseVideo();                                   // free any previous player first
         if (imageFrame != null) { StackPane old = imageFrame; imageFrame = null; burst(old); }
+        pauseMicForMedia();                               // release the mic so playback audio stays high-quality
 
         MediaPlayer mp;
         try {
@@ -1069,6 +1075,7 @@ public class VyomUI extends Application {
         if (W <= 0 || H <= 0) { addMsg("VYOM", "Can't open the video frame right now."); return; }
         releaseVideo();   // free any prior player/web + shared UI teardown
         if (imageFrame != null) { StackPane old = imageFrame; imageFrame = null; burst(old); }
+        pauseMicForMedia();   // release the mic so YouTube audio stays high-quality (and mic can't hear it)
 
         WebView web = new WebView();
         activeWeb = web;
@@ -1305,11 +1312,36 @@ public class VyomUI extends Application {
         videoFsMove = null;
     }
 
+    // ---------- mic vs. media audio: an open mic drops AirPods to low-quality (HFP), muffling playback ----------
+
+    /** Video is starting: RELEASE the mic (pause the wake listener + stop any command capture) so macOS
+     *  returns to high-quality audio and the mic can't hear the video. Remember it ONLY if the mic was
+     *  actually listening, so we never turn it back on if it was off. */
+    private void pauseMicForMedia(){
+        boolean listening = (wake != null && wake.isRunning() && !wake.isPaused())
+                         || (voiceIn != null && voiceIn.isListening());
+        if (!listening) { mediaHoldsMic = false; return; }
+        mediaHoldsMic = true;
+        if (voiceIn != null && voiceIn.isListening()) {
+            voiceIn.stopListening(); orb.setVoiceActive(false); setVoiceGlow(false);
+        }
+        if (wake != null) { wake.setPaused(true); wake.disarm(); }
+    }
+
+    /** Video closed (any teardown path): resume the mic to its PRIOR state - only if media paused it and the
+     *  user isn't currently typing (the typing handler owns the mic while the command box is focused). */
+    private void resumeMicAfterMedia(){
+        if (!mediaHoldsMic) return;
+        mediaHoldsMic = false;
+        if (wake != null && wake.isRunning() && !cmdFocused) wake.setPaused(false);
+    }
+
     /** stop + dispose the shown video's MediaPlayer, AND tear down all its UI (idempotent). This is the one
      *  teardown for every close path (✕, next command, replace, error): it leaves fullscreen, stops the idle
      *  timer, restores the cursor, then stops audio + disposes - so no leak, no lingering audio, no stuck
      *  fullscreen window, no hidden cursor left behind. */
     private void releaseVideo(){
+        resumeMicAfterMedia();   // media is going away -> restore the mic to its prior state (all close paths)
         stopIdleHide();
         if (rootStack != null) rootStack.setCursor(Cursor.DEFAULT);
         if (videoFsListener != null && stage != null) {   // remove BEFORE setFullScreen so no exit-callback fires mid-teardown

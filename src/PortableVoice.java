@@ -39,6 +39,7 @@ public class PortableVoice implements Wake {
     public void setListener(Wake.Listener l) { this.listener = l; }
     public boolean isRunning() { return running; }
     public void setPaused(boolean p) { this.paused = p; }
+    public boolean isPaused() { return paused; }
     /** mute the mic entirely while Vyom speaks (no echo cancellation - it just doesn't listen). */
     public void setSpeaking(boolean s) { this.speaking = s; if (!s) cooldownUntil = System.currentTimeMillis() + 900; }
     public void arm() { armed = true; armedAt = System.currentTimeMillis(); }
@@ -59,16 +60,13 @@ public class PortableVoice implements Wake {
         if (workThread != null) { workThread.interrupt(); workThread = null; }
     }
 
-    // ---- capture: read the mic continuously (muted while Vyom speaks), cut on silence ----
+    // ---- capture: read the mic continuously (RELEASED while paused, muted while Vyom speaks), cut on silence ----
     private void captureLoop() {
+        DataLine.Info info = new DataLine.Info(TargetDataLine.class, FORMAT);
+        if (!AudioSystem.isLineSupported(info)) { running = false; return; }
         TargetDataLine line = null;
+        long nextReacquireLog = 0;
         try {
-            DataLine.Info info = new DataLine.Info(TargetDataLine.class, FORMAT);
-            if (!AudioSystem.isLineSupported(info)) { running = false; return; }
-            line = (TargetDataLine) AudioSystem.getLine(info);
-            line.open(FORMAT);
-            line.start();
-
             byte[] buf = new byte[1024];
             ByteArrayOutputStream seg = new ByteArrayOutputStream();
             java.util.ArrayDeque<byte[]> pre = new java.util.ArrayDeque<>();
@@ -77,7 +75,29 @@ public class PortableVoice implements Wake {
             double floor = 0.005;
 
             while (running && !Thread.currentThread().isInterrupted()) {
-                if (paused || speaking) {   // SPEAK active or Vyom talking: mic fully muted
+                if (paused) {   // paused: fully RELEASE the OS mic so macOS/AirPods return to high-quality (A2DP) audio
+                    if (line != null) { try { line.stop(); line.close(); } catch (Exception ignored) {} line = null; }
+                    seg.reset(); pre.clear(); inSpeech = false; segMs = 0; silMs = 0;
+                    try { Thread.sleep(80); } catch (InterruptedException e) { return; }
+                    continue;
+                }
+                if (line == null) {   // (re)acquire the mic when unpaused; recover gracefully if the OS won't grant it
+                    try {
+                        line = (TargetDataLine) AudioSystem.getLine(info);
+                        line.open(FORMAT);
+                        line.start();
+                    } catch (Exception e) {
+                        line = null;
+                        long now = System.currentTimeMillis();
+                        if (now >= nextReacquireLog) {   // rate-limited log; keep retrying, never die
+                            System.err.println("portable-voice: mic reacquire failed, retrying - " + e.getMessage());
+                            nextReacquireLog = now + 5000;
+                        }
+                        try { Thread.sleep(300); } catch (InterruptedException ie) { return; }
+                        continue;
+                    }
+                }
+                if (speaking) {   // Vyom talking: keep the line OPEN (so "stop" barge-in is heard) but discard
                     line.flush();
                     try { Thread.sleep(60); } catch (InterruptedException e) { return; }
                     seg.reset(); pre.clear(); inSpeech = false; segMs = 0; silMs = 0;

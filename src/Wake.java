@@ -15,6 +15,8 @@ public interface Wake {
     void stop();
     boolean isRunning();
     void setPaused(boolean p);
+    /** whether listening is currently paused (mic released) - so callers can remember prior state. */
+    default boolean isPaused() { return false; }
     void setSpeaking(boolean s);
     /** what Vyom is currently saying - used to cancel its own words from the mic (barge-in). */
     default void setSpokenText(String text) {}
