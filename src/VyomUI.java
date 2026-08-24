@@ -415,21 +415,24 @@ public class VyomUI extends Application {
         // whether to SAVE it (see askSaveImage). So allow the generate step to run.
         if (tool.name().equals("image.generate")) return true;
         java.util.concurrent.CompletableFuture<Boolean> f = new java.util.concurrent.CompletableFuture<>();
+        // INLINE approval, in the transcript (no popup). Still an explicit per-action confirm - the engine
+        // thread blocks on f.get() until you click Allow/Deny, exactly like the old modal.
         Platform.runLater(() -> {
             log("approval needed: " + tool.name() + " [" + tool.risk() + "]");
-            Alert a = new Alert(Alert.AlertType.CONFIRMATION);
-            a.initOwner(stage);
-            a.setTitle("Vyom - approval needed");
-            a.setHeaderText(tool.name() + "   [" + tool.risk() + "]");
-            a.setContentText("Allow this action?\n\n" + step.args());
-            ButtonType allow = new ButtonType("Allow");
-            ButtonType deny  = new ButtonType("Deny", ButtonBar.ButtonData.CANCEL_CLOSE);
-            a.getButtonTypes().setAll(allow, deny);
-            a.getDialogPane().setStyle("-fx-background-color:#0b0704;-fx-font-family:"+MONO+";");
-            java.util.Optional<ButtonType> r = a.showAndWait();
-            boolean ok = r.isPresent() && r.get() == allow;
-            log(ok ? "approved: " + tool.name() : "denied: " + tool.name());
-        f.complete(ok);
+            Label q = mono("Allow  " + tool.name() + "  [" + tool.risk() + "] ?", 11, INK);
+            Label detail = mono(String.valueOf(step.args()), 9, DIM);
+            detail.setWrapText(true); detail.setMaxWidth(360);
+            Button allow = pillButton("Allow");
+            Button deny  = pillButton("Deny");
+            HBox btns = new HBox(8, allow, deny); btns.setAlignment(Pos.CENTER_LEFT);
+            VBox box = new VBox(6, q, detail, btns);
+            box.setPadding(new Insets(10));
+            box.setStyle(cardStyle());
+            HBox rowc = new HBox(box); rowc.setAlignment(Pos.CENTER_LEFT);
+            chat.getChildren().add(rowc); fadeIn(rowc);
+            if (chatScroll != null) Platform.runLater(() -> chatScroll.setVvalue(1.0));
+            allow.setOnAction(e -> { chat.getChildren().remove(rowc); log("approved: " + tool.name()); f.complete(true); });
+            deny.setOnAction(e  -> { chat.getChildren().remove(rowc); log("denied: " + tool.name());  f.complete(false); });
         });
         try { return f.get(); } catch (Exception e){ return false; }
     }
