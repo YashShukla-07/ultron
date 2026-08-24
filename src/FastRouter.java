@@ -67,8 +67,9 @@ public final class FastRouter {
             String[] parts = goalRaw.strip().substring(6).strip().split("\\s+");
             if (parts.length >= 1 && !parts[0].isEmpty()) {
                 String name = parts[0];
-                String method = parts.length >= 2 ? parts[1].toLowerCase() : "both";
-                if (!method.matches("wordlist|rules|hybrid|combinator|combo|masks|mask|prince|hcmask|john|brute|smart|nobrute|bench|benchmark|both|all")) method = "both";
+                // default (no method given) -> "smart": fast multi-method pipeline, no slow brute, stop on hit.
+                String method = parts.length >= 2 ? parts[1].toLowerCase() : "smart";
+                if (!method.matches("wordlist|rules|hybrid|combinator|combo|masks|mask|prince|hcmask|john|brute|smart|nobrute|bench|benchmark|both|all")) method = "smart";
                 Map<String, Object> a = new LinkedHashMap<>();
                 a.put("command", "~/ALPHAP/ultron/scripts/vyom-crack.sh '" + name + "' " + method);
                 a.put("title", "wifi crack " + name);
