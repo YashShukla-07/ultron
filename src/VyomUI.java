@@ -104,22 +104,35 @@ public class VyomUI extends Application {
     private FadeTransition glowPulse;
     private Timeline currentType;  // the reply currently typing out (so it can be interrupted)
     private volatile boolean lastInputVoice = false;   // was the current turn started by voice? (for auto follow-up)
-    private StackPane imageFrame;  // the orb-emitted image/video/detail frame currently shown (null if none)
-    private MediaPlayer activeVideo;  // the MediaPlayer backing a shown video (null if none) - always released on dismiss
-    private boolean videoFullscreen = false;                   // is the shown video filling the screen?
-    private VBox videoBar; private Button videoClose;          // the video controls to auto-hide (fade together)
-    private javafx.animation.PauseTransition videoIdle;        // fullscreen idle-hide timer
-    private javafx.event.EventHandler<javafx.scene.input.MouseEvent> videoFsMove;   // scene move-filter (fullscreen)
-    private javafx.beans.value.ChangeListener<Boolean> videoFsListener;             // stage.fullScreenProperty driver
-    private WebView activeWeb;   // the WebView backing a shown YouTube video (null if none) - released on dismiss
-    private boolean mediaHoldsMic = false;   // did media playback pause the mic? (only then do we resume it)
+    // ---- multi-frame media viewer: several photo/video/YouTube frames can be open at once ----
+    private final java.util.List<MediaFrame> frames = new java.util.ArrayList<>();
+    private MediaFrame fullscreenFrame;      // the ONE frame currently in OS fullscreen (null if none)
+    private MediaFrame pendingFsFrame;       // frame that requested fullscreen (until the property flips true)
+    private int micAudioCount = 0;           // # of open audio frames (video/YouTube) -> mic pause ref-count
+    private boolean mediaHoldsMic = false;   // did media pause the mic? (resume only then, to prior state)
     private boolean cmdFocused = false;      // is the command box focused (typing)? - so mic-resume respects typing
-    private boolean frameUserPlaced = false; // has the user dragged/resized the media frame? (stop auto-reposition)
-    private boolean frameDragging = false;   // is a frame-move drag in progress? (so it doesn't count as a click)
-    private Region videoStrip, videoGrip;    // the drag-to-move title strip + the resize grip (faded with controls)
-    private Node hudTop, hudRail, hudBottom;   // HUD regions the image must not cover
-    private double imageAr = 1.0;  // aspect ratio of the shown image (for re-layout on resize)
-    private boolean frameIsDetail; // is the current frame an agent-detail panel (content-sized) vs an image?
+    private javafx.beans.value.ChangeListener<Boolean> videoFsListener;   // stage.fullScreenProperty driver (installed once)
+    private StackPane detailPanel;           // transient agent-detail / YouTube-picker panel (single; not a media frame)
+    private static final int MAX_FRAMES = 7, MAX_WEBVIEWS = 3;   // total frames; simultaneous WebViews (memory-heavy)
+    private Node hudTop, hudRail, hudBottom;   // HUD regions the media must not cover
+
+    /** One open media frame (photo/video/YouTube): all its own state + teardown, so frames are independent. */
+    private final class MediaFrame {
+        StackPane node; final String kind;   // "photo" | "video" | "youtube"
+        MediaPlayer player; WebView web;
+        double ar = 16.0 / 9.0, cascade = 0;
+        boolean userPlaced = false, dragging = false;
+        Region strip, grip; javafx.scene.Node controls; Button close;
+        javafx.animation.PauseTransition idle;
+        javafx.event.EventHandler<javafx.scene.input.MouseEvent> fsMove;
+        MediaFrame(String k){ kind = k; }
+        MediaFrame(StackPane n, String k){ node = n; kind = k; }
+        boolean hasAudio(){ return player != null || web != null; }
+        void release(){
+            if (player != null){ try { player.stop(); } catch (Exception e){} try { player.dispose(); } catch (Exception e){} player = null; }
+            if (web != null){ try { web.getEngine().load("about:blank"); } catch (Exception e){} web = null; }
+        }
+    }
 
     // detect a saved image path in engine output, so we can show it inline
     private static final Pattern IMG_PATH =
@@ -602,7 +615,7 @@ public class VyomUI extends Application {
 
     private void submit(String goal){
         if (vyom == null){ addMsg("VYOM","(engine still starting…)"); return; }
-        if (imageFrame != null) dismissImage();   // next command bursts the shown image back into the orb
+        dismissDetail();   // close any transient detail/picker panel; open MEDIA frames persist across commands
         addMsg("YASH", goal);
         long t0 = System.nanoTime();
         new Thread(() -> {
@@ -806,23 +819,21 @@ public class VyomUI extends Application {
         try {
             double W = fxLayer.getWidth(), H = fxLayer.getHeight();
             if (W <= 0 || H <= 0) { showThumbnail(f); return; }
-            releaseVideo();                                      // if a video was playing, free it before showing the image
-            if (imageFrame != null) { StackPane old = imageFrame; imageFrame = null; burst(old); }
+            enforceCaps(false);
+            boolean first = frames.isEmpty();
 
-            // size the frame to the image's OWN aspect ratio (no empty bars), staged clear of the HUD
             Image img = new Image(f.toURI().toString());        // sync load: we need its real dimensions now
             double ar = (img.getWidth() > 0 && img.getHeight() > 0) ? img.getWidth() / img.getHeight() : 1.0;
-            imageAr = ar;
             double[] g = imageStage(ar);
             double cw = g[0], ch = g[1], frameCX = g[2], frameCY = g[3], pad = g[4];
             double fw = cw + 2 * pad, fh = ch + 2 * pad;
             if (fw < 220 || ch < 120) { showThumbnail(f); return; }   // window too small to stage it big
 
-            // shrink + shift the orb well left so it sits beside the image (overlap is fine)
+            double cascade = cascadeFor();
             double scale = 0.60, tx = -W * 0.30;
             double orbR  = Math.min(W, H) * 0.34 * scale;
             double emitX = W / 2 + tx + orbR * 0.8, emitY = H / 2;
-            animateOrb(tx, scale);                       // image renders above the orb
+            if (first) animateOrb(tx, scale);            // shift the orb aside only for the first frame
 
             ImageView iv = new ImageView(img);
             iv.setPreserveRatio(true); iv.setSmooth(true);
@@ -833,14 +844,18 @@ public class VyomUI extends Application {
             frame.setStyle("-fx-background-color:rgba(10,6,3,0.78);-fx-background-radius:14;"
                          + "-fx-border-color:"+AMBER+";-fx-border-width:1.5;-fx-border-radius:14;");
             frame.setEffect(glow(34, 0.5));
-            frame.setLayoutX(frameCX - fw / 2); frame.setLayoutY(frameCY - fh / 2);
+            double lx = frameCX - fw / 2 - cascade, ly = frameCY - fh / 2 + cascade;
+            frame.setLayoutX(lx); frame.setLayoutY(ly);
             frame.setOpacity(0); frame.setScaleX(0.02); frame.setScaleY(0.02);
-            frame.setTranslateX(emitX - frameCX); frame.setTranslateY(emitY - frameCY);
+            frame.setTranslateX(emitX - (lx + fw / 2)); frame.setTranslateY(emitY - (ly + fh / 2));
             frame.setCursor(Cursor.HAND);
-            frame.setOnMouseClicked(e -> { if (!frameDragging) dismissImage(); });   // a drag must not dismiss
+
+            MediaFrame mf = new MediaFrame(frame, "photo"); mf.ar = ar; mf.cascade = cascade;
+            frame.setOnMouseClicked(e -> { if (!mf.dragging) closeFrame(mf); });   // a drag must not dismiss
+            frame.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_PRESSED, e -> frame.toFront());   // click -> raise
             fxLayer.getChildren().add(frame);
-            imageFrame = frame; frameIsDetail = false;
-            addFrameChrome(frame, true);   // drag-move (anywhere) + resize grip + a ✕ (photos have none otherwise)
+            frames.add(mf);
+            addFrameChrome(mf, true);   // drag-move (anywhere) + resize grip + a ✕ (photos have none otherwise)
 
             Circle p = new Circle(5, Color.web(BRIGHT));
             p.setEffect(glow(14, 0.9));
@@ -848,8 +863,8 @@ public class VyomUI extends Application {
             fxLayer.getChildren().add(p);
 
             Timeline travel = new Timeline(new KeyFrame(Duration.millis(480),
-                new KeyValue(p.layoutXProperty(), frameCX, Interpolator.EASE_BOTH),
-                new KeyValue(p.layoutYProperty(), frameCY, Interpolator.EASE_BOTH)));
+                new KeyValue(p.layoutXProperty(), lx + fw / 2, Interpolator.EASE_BOTH),
+                new KeyValue(p.layoutYProperty(), ly + fh / 2, Interpolator.EASE_BOTH)));
             travel.setOnFinished(ev -> {
                 fxLayer.getChildren().remove(p);
                 Timeline expand = new Timeline(new KeyFrame(Duration.millis(440),
@@ -864,6 +879,30 @@ public class VyomUI extends Application {
         } catch (Exception e) { showThumbnail(f); }
     }
 
+    /** cascade offset for a newly-opened frame so multiple frames don't stack exactly on top of each other. */
+    private double cascadeFor(){ return Math.min(frames.size(), 5) * 26; }
+
+    /** enforce the frame caps before opening a new one: total MAX_FRAMES, and MAX_WEBVIEWS simultaneous YouTube. */
+    private void enforceCaps(boolean isWeb){
+        if (isWeb){
+            int web = 0; MediaFrame oldestWeb = null;
+            for (MediaFrame m : frames) if ("youtube".equals(m.kind)) { web++; if (oldestWeb == null) oldestWeb = m; }
+            if (web >= MAX_WEBVIEWS && oldestWeb != null) closeFrame(oldestWeb);
+        }
+        while (frames.size() >= MAX_FRAMES) closeFrame(frames.get(0));
+    }
+
+    /** install the single stage.fullScreenProperty listener that drives enter/exit for whichever frame is fullscreen. */
+    private void installFrameGlobalFs(){
+        if (videoFsListener != null || stage == null) return;
+        stage.setFullScreenExitHint("");   // suppress the default "Press Esc" hint; Esc still exits
+        videoFsListener = (o, was, isFs) -> {
+            if (isFs) { if (pendingFsFrame != null) { enterFsLayout(pendingFsFrame); pendingFsFrame = null; } }
+            else { MediaFrame fr = fullscreenFrame; fullscreenFrame = null; if (fr != null) exitFsLayout(fr); }
+        };
+        stage.fullScreenProperty().addListener(videoFsListener);
+    }
+
     // ---------- orb-emitted video playback (stage 2) ----------
     /**
      * Play a local video in the SAME frame photos use: the orb slides left + shrinks, a particle flies
@@ -875,9 +914,8 @@ public class VyomUI extends Application {
     private void revealVideo(File f){
         double W = fxLayer.getWidth(), H = fxLayer.getHeight();
         if (W <= 0 || H <= 0) { addMsg("VYOM", "Can't open the video frame right now."); return; }
-        releaseVideo();                                   // free any previous player first
-        if (imageFrame != null) { StackPane old = imageFrame; imageFrame = null; burst(old); }
-        pauseMicForMedia();                               // release the mic so playback audio stays high-quality
+        enforceCaps(false);
+        boolean first = frames.isEmpty();
 
         MediaPlayer mp;
         try {
@@ -887,25 +925,26 @@ public class VyomUI extends Application {
             addMsg("VYOM", "Couldn't play that video (unsupported or unreadable file).");
             return;
         }
-        activeVideo = mp;
+        MediaFrame mf = new MediaFrame("video"); mf.player = mp;
         mp.setCycleCount(1);
-        mp.setOnError(() -> Platform.runLater(() -> videoError(mp)));
+        mp.setOnError(() -> Platform.runLater(() -> videoError(mf)));
 
         MediaView mv = new MediaView(mp);
         mv.setPreserveRatio(true); mv.setSmooth(true);
 
         // open at 16:9 (the real dimensions arrive async on READY), staged clear of the HUD panels
-        imageAr = 16.0 / 9.0;
-        double[] g = imageStage(imageAr);
+        mf.ar = 16.0 / 9.0;
+        double[] g = imageStage(mf.ar);
         double cw = g[0], ch = g[1], frameCX = g[2], frameCY = g[3], pad = g[4];
         double fw = cw + 2 * pad, fh = ch + 2 * pad;
-        if (fw < 220 || ch < 120) { releaseVideo(); addMsg("VYOM", "Window's too small to play the video."); return; }
+        if (fw < 220 || ch < 120) { mp.dispose(); addMsg("VYOM", "Window's too small to play the video."); return; }
         mv.setFitWidth(cw); mv.setFitHeight(ch);
 
+        double cascade = cascadeFor();
         double scale = 0.60, tx = -W * 0.30;
         double orbR = Math.min(W, H) * 0.34 * scale;
         double emitX = W / 2 + tx + orbR * 0.8, emitY = H / 2;
-        animateOrb(tx, scale);
+        if (first) animateOrb(tx, scale);
 
         // ---- playback controls (burnt-orange). Each consumes its own clicks; the VIDEO frame itself has
         //      NO click-to-dismiss (unlike photos) - a video is dismissed via the ✕ button or next command. ----
@@ -922,7 +961,7 @@ public class VyomUI extends Application {
         });
         back.setOnAction(e -> seekRelative(mp, -10));
         fwd.setOnAction(e -> seekRelative(mp, +10));
-        full.setOnAction(e -> toggleFullscreen());
+        full.setOnAction(e -> toggleFullscreen(mf));
 
         Label time = new Label("0:00 / 0:00");
         time.setStyle("-fx-text-fill:"+INK+";-fx-font-family:"+MONO+";-fx-font-size:11px;");
@@ -956,13 +995,13 @@ public class VyomUI extends Application {
         overlay.setPickOnBounds(false);
         overlay.setBottom(bar);
 
-        // ✕ close (stays TOP-RIGHT): the ONLY frame dismiss for video -> dismissImage() (clean releaseVideo()).
+        // ✕ close (stays TOP-RIGHT): closes just THIS frame (clean release: stop audio + dispose).
         Button close = new Button("✕");
         close.setStyle(btn);
-        close.setOnAction(e -> dismissImage());
+        close.setOnAction(e -> closeFrame(mf));
         close.setOnMouseClicked(e -> e.consume());
 
-        StackPane frame = new StackPane(mv, overlay, close);   // MediaView is child(0) so repositionImageFrame refits it
+        StackPane frame = new StackPane(mv, overlay, close);   // MediaView is child(0) so reposition/fill refits it
         StackPane.setAlignment(close, Pos.TOP_RIGHT);
         StackPane.setMargin(close, new Insets(6, 6, 0, 0));
         frame.setPadding(new Insets(pad));
@@ -970,33 +1009,24 @@ public class VyomUI extends Application {
         frame.setStyle("-fx-background-color:rgba(10,6,3,0.85);-fx-background-radius:14;"
                      + "-fx-border-color:"+AMBER+";-fx-border-width:1.5;-fx-border-radius:14;");
         frame.setEffect(glow(34, 0.5));
-        frame.setLayoutX(frameCX - fw / 2); frame.setLayoutY(frameCY - fh / 2);
+        double lx = frameCX - fw / 2 - cascade, ly = frameCY - fh / 2 + cascade;
+        frame.setLayoutX(lx); frame.setLayoutY(ly);
         frame.setOpacity(0); frame.setScaleX(0.02); frame.setScaleY(0.02);
-        frame.setTranslateX(emitX - frameCX); frame.setTranslateY(emitY - frameCY);
-        // A VIDEO frame is NOT dismissed by clicking (unlike photos): a single click reaches the controls;
-        // only a DOUBLE click toggles fullscreen. Dismiss is via the ✕ button or the next command.
-        frame.setOnMouseClicked(e -> { if (e.getClickCount() == 2 && !frameDragging) toggleFullscreen(); });
+        frame.setTranslateX(emitX - (lx + fw / 2)); frame.setTranslateY(emitY - (ly + fh / 2));
+        // single click reaches the controls; a DOUBLE click toggles fullscreen; a drag must not count as a click.
+        frame.setOnMouseClicked(e -> { if (e.getClickCount() == 2 && !mf.dragging) toggleFullscreen(mf); });
+        frame.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_PRESSED, e -> frame.toFront());   // click -> raise
         fxLayer.getChildren().add(frame);
-        imageFrame = frame; frameIsDetail = false;
-        addFrameChrome(frame, false);   // drag-move strip + resize grip (✕ already present)
-
-        // auto-hide + fullscreen wiring (video only). One fullScreenProperty listener drives enter/exit for
-        // the button, the double-click, AND Esc (JavaFX's native fullscreen-exit key), so all three agree.
-        videoBar = bar; videoClose = close;
-        frame.hoverProperty().addListener((o, was, hov) -> { if (!videoFullscreen) setControlsVisible(hov); });
-        if (stage != null) {
-            stage.setFullScreenExitHint("");   // suppress the default "Press Esc" hint; Esc still exits
-            videoFsListener = (o, was, isFs) -> {
-                if (activeVideo == null || imageFrame == null) return;
-                if (isFs) enterVideoFullscreen(); else exitVideoFullscreen();
-            };
-            stage.fullScreenProperty().addListener(videoFsListener);
-        }
+        mf.node = frame; mf.cascade = cascade; mf.controls = bar; mf.close = close;
+        frames.add(mf); openAudio();
+        addFrameChrome(mf, false);   // drag-move (anywhere) + resize grip (✕ already present)
+        frame.hoverProperty().addListener((o, was, hov) -> { if (fullscreenFrame != mf) setControlsVisible(mf, hov); });
+        installFrameGlobalFs();
 
         // once ready: snap the frame to the video's REAL aspect ratio, size the seek bar, then play
         mp.setOnReady(() -> {
             int vw = mp.getMedia().getWidth(), vh = mp.getMedia().getHeight();
-            if (vw > 0 && vh > 0) { imageAr = (double) vw / vh; repositionImageFrame(); }
+            if (vw > 0 && vh > 0) { mf.ar = (double) vw / vh; if (!mf.userPlaced) positionFrame(mf); }
             Duration total = mp.getTotalDuration();
             if (total != null && !total.isUnknown() && total.toSeconds() > 0) seek.setMax(total.toSeconds());
             time.setText("0:00 / " + fmtTime(total));
@@ -1078,19 +1108,18 @@ public class VyomUI extends Application {
     private void revealYouTube(String id){
         double W = fxLayer.getWidth(), H = fxLayer.getHeight();
         if (W <= 0 || H <= 0) { addMsg("VYOM", "Can't open the video frame right now."); return; }
-        releaseVideo();   // free any prior player/web + shared UI teardown
-        if (imageFrame != null) { StackPane old = imageFrame; imageFrame = null; burst(old); }
-        pauseMicForMedia();   // release the mic so YouTube audio stays high-quality (and mic can't hear it)
+        enforceCaps(true);   // total cap + limit simultaneous WebViews (memory-heavy)
+        boolean first = frames.isEmpty();
 
         WebView web = new WebView();
-        activeWeb = web;
+        MediaFrame mf = new MediaFrame("youtube"); mf.web = web;
         WebEngine eng = web.getEngine();
         String watchUrl = "https://www.youtube.com/watch?v=" + id;
         eng.getLoadWorker().stateProperty().addListener((o, os, ns) -> {
             if (ns == Worker.State.FAILED) {   // embed couldn't load -> browser fallback, no black frame
                 openBrowser(watchUrl);
                 addMsg("VYOM", "Couldn't embed that video - opened it in your browser.");
-                if (imageFrame != null) dismissImage();
+                closeFrame(mf);
             }
         });
         // a modern UA + loading the embed inside an iframe on a real (loopback) origin sends a valid
@@ -1099,32 +1128,33 @@ public class VyomUI extends Application {
                        + "(KHTML, like Gecko) Version/17.0 Safari/605.1.15");
         eng.load(EmbedServer.urlFor(id));
 
-        imageAr = 16.0 / 9.0;
-        double[] g = imageStage(imageAr);
+        mf.ar = 16.0 / 9.0;
+        double[] g = imageStage(mf.ar);
         double cw = g[0], ch = g[1], frameCX = g[2], frameCY = g[3], pad = g[4];
         double fw = cw + 2 * pad, fh = ch + 2 * pad;
-        if (fw < 220 || ch < 120) { releaseVideo(); addMsg("VYOM", "Window's too small to play the video."); return; }
+        if (fw < 220 || ch < 120) { try { eng.load("about:blank"); } catch (Exception e){} addMsg("VYOM", "Window's too small to play the video."); return; }
         web.setPrefSize(cw, ch); web.setMaxSize(cw, ch); web.setMinSize(cw, ch);
 
+        double cascade = cascadeFor();
         double scale = 0.60, tx = -W * 0.30;
         double orbR = Math.min(W, H) * 0.34 * scale;
         double emitX = W / 2 + tx + orbR * 0.8, emitY = H / 2;
-        animateOrb(tx, scale);
+        if (first) animateOrb(tx, scale);
 
         String btn = "-fx-background-color:rgba(10,6,3,0.72);-fx-text-fill:"+BRIGHT+";-fx-font-size:12px;"
                    + "-fx-background-radius:18;-fx-border-color:"+AMBER+";-fx-border-width:1;-fx-border-radius:18;"
                    + "-fx-cursor:hand;-fx-padding:3 9 3 9;";
-        Button full  = new Button("⛶");         full.setStyle(btn);  full.setOnAction(e -> toggleFullscreen());
+        Button full  = new Button("⛶");         full.setStyle(btn);  full.setOnAction(e -> toggleFullscreen(mf));
         Button openb = new Button("⧉ browser"); openb.setStyle(btn); openb.setOnAction(e -> openBrowser(watchUrl));
         HBox row = new HBox(8, full, openb); row.setAlignment(Pos.CENTER_LEFT);
         VBox bar = new VBox(row);
-        bar.setPadding(new Insets(6, 12, 8, 12));
+        bar.setPadding(new Insets(6, 30, 8, 12));   // extra right pad so buttons clear the resize grip
         bar.setStyle("-fx-background-color:rgba(8,4,2,0.62);-fx-background-radius:0 0 12 12;");
         bar.setOnMousePressed(e -> e.consume()); bar.setOnMouseClicked(e -> e.consume());
         BorderPane overlay = new BorderPane(); overlay.setPickOnBounds(false); overlay.setBottom(bar);
 
         Button close = new Button("✕"); close.setStyle(btn);
-        close.setOnAction(e -> dismissImage()); close.setOnMouseClicked(e -> e.consume());
+        close.setOnAction(e -> closeFrame(mf)); close.setOnMouseClicked(e -> e.consume());
 
         StackPane frame = new StackPane(web, overlay, close);   // WebView is child(0) so reposition/fill refits it
         StackPane.setAlignment(close, Pos.TOP_RIGHT);
@@ -1134,25 +1164,18 @@ public class VyomUI extends Application {
         frame.setStyle("-fx-background-color:rgba(10,6,3,0.85);-fx-background-radius:14;"
                      + "-fx-border-color:"+AMBER+";-fx-border-width:1.5;-fx-border-radius:14;");
         frame.setEffect(glow(34, 0.5));
-        frame.setLayoutX(frameCX - fw / 2); frame.setLayoutY(frameCY - fh / 2);
+        double lx = frameCX - fw / 2 - cascade, ly = frameCY - fh / 2 + cascade;
+        frame.setLayoutX(lx); frame.setLayoutY(ly);
         frame.setOpacity(0); frame.setScaleX(0.02); frame.setScaleY(0.02);
-        frame.setTranslateX(emitX - frameCX); frame.setTranslateY(emitY - frameCY);
-        frame.setOnMouseClicked(e -> { if (e.getClickCount() == 2 && !frameDragging) toggleFullscreen(); });
+        frame.setTranslateX(emitX - (lx + fw / 2)); frame.setTranslateY(emitY - (ly + fh / 2));
+        frame.setOnMouseClicked(e -> { if (e.getClickCount() == 2 && !mf.dragging) toggleFullscreen(mf); });
+        frame.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_PRESSED, e -> frame.toFront());   // click -> raise
         fxLayer.getChildren().add(frame);
-        imageFrame = frame; frameIsDetail = false;
-        addFrameChrome(frame, false);   // drag-move strip + resize grip (✕ already present)
-
-        // fullscreen + auto-hide wiring (shared with local video)
-        videoBar = bar; videoClose = close;
-        frame.hoverProperty().addListener((o, was, hov) -> { if (!videoFullscreen) setControlsVisible(hov); });
-        if (stage != null) {
-            stage.setFullScreenExitHint("");
-            videoFsListener = (o, was, isFs) -> {
-                if (imageFrame == null) return;
-                if (isFs) enterVideoFullscreen(); else exitVideoFullscreen();
-            };
-            stage.fullScreenProperty().addListener(videoFsListener);
-        }
+        mf.node = frame; mf.cascade = cascade; mf.controls = bar; mf.close = close;
+        frames.add(mf); openAudio();
+        addFrameChrome(mf, false);   // drag-move (anywhere) + resize grip (✕ already present)
+        frame.hoverProperty().addListener((o, was, hov) -> { if (fullscreenFrame != mf) setControlsVisible(mf, hov); });
+        installFrameGlobalFs();
 
         Circle p = new Circle(5, Color.web(BRIGHT)); p.setEffect(glow(14, 0.9));
         p.setLayoutX(emitX); p.setLayoutY(emitY); fxLayer.getChildren().add(p);
@@ -1176,8 +1199,7 @@ public class VyomUI extends Application {
      *  A content panel in fxLayer in the same burnt-orange style as the agent detail panel. */
     private void showYouTubePicker(String text){
         if (fxLayer == null || fxLayer.getWidth() <= 0) return;
-        releaseVideo();
-        if (imageFrame != null) { StackPane old = imageFrame; imageFrame = null; burst(old); }
+        dismissDetail();
 
         java.util.List<String[]> rows = new java.util.ArrayList<>();
         boolean started = false;
@@ -1204,7 +1226,7 @@ public class VyomUI extends Application {
                         + "-fx-border-color:"+AMBER+";-fx-border-width:1;-fx-border-radius:8;");
             cell.setCursor(Cursor.HAND);
             final String vid = r[0];
-            cell.setOnMouseClicked(e -> { e.consume(); revealYouTube(vid); });   // pick -> play (consumes; no dismiss)
+            cell.setOnMouseClicked(e -> { e.consume(); dismissDetail(); revealYouTube(vid); });   // pick -> play
             list.getChildren().add(cell);
         }
         VBox content = new VBox(8, title, list);
@@ -1219,13 +1241,13 @@ public class VyomUI extends Application {
         frame.setEffect(glow(30, 0.5));
         frame.setOpacity(0); frame.setScaleX(0.06); frame.setScaleY(0.06);
         frame.setCursor(Cursor.HAND);
-        frame.setOnMouseClicked(e -> dismissImage());   // click outside a row dismisses the picker
+        frame.setOnMouseClicked(e -> dismissDetail());   // click outside a row dismisses the picker
         frame.setLayoutX(stageBounds()[0]); frame.setLayoutY(stageBounds()[2]);
         fxLayer.getChildren().add(frame);
-        imageFrame = frame; frameIsDetail = true;
+        detailPanel = frame;
 
         Platform.runLater(() -> {
-            if (imageFrame != frame) return;
+            if (detailPanel != frame) return;
             double[] st = stageBounds();
             double stageR = st[1], stageT = st[2], stageB = st[3];
             double ffw = frame.getWidth(), ffh = frame.getHeight();
@@ -1242,48 +1264,51 @@ public class VyomUI extends Application {
     // ---------- video fullscreen + auto-hiding controls (video only; photos never touch this) ----------
 
     /** toggle the primary Stage's fullscreen; the fullScreenProperty listener runs the enter/exit layout. */
-    private void toggleFullscreen(){
-        if (stage == null || (activeVideo == null && activeWeb == null)) return;
-        stage.setFullScreen(!stage.isFullScreen());
+    private void toggleFullscreen(MediaFrame mf){
+        if (stage == null || mf == null) return;
+        if (stage.isFullScreen()) stage.setFullScreen(false);      // exit whatever is fullscreen
+        else { pendingFsFrame = mf; stage.setFullScreen(true); }    // -> global listener runs enterFsLayout(mf)
     }
 
-    private void enterVideoFullscreen(){
-        if (imageFrame == null) return;
-        videoFullscreen = true;
-        imageFrame.setStyle("-fx-background-color:#000;");   // edge-to-edge black, no border
-        fillVideoFrame();
-        startIdleHide();                                     // idle-timer + cursor-hide replaces hover-fade
-        setControlsVisible(true);
+    private void enterFsLayout(MediaFrame mf){
+        if (mf == null || mf.node == null) return;
+        fullscreenFrame = mf;
+        mf.node.toFront();
+        mf.node.setStyle("-fx-background-color:#000;");   // edge-to-edge black, no border
+        fill(mf);
+        startIdle(mf);                                     // idle-timer + cursor-hide replaces hover-fade
+        setControlsVisible(mf, true);
     }
 
-    private void exitVideoFullscreen(){
-        videoFullscreen = false;
-        stopIdleHide();
+    private void exitFsLayout(MediaFrame mf){
+        stopIdle(mf);
         if (rootStack != null) rootStack.setCursor(Cursor.DEFAULT);
-        if (imageFrame != null) {
-            imageFrame.setPadding(new Insets(10));
-            imageFrame.setStyle("-fx-background-color:rgba(10,6,3,0.85);-fx-background-radius:14;"
-                              + "-fx-border-color:"+AMBER+";-fx-border-width:1.5;-fx-border-radius:14;");
+        if (mf != null && mf.node != null && frames.contains(mf)) {
+            mf.node.setPadding(new Insets(FRAME_PAD));
+            mf.node.setStyle("-fx-background-color:rgba(10,6,3,0.85);-fx-background-radius:14;"
+                           + "-fx-border-color:"+AMBER+";-fx-border-width:1.5;-fx-border-radius:14;");
+            if (mf.userPlaced) clampFrame(mf); else positionFrame(mf);
+            setControlsVisible(mf, true);
         }
-        repositionImageFrame();                              // back to the HUD frame via imageStage
-        setControlsVisible(true);
     }
 
-    /** fill the whole window with the video frame (fxLayer covers rootStack, which fills the fullscreen window). */
-    private void fillVideoFrame(){
-        if (imageFrame == null) return;
+    /** fill the whole window with a frame (fxLayer covers rootStack, which fills the fullscreen window). */
+    private void fill(MediaFrame mf){
+        if (mf == null || mf.node == null) return;
         double W = fxLayer.getWidth(), H = fxLayer.getHeight();
         if (W <= 0 || H <= 0) return;
-        imageFrame.setPadding(Insets.EMPTY);
-        imageFrame.setPrefSize(W, H); imageFrame.setMaxSize(W, H); imageFrame.setMinSize(W, H);
-        imageFrame.setTranslateX(0); imageFrame.setTranslateY(0);
-        imageFrame.setLayoutX(0); imageFrame.setLayoutY(0);
-        if (imageFrame.getChildren().get(0) instanceof MediaView mv) { mv.setFitWidth(W); mv.setFitHeight(H); }
-        else if (imageFrame.getChildren().get(0) instanceof WebView wv) { wv.setPrefSize(W, H); wv.setMaxSize(W, H); wv.setMinSize(W, H); }
+        mf.node.setPadding(Insets.EMPTY);
+        mf.node.setPrefSize(W, H); mf.node.setMaxSize(W, H); mf.node.setMinSize(W, H);
+        mf.node.setTranslateX(0); mf.node.setTranslateY(0);
+        mf.node.setLayoutX(0); mf.node.setLayoutY(0);
+        fitMediaTo(mf, W, H);
     }
 
-    /** fade the video controls in/out together; hidden controls stop intercepting clicks. */
-    private void setControlsVisible(boolean show){ fade(videoBar, show); fade(videoClose, show); fade(videoStrip, show); fade(videoGrip, show); }
+    /** fade one frame's controls in/out together; hidden controls stop intercepting clicks. */
+    private void setControlsVisible(MediaFrame mf, boolean show){
+        if (mf == null) return;
+        fade(mf.controls, show); fade(mf.close, show); fade(mf.strip, show); fade(mf.grip, show);
+    }
     private void fade(javafx.scene.Node n, boolean show){
         if (n == null) return;
         FadeTransition ft = new FadeTransition(Duration.millis(220), n);
@@ -1291,31 +1316,32 @@ public class VyomUI extends Application {
         n.setMouseTransparent(!show);
     }
 
-    /** fullscreen idle-hide: hide controls + cursor after ~2.5s of stillness; any move brings both back. */
-    private void startIdleHide(){
-        stopIdleHide();
-        videoIdle = new PauseTransition(Duration.seconds(2.5));
-        videoIdle.setOnFinished(e -> {
-            if (videoBar != null && (videoBar.isHover() || (videoClose != null && videoClose.isHover()))) {
-                videoIdle.playFromStart(); return;   // don't hide while the mouse is on the controls
+    /** fullscreen idle-hide (for the one fullscreen frame): hide controls + cursor after ~2.5s of stillness. */
+    private void startIdle(MediaFrame mf){
+        stopIdle(mf);
+        mf.idle = new PauseTransition(Duration.seconds(2.5));
+        mf.idle.setOnFinished(e -> {
+            if (mf.controls != null && (mf.controls.isHover() || (mf.close != null && mf.close.isHover()))) {
+                mf.idle.playFromStart(); return;   // don't hide while the mouse is on the controls
             }
-            setControlsVisible(false);
+            setControlsVisible(mf, false);
             if (rootStack != null) rootStack.setCursor(Cursor.NONE);
         });
-        videoFsMove = ev -> {
-            setControlsVisible(true);
+        mf.fsMove = ev -> {
+            setControlsVisible(mf, true);
             if (rootStack != null) rootStack.setCursor(Cursor.DEFAULT);
-            videoIdle.playFromStart();
+            mf.idle.playFromStart();
         };
         if (stage != null && stage.getScene() != null)
-            stage.getScene().addEventFilter(javafx.scene.input.MouseEvent.MOUSE_MOVED, videoFsMove);
-        videoIdle.playFromStart();
+            stage.getScene().addEventFilter(javafx.scene.input.MouseEvent.MOUSE_MOVED, mf.fsMove);
+        mf.idle.playFromStart();
     }
-    private void stopIdleHide(){
-        if (videoIdle != null) { videoIdle.stop(); videoIdle = null; }
-        if (videoFsMove != null && stage != null && stage.getScene() != null)
-            stage.getScene().removeEventFilter(javafx.scene.input.MouseEvent.MOUSE_MOVED, videoFsMove);
-        videoFsMove = null;
+    private void stopIdle(MediaFrame mf){
+        if (mf == null) return;
+        if (mf.idle != null) { mf.idle.stop(); mf.idle = null; }
+        if (mf.fsMove != null && stage != null && stage.getScene() != null)
+            stage.getScene().removeEventFilter(javafx.scene.input.MouseEvent.MOUSE_MOVED, mf.fsMove);
+        mf.fsMove = null;
     }
 
     // ---------- mic vs. media audio: an open mic drops AirPods to low-quality (HFP), muffling playback ----------
@@ -1342,34 +1368,42 @@ public class VyomUI extends Application {
         if (wake != null && wake.isRunning() && !cmdFocused) wake.setPaused(false);
     }
 
-    /** stop + dispose the shown video's MediaPlayer, AND tear down all its UI (idempotent). This is the one
-     *  teardown for every close path (✕, next command, replace, error): it leaves fullscreen, stops the idle
-     *  timer, restores the cursor, then stops audio + disposes - so no leak, no lingering audio, no stuck
-     *  fullscreen window, no hidden cursor left behind. */
-    private void releaseVideo(){
-        resumeMicAfterMedia();   // media is going away -> restore the mic to its prior state (all close paths)
-        stopIdleHide();
-        if (rootStack != null) rootStack.setCursor(Cursor.DEFAULT);
-        if (videoFsListener != null && stage != null) {   // remove BEFORE setFullScreen so no exit-callback fires mid-teardown
-            stage.fullScreenProperty().removeListener(videoFsListener);
-            videoFsListener = null;
+    // mic ref-count: pause the mic when the FIRST audio frame opens, resume only when the LAST one closes.
+    private void openAudio(){ micAudioCount++; if (micAudioCount == 1) pauseMicForMedia(); }
+    private void closeAudio(){ micAudioCount--; if (micAudioCount <= 0) { micAudioCount = 0; resumeMicAfterMedia(); } }
+
+    /** Close ONE frame (✕, error, cap-eviction): exit fullscreen if it's the fullscreen one, stop its idle,
+     *  release its player/web (stop audio + dispose), burst its node, drop the mic ref-count, and re-center the
+     *  orb when it was the last frame. Idempotent (a frame not in the list is ignored). */
+    private void closeFrame(MediaFrame mf){
+        if (mf == null || !frames.remove(mf)) return;
+        boolean wasAudio = mf.hasAudio();
+        if (fullscreenFrame == mf) {
+            fullscreenFrame = null; stopIdle(mf);
+            if (rootStack != null) rootStack.setCursor(Cursor.DEFAULT);
+            if (stage != null && stage.isFullScreen()) stage.setFullScreen(false);   // listener sees fullscreenFrame==null -> no-op
         }
-        if (stage != null && stage.isFullScreen()) stage.setFullScreen(false);
-        videoFullscreen = false;
-        videoBar = null; videoClose = null; videoStrip = null; videoGrip = null;
-        MediaPlayer mp = activeVideo; activeVideo = null;
-        if (mp != null) {
-            try { mp.stop(); } catch (Exception ignored) {}
-            try { mp.dispose(); } catch (Exception ignored) {}
-        }
-        WebView w = activeWeb; activeWeb = null;   // YouTube: load about:blank to STOP the embed + its audio
-        if (w != null) { try { w.getEngine().load("about:blank"); } catch (Exception ignored) {} }
+        stopIdle(mf);
+        mf.release();                       // stop audio + dispose player / about:blank the WebView
+        if (mf.node != null) burst(mf.node);
+        if (wasAudio) closeAudio();
+        if (frames.isEmpty()) animateOrb(0, 1);   // re-center the orb when the last frame closes
     }
 
-    /** a MediaPlayer runtime error: tear the frame down cleanly and tell the user (never crash). */
-    private void videoError(MediaPlayer mp){
-        String why = (mp != null && mp.getError() != null) ? mp.getError().getMessage() : "playback error";
-        if (imageFrame != null) dismissImage(); else releaseVideo();
+    /** close EVERY open frame (used on teardown). */
+    private void closeAllFrames(){ for (MediaFrame mf : new java.util.ArrayList<>(frames)) closeFrame(mf); }
+
+    /** dismiss the transient agent-detail / YouTube-picker panel (open media frames are unaffected). */
+    private void dismissDetail(){
+        if (detailPanel == null) return;
+        StackPane p = detailPanel; detailPanel = null; burst(p);
+    }
+
+    /** a MediaPlayer runtime error on one frame: close just that frame cleanly and tell the user. */
+    private void videoError(MediaFrame mf){
+        MediaPlayer p = mf != null ? mf.player : null;
+        String why = (p != null && p.getError() != null) ? p.getError().getMessage() : "playback error";
+        closeFrame(mf);
         addMsg("VYOM", "Couldn't play that video (" + why + ").");
     }
 
@@ -1414,43 +1448,54 @@ public class VyomUI extends Application {
         return new double[]{ cw, ch, cx, cy, pad };
     }
 
-    /** keep a shown image frame (and the orb's shift) placed correctly after a window resize. */
+    /** window/HUD resize: reposition EVERY open frame + the transient detail panel. (Name kept so the
+     *  existing fxLayer/HUD size listeners keep calling it.) */
     private void repositionImageFrame(){
-        if (imageFrame == null) return;
         double W = fxLayer.getWidth(), H = fxLayer.getHeight();
         if (W <= 0 || H <= 0) return;
-        if (frameIsDetail) {   // content-sized panel: keep its size + roughly its spot, clamp into the stage
+        for (MediaFrame mf : new java.util.ArrayList<>(frames)) {
+            if (mf == fullscreenFrame) fill(mf);
+            else if (mf.userPlaced) clampFrame(mf);
+            else positionFrame(mf);
+        }
+        if (detailPanel != null) {   // content-sized transient panel: keep its size, clamp into the stage
             double[] s = stageBounds();
-            double fw = imageFrame.getWidth(), fh = imageFrame.getHeight();
-            double lx = Math.max(s[0], Math.min(imageFrame.getLayoutX(), s[1] - fw));
-            double ly = Math.max(s[2], Math.min(imageFrame.getLayoutY(), s[3] - fh));
-            imageFrame.setLayoutX(lx); imageFrame.setLayoutY(ly);
-            return;
+            double fw = detailPanel.getWidth(), fh = detailPanel.getHeight();
+            detailPanel.setLayoutX(Math.max(s[0], Math.min(detailPanel.getLayoutX(), s[1] - fw)));
+            detailPanel.setLayoutY(Math.max(s[2], Math.min(detailPanel.getLayoutY(), s[3] - fh)));
         }
-        if (videoFullscreen) { fillVideoFrame(); return; }   // a fullscreen video: keep it filling the window on resize
-        if (frameUserPlaced) {   // user dragged/resized: keep their geometry, only clamp back into the window
-            double fw2 = imageFrame.getWidth(), fh2 = imageFrame.getHeight();
-            imageFrame.setTranslateX(0); imageFrame.setTranslateY(0);
-            imageFrame.setLayoutX(Math.max(0, Math.min(imageFrame.getLayoutX(), Math.max(0, W - fw2))));
-            imageFrame.setLayoutY(Math.max(0, Math.min(imageFrame.getLayoutY(), Math.max(0, H - fh2))));
-            return;
-        }
-        double[] g = imageStage(imageAr);
-        double cw = g[0], ch = g[1], cx = g[2], cy = g[3], pad = g[4];
-        if (cw < 60 || ch < 60) return;   // stage not sensible yet (mid-transition) - try again next tick
-        double fw = cw + 2 * pad, fh = ch + 2 * pad;
-        fitMediaTo(cw, ch);
-        imageFrame.setPrefSize(fw, fh); imageFrame.setMaxSize(fw, fh); imageFrame.setMinSize(fw, fh);
-        imageFrame.setTranslateX(0); imageFrame.setTranslateY(0);
-        imageFrame.setLayoutX(cx - fw / 2);
-        imageFrame.setLayoutY(cy - fh / 2);
-        orb.setTranslateX(-W * 0.30);   // keep the orb's leftward shift proportional to the new width
     }
 
-    /** refit the media node (frame child 0) to a content box; shared by resize + repositionImageFrame. */
-    private void fitMediaTo(double cw, double ch){
-        if (imageFrame == null || imageFrame.getChildren().isEmpty()) return;
-        var node = imageFrame.getChildren().get(0);
+    /** auto-position a (not user-placed) frame at its cascade offset within the stage, media refit. */
+    private void positionFrame(MediaFrame mf){
+        if (mf == null || mf.node == null) return;
+        double[] g = imageStage(mf.ar);
+        double cw = g[0], ch = g[1], cx = g[2], cy = g[3], pad = g[4];
+        if (cw < 60 || ch < 60) return;   // stage not sensible yet (mid-transition)
+        double fw = cw + 2 * pad, fh = ch + 2 * pad;
+        double W = fxLayer.getWidth(), H = fxLayer.getHeight();
+        fitMediaTo(mf, cw, ch);
+        mf.node.setPrefSize(fw, fh); mf.node.setMaxSize(fw, fh); mf.node.setMinSize(fw, fh);
+        mf.node.setTranslateX(0); mf.node.setTranslateY(0);
+        mf.node.setLayoutX(Math.max(0, Math.min(cx - fw / 2 - mf.cascade, Math.max(0, W - fw))));
+        mf.node.setLayoutY(Math.max(0, Math.min(cy - fh / 2 + mf.cascade, Math.max(0, H - fh))));
+        if (frames.size() == 1) orb.setTranslateX(-W * 0.30);
+    }
+
+    /** keep a user-placed frame at its size/spot, clamped into the window. */
+    private void clampFrame(MediaFrame mf){
+        if (mf == null || mf.node == null) return;
+        double W = fxLayer.getWidth(), H = fxLayer.getHeight();
+        double fw = mf.node.getWidth(), fh = mf.node.getHeight();
+        mf.node.setTranslateX(0); mf.node.setTranslateY(0);
+        mf.node.setLayoutX(Math.max(0, Math.min(mf.node.getLayoutX(), Math.max(0, W - fw))));
+        mf.node.setLayoutY(Math.max(0, Math.min(mf.node.getLayoutY(), Math.max(0, H - fh))));
+    }
+
+    /** refit a frame's media node (child 0) to a content box; shared by resize + repositionImageFrame. */
+    private void fitMediaTo(MediaFrame mf, double cw, double ch){
+        if (mf == null || mf.node == null || mf.node.getChildren().isEmpty()) return;
+        var node = mf.node.getChildren().get(0);
         if (node instanceof ImageView iv) { iv.setFitWidth(cw); iv.setFitHeight(ch); }
         else if (node instanceof MediaView mv) { mv.setFitWidth(cw); mv.setFitHeight(ch); }
         else if (node instanceof WebView wv) { wv.setPrefSize(cw, ch); wv.setMaxSize(cw, ch); wv.setMinSize(cw, ch); }
@@ -1464,19 +1509,20 @@ public class VyomUI extends Application {
      *  bottom-right grip. Move uses a translate transform while dragging (no per-frame layout -> smooth),
      *  committed to layout on release. A top strip stays as a visual grab handle (esp. for YouTube, whose
      *  WebView eats body clicks). photoClose adds a ✕ (photos otherwise have none). */
-    private void addFrameChrome(StackPane frame, boolean photoClose){
-        frameUserPlaced = false;   // a fresh open -> auto-position until the user adjusts
+    private void addFrameChrome(MediaFrame mf, boolean photoClose){
+        StackPane frame = mf.node;
+        mf.userPlaced = false;   // a fresh open -> auto-position until the user adjusts
 
         // --- drag-to-move from anywhere on the frame; translate = cheap render-only move, baked on release ---
         final double[] d = new double[4];   // startSceneX, startSceneY, startLayoutX, startLayoutY
         frame.setOnMousePressed(e -> {
-            frameDragging = false;
+            mf.dragging = false;
             d[0] = e.getSceneX(); d[1] = e.getSceneY(); d[2] = frame.getLayoutX(); d[3] = frame.getLayoutY();
         });
         frame.setOnMouseDragged(e -> {
-            if (videoFullscreen) return;
-            if (!frameDragging && Math.hypot(e.getSceneX() - d[0], e.getSceneY() - d[1]) < 3) return;   // ignore click jitter
-            frameDragging = true; frameUserPlaced = true;
+            if (fullscreenFrame == mf) return;
+            if (!mf.dragging && Math.hypot(e.getSceneX() - d[0], e.getSceneY() - d[1]) < 3) return;   // ignore click jitter
+            mf.dragging = true; mf.userPlaced = true;
             double W = fxLayer.getWidth(), H = fxLayer.getHeight(), fw = frame.getWidth(), fh = frame.getHeight();
             double nx = clampd(d[2] + (e.getSceneX() - d[0]), 0, Math.max(0, W - fw));
             double ny = clampd(d[3] + (e.getSceneY() - d[1]), 0, Math.max(0, H - fh));
@@ -1506,10 +1552,10 @@ public class VyomUI extends Application {
         grip.setStyle("-fx-border-color:"+AMBER+";-fx-border-width:0 3 3 0;-fx-border-radius:0 0 12 0;");
         grip.setCursor(Cursor.SE_RESIZE);
         final double[] rz = new double[2];
-        grip.setOnMousePressed(e -> { rz[0] = e.getSceneX(); rz[1] = imageFrame.getWidth() - 2 * FRAME_PAD; e.consume(); });
+        grip.setOnMousePressed(e -> { rz[0] = e.getSceneX(); rz[1] = frame.getWidth() - 2 * FRAME_PAD; e.consume(); });
         grip.setOnMouseDragged(e -> {
-            if (videoFullscreen) return;
-            frameUserPlaced = true; resizeFrameTo(rz[1] + (e.getSceneX() - rz[0])); e.consume();
+            if (fullscreenFrame == mf) return;
+            mf.userPlaced = true; resizeFrameTo(mf, rz[1] + (e.getSceneX() - rz[0])); e.consume();
         });
         grip.setOnMouseReleased(e -> e.consume());
         grip.setOnMouseClicked(e -> e.consume());
@@ -1520,41 +1566,33 @@ public class VyomUI extends Application {
         // the corner even over the control bar. ✕ (already present for video/YouTube) stays above the strip.
         frame.getChildren().add(1, strip);
         frame.getChildren().add(grip);
-        videoStrip = strip; videoGrip = grip;
+        mf.strip = strip; mf.grip = grip;
 
         if (photoClose) {   // photos have no ✕ of their own - give them one (top-right), like video
             Button x = new Button("✕");
             x.setStyle("-fx-background-color:rgba(10,6,3,0.72);-fx-text-fill:"+BRIGHT+";-fx-font-size:12px;"
                      + "-fx-background-radius:18;-fx-border-color:"+AMBER+";-fx-border-width:1;-fx-border-radius:18;"
                      + "-fx-cursor:hand;-fx-padding:3 9 3 9;");
-            x.setOnAction(e -> dismissImage()); x.setOnMouseClicked(e -> e.consume());
+            x.setOnAction(e -> closeFrame(mf)); x.setOnMouseClicked(e -> e.consume());
             StackPane.setAlignment(x, Pos.TOP_RIGHT); StackPane.setMargin(x, new Insets(6, 6, 0, 0));
             frame.getChildren().add(x);
+            mf.close = x;
         }
     }
 
     private static double clampd(double v, double lo, double hi){ return v < lo ? lo : (v > hi ? hi : v); }
 
-    /** resize the frame to content-width cw (aspect-locked via imageAr), clamped to [min, window], media refit. */
-    private void resizeFrameTo(double cw){
-        if (imageFrame == null || imageAr <= 0) return;
+    /** resize a frame to content-width cw (aspect-locked via mf.ar), clamped to [min, window], media refit. */
+    private void resizeFrameTo(MediaFrame mf, double cw){
+        if (mf == null || mf.node == null || mf.ar <= 0) return;
         double W = fxLayer.getWidth(), H = fxLayer.getHeight();
-        double maxCw = Math.min(W - 2 * FRAME_PAD, (H - 2 * FRAME_PAD) * imageAr);   // fit within the window both ways
+        double maxCw = Math.min(W - 2 * FRAME_PAD, (H - 2 * FRAME_PAD) * mf.ar);   // fit within the window both ways
         cw = Math.max(FRAME_MIN_CW, Math.min(cw, maxCw));
-        double ch = cw / imageAr, fw = cw + 2 * FRAME_PAD, fh = ch + 2 * FRAME_PAD;
-        fitMediaTo(cw, ch);
-        imageFrame.setPrefSize(fw, fh); imageFrame.setMaxSize(fw, fh); imageFrame.setMinSize(fw, fh);
-        imageFrame.setLayoutX(Math.max(0, Math.min(imageFrame.getLayoutX(), Math.max(0, W - fw))));
-        imageFrame.setLayoutY(Math.max(0, Math.min(imageFrame.getLayoutY(), Math.max(0, H - fh))));
-    }
-
-    /** dismiss the shown image: burst into particles, one returns to the orb, orb re-centers. */
-    private void dismissImage(){
-        if (imageFrame == null) return;
-        releaseVideo();                     // stop + free any video player (no leak, no lingering audio)
-        StackPane fr = imageFrame; imageFrame = null;
-        burst(fr);
-        animateOrb(0, 1);
+        double ch = cw / mf.ar, fw = cw + 2 * FRAME_PAD, fh = ch + 2 * FRAME_PAD;
+        fitMediaTo(mf, cw, ch);
+        mf.node.setPrefSize(fw, fh); mf.node.setMaxSize(fw, fh); mf.node.setMinSize(fw, fh);
+        mf.node.setLayoutX(Math.max(0, Math.min(mf.node.getLayoutX(), Math.max(0, W - fw))));
+        mf.node.setLayoutY(Math.max(0, Math.min(mf.node.getLayoutY(), Math.max(0, H - fh))));
     }
 
     /** collapse a frame and scatter particles; one flies back into the orb. */
@@ -1566,8 +1604,7 @@ public class VyomUI extends Application {
      */
     private void showAgentDetail(String agent, javafx.scene.Node anchor){
         if (fxLayer == null || fxLayer.getWidth() <= 0) return;
-        releaseVideo();                                      // if a video was playing, free it before the detail panel
-        if (imageFrame != null) { StackPane old = imageFrame; imageFrame = null; burst(old); }   // replace like a new image
+        dismissDetail();
 
         double pad = 14, textW = 340;
         Label title = new Label(agent.toUpperCase());
@@ -1587,15 +1624,15 @@ public class VyomUI extends Application {
         frame.setEffect(glow(30, 0.5));
         frame.setOpacity(0); frame.setScaleX(0.06); frame.setScaleY(0.06);
         frame.setCursor(Cursor.HAND);
-        frame.setOnMouseClicked(e -> dismissImage());   // dismiss exactly like the image frame
+        frame.setOnMouseClicked(e -> dismissDetail());   // click dismisses the panel
         frame.setLayoutX(stageBounds()[0]); frame.setLayoutY(stageBounds()[2]);   // temp, until laid out
         fxLayer.getChildren().add(frame);
-        imageFrame = frame; frameIsDetail = true;
+        detailPanel = frame;
 
         // JavaFX now needs one pulse to lay the frame out; THEN we know its real size and can place
         // it beside the clicked orb (so nothing clips and it opens next to its orb, not center).
         Platform.runLater(() -> {
-            if (imageFrame != frame) return;   // dismissed or replaced meanwhile
+            if (detailPanel != frame) return;   // dismissed or replaced meanwhile
             double[] st = stageBounds();
             double stageL = st[0], stageR = st[1], stageT = st[2], stageB = st[3];
             double fw = frame.getWidth(), fh = frame.getHeight();
