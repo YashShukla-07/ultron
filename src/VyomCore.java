@@ -68,6 +68,7 @@ public class VyomCore {
         registry.register(new PhotoShowTool(access));   // preview an existing photo in the HUD frame (stage 1)
         registry.register(new VideoShowTool(access));    // play an existing local video in the HUD frame (stage 2)
         registry.register(new YouTubeTool());            // play/search YouTube in the HUD frame (stage 3)
+        registry.register(new ConsoleRunTool());         // run a shell command in a live in-HUD console
         registry.register(new OpenAppTool(backends));
         registry.register(new CloseAppTool(backends));
         registry.register(new WebSearchTool());

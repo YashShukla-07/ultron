@@ -20,6 +20,7 @@ import javafx.scene.control.ButtonType;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Slider;
+import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.Cursor;
 import javafx.scene.effect.DropShadow;
@@ -146,6 +147,8 @@ public class VyomUI extends Application {
     // youtube.play markers: play an id in the WebView frame, or open a blocked video in the browser
     private static final Pattern YT_PLAY    = Pattern.compile("VYOM_YT_PLAY\\s+([A-Za-z0-9_-]{11})");
     private static final Pattern YT_BROWSER = Pattern.compile("VYOM_YT_BROWSER\\s+(\\S+)");
+    // console.run marker: open a live console frame and run <command> in it (tab-separated title + command)
+    private static final Pattern CONSOLE_MARK = Pattern.compile("VYOM_CONSOLE\\t([^\\t]*)\\t(.+)");
     private final Set<String> shownImages = new HashSet<>();
 
     @Override
@@ -630,7 +633,12 @@ public class VyomUI extends Application {
                 routeLabel.setText(cloud ? (winner.isBlank() ? "CLOUD" : winner.toUpperCase()) : "LOCAL");
                 routeLabel.setTextFill(Color.web(cloud ? BRIGHT : DIM));
                 log("done in " + fmt(ms) + " · " + (cloud ? ("cloud:"+winner) : "local"));
-                if (reply.contains("VYOM_YT_PICK")) {
+                Matcher cm = CONSOLE_MARK.matcher(reply);
+                if (cm.find()) {
+                    runInConsole(cm.group(1), cm.group(2));
+                    voiceOut.speak("Opening console",
+                        d -> Platform.runLater(() -> typeMsg("VYOM", "Opening a console for: " + cm.group(1), d > 0 ? d : speechDurationMs("Opening console"))));
+                } else if (reply.contains("VYOM_YT_PICK")) {
                     showYouTubePicker(reply);
                     voiceOut.speak("Here's what I found",
                         d -> Platform.runLater(() -> typeMsg("VYOM", "Here's what I found on YouTube.", d > 0 ? d : speechDurationMs("Here's what I found on YouTube"))));
@@ -1400,6 +1408,124 @@ public class VyomUI extends Application {
     private void dismissDetail(){
         if (detailPanel == null) return;
         StackPane p = detailPanel; detailPanel = null; burst(p);
+    }
+
+    // ---------- live console frame: run a shell command inside Vyom (stream output + type input) ----------
+
+    /** Run {@code command} in a console frame: streams stdout/stderr live, a bottom input line writes to the
+     *  process stdin (for "press ENTER"/replug prompts), a — minimizes to a chip, ✕ stops+closes, and the
+     *  final result is posted to the chat. Self-contained (its own frame in fxLayer; never a MediaFrame). */
+    private void runInConsole(String title, String command){
+        if (fxLayer == null || fxLayer.getWidth() <= 0) { addMsg("VYOM", "Can't open a console right now."); return; }
+        double W = fxLayer.getWidth(), H = fxLayer.getHeight();
+
+        TextArea out = new TextArea();
+        out.setEditable(false); out.setWrapText(false);
+        out.setStyle("-fx-control-inner-background:#0b0704;-fx-background-color:#0b0704;-fx-text-fill:"+INK+";"
+                   + "-fx-font-family:"+MONO+";-fx-font-size:11px;-fx-highlight-fill:rgba(240,144,46,0.35);");
+        VBox.setVgrow(out, Priority.ALWAYS);
+
+        TextField in = new TextField();
+        in.setPromptText("type + Enter to answer the task (e.g. just Enter to continue)…");
+        in.setStyle("-fx-control-inner-background:#140a04;-fx-background-color:#140a04;-fx-text-fill:"+BRIGHT+";"
+                  + "-fx-font-family:"+MONO+";-fx-font-size:11px;-fx-border-color:"+STROKE+";-fx-border-radius:8;-fx-background-radius:8;");
+
+        Label ttl = mono("▶ " + title, 11, BRIGHT);
+        Region sp = new Region(); HBox.setHgrow(sp, Priority.ALWAYS);
+        Button minB = pillButton("—"); Button clsB = pillButton("✕");
+        HBox bar = new HBox(8, ttl, sp, minB, clsB); bar.setAlignment(Pos.CENTER_LEFT);
+        bar.setCursor(Cursor.MOVE); bar.setPadding(new Insets(0, 2, 4, 4));
+
+        VBox contentBox = new VBox(6, bar, out, in);
+        contentBox.setPadding(new Insets(10));
+        double fw = Math.min(760, W * 0.62), fh = Math.min(460, H * 0.72);
+        StackPane frame = new StackPane(contentBox);
+        frame.setPrefSize(fw, fh); frame.setMaxSize(fw, fh); frame.setMinSize(fw, fh);
+        frame.setStyle("-fx-background-color:rgba(10,6,3,0.96);-fx-background-radius:14;"
+                     + "-fx-border-color:"+AMBER+";-fx-border-width:1.5;-fx-border-radius:14;");
+        frame.setEffect(glow(30, 0.5));
+        frame.setLayoutX(Math.max(0, (W - fw) / 2)); frame.setLayoutY(Math.max(0, (H - fh) / 2));
+        fxLayer.getChildren().add(frame);
+
+        // drag by the title bar
+        final double[] d = new double[4];
+        bar.setOnMousePressed(ev -> { d[0]=ev.getSceneX(); d[1]=ev.getSceneY(); d[2]=frame.getLayoutX(); d[3]=frame.getLayoutY(); });
+        bar.setOnMouseDragged(ev -> {
+            double nx = clampd(d[2] + (ev.getSceneX()-d[0]), 0, Math.max(0, fxLayer.getWidth()  - frame.getWidth()));
+            double ny = clampd(d[3] + (ev.getSceneY()-d[1]), 0, Math.max(0, fxLayer.getHeight() - frame.getHeight()));
+            frame.setLayoutX(nx); frame.setLayoutY(ny);
+        });
+
+        Process proc; java.io.BufferedWriter writer;
+        try {
+            ProcessBuilder pb = new ProcessBuilder("/bin/bash", "-lc", command);
+            pb.redirectErrorStream(true);
+            proc = pb.start();
+            writer = new java.io.BufferedWriter(new java.io.OutputStreamWriter(proc.getOutputStream()));
+        } catch (Exception ex) {
+            out.appendText("Failed to start: " + ex.getMessage() + "\n");
+            addMsg("VYOM", "Couldn't start the task: " + ex.getMessage());
+            return;
+        }
+        final Process fproc = proc; final java.io.BufferedWriter fwriter = writer;
+        out.appendText("$ " + command + "\n");
+
+        in.setOnAction(e -> {
+            String line = in.getText(); in.clear();
+            try { fwriter.write(line); fwriter.newLine(); fwriter.flush(); } catch (Exception ignored) {}
+            out.appendText(line + "\n"); out.setScrollTop(Double.MAX_VALUE);
+        });
+
+        final StringBuilder tail = new StringBuilder();
+        Thread reader = new Thread(() -> {
+            try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(fproc.getInputStream()))) {
+                String ln;
+                while ((ln = br.readLine()) != null) {
+                    final String l = ln;
+                    synchronized (tail) { tail.append(l).append('\n'); if (tail.length() > 6000) tail.delete(0, tail.length() - 6000); }
+                    Platform.runLater(() -> { out.appendText(l + "\n"); out.setScrollTop(Double.MAX_VALUE); });
+                }
+            } catch (Exception ignored) {}
+            int code; try { code = fproc.waitFor(); } catch (Exception e) { code = -1; }
+            final int fcode = code;
+            Platform.runLater(() -> {
+                in.setDisable(true); in.setPromptText("task finished (exit " + fcode + ")");
+                ttl.setText("● " + title + "  (done)");
+                String result; synchronized (tail) { result = extractConsoleResult(tail.toString()); }
+                addMsg("VYOM", result != null ? result : (title + " finished (exit " + fcode + ")."));
+            });
+        }, "vyom-console");
+        reader.setDaemon(true); reader.start();
+
+        final StackPane[] chip = new StackPane[1];
+        minB.setOnAction(e -> {
+            frame.setVisible(false); frame.setManaged(false);
+            Label c = mono("▶ " + title + "  (running — click to open)", 10, BRIGHT);
+            HBox cb = new HBox(c); cb.setPadding(new Insets(6, 12, 6, 12));
+            cb.setStyle("-fx-background-color:rgba(10,6,3,0.92);-fx-background-radius:14;"
+                      + "-fx-border-color:"+AMBER+";-fx-border-width:1;-fx-border-radius:14;-fx-cursor:hand;");
+            StackPane cs = new StackPane(cb);
+            cs.setLayoutX(24); cs.setLayoutY(Math.max(0, fxLayer.getHeight() - 70));
+            cb.setOnMouseClicked(ev -> { fxLayer.getChildren().remove(cs); frame.setVisible(true); frame.setManaged(true); frame.toFront(); });
+            chip[0] = cs; fxLayer.getChildren().add(cs);
+        });
+        clsB.setOnAction(e -> {
+            try { fproc.destroy(); } catch (Exception ignored) {}
+            if (chip[0] != null) fxLayer.getChildren().remove(chip[0]);
+            fxLayer.getChildren().remove(frame);
+        });
+    }
+
+    /** pull the headline result line out of a finished task's output for the chat (wifi-crack aware). */
+    private String extractConsoleResult(String output){
+        if (output == null) return null;
+        for (String line : output.split("\n")) {
+            if (line.contains("PASSWORD FOUND")) return line.replaceAll("[=]{3,}", "").trim();
+        }
+        if (output.contains("Password not recovered") || output.contains("[x]")) return "Wi-Fi: password not recovered with that method.";
+        if (output.contains("no valid handshake")) return "Wi-Fi: the capture had no valid handshake.";
+        if (output.contains("No handshake"))       return "Wi-Fi: no handshake captured — connect a device to the AP and retry.";
+        return null;
     }
 
     /** a MediaPlayer runtime error on one frame: close just that frame cleanly and tell the user. */

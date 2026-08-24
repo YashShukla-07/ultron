@@ -169,7 +169,7 @@ public class AiPlanner {
                 + "- When answering from a fetched web page, EXTRACT only what the user asked for. Give the key points or the list cleanly. Never paste the whole page, menus, ads, or unrelated text. Be concise and organized.\n"
                 + "- To run a security tool or ANY command inside Kali Linux (nmap, aircrack-ng, airodump-ng, tshark, gobuster, etc.), use shell.run with where=kali.\n"
                 + "- To check if a link/URL is a scam or safe (goal has 'checklink', 'check this link', 'is this link safe', 'scan link'), run: shell.run | command=python3 ~/ALPHAP/ultron/scripts/checklink.py <url>  Pass the actual URL. This analyzes the link safely WITHOUT opening it.\n"
-                + "- To crack a wifi password (goal starts with 'crack'), run: shell.run | command=~/ALPHAP/ultron/scripts/crack-launch.sh <name> <method>  (method = wordlist, brute, or both). This opens a Terminal window that handles Kali capture and the Mac GPU crack. Do NOT use where=kali.\n"
+                + "- To crack a wifi password (goal starts with 'crack'), run: console.run | command=~/ALPHAP/ultron/scripts/vyom-crack.sh '<name>' <method> | title=wifi crack <name>  (method = wordlist, rules, hybrid, brute, or both). This runs in a live console INSIDE Vyom that you can type into (for the adapter/ENTER prompts). Do NOT use crack-launch.sh or where=kali.\n"
                 + "- For the current time or date, always use clock.now, never ask.\n"
                 + "- To locate a file by name, use fs.find with a plain name (no wildcards like *).\n"
                 + "- To move or rename a file, use fs.move with from and to. To delete a file, use fs.delete with a path.\n"
@@ -192,7 +192,7 @@ public class AiPlanner {
     static final java.util.Set<String> KNOWN_TOOLS = java.util.Set.of(
         "clock.now","fs.read","fs.write","fs.list","fs.find","fs.move","fs.delete",
         "ask","shell.run","app.open","app.close","web.search","web.fetch","disk.free","echo.say",
-        "image.generate","image.look","screen.read","photo.show","video.show","youtube.play");
+        "image.generate","image.look","screen.read","photo.show","video.show","youtube.play","console.run");
 
     static List<Step> parse(String reply) {
         StringBuilder alt = new StringBuilder();

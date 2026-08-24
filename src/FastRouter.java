@@ -62,6 +62,20 @@ public final class FastRouter {
         String g = goalRaw.strip().toLowerCase();
         if (g.isEmpty()) return null;
 
+        // ---- "crack <name> [method]" -> run the wifi crack in a live in-Vyom console (console.run) ----
+        if (g.startsWith("crack ")) {
+            String[] parts = goalRaw.strip().substring(6).strip().split("\\s+");
+            if (parts.length >= 1 && !parts[0].isEmpty()) {
+                String name = parts[0];
+                String method = parts.length >= 2 ? parts[1].toLowerCase() : "both";
+                if (!method.matches("wordlist|rules|hybrid|brute|mask|masks|both|all")) method = "both";
+                Map<String, Object> a = new LinkedHashMap<>();
+                a.put("command", "~/ALPHAP/ultron/scripts/vyom-crack.sh '" + name + "' " + method);
+                a.put("title", "wifi crack " + name);
+                List<Step> s = new ArrayList<>(); s.add(new Step("console.run", a)); return s;
+            }
+        }
+
         // requests that reference the phone or a URL are handled by the planner (phone backend / web)
         boolean phoneOrUrl = g.contains("phone") || g.contains(" on my ") || g.contains("http")
                 || g.contains("www.") || g.contains(".com") || g.contains(".org") || g.contains(".net");
