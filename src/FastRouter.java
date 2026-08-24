@@ -68,7 +68,7 @@ public final class FastRouter {
             if (parts.length >= 1 && !parts[0].isEmpty()) {
                 String name = parts[0];
                 String method = parts.length >= 2 ? parts[1].toLowerCase() : "both";
-                if (!method.matches("wordlist|rules|hybrid|brute|mask|masks|both|all")) method = "both";
+                if (!method.matches("wordlist|rules|hybrid|combinator|combo|masks|mask|prince|hcmask|john|brute|smart|nobrute|bench|benchmark|both|all")) method = "both";
                 Map<String, Object> a = new LinkedHashMap<>();
                 a.put("command", "~/ALPHAP/ultron/scripts/vyom-crack.sh '" + name + "' " + method);
                 a.put("title", "wifi crack " + name);
