@@ -69,6 +69,8 @@ public class VyomCore {
         registry.register(new VideoShowTool(access));    // play an existing local video in the HUD frame (stage 2)
         registry.register(new YouTubeTool());            // play/search YouTube in the HUD frame (stage 3)
         registry.register(new ConsoleRunTool());         // run a shell command in a live in-HUD console
+        registry.register(new LinkCheckTool());          // phishing/scam link check -> visual report frame
+        registry.register(new WebOpenTool());            // open a URL in the Chromium subsystem (modern engine)
         registry.register(new OpenAppTool(backends));
         registry.register(new CloseAppTool(backends));
         registry.register(new WebSearchTool());

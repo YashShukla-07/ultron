@@ -145,7 +145,7 @@ public class AiPlanner {
                 + "Example - goal: crack subhash both (or: crack wifi <name>, crack <name> hashcat)\n"
                 + "shell.run | command=~/ALPHAP/ultron/scripts/crack-launch.sh subhash both\n\n"
                 + "Example - goal: checklink <url> (or: check this link <url>, is this link safe <url>, scan <url>)\n"
-                + "shell.run | command=python3 ~/ALPHAP/ultron/scripts/checklink.py <url>\n\n"
+                + "link.check | url=<url>\n\n"
                 + "Example - goal: connect oppo (or: connect my oppo, oppo, open oppo)\n"
                 + "shell.run | command=~/ALPHAP/ultron/scripts/pass.sh\n\n"
                 + "Example - goal: what's on my screen (or: read the error on my screen, what does my screen say)\n"
@@ -168,7 +168,7 @@ public class AiPlanner {
                 + "- If you don't know something and can't look it up, answer honestly that you're not certain rather than guessing. Admitting uncertainty is always better than a confident wrong answer.\n"
                 + "- When answering from a fetched web page, EXTRACT only what the user asked for. Give the key points or the list cleanly. Never paste the whole page, menus, ads, or unrelated text. Be concise and organized.\n"
                 + "- To run a security tool or ANY command inside Kali Linux (nmap, aircrack-ng, airodump-ng, tshark, gobuster, etc.), use shell.run with where=kali.\n"
-                + "- To check if a link/URL is a scam or safe (goal has 'checklink', 'check this link', 'is this link safe', 'scan link'), run: shell.run | command=python3 ~/ALPHAP/ultron/scripts/checklink.py <url>  Pass the actual URL. This analyzes the link safely WITHOUT opening it.\n"
+                + "- To check if a link/URL is a scam or safe (goal has 'checklink', 'check this link', 'is this link safe', 'scan link'), run: link.check | url=<url>  Pass the actual URL. This analyzes the link safely WITHOUT opening it and opens a visual safety report inside Vyom.\n"
                 + "- To crack a wifi password (goal starts with 'crack'), run: console.run | command=~/ALPHAP/ultron/scripts/vyom-crack.sh '<name>' <method> | title=wifi crack <name>  (method = wordlist, rules, hybrid, brute, or both). This runs in a live console INSIDE Vyom that you can type into (for the adapter/ENTER prompts). Do NOT use crack-launch.sh or where=kali.\n"
                 + "- For the current time or date, always use clock.now, never ask.\n"
                 + "- To locate a file by name, use fs.find with a plain name (no wildcards like *).\n"
@@ -192,7 +192,7 @@ public class AiPlanner {
     static final java.util.Set<String> KNOWN_TOOLS = java.util.Set.of(
         "clock.now","fs.read","fs.write","fs.list","fs.find","fs.move","fs.delete",
         "ask","shell.run","app.open","app.close","web.search","web.fetch","disk.free","echo.say",
-        "image.generate","image.look","screen.read","photo.show","video.show","youtube.play","console.run");
+        "image.generate","image.look","screen.read","photo.show","video.show","youtube.play","console.run","link.check","web.open");
 
     static List<Step> parse(String reply) {
         StringBuilder alt = new StringBuilder();

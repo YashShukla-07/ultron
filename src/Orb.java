@@ -38,7 +38,7 @@ public class Orb extends Canvas {
                                   ORANGE={238,88,22},GOLD={255,185,68},WHITE={255,250,232};
 
     // ---- outer shell particles ----
-    private final int N;                       // particle count (parameterized; main orb = 3000)
+    private final int N;                       // particle count (parameterized; main orb = 1000, rim-concentrated)
     private final double[] ux, uy, uz, seed;
     // reused every frame in drawShell to avoid allocating N-element arrays 60-120x/sec (GC churn)
     private final double[][] shellP;
@@ -62,8 +62,46 @@ public class Orb extends Canvas {
     private volatile boolean voiceActive=false;
     private double vLevelSmooth=0.0;
 
-    /** the main orb: full detail, untinted - byte-identical to before this extract. */
-    public Orb(double w,double h){ this(w,h,3000,7,7,null); }
+    // collapse-to-star: 0 = full orb, 1 = compact star. When the HUD loses focus we collapse (skipping the whole
+    // heavy pipeline -> tiny GPU cost); on return we big-bang back. Contraction eases; expansion snaps out fast.
+    private volatile double collapseTarget=0.0;
+    private double collapse=0.0, collapseFrom=0.0, collapseDur=0.6;
+    private long collapseStart=0;
+
+    // The two glows are now a FIXED size (no breathing), so each is rendered ONCE to an image and blitted every
+    // frame - a cheap texture copy instead of a huge per-pixel radial-gradient fill. Built lazily once R is known.
+    private javafx.scene.image.Image skGlowImg, bloomImg;
+    private void buildGlowImages(double R){
+        double[] gc = fire(0.8);                        // fixed idle glow colour
+        double gR = R*0.33*1.9, brR = R*0.33*0.55;
+        skGlowImg = glowImage(gR*2, gc[0], gc[1], gc[2], 0.32);
+        bloomImg  = glowImage(brR*2, 255, 252, 242, 0.9);
+    }
+    private javafx.scene.image.Image glowImage(double diameter, double r, double gg, double b, double aInner){
+        int S = Math.max(64, Math.min(1024, (int)Math.round(diameter)));
+        Canvas tmp = new Canvas(S, S);
+        GraphicsContext tg = tmp.getGraphicsContext2D();
+        tg.setFill(new javafx.scene.paint.RadialGradient(0, 0, S/2.0, S/2.0, S/2.0, false,
+            javafx.scene.paint.CycleMethod.NO_CYCLE,
+            new javafx.scene.paint.Stop(0, Color.color(r/255, gg/255, b/255, aInner)),
+            new javafx.scene.paint.Stop(1, Color.color(r/255, gg/255, b/255, 0))));
+        tg.fillOval(0, 0, S, S);
+        javafx.scene.SnapshotParameters sp = new javafx.scene.SnapshotParameters();
+        sp.setFill(Color.TRANSPARENT);
+        return tmp.snapshot(sp, null);
+    }
+    public void setCollapsed(boolean c){
+        double target = c ? 1.0 : 0.0;
+        if (target == collapseTarget) return;
+        collapseTarget = target;
+        collapseFrom   = collapse;
+        collapseDur    = c ? 0.6 : 3.0;              // quick contract to a star; slow 3s bloom back (no sudden pop)
+        collapseStart  = System.nanoTime();
+    }
+
+    /** the main orb: full detail, untinted. Shell trimmed 3000 -> 1000 particles (cuts CPU; GPU is compositor-bound,
+     *  not particle-bound), with the draw's rim emphasis raised so 1000 read as dense at the visible edge. */
+    public Orb(double w,double h){ this(w,h,1000,7,7,null); }
 
     /** parameterized orb: particle / bolt / cage-loop counts + an optional RGB tint on the fire palette. */
     public Orb(double w,double h,int particles,int boltCount,int loops,double[] rgbTint){
@@ -123,18 +161,33 @@ public class Orb extends Canvas {
     private void start(){
         // cap to ~60fps: on 120Hz/ProMotion displays this halves the render work AND keeps the
         // (fixed-step) animation at its intended speed instead of running 2x fast.
-        final long FRAME_NS = 15_500_000L;   // ~60fps
-        new AnimationTimer(){ long last=0, lastRender=0;
+        // DECOUPLED rates: advance the animation at ~60fps (so motion SPEED is unchanged - no slow-motion), but
+        // only RENDER at ~40fps. draw() is the fill-rate/GPU cost (a full Retina-res translucent repaint + overdraw
+        // every frame), so drawing 40x/s instead of 60x/s cuts ~a third of the GPU while the physics stay smooth.
+        final long UPDATE_NS = 15_500_000L;   // ~60fps physics
+        final long DRAW_NS   = 25_000_000L;   // ~40fps render (a CPU saver; framerate does NOT affect the GPU floor)
+        new AnimationTimer(){ long last=0, lastUpdate=0, lastRender=0;
             @Override public void handle(long now){
-                if (now - lastRender < FRAME_NS) return;   // skip this refresh (e.g. every other on 120Hz)
-                lastRender = now;
-                if (last==0){ last=now; return; }
-                double dt=Math.min(0.05,(now-last)/1e9); last=now;
-                update(dt); draw();
+                if (VyomUI.RENDER_PAUSED) { last=0; lastUpdate=0; return; }   // window not visible -> nothing
+                if (now - lastUpdate >= UPDATE_NS){
+                    lastUpdate = now;
+                    if (last==0) last=now;
+                    double dt=Math.min(0.05,(now-last)/1e9); last=now;
+                    update(dt);
+                }
+                if (now - lastRender >= DRAW_NS){ lastRender = now; draw(); }
             }}.start();
     }
 
     private void update(double dt){
+        // time-based collapse tween (smoothstep) so the bloom takes a deliberate 3s instead of a sudden pop
+        if (collapse != collapseTarget){
+            double el = (System.nanoTime() - collapseStart) / 1e9;
+            double p  = collapseDur <= 0 ? 1 : Math.min(1, el / collapseDur);
+            double e  = p * p * (3 - 2 * p);   // smoothstep
+            collapse = collapseFrom + (collapseTarget - collapseFrom) * e;
+            if (p >= 1) collapse = collapseTarget;
+        }
         t += 0.010;
         behavior.step();                 // advance the status controller
         heat = behavior.getHeat();       // mirror values for rendering
@@ -172,12 +225,23 @@ public class Orb extends Canvas {
     private void draw(){
         double w=getWidth(), h=getHeight(); if (w<=0||h<=0) return;
         double cx=w/2, cy=h/2;
-        double R=Math.min(w,h)*0.34;
+        double R=Math.min(w,h)*0.306;   // orb radius (10% smaller than the original 0.34)
         double cosY=Math.cos(rotY), sinY=Math.sin(rotY);
 
         // trail fade instead of hard clear
         g.setFill(Color.color(4/255.0,2/255.0,1/255.0,0.28));
         g.fillRect(0,0,w,h);
+
+        // COLLAPSED: the HUD isn't focused -> skip the entire heavy pipeline and draw a cheap shining star. This is
+        // the whole point of the collapse: near-zero GPU while browsing. A brighter clear here so no trails linger.
+        if (collapse > 0.9){
+            g.setFill(Color.color(4/255.0,2/255.0,1/255.0,0.6)); g.fillRect(0,0,w,h);
+            drawStar(cx, cy, R * 0.072);   // 20% smaller star
+            return;
+        }
+
+        // TRANSITION / OPEN: shrink the whole orb toward the core as it collapses (big-bang back out on expand)
+        R *= (1 - collapse * 0.9);
 
         drawSkeleton(cx,cy,R);
         drawLightning(cx,cy,R,cosY,sinY);
@@ -185,6 +249,39 @@ public class Orb extends Canvas {
         drawShell(cx,cy,R,cosY,sinY);
         drawScan(cx,cy,R);
         drawErrorWaves(cx,cy,R);
+    }
+
+    /** Compact "star" shown while collapsed: a miniature of the orb - a white-hot core, the same fire-palette radial
+     *  glow, and a few flickering embers, breathing gently. A handful of draw calls, so the GPU is nearly free. */
+    private void drawStar(double cx, double cy, double r){
+        double pulse = 0.92 + 0.08 * Math.sin(t * 3.0) + 0.05 * Math.sin(t * 7.3 + 1.1);   // gentle breathing flicker
+        double[] gold   = fire(0.90), orange = fire(0.60), ember = fire(0.32);
+        double glowR = r * 5.4 * pulse;
+        // fiery radial glow: white-hot centre -> gold -> orange -> ember -> transparent (mirrors the orb's core)
+        javafx.scene.paint.RadialGradient rg = new javafx.scene.paint.RadialGradient(0, 0, cx, cy, glowR, false,
+            javafx.scene.paint.CycleMethod.NO_CYCLE,
+            new javafx.scene.paint.Stop(0.00, Color.color(1, 1, 1, 0.95)),
+            new javafx.scene.paint.Stop(0.13, colorOf(gold,   0.90 * pulse)),
+            new javafx.scene.paint.Stop(0.36, colorOf(orange, 0.48 * pulse)),
+            new javafx.scene.paint.Stop(0.68, colorOf(ember,  0.16 * pulse)),
+            new javafx.scene.paint.Stop(1.00, Color.color(0, 0, 0, 0)));
+        g.setFill(rg); g.fillOval(cx - glowR, cy - glowR, glowR * 2, glowR * 2);
+        // white-hot dense core (20% smaller, but the glow around it keeps it clearly emitting light)
+        double cr = r * 1.24 * pulse;
+        g.setFill(Color.color(1, 1, 1, 0.97)); g.fillOval(cx - cr, cy - cr, cr * 2, cr * 2);
+        // a few flickering embers drifting around it for texture (cheap, ~12 dots)
+        for (int k = 0; k < 12; k++){
+            double a = k / 12.0 * Math.PI * 2 + t * 0.35;
+            double rad = r * (2.3 + 1.3 * Math.sin(k * 2.3 + t * 1.4));
+            double ex = cx + Math.cos(a) * rad, ey = cy + Math.sin(a) * rad * 0.92;
+            double es = 0.7 + 0.9 * Math.abs(Math.sin(k * 1.7 + t * 2.1));
+            setFill(gold, 0.45 * es); g.fillOval(ex - es, ey - es, es * 2, es * 2);
+        }
+    }
+
+    /** Fire-palette colour with the live tint applied, as a Color (for gradient stops). Mirrors setFill(). */
+    private Color colorOf(double[] c, double a){
+        return Color.color(clamp(c[0]*tint[0]/255,0,1), clamp(c[1]*tint[1]/255,0,1), clamp(c[2]*tint[2]/255,0,1), clamp(a,0,1));
     }
 
 
@@ -248,13 +345,9 @@ public class Orb extends Canvas {
         double sR=R*0.33*(1 + 0.03*Math.sin(t*23.7*sf) + 0.015*Math.sin(t*41.3*sf));
         // soft glow bloom under the cage (matches preview)
         double[] gcol=fire(Math.min(1,0.55+heat*0.4+0.25));
-        double gR=sR*1.9;
-        javafx.scene.paint.RadialGradient skGlow = new javafx.scene.paint.RadialGradient(
-            0,0,cx,cy,gR,false,javafx.scene.paint.CycleMethod.NO_CYCLE,
-            new javafx.scene.paint.Stop(0, Color.color(gcol[0]/255,gcol[1]/255,gcol[2]/255,0.32)),
-            new javafx.scene.paint.Stop(1, Color.color(0,0,0,0)));
-        g.setFill(skGlow);
-        g.fillOval(cx-gR,cy-gR,gR*2,gR*2);
+        if (skGlowImg==null) buildGlowImages(R);
+        double gR=R*0.33*1.9;                       // FIXED radius (no breathing) -> cached blit, not a live gradient
+        g.drawImage(skGlowImg, cx-gR, cy-gR, gR*2, gR*2);
         double jx=0.18*Math.sin(t*7.3*sf)+0.10*Math.sin(t*19.1*sf);
         double jy=0.18*Math.cos(t*6.1*sf)+0.10*Math.sin(t*15.7*sf);
         double amp = 0.35 + heat*0.65;   // idle = smaller wobble
@@ -281,13 +374,8 @@ public class Orb extends Canvas {
             }
         }
         // blinding center - soft radial bloom (matches preview gradient)
-        double brR=sR*0.55;
-        javafx.scene.paint.RadialGradient bloom = new javafx.scene.paint.RadialGradient(
-            0,0,cx,cy,brR,false,javafx.scene.paint.CycleMethod.NO_CYCLE,
-            new javafx.scene.paint.Stop(0, Color.color(1,252/255.0,242/255.0,0.9)),
-            new javafx.scene.paint.Stop(1, Color.color(1,252/255.0,242/255.0,0.0)));
-        g.setFill(bloom);
-        g.fillOval(cx-brR,cy-brR,brR*2,brR*2);
+        double brR=R*0.33*0.55;                     // FIXED radius (no breathing) -> cached blit
+        g.drawImage(bloomImg, cx-brR, cy-brR, brR*2, brR*2);
     }
 
     // ---------- lightning ----------
@@ -445,15 +533,18 @@ public class Orb extends Canvas {
             boolean isFront=p[2]>0;
             double centerFade=rim;
             double shellVis=Math.pow(centerFade, isFront?1.6:0.9);
-            if (shellVis<0.08 && rnd.nextDouble()>0.55) continue;   // thicker shell: keep more
+            // cull the hollow CENTRE harder (those particles barely read) so the budget concentrates on the rim
+            if (shellVis<0.14 && rnd.nextDouble()>0.40) continue;
             double bottomHot=(1-(p[3]+1)/2);
             double crest=Math.max(0,p[4]);
             double temp=bottomHot*0.42 + crest*0.5 + heat*0.5;
             double[] c=fire(temp);
             double fl=0.6+0.4*Math.sin(t*4+p[5]*6);
             double aAmt=p[6];
-            double a=(0.04+0.6*shellVis+0.25*depth)*(0.55+0.45*fl)*(0.15+0.85*Math.pow(1-aAmt,1.5));
-            double s=(0.6+1.8*depth)*(0.85+0.5*Math.max(0,crest))*(0.6+0.6*shellVis)*(0.2+0.8*(1-aAmt));
+            // more of the brightness AND size rides on shellVis (the rim) - so the visible edge stays dense/bright
+            // with fewer total particles, while the centre stays dim and hollow.
+            double a=(0.03+0.92*shellVis+0.16*depth)*(0.55+0.45*fl)*(0.15+0.85*Math.pow(1-aAmt,1.5));
+            double s=(0.6+1.8*depth)*(0.85+0.5*Math.max(0,crest))*(0.42+1.05*shellVis)*(0.2+0.8*(1-aAmt));
             setFill(c, Math.min(0.95,a));
             g.fillOval(p[0]-s/2,p[1]-s/2,s,s);
         }

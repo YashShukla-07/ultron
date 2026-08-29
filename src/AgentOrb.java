@@ -37,7 +37,6 @@ public class AgentOrb extends Canvas {
 
     private final Kind kind;
     private final GraphicsContext g;
-    private final DropShadow glow;
     private volatile boolean warn = false;
     private double t = 0;
     private double irisDX = 0, irisDY = 0;                     // netra: smoothed iris offset toward the cursor
@@ -50,8 +49,8 @@ public class AgentOrb extends Canvas {
         super(size, size);
         this.kind = kind;
         this.g = getGraphicsContext2D();
-        glow = new DropShadow(BlurType.GAUSSIAN, glowColor(), size * 0.16, 0.45, 0, 0);
-        setEffect(glow);
+        // NO setEffect blur here: this Canvas redraws ~45fps, and a blur effect would re-rasterise it to a Metal
+        // texture every frame (the pattern that crashed the renderer). The glow is DRAWN in draw() instead - cheap.
         if (kind == Kind.NETRA) trackCursor();   // the eye follows the pointer
         start();
     }
@@ -68,7 +67,7 @@ public class AgentOrb extends Canvas {
     }
 
     /** degraded/down -> OFFRED (matches the chip); ok -> the agent's warm base. */
-    public void setWarn(boolean w){ if (w != warn){ warn = w; glow.setColor(glowColor()); } }
+    public void setWarn(boolean w){ warn = w; }   // colour is read live in draw() now (no effect to recolour)
 
     /** vaani: Vyom's TTS started/stopped - the equalizer swells while it speaks, settles when silent. */
     public void setSpeaking(boolean s){ this.speaking = s; }
@@ -88,8 +87,10 @@ public class AgentOrb extends Canvas {
     private void start(){
         new AnimationTimer(){ long last = 0;
             @Override public void handle(long now){
-                if (now - last < 32_000_000L) return;   // ~30fps is plenty for a small emblem
-                last = now; t += 0.05; draw();
+                if (VyomUI.RENDER_PAUSED) return;       // window not visible -> don't draw at all
+                if (!VyomUI.AGENTS_ACTIVE) return;      // HUD hidden (browser focused) -> don't draw at all
+                if (now - last < 22_000_000L) return;   // ~45fps - smooth but light (tiny emblem)
+                last = now; t += 0.033; draw();
             }}.start();
     }
 
@@ -97,6 +98,7 @@ public class AgentOrb extends Canvas {
         double w = getWidth(), h = getHeight(); if (w <= 0 || h <= 0) return;
         g.clearRect(0, 0, w, h);
         double cx = w / 2, cy = h / 2, R = Math.min(w, h) * 0.32;
+        haloGlow(cx, cy, R);                       // DRAWN outer glow (replaces the old blur effect), gently breathing
         haloRing(cx, cy, R);                       // shared faint frame - cohesion across the family
         switch (kind){
             case PRAHARI: radar(cx, cy, R); break;
@@ -111,6 +113,19 @@ public class AgentOrb extends Canvas {
     private void haloRing(double cx, double cy, double R){
         g.setStroke(col(0.10)); g.setLineWidth(1);
         g.strokeOval(cx - R * 1.28, cy - R * 1.28, R * 2.56, R * 2.56);
+    }
+
+    /** Soft outer glow, DRAWN as a radial gradient (not a blur effect) so it's cheap on a per-frame canvas.
+     *  Gently breathes so the emblem feels alive. Fades to transparent well inside the canvas edge. */
+    private void haloGlow(double cx, double cy, double R){
+        double breath = 0.82 + 0.18 * Math.sin(t * 1.6);
+        double gr = R * 1.5;
+        double[] c = rgb();
+        RadialGradient rg = new RadialGradient(0, 0, cx, cy, gr, false, NC,
+            new Stop(0.0, col(0.30 * breath)),
+            new Stop(0.5, col(0.12 * breath)),
+            new Stop(1.0, Color.color(c[0], c[1], c[2], 0)));
+        g.setFill(rg); g.fillOval(cx - gr, cy - gr, gr * 2, gr * 2);
     }
 
     /** hot core: white-hot centre -> agent hue -> transparent. */

@@ -47,6 +47,9 @@ public class Conversation {
 
     public synchronized void clear() { turns.clear(); }
 
+    /** Drop the most recent turn - used when the UI "rewinds" the last command so the model forgets it too. */
+    public synchronized void removeLast() { if (!turns.isEmpty()) turns.removeLast(); }
+
     /** planner view: resolve words like 'it', 'that', 'the file' against recent turns. */
     public synchronized String forPrompt() {
         if (turns.isEmpty()) return "";

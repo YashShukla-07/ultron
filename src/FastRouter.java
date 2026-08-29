@@ -62,6 +62,30 @@ public final class FastRouter {
         String g = goalRaw.strip().toLowerCase();
         if (g.isEmpty()) return null;
 
+        // ---- "web <url>" / "gods eye" / "world view" -> open in the Chromium subsystem (web.open) ----
+        if (g.startsWith("web ") || g.startsWith("open web ") || g.equals("gods eye")
+                || g.startsWith("gods eye") || g.startsWith("world view") || g.startsWith("open in chromium")) {
+            String u;
+            if (g.startsWith("gods eye") || g.startsWith("world view")) {
+                u = "http://localhost:4173";   // the gods-eye-view dev server (run: npm run dev)
+            } else {
+                java.util.List<String> urls = extractUrls(goalRaw);   // "web a.com b.com c.com" -> open all of them
+                if (!urls.isEmpty()) u = String.join(" ", urls);
+                else u = goalRaw.strip().replaceFirst("(?i)^(open web|open in chromium|web)\\s+", "").strip();
+            }
+            if (u != null && !u.isEmpty()) return one("web.open", "url", u);
+        }
+
+        // ---- "lab portal <ssid>" -> run the SAFE captive-portal lab on Kali in a live console ----
+        if (g.startsWith("lab portal") || g.startsWith("portal ") || g.startsWith("captive portal")) {
+            String rest = goalRaw.strip().replaceFirst("(?i)^(lab portal|captive portal|portal)\\s*", "").strip();
+            String ssid = rest.isEmpty() ? "VYOM-LAB" : rest;
+            Map<String, Object> a = new LinkedHashMap<>();
+            a.put("command", "~/ALPHAP/ultron/scripts/lab-portal.sh '" + ssid + "'");
+            a.put("title", "captive-portal lab " + ssid);
+            List<Step> s = new ArrayList<>(); s.add(new Step("console.run", a)); return s;
+        }
+
         // ---- "crack <name> [method]" -> run the wifi crack in a live in-Vyom console (console.run) ----
         if (g.startsWith("crack ")) {
             String[] parts = goalRaw.strip().substring(6).strip().split("\\s+");
@@ -69,12 +93,28 @@ public final class FastRouter {
                 String name = parts[0];
                 // default (no method given) -> "smart": fast multi-method pipeline, no slow brute, stop on hit.
                 String method = parts.length >= 2 ? parts[1].toLowerCase() : "smart";
-                if (!method.matches("wordlist|rules|hybrid|combinator|combo|masks|mask|prince|hcmask|john|brute|smart|nobrute|bench|benchmark|both|all")) method = "smart";
                 Map<String, Object> a = new LinkedHashMap<>();
-                a.put("command", "~/ALPHAP/ultron/scripts/vyom-crack.sh '" + name + "' " + method);
-                a.put("title", "wifi crack " + name);
+                if (method.matches("evil2?|eviltwin|twin|portal|lab")) {
+                    // "crack <ssid> evil2" -> the SAFE captive-portal lab (no password capture, no deauth)
+                    a.put("command", "~/ALPHAP/ultron/scripts/lab-portal.sh '" + name + "'");
+                    a.put("title", "captive-portal lab " + name);
+                } else {
+                    if (!method.matches("wordlist|rules|hybrid|combinator|combo|masks|mask|prince|hcmask|john|brute|smart|nobrute|bench|benchmark|both|all")) method = "smart";
+                    a.put("command", "~/ALPHAP/ultron/scripts/vyom-crack.sh '" + name + "' " + method);
+                    a.put("title", "wifi crack " + name);
+                }
                 List<Step> s = new ArrayList<>(); s.add(new Step("console.run", a)); return s;
             }
+        }
+
+        // ---- "check this link <url>" / "is this link safe <url>" -> link.check (visual safety report) ----
+        boolean linkVerb = g.contains("checklink") || g.contains("check this link") || g.contains("check link")
+                || g.contains("is this link safe") || g.contains("is this link") || g.contains("link safe")
+                || g.contains("scan link") || g.contains("scan this link") || g.contains("safe to open")
+                || g.contains("is this safe") || g.contains("phishing") || g.contains("malicious link");
+        if (linkVerb) {
+            String url = extractUrl(goalRaw);
+            if (url != null) return one("link.check", "url", url);
         }
 
         // requests that reference the phone or a URL are handled by the planner (phone backend / web)
@@ -159,6 +199,25 @@ public final class FastRouter {
     }
 
     /** the app name after an "open/launch " prefix, or null if the goal isn't that shape. */
+    /** Pull the first URL / domain out of a goal (for link.check). Returns null if none found. */
+    private static String extractUrl(String s) {
+        java.util.List<String> all = extractUrls(s);
+        return all.isEmpty() ? null : all.get(0);
+    }
+
+    /** Every url/host-like token in the string (so "web a.com b.com" opens both), trailing punctuation trimmed. */
+    private static java.util.List<String> extractUrls(String s) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        if (s == null) return out;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+            "(https?://\\S+|www\\.\\S+|[A-Za-z0-9][A-Za-z0-9-]*(?:\\.[A-Za-z0-9-]+)+(?:/\\S*)?)").matcher(s);
+        while (m.find()) {
+            String t = m.group(1);
+            if (t.contains(".")) out.add(t.replaceAll("[)\\]}>,.\"']+$", ""));   // trim trailing punctuation
+        }
+        return out;
+    }
+
     private static String after(String g, String... prefixes) {
         for (String p : prefixes) {
             if (g.startsWith(p)) {

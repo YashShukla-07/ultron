@@ -13,28 +13,37 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-FX=~/.m2/repository/org/openjfx
 FXVER=21.0.6
-FXMP="$FX/javafx-base/$FXVER/javafx-base-$FXVER-mac-aarch64.jar:$FX/javafx-graphics/$FXVER/javafx-graphics-$FXVER-mac-aarch64.jar:$FX/javafx-controls/$FXVER/javafx-controls-$FXVER-mac-aarch64.jar:$FX/javafx-media/$FXVER/javafx-media-$FXVER-mac-aarch64.jar:$FX/javafx-web/$FXVER/javafx-web-$FXVER-mac-aarch64.jar"
+# JavaFX modules. Prefer the jars VENDORED in lib/fx (self-contained: builds on any Apple-Silicon Mac with
+# a JDK, no maven/internet needed). Fall back to the local maven repo if lib/fx is absent.
+if ls lib/fx/javafx-base-*.jar >/dev/null 2>&1; then
+  echo "==> JavaFX: using vendored lib/fx"
+  FXMP="$(ls lib/fx/javafx-base-*.jar):$(ls lib/fx/javafx-graphics-*.jar):$(ls lib/fx/javafx-controls-*.jar):$(ls lib/fx/javafx-media-*.jar):$(ls lib/fx/javafx-web-*.jar):$(ls lib/fx/javafx-swing-*.jar)"
+else
+  echo "==> JavaFX: lib/fx missing, falling back to ~/.m2"
+  FX=~/.m2/repository/org/openjfx
+  FXMP="$FX/javafx-base/$FXVER/javafx-base-$FXVER-mac-aarch64.jar:$FX/javafx-graphics/$FXVER/javafx-graphics-$FXVER-mac-aarch64.jar:$FX/javafx-controls/$FXVER/javafx-controls-$FXVER-mac-aarch64.jar:$FX/javafx-media/$FXVER/javafx-media-$FXVER-mac-aarch64.jar:$FX/javafx-web/$FXVER/javafx-web-$FXVER-mac-aarch64.jar:$FX/javafx-swing/$FXVER/javafx-swing-$FXVER-mac-aarch64.jar"
+fi
 JDK="$(/usr/bin/dirname "$(/usr/bin/dirname "$(command -v jpackage)")")"
 
 BUILD=build
 DIST=dist
 APPNAME=Vyom
-MODULES="java.base,java.desktop,java.management,jdk.management,java.logging,java.net.http,jdk.unsupported,jdk.crypto.ec,jdk.httpserver,javafx.controls,javafx.graphics,javafx.media,javafx.web"
-LIBCP="lib/*"   # extra jars (PDFBox) on the app classpath
+MODULES="java.base,java.desktop,java.management,jdk.management,java.logging,java.net.http,jdk.unsupported,jdk.crypto.ec,jdk.httpserver,javafx.controls,javafx.graphics,javafx.media,javafx.web,javafx.swing"
+LIBCP="lib/*:lib/jcef/*"   # extra jars: PDFBox + JCEF (Chromium) subsystem
 
 echo "==> clean"
 rm -rf "$BUILD" "$DIST"
 mkdir -p "$BUILD/classes" "$BUILD/input" "$DIST"
 
 echo "==> compile"
-javac --module-path "$FXMP" --add-modules javafx.controls,javafx.graphics,javafx.media,javafx.web -cp "$LIBCP" \
+javac --module-path "$FXMP" --add-modules javafx.controls,javafx.graphics,javafx.media,javafx.web,javafx.swing \
+      --add-exports java.desktop/com.apple.eawt=ALL-UNNAMED --add-exports java.desktop/com.apple.eawt.event=ALL-UNNAMED -cp "$LIBCP" \
       -d "$BUILD/classes" src/*.java
 
 echo "==> jar (main class VyomUI + Class-Path to bundled libs)"
-cp lib/*.jar "$BUILD/input"/                      # ship the extra jars next to vyom.jar
-CP_LINE="Class-Path:"; for j in lib/*.jar; do CP_LINE="$CP_LINE $(basename "$j")"; done
+cp lib/*.jar lib/jcef/*.jar "$BUILD/input"/       # ship the extra jars (PDFBox + JCEF) next to vyom.jar
+CP_LINE="Class-Path:"; for j in lib/*.jar lib/jcef/*.jar; do CP_LINE="$CP_LINE $(basename "$j")"; done
 printf 'Main-Class: VyomUI\n%s\n' "$CP_LINE" > "$BUILD/manifest.txt"
 jar --create --file "$BUILD/input/vyom.jar" --manifest "$BUILD/manifest.txt" -C "$BUILD/classes" .
 
@@ -72,6 +81,7 @@ fi
 
 
 echo "==> jlink runtime (java + JavaFX)"
+rm -rf "$BUILD/runtime"   # jlink refuses to write into an existing dir (stale runtime -> "Duplicate entry")
 jlink --module-path "$JDK/jmods:$FXMP" \
       --add-modules "$MODULES" \
       --strip-debug --no-header-files --no-man-pages --compress=zip-6 \
@@ -101,8 +111,15 @@ echo "==> jpackage app-image"
 jpackage --type app-image --name "$APPNAME" \
   --input "$BUILD/input" --main-jar vyom.jar --main-class VyomUI \
   --runtime-image "$BUILD/runtime" \
-  --java-options "--add-modules=javafx.controls,javafx.graphics,javafx.media,javafx.web" \
+  --java-options "--add-modules=javafx.controls,javafx.graphics,javafx.media,javafx.web,javafx.swing" \
   --java-options "-Djava.awt.headless=false" \
+  --java-options "--add-opens=java.desktop/sun.awt=ALL-UNNAMED" \
+  --java-options "--add-opens=java.desktop/sun.lwawt=ALL-UNNAMED" \
+  --java-options "--add-opens=java.desktop/sun.lwawt.macosx=ALL-UNNAMED" \
+  --java-options "--add-opens=java.desktop/java.awt.peer=ALL-UNNAMED" \
+  --java-options "--add-exports=java.desktop/com.apple.eawt=ALL-UNNAMED" \
+  --java-options "--add-exports=java.desktop/com.apple.eawt.event=ALL-UNNAMED" \
+  --java-options "--enable-native-access=ALL-UNNAMED" \
   ${ICON_ARG[@]+"${ICON_ARG[@]}"} \
   --dest "$DIST"
 
@@ -122,4 +139,15 @@ else
 fi
 
 echo "==> done: $DIST/$APPNAME.app"
-echo "   to install:  ditto \"$DIST/$APPNAME.app\" \"/Applications/$APPNAME.app\" && xattr -cr \"/Applications/$APPNAME.app\""
+
+# Install into /Applications so the app you LAUNCH is always this fresh build. Without this,
+# a stale /Applications/Vyom.app keeps running (same bundle id -> `open` relaunches the old
+# one), which silently defeats every rebuild. Kill any running copy, replace, de-quarantine.
+echo "==> installing to /Applications/$APPNAME.app"
+pkill -9 -f "/Applications/$APPNAME.app/Contents/MacOS/$APPNAME" 2>/dev/null || true   # -9: skip JCEF's crashing shutdown hook
+sleep 1
+rm -rf "/Applications/$APPNAME.app"
+ditto "$DIST/$APPNAME.app" "/Applications/$APPNAME.app"
+xattr -cr "/Applications/$APPNAME.app" 2>/dev/null || true
+echo "==> installed: /Applications/$APPNAME.app"
+echo "   launch:  open -n /Applications/$APPNAME.app"

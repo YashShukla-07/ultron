@@ -98,6 +98,10 @@ public class VyomUI extends Application {
     private Circle phaseDot, ollamaDot;
     private VBox chat, activity;
     private ScrollPane chatScroll, activityScroll;
+    private TextField cmdBox;                                   // the command input (for history + "reuse")
+    private final java.util.List<String> cmdHistory = new java.util.ArrayList<>();   // typed/spoken commands, oldest first
+    private int histIdx = 0;                                    // cursor into history; == size() means the fresh line
+    private String histDraft = "";                             // the half-typed line, stashed while arrowing through history
     private Label kaliChip, phoneChip;
     private StackPane rootStack;   // scene root, for the full-image overlay
     private Pane fxLayer;          // absolute-positioned overlay for the image animation
@@ -117,12 +121,30 @@ public class VyomUI extends Application {
     private static final int MAX_FRAMES = 7, MAX_WEBVIEWS = 3;   // total frames; simultaneous WebViews (memory-heavy)
     private Node hudTop, hudRail, hudBottom;   // HUD regions the media must not cover
 
+    // True while any Chromium window is open -> the orb/agents throttle their framerate to hand the GPU to the
+    // browser (read by Orb + AgentOrb render loops). Back to full speed once every web window is closed.
+    static volatile boolean WEB_ACTIVE = false;
+    // False while the HUD is hidden (browser focused) -> AgentOrb loops skip drawing entirely (near-zero cost).
+    static volatile boolean AGENTS_ACTIVE = true;
+    // True while the Vyom window is minimized or not showing -> ALL render loops (orb, agents, chips) skip: you
+    // can't see it, so drawing it is pure wasted GPU/CPU. Resumes instantly (dt is clamped) on restore. Zero-loss.
+    static volatile boolean RENDER_PAUSED = false;
+    private boolean hudHidden = false;   // is the HUD chrome currently hidden for focus?
+
+    // ---- Chromium window switcher: chips that ORBIT + bob around the orb, one per open native web window ----
+    private final java.util.Map<javax.swing.JFrame, Node> webChips = new java.util.LinkedHashMap<>();
+    private final java.util.Map<javax.swing.JFrame, javafx.scene.shape.Polyline> webTethers = new java.util.LinkedHashMap<>();
+    private final java.util.Map<javax.swing.JFrame, javafx.scene.shape.Path> webBoltGlow = new java.util.LinkedHashMap<>();
+    private final java.util.Map<javax.swing.JFrame, javafx.scene.shape.Path> webBoltCore = new java.util.LinkedHashMap<>();
+    private javafx.animation.AnimationTimer webChipAnimator;
+    private long webChipT0 = 0;
+
     /** One open media frame (photo/video/YouTube): all its own state + teardown, so frames are independent. */
     private final class MediaFrame {
         StackPane node; final String kind;   // "photo" | "video" | "youtube"
         MediaPlayer player; WebView web;
         double ar = 16.0 / 9.0, cascade = 0;
-        boolean userPlaced = false, dragging = false;
+        boolean userPlaced = false, dragging = false, silent = false;   // silent: WebView with no audio (report) -> no mic ref-count
         Region strip, grip; javafx.scene.Node controls; Button close;
         javafx.animation.PauseTransition idle;
         javafx.event.EventHandler<javafx.scene.input.MouseEvent> fsMove;
@@ -149,6 +171,10 @@ public class VyomUI extends Application {
     private static final Pattern YT_BROWSER = Pattern.compile("VYOM_YT_BROWSER\\s+(\\S+)");
     // console.run marker: open a live console frame and run <command> in it (tab-separated title + command)
     private static final Pattern CONSOLE_MARK = Pattern.compile("VYOM_CONSOLE\\t([^\\t]*)\\t(.+)");
+    // link.check marker: open the generated HTML safety report in a WebView frame
+    private static final Pattern REPORT_MARK  = Pattern.compile("VYOM_LINKREPORT\\s+(\\S+\\.html)(?:\\s+(\\S+))?(?:\\s+(\\S+))?");
+    // web.open marker: open a URL in the Chromium subsystem (modern engine, WebGL) inside a HUD frame
+    private static final Pattern WEB_MARK     = Pattern.compile("VYOM_WEB\\s+(\\S+)");
     private final Set<String> shownImages = new HashSet<>();
 
     @Override
@@ -204,6 +230,29 @@ public class VyomUI extends Application {
         stage.setScene(buildScene());
         stage.setTitle("Vyom");
         stage.show();
+
+        // When the HUD loses focus (a browser window comes to the front, or Vyom is backgrounded), collapse the orb
+        // to a cheap star so it stops hammering the GPU; big-bang it back when focus returns. Only meaningful while
+        // a Chromium window is open - a lone HUD losing focus (e.g. tabbing to another app) still collapses, which
+        // also saves power. Gate on WEB_ACTIVE so the orb never collapses just because you clicked the command box.
+        stage.focusedProperty().addListener((o, was, focused) -> {
+            if (orb == null) return;
+            if (!focused && WEB_ACTIVE) { orb.setCollapsed(true); hideHud(); }
+            else if (focused)          { revealHud(); }   // revealHud blooms the orb AFTER the HUD, then the agents
+        });
+        // Pause ALL rendering while the window can't be seen - zero visual/functional loss. Covers: minimized to
+        // the Dock (iconified), stage hidden (!showing), and the whole app hidden via Cmd-H (macOS app event, which
+        // JavaFX doesn't surface). NOT paused for a mere background switch - the orb may still be visible then.
+        final boolean[] appHidden = { false };
+        Runnable updPause = () -> RENDER_PAUSED = appHidden[0] || stage.isIconified() || !stage.isShowing();
+        stage.iconifiedProperty().addListener((o, a, b) -> updPause.run());
+        stage.showingProperty().addListener((o, a, b) -> updPause.run());
+        try {
+            java.awt.Desktop.getDesktop().addAppEventListener(new java.awt.desktop.AppHiddenListener(){
+                public void appHidden(java.awt.desktop.AppHiddenEvent e){ appHidden[0] = true;  Platform.runLater(updPause); }
+                public void appUnhidden(java.awt.desktop.AppHiddenEvent e){ appHidden[0] = false; Platform.runLater(updPause); }
+            });
+        } catch (Throwable ignored) {}
 
         startTelemetry();
     }
@@ -315,6 +364,24 @@ public class VyomUI extends Application {
             +"-fx-prompt-text-fill:#7a481a;-fx-background-radius:20;-fx-padding:10 16;"
             +"-fx-border-color:"+STROKE+";-fx-border-radius:20;");
         cmd.setOnAction(e -> { String t=cmd.getText().strip(); if(!t.isEmpty()){ lastInputVoice = false; submit(t); cmd.clear(); } });
+        cmdBox = cmd;
+        // terminal-style history: ↑ walks back through previous commands, ↓ forward (and back to your draft).
+        cmd.setOnKeyPressed(e -> {
+            if (e.getCode() == javafx.scene.input.KeyCode.UP) {
+                if (cmdHistory.isEmpty()) return;
+                if (histIdx == cmdHistory.size()) histDraft = cmd.getText();   // stash the fresh line before leaving it
+                if (histIdx > 0) histIdx--;
+                cmd.setText(cmdHistory.get(histIdx));
+                cmd.positionCaret(cmd.getText().length());
+                e.consume();
+            } else if (e.getCode() == javafx.scene.input.KeyCode.DOWN) {
+                if (histIdx >= cmdHistory.size()) return;
+                histIdx++;
+                cmd.setText(histIdx == cmdHistory.size() ? histDraft : cmdHistory.get(histIdx));
+                cmd.positionCaret(cmd.getText().length());
+                e.consume();
+            }
+        });
         // while you're typing: close the mic AND cancel any auto-listen follow-up, so afterwards
         // Vyom waits for the wake word again (not a lingering armed state).
         cmd.focusedProperty().addListener((o, was, typing) -> {
@@ -367,7 +434,7 @@ public class VyomUI extends Application {
         // narrow-window guard: hide the column if the centered main orb's left extent would reach it
         Runnable orbColumnGuard = () -> {
             double w = orb.getWidth(), h = orb.getHeight();
-            double orbLeftExtent = w / 2 - Math.min(w, h) * 0.34;   // matches Orb.draw(): R = min(w,h)*0.34
+            double orbLeftExtent = w / 2 - Math.min(w, h) * 0.306;   // matches Orb.draw(): R = min(w,h)*0.306
             boolean room = orbLeftExtent > 172;                     // column ~150 + ~22 gap
             orbColumn.setVisible(room); orbColumn.setManaged(room);
         };
@@ -390,13 +457,16 @@ public class VyomUI extends Application {
         voiceGlow = new Region();
         voiceGlow.setMouseTransparent(true);
         voiceGlow.setPrefHeight(150); voiceGlow.setMaxHeight(150);
+        // A many-stop gradient gives a soft feathered band with NO blur effect - so pulsing its opacity while
+        // listening doesn't re-rasterise it every frame (the crash pattern). Extra stops replace the blur's softness.
         voiceGlow.setBackground(new Background(new BackgroundFill(
             new LinearGradient(0, 1, 0, 0, true, CycleMethod.NO_CYCLE,
-                new Stop(0.0, Color.web(BRIGHT, 0.90)),
-                new Stop(0.35, Color.web(AMBER, 0.30)),
-                new Stop(1.0, Color.web(AMBER, 0.0))),
+                new Stop(0.00, Color.web(BRIGHT, 0.85)),
+                new Stop(0.18, Color.web(BRIGHT, 0.55)),
+                new Stop(0.40, Color.web(AMBER, 0.28)),
+                new Stop(0.68, Color.web(AMBER, 0.10)),
+                new Stop(1.00, Color.web(AMBER, 0.0))),
             CornerRadii.EMPTY, Insets.EMPTY)));
-        voiceGlow.setEffect(new GaussianBlur(26));
         voiceGlow.setOpacity(0);
         StackPane.setAlignment(voiceGlow, Pos.BOTTOM_CENTER);
 
@@ -463,6 +533,7 @@ public class VyomUI extends Application {
             com.sun.management.OperatingSystemMXBean os =
                 (com.sun.management.OperatingSystemMXBean) ManagementFactory.getOperatingSystemMXBean();
             while (true) {
+                if (RENDER_PAUSED) { try { Thread.sleep(2000); } catch (InterruptedException e){ return; } continue; }  // hidden -> skip the poll + vm_stat spawn
                 boolean up = ollama.isUp();
                 double cpu = os.getCpuLoad();
                 long total = os.getTotalMemorySize(), free = os.getFreeMemorySize();
@@ -621,6 +692,10 @@ public class VyomUI extends Application {
 
     private void submit(String goal){
         if (vyom == null){ addMsg("VYOM","(engine still starting…)"); return; }
+        // record for ↑/↓ history (skip a pure repeat of the last one), and reset the cursor to the fresh line
+        if (goal != null && !goal.isBlank()
+            && (cmdHistory.isEmpty() || !cmdHistory.get(cmdHistory.size() - 1).equals(goal))) cmdHistory.add(goal);
+        histIdx = cmdHistory.size(); histDraft = "";
         dismissDetail();   // close any transient detail/picker panel; open MEDIA frames persist across commands
         addMsg("YASH", goal);
         long t0 = System.nanoTime();
@@ -634,10 +709,36 @@ public class VyomUI extends Application {
                 routeLabel.setTextFill(Color.web(cloud ? BRIGHT : DIM));
                 log("done in " + fmt(ms) + " · " + (cloud ? ("cloud:"+winner) : "local"));
                 Matcher cm = CONSOLE_MARK.matcher(reply);
+                Matcher rm = REPORT_MARK.matcher(reply);
+                Matcher wm = WEB_MARK.matcher(reply);
                 if (cm.find()) {
                     runInConsole(cm.group(1), cm.group(2));
                     voiceOut.speak("Opening console",
                         d -> Platform.runLater(() -> typeMsg("VYOM", "Opening a console for: " + cm.group(1), d > 0 ? d : speechDurationMs("Opening console"))));
+                } else if (wm.find()) {
+                    java.util.List<String> urls = new java.util.ArrayList<>();
+                    wm.reset();
+                    while (wm.find()) urls.add(wm.group(1));
+                    // Open STAGGERED, not all at once: creating several Chromium browsers in the same instant races
+                    // CEF's main-thread visibility/font path and crashes it. ~700ms apart lets each window fully
+                    // settle before the next starts (same as opening them one command at a time, which is safe).
+                    revealWeb(urls.get(0));
+                    for (int k = 1; k < urls.size(); k++) {
+                        final String u = urls.get(k);
+                        javafx.animation.PauseTransition pt = new javafx.animation.PauseTransition(Duration.millis(700 * k));
+                        pt.setOnFinished(ev -> revealWeb(u));
+                        pt.play();
+                    }
+                    final int nOpened = urls.size();
+                    voiceOut.speak("Opening the web engine",
+                        d -> Platform.runLater(() -> typeMsg("VYOM", nOpened > 1 ? "Opening " + nOpened + " pages in Chromium." : "Opening it in the Chromium engine.", d > 0 ? d : speechDurationMs("Opening the web engine"))));
+                } else if (rm.find()) {
+                    String verdict = reply.contains(" - verdict: ")
+                        ? reply.substring(reply.indexOf("verdict:")).split("\\R")[0].trim() : "";
+                    revealReport(rm.group(1), rm.group(2), rm.group(3));
+                    String say = verdict.isBlank() ? "Here's the link safety report" : ("Link report ready. " + verdict);
+                    voiceOut.speak(say,
+                        d -> Platform.runLater(() -> typeMsg("VYOM", "Here's the link safety report" + (verdict.isBlank() ? "." : " — " + verdict + "."), d > 0 ? d : speechDurationMs(say))));
                 } else if (reply.contains("VYOM_YT_PICK")) {
                     showYouTubePicker(reply);
                     voiceOut.speak("Here's what I found",
@@ -673,6 +774,16 @@ public class VyomUI extends Application {
     // ---------- chat + activity ----------
     private void addMsg(String who, String text){ addBubble(who, text); }
 
+    /** A tiny hover-highlight text link used for the per-message copy/reuse actions. */
+    private Label actionLink(String txt){
+        Label l = new Label(txt);
+        String s = "-fx-font-size:9px;-fx-font-family:"+MONO+";-fx-cursor:hand;-fx-padding:1 5;-fx-background-radius:6;";
+        l.setStyle(s + "-fx-text-fill:"+DIM+";");
+        l.setOnMouseEntered(e -> l.setStyle(s + "-fx-text-fill:"+BRIGHT+";-fx-background-color:rgba(240,144,46,0.12);"));
+        l.setOnMouseExited(e  -> l.setStyle(s + "-fx-text-fill:"+DIM+";"));
+        return l;
+    }
+
     /** build a chat bubble with the given (possibly empty) text; return its body label. */
     private Label addBubble(String who, String text){
         boolean me = who.equals("YASH");
@@ -685,10 +796,46 @@ public class VyomUI extends Application {
             +"-fx-border-color:"+(me?"rgba(140,170,210,0.25)":"rgba(240,144,46,0.30)")+";-fx-border-radius:12;");
         Label meta = new Label((me?"YASH":"VYOM") + " · " + LocalTime.now().format(CLOCK));
         meta.setStyle("-fx-font-size:8px;-fx-font-family:"+MONO+";-fx-text-fill:"+DIM+";-fx-padding:0 4;");
-        VBox bubble = new VBox(2, body, meta);
+
+        // hover actions: copy any message; on YOUR commands also "reuse" (drop it back in the input to re-run/edit).
+        Label copy = actionLink("⧉ copy");
+        copy.setOnMouseClicked(ev -> {
+            javafx.scene.input.ClipboardContent cc = new javafx.scene.input.ClipboardContent();
+            cc.putString(body.getText());
+            javafx.scene.input.Clipboard.getSystemClipboard().setContent(cc);
+            copy.setText("✓ copied");
+            javafx.animation.PauseTransition pt = new javafx.animation.PauseTransition(Duration.millis(1100));
+            pt.setOnFinished(x -> copy.setText("⧉ copy")); pt.play();
+        });
+        final Node[] rowHolder = new Node[1];   // reuse handler needs the row, which is built just below
+        HBox actions = new HBox(6, copy);
+        if (me) {
+            Label reuse = actionLink("↺ reuse");
+            reuse.setOnMouseClicked(ev -> {
+                // "rewind" only when THIS is the most recent command: drop its block + answer (everything below)
+                // and forget that turn, so re-submitting replaces it in place. Older commands just refill the input.
+                Node lastUserRow = null;
+                for (Node n : chat.getChildren()) if ("YASH".equals(n.getProperties().get("who"))) lastUserRow = n;
+                if (rowHolder[0] != null && rowHolder[0] == lastUserRow) {
+                    int idx = chat.getChildren().indexOf(rowHolder[0]);
+                    if (idx >= 0) chat.getChildren().remove(idx, chat.getChildren().size());
+                    if (vyom != null) vyom.undoLastTurn();
+                }
+                if (cmdBox != null) { cmdBox.setText(text); cmdBox.requestFocus(); cmdBox.positionCaret(text.length()); }
+            });
+            actions.getChildren().add(reuse);
+        }
+        actions.setAlignment(me ? Pos.CENTER_RIGHT : Pos.CENTER_LEFT);
+        actions.setVisible(false); actions.setManaged(false);   // revealed on hover only
+
+        VBox bubble = new VBox(2, body, meta, actions);
         bubble.setAlignment(me ? Pos.CENTER_RIGHT : Pos.CENTER_LEFT);
         HBox row = new HBox(bubble);
+        row.getProperties().put("who", who);   // tag so "rewind" can find the last user command
+        rowHolder[0] = row;
         row.setAlignment(me ? Pos.CENTER_RIGHT : Pos.CENTER_LEFT);
+        row.setOnMouseEntered(ev -> { actions.setVisible(true);  actions.setManaged(true); });
+        row.setOnMouseExited(ev  -> { actions.setVisible(false); actions.setManaged(false); });
         chat.getChildren().add(row);
         fadeIn(row);
         if (chatScroll!=null) Platform.runLater(() -> chatScroll.setVvalue(1.0));
@@ -897,7 +1044,7 @@ public class VyomUI extends Application {
     private void enforceCaps(boolean isWeb){
         if (isWeb){
             int web = 0; MediaFrame oldestWeb = null;
-            for (MediaFrame m : frames) if ("youtube".equals(m.kind)) { web++; if (oldestWeb == null) oldestWeb = m; }
+            for (MediaFrame m : frames) if (m.web != null) { web++; if (oldestWeb == null) oldestWeb = m; }
             if (web >= MAX_WEBVIEWS && oldestWeb != null) closeFrame(oldestWeb);
         }
         while (frames.size() >= MAX_FRAMES) closeFrame(frames.get(0));
@@ -1019,7 +1166,8 @@ public class VyomUI extends Application {
         frame.setPrefSize(fw, fh); frame.setMaxSize(fw, fh); frame.setMinSize(fw, fh);
         frame.setStyle("-fx-background-color:rgba(10,6,3,0.85);-fx-background-radius:14;"
                      + "-fx-border-color:"+AMBER+";-fx-border-width:1.5;-fx-border-radius:14;");
-        frame.setEffect(glow(34, 0.5));
+        // NO blur Effect on a media/WebView frame: a DropShadow re-rasterises the whole live
+        // content every repaint (major lag). The amber border gives definition instead.
         double lx = frameCX - fw / 2 - cascade, ly = frameCY - fh / 2 + cascade;
         frame.setLayoutX(lx); frame.setLayoutY(ly);
         frame.setOpacity(0); frame.setScaleX(0.02); frame.setScaleY(0.02);
@@ -1174,7 +1322,8 @@ public class VyomUI extends Application {
         frame.setPrefSize(fw, fh); frame.setMaxSize(fw, fh); frame.setMinSize(fw, fh);
         frame.setStyle("-fx-background-color:rgba(10,6,3,0.85);-fx-background-radius:14;"
                      + "-fx-border-color:"+AMBER+";-fx-border-width:1.5;-fx-border-radius:14;");
-        frame.setEffect(glow(34, 0.5));
+        // NO blur Effect on a media/WebView frame: a DropShadow re-rasterises the whole live
+        // content every repaint (major lag). The amber border gives definition instead.
         double lx = frameCX - fw / 2 - cascade, ly = frameCY - fh / 2 + cascade;
         frame.setLayoutX(lx); frame.setLayoutY(ly);
         frame.setOpacity(0); frame.setScaleX(0.02); frame.setScaleY(0.02);
@@ -1204,6 +1353,1060 @@ public class VyomUI extends Application {
             expand.play();
         });
         travel.play();
+    }
+
+    /** Open a generated HTML link-safety report in a WebView frame (portrait, scrollable). Like the YouTube
+     *  frame but SILENT (no audio -> never touches the mic ref-count) and loaded from a local file. */
+    private void revealReport(String path){ revealReport(path, null, null); }
+    private void revealReport(String path, String url){ revealReport(path, url, null); }
+    private void revealReport(String path, String url, String bundleDir){
+        double W = fxLayer.getWidth(), H = fxLayer.getHeight();
+        if (W <= 0 || H <= 0) { addMsg("VYOM", "Can't open the report frame right now."); return; }
+        enforceCaps(true);   // total cap + limit simultaneous WebViews (memory-heavy)
+        boolean first = frames.isEmpty();
+
+        WebView web = new WebView();
+        MediaFrame mf = new MediaFrame("report"); mf.web = web; mf.silent = true;
+        WebEngine eng = web.getEngine();
+        String fileUrl = path.startsWith("file:") ? path : ("file://" + path);
+        eng.load(fileUrl);
+
+        mf.ar = 0.95;   // near-square: wide enough for the 3-column dashboard, tall enough to fit it
+        double[] g = imageStage(mf.ar);
+        double cw = g[0], ch = g[1], frameCX = g[2], frameCY = g[3], pad = g[4];
+        double fw = cw + 2 * pad, fh = ch + 2 * pad;
+        if (fw < 220 || ch < 120) { try { eng.load("about:blank"); } catch (Exception e){} addMsg("VYOM", "Window's too small to show the report."); return; }
+        web.setPrefSize(cw, ch); web.setMaxSize(cw, ch); web.setMinSize(cw, ch);
+
+        double cascade = cascadeFor();
+        double scale = 0.60, tx = -W * 0.30;
+        double orbR = Math.min(W, H) * 0.34 * scale;
+        double emitX = W / 2 + tx + orbR * 0.8, emitY = H / 2;
+        if (first) animateOrb(tx, scale);
+
+        String btn = "-fx-background-color:rgba(10,6,3,0.72);-fx-text-fill:"+BRIGHT+";-fx-font-size:12px;"
+                   + "-fx-background-radius:18;-fx-border-color:"+AMBER+";-fx-border-width:1;-fx-border-radius:18;"
+                   + "-fx-cursor:hand;-fx-padding:3 9 3 9;";
+        Button full  = new Button("⛶");         full.setStyle(btn);  full.setOnAction(e -> toggleFullscreen(mf));
+        Button openb = new Button("⧉ browser"); openb.setStyle(btn); openb.setOnAction(e -> openBrowser(fileUrl));
+        HBox row = new HBox(8, full, openb); row.setAlignment(Pos.CENTER_LEFT);
+        if (url != null && !url.isBlank()) {   // sandbox: view the LIVE page safely (scripts off, forms inert, isolated)
+            Button sbx = new Button("🛡 sandbox"); sbx.setStyle(btn);
+            sbx.setOnAction(e -> revealSandbox(url));
+            row.getChildren().add(sbx);
+        }
+        if (bundleDir != null && !bundleDir.isBlank()) {   // open the filing-ready evidence folder in Finder
+            Button rep = new Button("📋 evidence"); rep.setStyle(btn);
+            rep.setOnAction(e -> {
+                try { new ProcessBuilder("open", bundleDir).start(); } catch (Exception ex) {}
+                java.io.File parent = new java.io.File(bundleDir).getParentFile();
+                String log = parent != null ? new java.io.File(parent, "index.txt").getPath() : "";
+                addMsg("VYOM", "Evidence saved (re-checking the same link updates this folder):\n" + bundleDir
+                    + "\n• complaint.txt — pre-filled for cybercrime.gov.in / 1930"
+                    + (log.isEmpty() ? "" : "\n• full link log (table): " + log));
+            });
+            row.getChildren().add(rep);
+        }
+        VBox bar = new VBox(row);
+        bar.setPadding(new Insets(6, 30, 8, 12));
+        bar.setStyle("-fx-background-color:rgba(8,4,2,0.62);-fx-background-radius:0 0 12 12;");
+        bar.setOnMousePressed(e -> e.consume()); bar.setOnMouseClicked(e -> e.consume());
+        BorderPane overlay = new BorderPane(); overlay.setPickOnBounds(false); overlay.setBottom(bar);
+
+        Button close = new Button("✕"); close.setStyle(btn);
+        close.setOnAction(e -> closeFrame(mf)); close.setOnMouseClicked(e -> e.consume());
+
+        StackPane frame = new StackPane(web, overlay, close);
+        StackPane.setAlignment(close, Pos.TOP_RIGHT);
+        StackPane.setMargin(close, new Insets(6, 6, 0, 0));
+        frame.setPadding(new Insets(pad));
+        frame.setPrefSize(fw, fh); frame.setMaxSize(fw, fh); frame.setMinSize(fw, fh);
+        frame.setStyle("-fx-background-color:rgba(10,6,3,0.85);-fx-background-radius:14;"
+                     + "-fx-border-color:"+AMBER+";-fx-border-width:1.5;-fx-border-radius:14;");
+        // NO blur Effect on a media/WebView frame: a DropShadow re-rasterises the whole live
+        // content every repaint (major lag). The amber border gives definition instead.
+        double lx = frameCX - fw / 2 - cascade, ly = frameCY - fh / 2 + cascade;
+        frame.setLayoutX(lx); frame.setLayoutY(ly);
+        frame.setOpacity(0); frame.setScaleX(0.02); frame.setScaleY(0.02);
+        frame.setTranslateX(emitX - (lx + fw / 2)); frame.setTranslateY(emitY - (ly + fh / 2));
+        frame.setOnMouseClicked(e -> { if (e.getClickCount() == 2 && !mf.dragging) toggleFullscreen(mf); });
+        frame.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_PRESSED, e -> frame.toFront());
+        fxLayer.getChildren().add(frame);
+        mf.node = frame; mf.cascade = cascade; mf.controls = bar; mf.close = close;
+        frames.add(mf);   // NOTE: no openAudio() - a report is silent, must not pause the mic
+        addFrameChrome(mf, false);
+        frame.hoverProperty().addListener((o, was, hov) -> { if (fullscreenFrame != mf) setControlsVisible(mf, hov); });
+        installFrameGlobalFs();
+
+        Circle p = new Circle(5, Color.web(BRIGHT)); p.setEffect(glow(14, 0.9));
+        p.setLayoutX(emitX); p.setLayoutY(emitY); fxLayer.getChildren().add(p);
+        Timeline travel = new Timeline(new KeyFrame(Duration.millis(480),
+            new KeyValue(p.layoutXProperty(), frameCX, Interpolator.EASE_BOTH),
+            new KeyValue(p.layoutYProperty(), frameCY, Interpolator.EASE_BOTH)));
+        travel.setOnFinished(ev -> {
+            fxLayer.getChildren().remove(p);
+            Timeline expand = new Timeline(new KeyFrame(Duration.millis(440),
+                new KeyValue(frame.translateXProperty(), 0, Interpolator.EASE_BOTH),
+                new KeyValue(frame.translateYProperty(), 0, Interpolator.EASE_BOTH),
+                new KeyValue(frame.scaleXProperty(), 1, Interpolator.EASE_BOTH),
+                new KeyValue(frame.scaleYProperty(), 1, Interpolator.EASE_BOTH),
+                new KeyValue(frame.opacityProperty(), 1, Interpolator.EASE_BOTH)));
+            expand.play();
+        });
+        travel.play();
+    }
+
+    /** SANDBOX: view a suspicious LIVE page safely in an isolated WebView frame. JavaScript is DISABLED
+     *  (no scripts, no redirects, no exploits, no credential-harvesting behaviour), navigation away from the
+     *  analysed page is blocked, the context menu is off, and a red warning banner sits on top. It still makes
+     *  ONE network request to the site (to fetch the page), which is expected for viewing it. Never a browser. */
+    private void revealSandbox(String url){
+        if (url == null || url.isBlank()) return;
+        double W = fxLayer.getWidth(), H = fxLayer.getHeight();
+        if (W <= 0 || H <= 0) { addMsg("VYOM", "Can't open the sandbox right now."); return; }
+        final String RED = "#ff5a52";
+        enforceCaps(true);
+        boolean first = frames.isEmpty();
+
+        WebView web = new WebView();
+        MediaFrame mf = new MediaFrame("sandbox"); mf.web = web; mf.silent = true;
+        WebEngine eng = web.getEngine();
+        eng.setJavaScriptEnabled(false);           // vault lock #1: scripts can NEVER run
+        web.setContextMenuEnabled(false);          // vault lock #2: no right-click "open in..."
+        eng.setCreatePopupHandler(pf -> null);     // vault lock #3: block ALL popups / new windows
+        eng.setUserAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
+                       + "(KHTML, like Gecko) Version/17.0 Safari/605.1.15");
+        final String startUrl = url;
+        final String[] safeHtml = { null };        // the sanitised, rendered-only copy
+        final boolean[] reverting = { false };     // re-entrancy guard so a revert can't loop
+        final long[] lastNote = { 0 };             // rate-limit the chat note (never flood the FX thread)
+        // vault lock #4 (backstop): the page is already made inert (forms->divs, no link targets), so it
+        // should never navigate. If somehow a real location does appear, cancel it and re-render the safe copy.
+        eng.locationProperty().addListener((o, oldL, newL) -> {
+            if (reverting[0]) return;
+            if (newL != null && !newL.isBlank() && !newL.startsWith("about:")) {
+                reverting[0] = true;
+                Platform.runLater(() -> {
+                    try { eng.getLoadWorker().cancel(); } catch (Exception ex) {}
+                    if (safeHtml[0] != null) eng.loadContent(safeHtml[0]);
+                    reverting[0] = false;
+                    long now = System.currentTimeMillis();
+                    if (now - lastNote[0] > 3000) { lastNote[0] = now; addMsg("VYOM", "Vault is view-only — navigation blocked."); }
+                });
+            }
+        });
+        eng.loadContent("<html><body style='background:#0c0404;color:#ff9a92;margin:0;height:100vh;"
+            + "display:flex;align-items:center;justify-content:center;font:14px -apple-system,monospace'>"
+            + "🛡 fetching the page into the vault…</body></html>");
+        // build a fully self-contained snapshot OFF the FX thread (all assets inlined -> zero live network),
+        // then run it through the sanitiser (belt) and render. The viewer never touches the network.
+        new Thread(() -> {
+            String rendered = renderSandboxHtml(startUrl);          // self-contained, script-free HTML
+            String safe = SandboxSanitizer.sanitize(rendered, startUrl);
+            Platform.runLater(() -> { safeHtml[0] = safe; eng.loadContent(safe); });
+        }, "vyom-sandbox-fetch").start();
+
+        mf.ar = 0.9;
+        double[] g = imageStage(mf.ar);
+        double cw = g[0], ch = g[1], frameCX = g[2], frameCY = g[3], pad = g[4];
+        double fw = cw + 2 * pad, fh = ch + 2 * pad;
+        if (fw < 220 || ch < 120) { try { eng.load("about:blank"); } catch (Exception e){} addMsg("VYOM", "Window's too small for the sandbox."); return; }
+        web.setPrefSize(cw, ch); web.setMaxSize(cw, ch); web.setMinSize(cw, ch);
+
+        double cascade = cascadeFor();
+        double scale = 0.60, tx = -W * 0.30;
+        double orbR = Math.min(W, H) * 0.34 * scale;
+        double emitX = W / 2 + tx + orbR * 0.8, emitY = H / 2;
+        if (first) animateOrb(tx, scale);
+
+        // top warning banner
+        Label warn = new Label("⚠  SANDBOX  ·  JavaScript disabled  ·  DO NOT enter any data");
+        warn.setStyle("-fx-font-family:"+MONO+";-fx-font-size:11px;-fx-font-weight:bold;-fx-text-fill:#fff;"
+                    + "-fx-background-color:"+RED+";-fx-padding:5 10;-fx-background-radius:12 12 0 0;");
+        warn.setMaxWidth(Double.MAX_VALUE); warn.setAlignment(Pos.CENTER);
+        warn.setOnMousePressed(e -> e.consume());
+
+        String btn = "-fx-background-color:rgba(10,6,3,0.72);-fx-text-fill:"+BRIGHT+";-fx-font-size:12px;"
+                   + "-fx-background-radius:18;-fx-border-color:"+RED+";-fx-border-width:1;-fx-border-radius:18;"
+                   + "-fx-cursor:hand;-fx-padding:3 9 3 9;";
+        Button full  = new Button("⛶");        full.setStyle(btn); full.setOnAction(e -> toggleFullscreen(mf));
+        Button reload= new Button("↻");        reload.setStyle(btn); reload.setOnAction(e -> { if (safeHtml[0] != null) eng.loadContent(safeHtml[0]); });
+        HBox brow = new HBox(8, full, reload); brow.setAlignment(Pos.CENTER_LEFT);
+        VBox bar = new VBox(brow);
+        bar.setPadding(new Insets(6, 30, 8, 12));
+        bar.setStyle("-fx-background-color:rgba(8,4,2,0.62);-fx-background-radius:0 0 12 12;");
+        bar.setOnMousePressed(e -> e.consume()); bar.setOnMouseClicked(e -> e.consume());
+        BorderPane overlay = new BorderPane(); overlay.setPickOnBounds(false);
+        overlay.setTop(warn); overlay.setBottom(bar);
+
+        Button close = new Button("✕"); close.setStyle(btn);
+        close.setOnAction(e -> closeFrame(mf)); close.setOnMouseClicked(e -> e.consume());
+
+        StackPane frame = new StackPane(web, overlay, close);
+        StackPane.setAlignment(close, Pos.TOP_RIGHT);
+        StackPane.setMargin(close, new Insets(6, 6, 0, 0));
+        frame.setPadding(new Insets(pad));
+        frame.setPrefSize(fw, fh); frame.setMaxSize(fw, fh); frame.setMinSize(fw, fh);
+        frame.setStyle("-fx-background-color:rgba(12,4,4,0.9);-fx-background-radius:14;"
+                     + "-fx-border-color:"+RED+";-fx-border-width:1.5;-fx-border-radius:14;");
+        // NO blur Effect on the WebView frame (perf): the red border defines it instead.
+        double lx = frameCX - fw / 2 - cascade, ly = frameCY - fh / 2 + cascade;
+        frame.setLayoutX(lx); frame.setLayoutY(ly);
+        frame.setOpacity(0); frame.setScaleX(0.02); frame.setScaleY(0.02);
+        frame.setTranslateX(emitX - (lx + fw / 2)); frame.setTranslateY(emitY - (ly + fh / 2));
+        frame.setOnMouseClicked(e -> { if (e.getClickCount() == 2 && !mf.dragging) toggleFullscreen(mf); });
+        frame.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_PRESSED, e -> frame.toFront());
+        fxLayer.getChildren().add(frame);
+        mf.node = frame; mf.cascade = cascade; mf.controls = bar; mf.close = close;
+        frames.add(mf);
+        addFrameChrome(mf, false);
+        frame.hoverProperty().addListener((o, was, hov) -> { if (fullscreenFrame != mf) setControlsVisible(mf, hov); });
+        installFrameGlobalFs();
+        addMsg("VYOM", "Opening the page in a sandbox (scripts off). Look only — don't type anything into it.");
+
+        Circle p = new Circle(5, Color.web(RED)); p.setEffect(glow(14, 0.9));
+        p.setLayoutX(emitX); p.setLayoutY(emitY); fxLayer.getChildren().add(p);
+        Timeline travel = new Timeline(new KeyFrame(Duration.millis(480),
+            new KeyValue(p.layoutXProperty(), frameCX, Interpolator.EASE_BOTH),
+            new KeyValue(p.layoutYProperty(), frameCY, Interpolator.EASE_BOTH)));
+        travel.setOnFinished(ev -> {
+            fxLayer.getChildren().remove(p);
+            Timeline expand = new Timeline(new KeyFrame(Duration.millis(440),
+                new KeyValue(frame.translateXProperty(), 0, Interpolator.EASE_BOTH),
+                new KeyValue(frame.translateYProperty(), 0, Interpolator.EASE_BOTH),
+                new KeyValue(frame.scaleXProperty(), 1, Interpolator.EASE_BOTH),
+                new KeyValue(frame.scaleYProperty(), 1, Interpolator.EASE_BOTH),
+                new KeyValue(frame.opacityProperty(), 1, Interpolator.EASE_BOTH)));
+            expand.play();
+        });
+        travel.play();
+    }
+
+    /** Build a fully self-contained snapshot of a page via scripts/sandbox_render.py: it fetches the page AND
+     *  all its assets through curl (http/https only, no cookies, empty referrer, capped) and inlines them as
+     *  data: URIs, stripping all active content. The result renders with ZERO further network in the viewer.
+     *  Fail-closed: on any error it returns a safe local error page, never the live URL. */
+    private String renderSandboxHtml(String url){
+        if (!SandboxSanitizer.allowedUrl(url))
+            return "<html><body style='color:#ff9a92;font:14px monospace;padding:20px'>"
+                 + "Only http/https links can be sandboxed (blocked: " + esc(url) + ").</body></html>";
+        String home = System.getProperty("user.home");
+        java.io.File script = new java.io.File(home, "ALPHAP/ultron/scripts/sandbox_render.py");
+        if (!script.exists())
+            return "<html><body style='color:#ff9a92;font:14px monospace;padding:20px'>"
+                 + "sandbox_render.py not found.</body></html>";
+        String py = "python3";
+        for (String cand : new String[]{"/opt/homebrew/bin/python3", "/usr/local/bin/python3", "/usr/bin/python3"})
+            if (new java.io.File(cand).canExecute()) { py = cand; break; }
+        try {
+            Process p = new ProcessBuilder(py, script.getPath(), url).redirectErrorStream(false).start();
+            String out = new String(p.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            if (!p.waitFor(45, java.util.concurrent.TimeUnit.SECONDS)) { p.destroyForcibly();
+                return "<html><body style='color:#ff9a92;font:14px monospace;padding:20px'>"
+                     + "Sandbox render timed out.</body></html>"; }
+            if (out.isBlank())
+                return "<html><body style='color:#ff9a92;font:14px monospace;padding:20px'>"
+                     + "Could not build a safe snapshot of the page.</body></html>";
+            return out;
+        } catch (Exception e) {
+            return "<html><body style='color:#ff9a92;font:14px monospace;padding:20px'>"
+                 + "Sandbox error: " + esc(e.getMessage()) + "</body></html>";
+        }
+    }
+
+    private static String esc(String s){ return s==null?"":s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;"); }
+
+    /** Open a URL in the Chromium subsystem. On macOS a heavyweight CEF browser renders BLANK inside JavaFX's
+     *  SwingNode, so instead we host it in a real, borderless native window styled like a Vyom frame and pinned
+     *  over the orb (see {@link #buildNativeWebWindow}). First ever use triggers the ~150MB engine download,
+     *  streamed as a small toast + chat line - the HUD stays responsive throughout. */
+    private void revealWeb(String url){
+        if (url == null || url.isBlank()) return;
+        if (!url.startsWith("http://") && !url.startsWith("https://") && !url.startsWith("file:")) url = "https://" + url;
+        final String target = url;
+        String h; try { h = new java.net.URI(target).getHost(); } catch (Exception e) { h = target; }
+        if (h == null) h = target;
+        final String host = h;
+
+        // Where is the Vyom window on screen? Center the browser over it (fallback if we can't read it).
+        final double[] stageBox = { 120, 120, 1440, 900 };   // x, y, w, h
+        try {
+            javafx.stage.Window w = (fxLayer != null && fxLayer.getScene() != null) ? fxLayer.getScene().getWindow() : null;
+            if (w != null && w.getWidth() > 0) { stageBox[0]=w.getX(); stageBox[1]=w.getY(); stageBox[2]=w.getWidth(); stageBox[3]=w.getHeight(); }
+        } catch (Exception ignored) {}
+
+        // A small FX toast so the first-run 150MB download isn't silent; removed once the native window opens.
+        final Label toast = mono("🌐  launching Chromium…", 12, INK);
+        final StackPane toastBox = new StackPane(toast);
+        toastBox.setStyle("-fx-background-color:rgba(10,6,3,0.94);-fx-background-radius:12;-fx-border-color:"+AMBER
+                        + ";-fx-border-width:1.2;-fx-border-radius:12;-fx-padding:14 20;");
+        if (fxLayer != null && fxLayer.getWidth() > 0) {
+            toastBox.setLayoutX((fxLayer.getWidth() - 260) / 2);
+            toastBox.setLayoutY(fxLayer.getHeight() - 130);
+            fxLayer.getChildren().add(toastBox);
+        }
+        final Runnable dropToast = () -> { if (fxLayer != null) fxLayer.getChildren().remove(toastBox); };
+
+        Chromium.get().onProgress(s -> Platform.runLater(() -> toast.setText("🌐  " + s)));
+        addMsg("VYOM", "Opening " + host + " in the Chromium engine"
+            + (Chromium.get().ready() ? "…" : " — first run downloads the engine (~150MB, one time)…"));
+
+        Chromium.get().ensure(appReady -> {
+            try {
+                final org.cef.browser.CefBrowser browser = Chromium.get().newBrowser(target);
+                final java.awt.Component ui = browser.getUIComponent();
+                javax.swing.SwingUtilities.invokeLater(() -> buildNativeWebWindow(host, browser, ui, stageBox));
+                Platform.runLater(dropToast);
+            } catch (Throwable t) {
+                Platform.runLater(() -> { dropToast.run(); addMsg("VYOM", "Couldn't create the browser: " + t.getMessage()); });
+            }
+        }, err -> Platform.runLater(() -> {
+            dropToast.run();
+            addMsg("VYOM", "Chromium engine unavailable: " + err.getMessage()
+                         + " (the first run needs internet to download it, once).");
+        }));
+    }
+
+    /** Build the borderless native Chromium window (Swing/AWT), styled like a Vyom frame, hosting the
+     *  heavyweight CEF browser component. Draggable by its bar; back/fwd/reload/close live in the bar.
+     *  Must run on the Swing EDT (the CEF UI component is an AWT heavyweight). */
+    private void buildNativeWebWindow(String host, org.cef.browser.CefBrowser browser, java.awt.Component ui, double[] stageBox){
+        final java.awt.Color BG     = new java.awt.Color(10, 6, 3);
+        final java.awt.Color BARBG  = new java.awt.Color(14, 9, 5);
+        final java.awt.Color AMBERC = new java.awt.Color(224, 138, 42);
+        final java.awt.Color TXT    = new java.awt.Color(255, 196, 120);
+        final java.awt.Color DIMC   = new java.awt.Color(150, 120, 90);
+
+        final int ARC = 26;   // corner radius, to match Vyom's rounded frames
+        final javax.swing.JFrame win = new javax.swing.JFrame();
+        win.setUndecorated(true);
+        win.setTitle("Vyom · " + host);
+        win.setBackground(BG);
+        // allow real macOS fullscreen (its own Space/desktop) even though the window is undecorated
+        try { com.apple.eawt.FullScreenUtilities.setWindowCanFullScreen(win, true); } catch (Throwable ignored) {}
+
+        javax.swing.JPanel content = new javax.swing.JPanel(new java.awt.BorderLayout());
+        content.setBackground(BG);
+        // Inset everything a few px from the left/right window edges so the heavyweight browser (which setShape
+        // can NOT clip) stays strictly INSIDE the amber outline instead of spilling past the rounded corners.
+        content.setBorder(javax.swing.BorderFactory.createEmptyBorder(0, 5, 0, 5));
+        // the amber outline is drawn on a glass pane below (paints on TOP of all chrome, so it's crisp and
+        // continuous around every rounded corner - a plain Border sits under the children and gets buried).
+
+        // --- top bar:  🌐 host ............... ● live  ‹  ›  ↻  ✕ ---
+        javax.swing.JPanel bar = new javax.swing.JPanel(new java.awt.BorderLayout());
+        bar.setBackground(BARBG);
+        bar.setBorder(javax.swing.BorderFactory.createEmptyBorder(6, 14, 6, 14));   // right pad keeps ✕ off the rounded corner
+
+        javax.swing.JLabel title = new javax.swing.JLabel("🌐  " + host);
+        title.setForeground(TXT);
+        title.setFont(new java.awt.Font("Menlo", java.awt.Font.PLAIN, 12));
+
+        javax.swing.JLabel status = new javax.swing.JLabel("● live   ");
+        status.setForeground(DIMC);
+        status.setFont(new java.awt.Font("Menlo", java.awt.Font.PLAIN, 10));
+
+        javax.swing.JButton back   = barButton("‹", TXT, AMBERC);
+        javax.swing.JButton fwd    = barButton("›", TXT, AMBERC);
+        javax.swing.JButton reload = barButton("↻", TXT, AMBERC);
+        javax.swing.JButton minb   = barButton("—", TXT, AMBERC);   // minimize to its floating chip
+        final javax.swing.JButton maxb = barButton("⤢", TXT, AMBERC);   // maximize / restore
+        javax.swing.JButton close  = barButton("✕", TXT, AMBERC);
+        minb.addActionListener(e -> win.setVisible(false));   // hidden window -> Chromium throttles it; chip restores it
+
+        javax.swing.JPanel right = new javax.swing.JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT, 6, 0));
+        right.setOpaque(false);
+        right.add(status); right.add(back); right.add(fwd); right.add(reload); right.add(minb); right.add(maxb); right.add(close);
+        bar.add(title, java.awt.BorderLayout.CENTER);
+        bar.add(right, java.awt.BorderLayout.EAST);
+
+        // Footer strip: taller than the corner radius so the two rounded BOTTOM corners fall on this dark chrome,
+        // not on the heavyweight browser (a native NSView that setShape can't clip). With the top bar covering the
+        // top corners, all four window corners are lightweight chrome -> they round cleanly, and the map sits as a
+        // straight-edged rectangle bracketed between them.
+        javax.swing.JPanel footer = new javax.swing.JPanel(new java.awt.BorderLayout());
+        footer.setBackground(BARBG);
+        footer.setPreferredSize(new java.awt.Dimension(10, ARC + 6));
+        footer.setBorder(javax.swing.BorderFactory.createEmptyBorder(4, 14, 6, 14));
+        javax.swing.JLabel foot = new javax.swing.JLabel(host);
+        foot.setForeground(DIMC);
+        foot.setFont(new java.awt.Font("Menlo", java.awt.Font.PLAIN, 10));
+        javax.swing.JLabel eng = new javax.swing.JLabel("chromium 146 · webgl2");
+        eng.setForeground(DIMC);
+        eng.setFont(new java.awt.Font("Menlo", java.awt.Font.PLAIN, 10));
+        javax.swing.JLabel grip = new javax.swing.JLabel("◢");   // drag to resize the window
+        grip.setForeground(AMBERC);
+        grip.setFont(new java.awt.Font("Menlo", java.awt.Font.PLAIN, 13));
+        grip.setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.SE_RESIZE_CURSOR));
+        grip.setToolTipText("drag to resize");
+        javax.swing.JPanel fe = new javax.swing.JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT, 10, 0));
+        fe.setOpaque(false); fe.add(eng); fe.add(grip);
+        footer.add(foot, java.awt.BorderLayout.WEST);
+        footer.add(fe,   java.awt.BorderLayout.EAST);
+
+        content.add(bar,    java.awt.BorderLayout.NORTH);
+        content.add(ui,     java.awt.BorderLayout.CENTER);
+        content.add(footer, java.awt.BorderLayout.SOUTH);
+        win.setContentPane(content);
+
+        // size ~ 74% x 84% of the Vyom window (clamped), centered over it
+        int fw = (int) Math.min(1200, Math.max(720, stageBox[2] * 0.74));
+        int fh = (int) Math.min(840,  Math.max(520, stageBox[3] * 0.84));
+        win.setSize(fw, fh);
+        int cx = (int) (stageBox[0] + (stageBox[2] - fw) / 2);
+        int cy = (int) (stageBox[1] + (stageBox[3] - fh) / 2);
+        win.setLocation(Math.max(0, cx), Math.max(0, cy));
+
+        // drag the whole window by its bar (undecorated -> no OS titlebar to grab)
+        final java.awt.Point[] off = { null };
+        java.awt.event.MouseAdapter drag = new java.awt.event.MouseAdapter() {
+            public void mousePressed(java.awt.event.MouseEvent e){ off[0] = e.getPoint(); }
+            public void mouseReleased(java.awt.event.MouseEvent e){ off[0] = null; }
+            public void mouseDragged(java.awt.event.MouseEvent e){
+                if (off[0] == null) return;
+                java.awt.Point p = e.getLocationOnScreen();
+                win.setLocation(p.x - off[0].x, p.y - off[0].y);
+            }
+        };
+        bar.addMouseListener(drag);   bar.addMouseMotionListener(drag);
+        title.addMouseListener(drag); title.addMouseMotionListener(drag);
+
+        final boolean[] maxed = { false };
+        final boolean[] resizing = { false };   // true while the grip is being dragged -> skip the per-tick mask rebuild
+        final boolean[] fullscreen = { false };  // true while in a native macOS fullscreen Space
+        final java.awt.Rectangle[] normal = { null };
+
+        // Same-desktop maximize (fallback if native fullscreen isn't available).
+        final Runnable toggleMax = () -> {
+            if (!maxed[0]) {
+                normal[0] = win.getBounds();
+                java.awt.GraphicsConfiguration gc = win.getGraphicsConfiguration();
+                java.awt.Rectangle sb = gc.getBounds();
+                java.awt.Insets si = java.awt.Toolkit.getDefaultToolkit().getScreenInsets(gc);
+                win.setBounds(sb.x + si.left, sb.y + si.top, sb.width - si.left - si.right, sb.height - si.top - si.bottom);
+                maxed[0] = true; maxb.setText("⤡");
+            } else {
+                if (normal[0] != null) win.setBounds(normal[0]);
+                maxed[0] = false; maxb.setText("⤢");
+            }
+        };
+
+        // Primary: real macOS fullscreen — animates the window into its OWN Space/desktop (green-button behavior).
+        // The rounded mask must be dropped while fullscreen (a Space is a full rectangle) and restored on exit;
+        // a FullScreenListener handles that + the glyph. Falls back to same-desktop maximize if eawt is unavailable.
+        final Runnable toggleFull = () -> {
+            try { com.apple.eawt.Application.getApplication().requestToggleFullScreen(win); }
+            catch (Throwable t) { toggleMax.run(); }
+        };
+        final java.awt.Rectangle[] fsPrev = { null };   // windowed bounds to restore when leaving fullscreen
+        try {
+            com.apple.eawt.FullScreenUtilities.addFullScreenListenerTo(win, new com.apple.eawt.FullScreenAdapter(){
+                public void windowEnteredFullScreen(com.apple.eawt.event.FullScreenEvent e){
+                    fullscreen[0] = true; maxb.setText("⤡");
+                    if (fsPrev[0] == null) fsPrev[0] = win.getBounds();        // remember windowed size/pos
+                    try { win.setShape(null); } catch (Throwable ignored) {}   // Space = full rectangle, no rounded corners
+                    // AWT does NOT auto-resize an undecorated window into the Space -> stretch it to the whole display
+                    // ourselves (deferred so it runs after the fullscreen transition settles).
+                    javax.swing.SwingUtilities.invokeLater(() -> {
+                        try {
+                            java.awt.Rectangle full = win.getGraphicsConfiguration().getBounds();
+                            win.setBounds(0, 0, full.width, full.height);
+                            win.validate();
+                        } catch (Throwable ignored) {}
+                    });
+                }
+                public void windowExitedFullScreen(com.apple.eawt.event.FullScreenEvent e){
+                    fullscreen[0] = false; maxb.setText("⤢");
+                    if (fsPrev[0] != null) { win.setBounds(fsPrev[0]); fsPrev[0] = null; }   // back to windowed size
+                    try { win.setShape(new java.awt.geom.RoundRectangle2D.Double(0, 0, win.getWidth(), win.getHeight(), ARC, ARC)); } catch (Throwable ignored) {}
+                }
+            });
+        } catch (Throwable ignored) {}
+
+        maxb.addActionListener(e -> toggleFull.run());
+        bar.addMouseListener(new java.awt.event.MouseAdapter(){
+            public void mouseClicked(java.awt.event.MouseEvent e){ if (e.getClickCount() == 2) toggleFull.run(); }
+        });
+
+        // resize grip (bottom-right): live-resize the real window, but while dragging we set resizing=true so the
+        // rootPane listener SKIPS re-clipping the rounded mask every pixel (that Quartz mask rebuild was the jank).
+        // The mask is re-applied once on release. Staying in the SAME window keeps the drag's mouse capture intact.
+        final java.awt.Point[] rp = { null };
+        final java.awt.Dimension[] rs = { null };
+        grip.addMouseListener(new java.awt.event.MouseAdapter(){
+            public void mousePressed(java.awt.event.MouseEvent e){
+                rp[0] = e.getLocationOnScreen(); rs[0] = win.getSize(); resizing[0] = true;
+                try { win.setShape(null); } catch (Throwable ignored) {}   // drop the mask -> rectangular during drag (no per-tick clip, no stale clip)
+            }
+            public void mouseReleased(java.awt.event.MouseEvent e){
+                rp[0] = null; resizing[0] = false;
+                try { win.setShape(new java.awt.geom.RoundRectangle2D.Double(0, 0, win.getWidth(), win.getHeight(), ARC, ARC)); } catch (Throwable ignored) {}
+            }
+        });
+        grip.addMouseMotionListener(new java.awt.event.MouseMotionAdapter(){
+            public void mouseDragged(java.awt.event.MouseEvent e){
+                if (rp[0] == null) return;
+                java.awt.Point p = e.getLocationOnScreen();
+                int nw = Math.max(460, rs[0].width  + (p.x - rp[0].x));
+                int nh = Math.max(340, rs[0].height + (p.y - rp[0].y));
+                win.setSize(nw, nh);
+                if (maxed[0]) { maxed[0] = false; maxb.setText("⤢"); }
+            }
+        });
+
+        back.addActionListener(e   -> { try { browser.goBack(); }    catch (Exception ex){} });
+        fwd.addActionListener(e    -> { try { browser.goForward(); } catch (Exception ex){} });
+        reload.addActionListener(e -> { try { browser.reload(); }    catch (Exception ex){} });
+        close.addActionListener(e  -> closeWebWindow(browser, win));
+        win.addWindowListener(new java.awt.event.WindowAdapter(){
+            public void windowClosing(java.awt.event.WindowEvent e){ try { browser.close(true); } catch (Exception ex){} }
+        });
+
+        // Amber rounded outline on a click-through glass pane: it paints AFTER (on top of) the bar/footer, so the
+        // outline stays crisp and continuous around all four rounded corners. contains()=false lets clicks pass through.
+        final int ARC_F = ARC;
+        javax.swing.JComponent glass = new javax.swing.JComponent(){
+            protected void paintComponent(java.awt.Graphics g){
+                java.awt.Graphics2D g2 = (java.awt.Graphics2D) g.create();
+                g2.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setColor(AMBERC);
+                g2.setStroke(new java.awt.BasicStroke(1.6f));
+                g2.drawRoundRect(1, 1, getWidth() - 3, getHeight() - 3, ARC_F, ARC_F);
+                g2.dispose();
+            }
+            public boolean contains(int x, int y){ return false; }   // click-through: never intercept mouse
+        };
+        glass.setOpaque(false);
+        win.setGlassPane(glass);
+        glass.setVisible(true);
+
+        win.setVisible(true);
+        // clip the whole window (incl. the heavyweight browser surface) to rounded corners. Must be done once
+        // the native peer exists; re-applied on resize below so the mask always matches the current size.
+        java.awt.geom.RoundRectangle2D shape = new java.awt.geom.RoundRectangle2D.Double(0, 0, win.getWidth(), win.getHeight(), ARC, ARC);
+        try { win.setShape(shape); } catch (Throwable ignored) {}
+        win.getRootPane().addComponentListener(new java.awt.event.ComponentAdapter(){
+            public void componentResized(java.awt.event.ComponentEvent e){
+                if (resizing[0] || fullscreen[0]) return;   // mid grip-drag OR fullscreen Space: no rounded mask
+                try { win.setShape(new java.awt.geom.RoundRectangle2D.Double(0, 0, win.getWidth(), win.getHeight(), ARC, ARC)); } catch (Throwable ignored) {}
+            }
+        });
+        win.toFront();
+        ui.requestFocusInWindow();
+
+        // add a switcher chip in the HUD for this window (name + ✕); remove it when the window closes.
+        Platform.runLater(() -> addWebChip(host, win, browser));
+        win.addWindowListener(new java.awt.event.WindowAdapter(){
+            public void windowClosed(java.awt.event.WindowEvent e){ Platform.runLater(() -> removeWebChip(win)); }
+        });
+    }
+
+    /** Close a Chromium window gracefully: close the browser now, but dispose the JFrame only after a short delay.
+     *  Disposing immediately frees the CefHandler while CEF may still have a queued main-thread callback (setVisibility:),
+     *  which then fires on the freed object and SIGABRTs. The delay lets CEF drain first; the dissolve anim hides it. */
+    private void closeWebWindow(org.cef.browser.CefBrowser browser, javax.swing.JFrame win){
+        javax.swing.SwingUtilities.invokeLater(() -> {
+            try { browser.close(true); } catch (Exception ex) {}
+            javax.swing.Timer t = new javax.swing.Timer(450, e -> { try { win.dispose(); } catch (Exception ex) {} });
+            t.setRepeats(false); t.start();
+        });
+    }
+
+    /** Hide the whole HUD chrome (status bar, right panels, input, agents) while a browser is focused - only the
+     *  orb (a collapsed star) and the window chips remain. This is the biggest GPU release: none of it renders. */
+    private void hideHud(){
+        if (hudHidden) return; hudHidden = true;
+        AGENTS_ACTIVE = false;   // stop the 4 agent render loops outright
+        for (Node nd : new Node[]{ hudTop, hudRail, hudBottom, orbColumn }){
+            if (nd == null) continue;
+            javafx.animation.FadeTransition ft = new javafx.animation.FadeTransition(Duration.millis(170), nd);
+            ft.setToValue(0);
+            ft.setOnFinished(e -> nd.setVisible(false));
+            ft.play();
+        }
+    }
+
+    /** Reveal the HUD when focus returns: pieces fade in top -> bottom, and the AGENTS come LAST as a burst of
+     *  particles out of the core (see {@link #agentParticleBirth}). No-op if the HUD isn't hidden. */
+    private void revealHud(){
+        if (!hudHidden) return; hudHidden = false;
+        // SEQUENCE: 1) HUD chrome, then 2) the orb blooms, then 3) the agents.
+        // 1) HUD chrome takes EXACTLY 4.0s: three overlapping 1.6s fades staggered 1.2s apart, last done at 4.0s.
+        revealNode(hudTop,    0,    1600);   // top first
+        revealNode(hudRail,   1200, 1600);   // then the right panels
+        revealNode(hudBottom, 2400, 1600);   // then the input row -> done at 4.0s
+        // 2) then the ORB blooms back from the star over 3.0s (4.0s -> 7.0s)
+        javafx.animation.PauseTransition orbP = new javafx.animation.PauseTransition(Duration.millis(4000));
+        orbP.setOnFinished(e -> { if (orb != null) orb.setCollapsed(false); });
+        orbP.play();
+        // 3) then the AGENTS are born from the core (2.7s) - starts once the orb has finished blooming (~7.0s)
+        javafx.animation.PauseTransition agP = new javafx.animation.PauseTransition(Duration.millis(7000));
+        agP.setOnFinished(e -> agentParticleBirth());
+        agP.play();
+    }
+
+    private void revealNode(Node n, double delayMs, double durMs){
+        if (n == null) return;
+        n.setOpacity(0); n.setVisible(true);
+        javafx.animation.FadeTransition ft = new javafx.animation.FadeTransition(Duration.millis(durMs), n);
+        ft.setDelay(Duration.millis(delayMs)); ft.setFromValue(0); ft.setToValue(1);
+        ft.setInterpolator(javafx.animation.Interpolator.EASE_BOTH); ft.play();
+    }
+
+    /** Agent birth (Ra.One style): a STREAM of many TINY particles (orb-shell sized) pours out of the core in a
+     *  staggered flow, arcing along curved paths, and fills each agent's disc - all four assembling at once. As the
+     *  discs fill, the emblems resolve in behind the sparks and the particles fade, so each agent "materialises". */
+    private void agentParticleBirth(){
+        if (fxLayer == null || orbColumn == null || agentOrbs == null) return;
+        double coreX = fxLayer.getWidth() / 2, coreY = fxLayer.getHeight() / 2;
+        int G = agentOrbs.length;
+        // each agent's centre + the radius of the disc its particles fill (in fxLayer coordinates)
+        double[][] tgt = new double[G][2]; double[] arad = new double[G];
+        for (int i = 0; i < G; i++){
+            javafx.geometry.Bounds b = agentOrbs[i].localToScene(agentOrbs[i].getBoundsInLocal());
+            javafx.geometry.Point2D c = fxLayer.sceneToLocal((b.getMinX()+b.getMaxX())/2, (b.getMinY()+b.getMaxY())/2);
+            tgt[i][0] = c.getX(); tgt[i][1] = c.getY();
+            arad[i] = Math.max(14, b.getWidth() / 2 * 0.42);
+        }
+        // emblems resolve IN behind the particle cloud as it fills (within the 2.7s birth)
+        AGENTS_ACTIVE = true;
+        orbColumn.setOpacity(0); orbColumn.setVisible(true);
+        javafx.animation.FadeTransition af = new javafx.animation.FadeTransition(Duration.millis(950), orbColumn);
+        af.setDelay(Duration.millis(1500)); af.setFromValue(0); af.setToValue(1);
+        af.setInterpolator(javafx.animation.Interpolator.EASE_BOTH); af.play();
+
+        double orbR = Math.min(fxLayer.getWidth(), fxLayer.getHeight()) * 0.306;   // the orb's outer shell radius
+        final int PER = 52, TOTAL = G * PER;   // ~208 tiny particles, 4 equal sections
+        final javafx.scene.shape.Circle[] ps = new javafx.scene.shape.Circle[TOTAL];
+        final double[] sx = new double[TOTAL], sy = new double[TOTAL];    // START points: on the orb's outer shell
+        final double[] tx = new double[TOTAL], ty = new double[TOTAL], delay = new double[TOTAL], arc = new double[TOTAL];
+        for (int i = 0; i < TOTAL; i++){
+            int grp = i / PER;
+            // orb-shell sized: diameter ~0.6-2.4px -> radius ~0.3-1.2px
+            javafx.scene.shape.Circle c = new javafx.scene.shape.Circle(0.3 + Math.random() * 0.9,
+                Color.web(i % 3 == 0 ? BRIGHT : AMBER, 0.9));
+            c.setMouseTransparent(true); c.setManaged(false);
+            // emerge from a point on the orb's outermost particle layer (left-facing hemisphere, toward the agents)
+            double sang = Math.PI / 2 + Math.random() * Math.PI, srad = orbR * (0.90 + Math.random() * 0.16);
+            sx[i] = coreX + Math.cos(sang) * srad;
+            sy[i] = coreY + Math.sin(sang) * srad;
+            c.setLayoutX(sx[i]); c.setLayoutY(sy[i]); c.setOpacity(0);
+            // uniform target inside the agent's disc (sqrt for even fill)
+            double rr = arad[grp] * Math.sqrt(Math.random()), a = Math.random() * Math.PI * 2;
+            tx[i] = tgt[grp][0] + Math.cos(a) * rr;
+            ty[i] = tgt[grp][1] + Math.sin(a) * rr;
+            delay[i] = Math.random() * 1.0;                                  // staggered emission -> a flowing stream
+            arc[i]   = (Math.random() - 0.5) * 2 * (55 + Math.random() * 85); // curved path, random side/magnitude
+            fxLayer.getChildren().add(c); ps[i] = c;
+        }
+        final long t0 = System.nanoTime(); final double DUR = 2.7, ARRIVE = 2.1;   // stream in by 2.1s, gone by 2.7s
+        new javafx.animation.AnimationTimer(){
+            public void handle(long now){
+                double t = (now - t0) / 1e9;
+                for (int i = 0; i < TOTAL; i++){
+                    javafx.scene.shape.Circle c = ps[i];
+                    double q = Math.max(0, Math.min(1, (t - delay[i]) / (ARRIVE - delay[i])));
+                    double e = q * q * (3 - 2 * q);                          // smooth flight
+                    double dx = tx[i] - sx[i], dy = ty[i] - sy[i], len = Math.hypot(dx, dy);
+                    double px = len < 1 ? 0 : -dy / len, py = len < 1 ? 0 : dx / len;
+                    double off = arc[i] * Math.sin(Math.PI * e);            // arc peaks mid-flight -> flowing curve
+                    c.setLayoutX(sx[i] + dx * e + px * off);
+                    c.setLayoutY(sy[i] + dy * e + py * off);
+                    double op = Math.min(1, (t - delay[i]) / 0.25);         // fade in after its own delay
+                    if (t > DUR - 0.6) op *= Math.max(0, (DUR - t) / 0.6);  // fade out as the emblem takes over
+                    c.setOpacity(Math.max(0, op) * 0.9);
+                }
+                if (t >= DUR){ stop(); for (javafx.scene.shape.Circle c : ps) fxLayer.getChildren().remove(c); }
+            }
+        }.start();
+    }
+
+    /** Add a floating switcher chip for an open Chromium window: host label + ✕. The chip ORBITS and bobs around
+     *  the orb (see {@link #startWebChipAnimator}). Click the chip to raise that window; click ✕ to close it.
+     *  Runs on the FX thread; native-window ops are marshalled back to the Swing EDT. */
+    private void addWebChip(String host, javax.swing.JFrame win, org.cef.browser.CefBrowser browser){
+        if (fxLayer == null || webChips.containsKey(win)) return;
+        String shortHost = host.length() > 22 ? host.substring(0, 21) + "…" : host;
+        Label name = mono("🌐 " + shortHost, 13, INK);
+        Label x = mono("✕", 13, DIM);
+        x.setStyle(x.getStyle() + "-fx-cursor:hand;-fx-padding:0 2 0 6;");
+        HBox chip = new HBox(4, name, x);
+        chip.setAlignment(Pos.CENTER_LEFT);
+        chip.setPadding(new Insets(6, 12, 6, 14));
+        // NO Effect here: these chips are animated every frame, and a DropShadow/glow forces JavaFX to
+        // re-rasterise the node to an offscreen texture per frame -> hammers Metal alongside Chromium and
+        // crashes QuantumRenderer. The amber border + dark fill below already read as floating motes.
+        String base = "-fx-background-color:rgba(14,9,5,0.94);-fx-background-radius:14;-fx-border-width:1.2;-fx-border-radius:14;-fx-cursor:hand;";
+        chip.setStyle(base + "-fx-border-color:" + DIM + ";");
+        chip.setOnMouseEntered(e -> chip.setStyle(base + "-fx-border-color:" + BRIGHT + ";"));
+        chip.setOnMouseExited(e  -> chip.setStyle(base + "-fx-border-color:" + DIM + ";"));
+        // DRAG to reposition (drops stay put); a plain CLICK (no drag) raises the native window to the front.
+        final double[] dOff = new double[2];
+        final boolean[] moved = { false };
+        chip.setOnMousePressed(e -> {
+            javafx.geometry.Point2D p = fxLayer.sceneToLocal(e.getSceneX(), e.getSceneY());
+            dOff[0] = p.getX() - chip.getLayoutX(); dOff[1] = p.getY() - chip.getLayoutY();
+            moved[0] = false; e.consume();
+        });
+        chip.setOnMouseDragged(e -> {
+            moved[0] = true;
+            chip.getProperties().put("dragging", Boolean.TRUE);   // animator leaves it alone while dragging
+            javafx.geometry.Point2D p = fxLayer.sceneToLocal(e.getSceneX(), e.getSceneY());
+            chip.setLayoutX(p.getX() - dOff[0]); chip.setLayoutY(p.getY() - dOff[1]);
+            e.consume();
+        });
+        chip.setOnMouseReleased(e -> {
+            chip.getProperties().put("dragging", Boolean.FALSE);
+            double centerX = chip.getLayoutX() + chip.getLayoutBounds().getWidth() / 2;
+            double coreX = fxLayer.getWidth() / 2;
+            double orbR  = Math.min(fxLayer.getWidth(), fxLayer.getHeight()) * 0.306;
+            if (moved[0] && centerX > coreX + orbR * 0.55) {
+                // DROPPED ON THE ORB'S RIGHT -> close this window: string snaps back to the core, icon bursts into
+                // particles and vanishes (removeWebChip -> dissolveWebChip does exactly that), and the browser closes.
+                closeWebWindow(browser, win);
+                removeWebChip(win);
+            } else if (moved[0]) {   // a drag elsewhere -> remember where you dropped it (the animator floats it there)
+                chip.getProperties().put("placed", Boolean.TRUE);
+                chip.getProperties().put("px", centerX);
+                chip.getProperties().put("py", chip.getLayoutY() + chip.getLayoutBounds().getHeight() / 2);
+            } else {                 // a plain click -> raise the window
+                javax.swing.SwingUtilities.invokeLater(() -> {
+                    win.setVisible(true); win.setExtendedState(javax.swing.JFrame.NORMAL); win.toFront(); win.requestFocus();
+                });
+            }
+            e.consume();
+        });
+        // ✕ -> close that window (consume press+click so it doesn't drag or raise the chip)
+        x.addEventHandler(javafx.scene.input.MouseEvent.MOUSE_PRESSED, javafx.scene.input.MouseEvent::consume);
+        x.addEventHandler(javafx.scene.input.MouseEvent.MOUSE_CLICKED, e -> {
+            e.consume();
+            javax.swing.SwingUtilities.invokeLater(() -> { try { browser.close(true); } catch (Exception ex){} win.dispose(); });
+            removeWebChip(win);
+        });
+        chip.setLayoutX(fxLayer.getWidth() / 2);   // seed at the core; the animator flies it out from here
+        chip.setLayoutY(fxLayer.getHeight() / 2);
+        chip.getProperties().put("born", System.nanoTime());   // birth clock -> the open animation reads this
+        chip.setOpacity(0); chip.setScaleX(0.25); chip.setScaleY(0.25);
+        // electric tether from the orb core to this chip (plain jittering stroke - NO glow effect, that crashes Metal)
+        javafx.scene.shape.Polyline tether = new javafx.scene.shape.Polyline();
+        tether.setStroke(Color.web(AMBER, 0.32));   // faint - a whisper of a thread, not a bright cable
+        tether.setStrokeWidth(1.1);
+        tether.setStrokeLineCap(javafx.scene.shape.StrokeLineCap.ROUND);
+        tether.setMouseTransparent(true);
+        tether.setManaged(false);
+        webTethers.put(win, tether);
+        fxLayer.getChildren().add(0, tether);   // index 0 -> behind all chips
+        // close-zone lightning: fractal bolts branching off the string. Two layers for the real "hot" look -
+        // a wide faint fire-coloured GLOW under a thin white-hot CORE (exactly how the orb draws its bolts).
+        javafx.scene.shape.Path boltGlow = new javafx.scene.shape.Path();
+        boltGlow.setStroke(Color.color(1.0, 0.52, 0.14, 0.30)); boltGlow.setStrokeWidth(5.5);
+        boltGlow.setStrokeLineCap(javafx.scene.shape.StrokeLineCap.ROUND);
+        boltGlow.setStrokeLineJoin(javafx.scene.shape.StrokeLineJoin.ROUND);
+        boltGlow.setMouseTransparent(true); boltGlow.setManaged(false);
+        javafx.scene.shape.Path boltCore = new javafx.scene.shape.Path();
+        boltCore.setStroke(Color.color(1, 1, 0.95, 0.95)); boltCore.setStrokeWidth(1.5);
+        boltCore.setStrokeLineCap(javafx.scene.shape.StrokeLineCap.ROUND);
+        boltCore.setStrokeLineJoin(javafx.scene.shape.StrokeLineJoin.ROUND);
+        boltCore.setMouseTransparent(true); boltCore.setManaged(false);
+        webBoltGlow.put(win, boltGlow); webBoltCore.put(win, boltCore);
+        fxLayer.getChildren().add(0, boltCore);   // core just above glow
+        fxLayer.getChildren().add(0, boltGlow);   // glow furthest back
+        webChips.put(win, chip);
+        fxLayer.getChildren().add(chip);
+        WEB_ACTIVE = true;   // browsing -> orb/agents drop to a calmer framerate to free the GPU
+        startWebChipAnimator();
+
+        // Soft cap for smoothness: keep at most WEB_VISIBLE_CAP windows on screen at once. Opening more MINIMIZES
+        // the oldest still-visible ones (not closed) - they stay alive, Chromium throttles their hidden rendering,
+        // and their chip restores them on click. Order preserved by the LinkedHashMap (open order).
+        final int WEB_VISIBLE_CAP = 3;
+        java.util.List<javax.swing.JFrame> order = new java.util.ArrayList<>(webChips.keySet());
+        javax.swing.SwingUtilities.invokeLater(() -> {
+            java.util.List<javax.swing.JFrame> visible = new java.util.ArrayList<>();
+            for (javax.swing.JFrame f : order) if (f.isDisplayable() && f.isVisible()) visible.add(f);
+            for (int k = 0; k < visible.size() - WEB_VISIBLE_CAP; k++) visible.get(k).setVisible(false);   // hide oldest
+        });
+    }
+
+    /** Remove a window's floating chip (idempotent; stops the orbit animator when the last window closes). FX thread. */
+    private void removeWebChip(javax.swing.JFrame win){
+        Node chip = webChips.remove(win);
+        javafx.scene.shape.Path bg = webBoltGlow.remove(win), bcp = webBoltCore.remove(win);
+        if (fxLayer != null) { if (bg != null) fxLayer.getChildren().remove(bg); if (bcp != null) fxLayer.getChildren().remove(bcp); }
+        javafx.scene.shape.Polyline tether = webTethers.remove(win);   // pull both out of the maps so the main
+        WEB_ACTIVE = !webChips.isEmpty();   // last window gone -> orb/agents back to full framerate
+        if (webChips.isEmpty()) {
+            boolean wasHidden = hudHidden;
+            revealHud();   // if the HUD was hidden, this blooms the orb after the HUD (delayed)
+            if (orb != null && !wasHidden) orb.setCollapsed(false);   // not hidden -> orb wasn't collapsed anyway
+            if (webChipAnimator != null) { webChipAnimator.stop(); webChipAnimator = null; }
+        }
+        if (chip != null) dissolveWebChip(chip, tether);               // play the detach-and-scatter close animation
+        else if (tether != null && fxLayer != null) fxLayer.getChildren().remove(tether);
+    }
+
+    /** Close animation: the electric string DETACHES from the chip and retracts into the orb core, while the chip
+     *  itself bursts into a puff of particles that fly out and fade. Self-contained: removes every node when done. */
+    private void dissolveWebChip(Node chip, javafx.scene.shape.Polyline tether){
+        if (fxLayer == null) return;
+        double W = fxLayer.getWidth(), H = fxLayer.getHeight();
+        final double coreX = W / 2, coreY = H / 2;
+        final double cxC = chip.getLayoutX() + chip.getLayoutBounds().getWidth() / 2;
+        final double cyC = chip.getLayoutY() + chip.getLayoutBounds().getHeight() / 2;
+        chip.setVisible(false);   // the chip "becomes" the particles below
+
+        final int P = 34;
+        final javafx.scene.shape.Circle[] parts = new javafx.scene.shape.Circle[P];
+        final double[] vx = new double[P], vy = new double[P];
+        for (int i = 0; i < P; i++){
+            javafx.scene.shape.Circle c = new javafx.scene.shape.Circle(0.5 + Math.random() * 1.4,   // small, shell-sized
+                Color.web(i % 3 == 0 ? BRIGHT : AMBER, 0.9));
+            c.setMouseTransparent(true); c.setManaged(false);
+            c.setLayoutX(cxC); c.setLayoutY(cyC);
+            double ang = Math.random() * 2 * Math.PI, sp = 45 + Math.random() * 135;
+            vx[i] = Math.cos(ang) * sp; vy[i] = Math.sin(ang) * sp;
+            fxLayer.getChildren().add(c); parts[i] = c;
+        }
+
+        final long t0 = System.nanoTime();
+        final double DUR = 0.55;   // seconds
+        javafx.animation.AnimationTimer anim = new javafx.animation.AnimationTimer(){
+            long last = t0;
+            public void handle(long now){
+                double t = (now - t0) / 1e9, dt = (now - last) / 1e9; last = now;
+                double k = Math.max(0, 1 - t / DUR);   // 1 -> 0: how much of the string is left
+                // retract the tether: its far (chip) end pulls back toward the core as k shrinks
+                if (tether != null){
+                    double dx = cxC - coreX, dy = cyC - coreY, len = Math.hypot(dx, dy);
+                    double px = len < 1 ? 0 : -dy / len, py = len < 1 ? 0 : dx / len;
+                    int SEG = 7; Double[] pts = new Double[(SEG + 1) * 2];
+                    for (int j = 0; j <= SEG; j++){
+                        double f = (double) j / SEG * k;
+                        double env = Math.sin(Math.PI * ((double) j / SEG));
+                        double off = 9 * env * Math.sin(t * 10 + j) * k;
+                        pts[j * 2] = coreX + dx * f + px * off; pts[j * 2 + 1] = coreY + dy * f + py * off;
+                    }
+                    tether.getPoints().setAll(pts);
+                }
+                // fly + fade the particles
+                for (int i = 0; i < P; i++){
+                    javafx.scene.shape.Circle c = parts[i];
+                    c.setLayoutX(c.getLayoutX() + vx[i] * dt);
+                    c.setLayoutY(c.getLayoutY() + vy[i] * dt + 55 * dt * t);   // a little gravity
+                    vx[i] *= 0.95; vy[i] *= 0.95;
+                    c.setOpacity(k);
+                    c.setRadius(Math.max(0.2, c.getRadius() * 0.98));
+                }
+                if (t >= DUR){
+                    stop();
+                    for (javafx.scene.shape.Circle c : parts) fxLayer.getChildren().remove(c);
+                    fxLayer.getChildren().remove(chip);
+                    if (tether != null) fxLayer.getChildren().remove(tether);
+                }
+            }
+        };
+        anim.start();
+    }
+
+    /** Drive the floating chips: each holds a FIXED anchor on the orb's LEFT arc (95°-265°, measured with 90°=top)
+     *  and just bobs/sways gently in place - like a moored boat rocking in wavy water. Confined to the left because
+     *  top/bottom/right are cramped, and hard-clamped so a chip may float over the orb but never covers the agent
+     *  rail. No orbiting. Runs only while chips exist. */
+    private void startWebChipAnimator(){
+        if (webChipAnimator != null) return;
+        webChipT0 = System.nanoTime();
+        webChipAnimator = new javafx.animation.AnimationTimer(){
+            long lastFrame = 0;
+            public void handle(long now){
+                if (RENDER_PAUSED) return;                    // window not visible -> don't animate the chips
+                if (now - lastFrame < 33_000_000L) return;   // ~30fps is plenty for the chips (halves the tether work)
+                lastFrame = now;
+                double t = (now - webChipT0) / 1e9;
+                double W = fxLayer.getWidth(), H = fxLayer.getHeight();
+                if (W <= 0 || H <= 0) return;
+                double cx = W / 2;
+                double orbR = Math.min(W, H) * 0.306;
+                // INVISIBLE BORDERS so chips never overlap other UI:
+                //  - left: right edge of the agent rail (chips never sit on the agents)
+                //  - top: below the status bar;  bottom: above the input/backends cluster
+                double leftBound = 14;
+                if (orbColumn != null && orbColumn.isVisible() && orbColumn.isManaged())
+                    leftBound = orbColumn.getBoundsInParent().getMaxX() + 16;
+                double yTop = 84, yBot = H - 120;
+                try { if (hudTop    != null) yTop = hudTop.getBoundsInParent().getMaxY() + 20; } catch (Exception ignore) {}
+                try { if (hudBottom != null) yBot = hudBottom.getBoundsInParent().getMinY() - 20; } catch (Exception ignore) {}
+                double coreX = cx, coreY = H / 2;                            // the orb's bright core = tether anchor
+                int n = webChips.size(), i = 0;
+                for (java.util.Map.Entry<javax.swing.JFrame, Node> en : webChips.entrySet()){
+                    Node chip = en.getValue();
+                    boolean dragging = Boolean.TRUE.equals(chip.getProperties().get("dragging"));
+                    double w = chip.getLayoutBounds().getWidth(), h = chip.getLayoutBounds().getHeight();
+                    double bobY  = 6 * Math.sin(t * 1.1 + i * 1.7);           // small bob
+                    double swayX = 4 * Math.sin(t * 0.7 + i * 2.3);
+                    double ccx, ccy, tetherP, jit;
+                    if (dragging){
+                        // hand tracks the chip: don't move it, but keep the string glued to its live position
+                        ccx = chip.getLayoutX() + w / 2; ccy = chip.getLayoutY() + h / 2;
+                        tetherP = 1; jit = 1;
+                    } else {
+                        double tcx, tcy;                                     // TARGET chip centre
+                        if (Boolean.TRUE.equals(chip.getProperties().get("placed"))){
+                            // dropped by the user -> float gently around exactly where they left it (no clamp)
+                            Object pxO = chip.getProperties().get("px"), pyO = chip.getProperties().get("py");
+                            double px = (pxO instanceof Number) ? ((Number) pxO).doubleValue() : cx;
+                            double py = (pyO instanceof Number) ? ((Number) pyO).doubleValue() : H / 2;
+                            tcx = px + swayX; tcy = py + bobY;
+                        } else {
+                            // auto-arranged: even vertical spacing on the left arc, clamped off the agent rail
+                            double y0 = yTop + h / 2, y1 = Math.max(yTop + h / 2, yBot - h / 2);
+                            double frac = (n == 1) ? 0.5 : (double) i / (n - 1);      // 0 (top) .. 1 (bottom)
+                            double ay = y0 + (y1 - y0) * frac;
+                            double bulge = Math.sin(Math.PI * frac);                  // 0 at ends, 1 in the middle
+                            double ax = cx - (orbR * 0.60 + bulge * orbR * 0.40);
+                            double lx = ax + swayX - w / 2;
+                            if (lx < leftBound) lx = leftBound;                       // never cover the agent rail
+                            tcx = lx + w / 2; tcy = ay + bobY;
+                        }
+                        // OPEN animation (birth clock): icon flies OUT of the core, then the string extends, then the current ramps in
+                        Object bornO = chip.getProperties().get("born");
+                        long born = (bornO instanceof Long) ? (Long) bornO : now;
+                        double p = Math.min(1, Math.max(0, (now - born) / 1e9 / 0.55));
+                        double ease = p * p * (3 - 2 * p);
+                        ccx = coreX + (tcx - coreX) * ease;
+                        ccy = coreY + (tcy - coreY) * ease;
+                        chip.setLayoutX(ccx - w / 2);
+                        chip.setLayoutY(ccy - h / 2);
+                        chip.setScaleX(0.25 + 0.75 * ease); chip.setScaleY(0.25 + 0.75 * ease);
+                        chip.setOpacity(Math.min(1, ease * 1.3));
+                        chip.setRotate(2 * Math.sin(t * 0.9 + i) * ease);
+                        tetherP = Math.min(1, Math.max(0, (p - 0.45) / 0.40));
+                        jit     = Math.min(1, Math.max(0, (p - 0.80) / 0.20));
+                    }
+
+                    // electric tether: a jagged polyline from the core to the chip, jittering perpendicular to itself
+                    javafx.scene.shape.Polyline tether = webTethers.get(en.getKey());
+                    if (tether != null){
+                        // in the CLOSE ZONE (right of the orb) the string crackles: bigger, faster jitter + hot glow,
+                        // as a warning that releasing here will close the window.
+                        boolean closeZone = ccx > coreX + orbR * 0.55;
+                        double amp  = closeZone ? 22 : 9;
+                        double freq = closeZone ? 17 : 7;
+                        double dx = ccx - coreX, dy = ccy - coreY, len = Math.hypot(dx, dy);
+                        double px = len < 1 ? 0 : -dy / len, py = len < 1 ? 0 : dx / len;   // unit perpendicular
+                        final int SEG = 7;
+                        Double[] pts = new Double[(SEG + 1) * 2];
+                        for (int j = 0; j <= SEG; j++){
+                            double f = (double) j / SEG * tetherP;           // only extend to tetherP (0 -> not yet formed)
+                            double env = Math.sin(Math.PI * ((double) j / SEG));
+                            double off = amp * env * Math.sin(t * freq + j * 0.9 + i * 1.3) * jit;
+                            pts[j * 2]     = coreX + dx * f + px * off;
+                            pts[j * 2 + 1] = coreY + dy * f + py * off;
+                        }
+                        tether.getPoints().setAll(pts);
+                        tether.setStrokeWidth(closeZone ? 1.9 : 1.1);
+                        // gradient: fades into the core's glow, bright near the icon; goes hot-white in the close zone
+                        double farX = coreX + dx * tetherP, farY = coreY + dy * tetherP;
+                        if (Math.hypot(farX - coreX, farY - coreY) > 2)
+                            tether.setStroke(new LinearGradient(coreX, coreY, farX, farY, false, CycleMethod.NO_CYCLE,
+                                new Stop(0.0, Color.web(AMBER, 0.0)),
+                                new Stop(closeZone ? 0.35 : 0.45, closeZone ? Color.web(BRIGHT, 0.45) : Color.web(AMBER, 0.10)),
+                                new Stop(1.0, closeZone ? Color.color(1, 1, 1, 1.0) : Color.web(BRIGHT, 0.9))));
+                        else tether.setStroke(Color.TRANSPARENT);
+                        // fractal lightning branching off the string, only in the close zone (flickers each frame)
+                        javafx.scene.shape.Path bGlow = webBoltGlow.get(en.getKey()), bCore = webBoltCore.get(en.getKey());
+                        if (bGlow != null && bCore != null){
+                            if (closeZone && tetherP > 0.5) buildStringBolts(bGlow, bCore, coreX, coreY, ccx, ccy);
+                            else if (!bCore.getElements().isEmpty()){ bGlow.getElements().clear(); bCore.getElements().clear(); }
+                        }
+                    }
+                    i++;
+                }
+            }
+        };
+        webChipAnimator.start();
+    }
+
+    /** Build fractal lightning off the string (core->chip): generate a set of jagged, forked bolts ONCE, then
+     *  stroke them into BOTH the glow layer and the core layer so each bolt has a hot white core in a fire halo -
+     *  the same two-pass look as the orb's bolts. Rebuilt every frame so it flickers like live current. */
+    private void buildStringBolts(javafx.scene.shape.Path glow, javafx.scene.shape.Path core, double coreX, double coreY, double chipX, double chipY){
+        double dx = chipX - coreX, dy = chipY - coreY, len = Math.hypot(dx, dy);
+        java.util.List<java.util.List<double[]>> strokes = new java.util.ArrayList<>();
+        if (len >= 3){
+            double px = -dy / len, py = dx / len;               // perpendicular to the string
+            double ux = dx / len, uy = dy / len;                // along the string
+            int NB = 4 + (int) (Math.random() * 3);             // 4-6 main bolts
+            for (int b = 0; b < NB; b++){
+                double fp = 0.25 + Math.random() * 0.68;        // where along the string it erupts
+                double bx = coreX + dx * fp, by = coreY + dy * fp;
+                double side = Math.random() < 0.5 ? -1 : 1;
+                double outLen = 26 + Math.random() * 55;        // longer, more energetic
+                double ex = bx + (px * side + ux * (Math.random() - 0.4) * 0.6) * outLen;
+                double ey = by + (py * side + uy * (Math.random() - 0.4) * 0.6) * outLen;
+                java.util.List<double[]> main = boltPoints(bx, by, ex, ey, outLen * 0.55, 5);
+                strokes.add(main);
+                // forks off the main bolt (1-2), themselves jagged
+                int forks = 1 + (int) (Math.random() * 2);
+                for (int f = 0; f < forks; f++){
+                    if (main.size() < 4) break;
+                    double[] fp0 = main.get(2 + (int) (Math.random() * (main.size() - 3)));
+                    double fex = fp0[0] + (px * side + (Math.random() - 0.5) * 1.4) * outLen * 0.5;
+                    double fey = fp0[1] + (py * side + (Math.random() - 0.5) * 1.4) * outLen * 0.5;
+                    strokes.add(boltPoints(fp0[0], fp0[1], fex, fey, outLen * 0.3, 4));
+                }
+            }
+        }
+        applyStrokes(glow.getElements(), strokes);
+        applyStrokes(core.getElements(), strokes);
+        double fl = 0.75 + 0.25 * Math.random();   // per-frame flicker in intensity
+        glow.setOpacity(fl); core.setOpacity(fl);
+    }
+
+    /** Clear a path's elements and re-emit the given jagged strokes as MoveTo/LineTo runs. */
+    private void applyStrokes(java.util.List<javafx.scene.shape.PathElement> els, java.util.List<java.util.List<double[]>> strokes){
+        els.clear();
+        for (java.util.List<double[]> s : strokes){
+            if (s.isEmpty()) continue;
+            els.add(new javafx.scene.shape.MoveTo(s.get(0)[0], s.get(0)[1]));
+            for (int k = 1; k < s.size(); k++) els.add(new javafx.scene.shape.LineTo(s.get(k)[0], s.get(k)[1]));
+        }
+    }
+
+    /** One fractal bolt from (x1,y1) to (x2,y2) as a jagged point list (recursive midpoint displacement). */
+    private java.util.List<double[]> boltPoints(double x1, double y1, double x2, double y2, double offset, int depth){
+        java.util.List<double[]> pts = new java.util.ArrayList<>();
+        pts.add(new double[]{ x1, y1 });
+        subdivideBolt(pts, x1, y1, x2, y2, offset, depth);
+        return pts;
+    }
+
+    private void subdivideBolt(java.util.List<double[]> pts, double x1, double y1, double x2, double y2, double offset, int depth){
+        if (depth <= 0){ pts.add(new double[]{ x2, y2 }); return; }
+        double mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+        double dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy);
+        double nx = len < 1 ? 0 : -dy / len, ny = len < 1 ? 0 : dx / len;
+        double o = (Math.random() - 0.5) * offset;
+        mx += nx * o; my += ny * o;
+        subdivideBolt(pts, x1, y1, mx, my, offset * 0.5, depth - 1);
+        subdivideBolt(pts, mx, my, x2, y2, offset * 0.5, depth - 1);
+    }
+
+    /** A flat, borderless HUD glyph button for the native web window's bar (amber glyph, brightens on hover). */
+    private javax.swing.JButton barButton(String glyph, java.awt.Color fg, java.awt.Color line){
+        final javax.swing.JButton b = new javax.swing.JButton(glyph);
+        final java.awt.Color base = fg, hot = java.awt.Color.WHITE;
+        b.setForeground(base);
+        b.setFont(new java.awt.Font("Menlo", java.awt.Font.PLAIN, 16));
+        b.setFocusPainted(false);
+        b.setContentAreaFilled(false);
+        b.setBorderPainted(false);
+        b.setBorder(javax.swing.BorderFactory.createEmptyBorder(0, 8, 0, 8));   // just spacing, no box
+        b.setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
+        b.addMouseListener(new java.awt.event.MouseAdapter(){
+            public void mouseEntered(java.awt.event.MouseEvent e){ b.setForeground(hot); }
+            public void mouseExited(java.awt.event.MouseEvent e){ b.setForeground(base); }
+        });
+        return b;
     }
 
     /** Show a YouTube results picker (modes 2/3): 3-5 clickable rows (title + channel); picking one plays it.
@@ -1388,7 +2591,7 @@ public class VyomUI extends Application {
      *  orb when it was the last frame. Idempotent (a frame not in the list is ignored). */
     private void closeFrame(MediaFrame mf){
         if (mf == null || !frames.remove(mf)) return;
-        boolean wasAudio = mf.hasAudio();
+        boolean wasAudio = mf.hasAudio() && !mf.silent;
         if (fullscreenFrame == mf) {
             fullscreenFrame = null; stopIdle(mf);
             if (rootStack != null) rootStack.setCursor(Cursor.DEFAULT);
@@ -2040,7 +3243,7 @@ public class VyomUI extends Application {
     private Region spacer(){ Region r=new Region(); HBox.setHgrow(r, Priority.ALWAYS); return r; }
 
     @Override
-    public void stop(){ if (wake != null) wake.stop(); ollama.shutdown(); }
+    public void stop(){ if (wake != null) wake.stop(); ollama.shutdown(); Chromium.get().shutdown(); }
 
     public static void main(String[] args){ launch(args); }
 }
