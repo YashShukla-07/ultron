@@ -108,8 +108,8 @@ public class Orb extends Canvas {
     private final double[] jRunX = new double[141], jRunY = new double[141];
     private static double jh(double s){ double x=Math.sin(s*127.1+311.7)*43758.5; return x-Math.floor(x); }
     private void buildJarvisScatter(){
-        jTexts=new double[70][7];
-        for(int i=0;i<70;i++){ double phi=Math.acos(2*rnd.nextDouble()-1), th0=rnd.nextDouble()*6.283, r=1.05+rnd.nextDouble()*0.1;
+        jTexts=new double[38][7];   // fewer labels -> elegant sparse data, not overlapping clutter
+        for(int i=0;i<38;i++){ double phi=Math.acos(2*rnd.nextDouble()-1), th0=rnd.nextDouble()*6.283, r=1.06+rnd.nextDouble()*0.12;
             jTexts[i]=new double[]{phi,th0,r,0.3+rnd.nextDouble()*0.5,(int)(rnd.nextDouble()*JCODE.length),0.0003+rnd.nextDouble()*0.0008,rnd.nextDouble()>0.5?1:-1}; }
         jDebris=new double[26][5];
         for(int i=0;i<26;i++) jDebris[i]=new double[]{1.2+rnd.nextDouble()*1.5,0.3+rnd.nextDouble(),(rnd.nextDouble()-0.5)*2,rnd.nextDouble()*6.283,rnd.nextDouble()>0.6?1:0};
@@ -294,7 +294,7 @@ public class Orb extends Canvas {
         // drifting code-text
         g.setFont(javafx.scene.text.Font.font("Menlo",9)); g.setTextAlign(javafx.scene.text.TextAlignment.CENTER);
         for(double[] tx:jTexts){ double th=tx[1]+T*tx[5]*tx[6]; double[] p=jProj(Math.sin(tx[0])*Math.cos(th)*tx[2],Math.cos(tx[0])*tx[2],Math.sin(tx[0])*Math.sin(th)*tx[2],R,cx,cy,rotY);
-            g.setFill(Color.color(1,0.59,0.18,clA(tx[3]*(0.35+0.65*(p[2]+1)/2)))); g.fillText(JCODE[(int)tx[4]],p[0],p[1]); }
+            g.setFill(Color.color(1,0.59,0.18,clA(tx[3]*0.9*Math.pow((p[2]+1)/2, 1.7)))); g.fillText(JCODE[(int)tx[4]],p[0],p[1]); }
         // fire-particle shell (dotted globe) - held STATIC (fixed rotation) while everything else spins
         for(int i=0;i<N;i++){ double[] p=jProj(ux[i]*0.5,uy[i]*0.5,uz[i]*0.5,R,cx,cy,0.2); double d=p[2],rim=1-Math.abs(d); boolean front=d>0;
             double sd=seed[i]/10.0, a=(front?0.6:0.18)*(0.15+0.85*Math.pow(rim,1.2))*(0.4+0.7*sd); if(a<0.05) continue;

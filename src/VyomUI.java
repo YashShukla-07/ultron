@@ -225,6 +225,7 @@ public class VyomUI extends Application {
                 if (toolLabel!=null) toolLabel.setText(vyom.toolCount()+" TOOLS");
                 addMsg("VYOM", "Core online. " + vyom.toolCount() + " tools ready.");
                 log("engine ready - " + vyom.toolCount() + " tools");
+                applyPhase("idle");   // boot done -> leave "BOOTING", show READY/IDLE (don't wait for a command)
                 startWakeWord();
             });
         }, "vyom-engine-init").start();
