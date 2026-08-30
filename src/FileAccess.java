@@ -9,13 +9,19 @@ public class FileAccess {
 
     public FileAccess() {
         String home = System.getProperty("user.home");
-        allow(home + "/vyom-workspace");
-        allow(home + "/Desktop/ALPHAP");
+        allow(AppDirs.workspace());
         // common places real documents live, so Vyom can read them (writes/deletes
         // there still require approval via the Gate)
         allow(home + "/Documents");
         allow(home + "/Downloads");
         allow(home + "/Desktop");
+        // extra roots for other setups, colon- or comma-separated (portable, no hardcoded personal dirs)
+        String extra = Env.get("VYOM_ALLOWED_DIRS");
+        if (extra != null && !extra.isBlank())
+            for (String d : extra.split("[:,]+")) {
+                String t = d.strip();
+                if (!t.isEmpty()) allow(t.replaceFirst("^~", home));
+            }
     }
 
     public final void allow(String dir) {

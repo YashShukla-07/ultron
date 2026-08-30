@@ -41,6 +41,9 @@ javac --module-path "$FXMP" --add-modules javafx.controls,javafx.graphics,javafx
       --add-exports java.desktop/com.apple.eawt=ALL-UNNAMED --add-exports java.desktop/com.apple.eawt.event=ALL-UNNAMED -cp "$LIBCP" \
       -d "$BUILD/classes" src/*.java
 
+echo "==> test (gate the build on the unit suite)"
+java -cp "$BUILD/classes" Tests || { echo "!! tests failed - aborting build"; exit 1; }
+
 echo "==> jar (main class VyomUI + Class-Path to bundled libs)"
 cp lib/*.jar lib/jcef/*.jar "$BUILD/input"/       # ship the extra jars (PDFBox + JCEF) next to vyom.jar
 CP_LINE="Class-Path:"; for j in lib/*.jar lib/jcef/*.jar; do CP_LINE="$CP_LINE $(basename "$j")"; done

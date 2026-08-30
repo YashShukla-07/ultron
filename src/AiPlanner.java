@@ -180,6 +180,7 @@ public class AiPlanner {
     }
 
     private String buildPrompt(String catalog, String goal, String errorNote) {
+        String scripts = AppDirs.scripts();   // no hardcoded personal path in the example commands
         return "You convert a goal into steps for a tool-running system.\n"
                 + "UNDERSTAND THE USER'S INTENT from natural, casual, everyday language - never require exact "
                 + "keywords or command words. People phrase things loosely; figure out what they actually WANT and "
@@ -210,11 +211,11 @@ public class AiPlanner {
                 + "Example - goal: reset the wifi adapter in kali\n"
                 + "shell.run | command=sudo modprobe -r rtl8xxxu && sudo modprobe rtl8xxxu | where=kali\n\n"
                 + "Example - goal: crack subhash both (or: crack wifi <name>, crack <name> hashcat)\n"
-                + "shell.run | command=~/ALPHAP/ultron/scripts/crack-launch.sh subhash both\n\n"
+                + "shell.run | command=" + scripts + "/crack-launch.sh subhash both\n\n"
                 + "Example - goal: checklink <url> (or: check this link <url>, is this link safe <url>, scan <url>)\n"
                 + "link.check | url=<url>\n\n"
                 + "Example - goal: connect oppo (or: connect my oppo, oppo, open oppo)\n"
-                + "shell.run | command=~/ALPHAP/ultron/scripts/pass.sh\n\n"
+                + "shell.run | command=" + scripts + "/pass.sh\n\n"
                 + "Example - goal: what's on my screen (or: read the error on my screen, what does my screen say)\n"
                 + "screen.read | question=What is currently shown on the screen? Read all visible text and describe it.\n\n"
                 + "Example - goal: find my notes file and tell me what's in it\n"
@@ -272,7 +273,7 @@ public class AiPlanner {
                 + "- DELEGATE a big self-contained sub-task with agent.run (task=…) when it deserves its own focused mini-plan (e.g. 'research X and summarise'); don't use it for simple one-tool actions, and it can't be nested.\n"
                 + "- To run a security tool or ANY command inside Kali Linux (nmap, aircrack-ng, airodump-ng, tshark, gobuster, etc.), use shell.run with where=kali.\n"
                 + "- To check if a link/URL is a scam or safe (goal has 'checklink', 'check this link', 'is this link safe', 'scan link'), run: link.check | url=<url>  Pass the actual URL. This analyzes the link safely WITHOUT opening it and opens a visual safety report inside Vyom.\n"
-                + "- To crack a wifi password (goal starts with 'crack'), run: console.run | command=~/ALPHAP/ultron/scripts/vyom-crack.sh '<name>' <method> | title=wifi crack <name>  (method = wordlist, rules, hybrid, brute, or both). This runs in a live console INSIDE Vyom that you can type into (for the adapter/ENTER prompts). Do NOT use crack-launch.sh or where=kali.\n"
+                + "- To crack a wifi password (goal starts with 'crack'), run: console.run | command=" + scripts + "/vyom-crack.sh '<name>' <method> | title=wifi crack <name>  (method = wordlist, rules, hybrid, brute, or both). This runs in a live console INSIDE Vyom that you can type into (for the adapter/ENTER prompts). Do NOT use crack-launch.sh or where=kali.\n"
                 + "- For the current time or date, always use clock.now, never ask.\n"
                 + "- To locate a file by name, use fs.find with a plain name (no wildcards like *).\n"
                 + "- To CHANGE PART of an existing file, use fs.edit with path, old (the exact snippet to find - must be unique), and new (the replacement). Use fs.write ONLY to create a new file or replace one entirely - never fs.write to make a small change.\n"
@@ -311,7 +312,7 @@ public class AiPlanner {
             if (line.isEmpty() || line.startsWith("```") || line.equalsIgnoreCase("NONE")) continue;
             String[] parts = line.split("\\|");
             String tool = parts[0].strip();
-            if (tool.isEmpty()) continue;
+            if (tool.isEmpty() || !KNOWN_TOOLS.contains(tool)) continue;   // skip prose / stray lines
             Map<String, Object> args = new LinkedHashMap<>();
             for (int i = 1; i < parts.length; i++) {
                 String piece = parts[i].strip();

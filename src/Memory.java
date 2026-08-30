@@ -11,12 +11,19 @@ public class Memory {
     private final List<String> facts = new ArrayList<>();
 
     public Memory() {
-        this.file = Paths.get(System.getProperty("user.home"), "vyom-workspace", "memory.txt");
+        this.file = Paths.get(AppDirs.workspace(), "memory.txt");
         load();
     }
 
+    private static final int MAX = 200;   // cap so the store (dumped/retrieved each turn) can't grow forever
+
     public void remember(String fact) {
-        facts.add(fact);
+        if (fact == null) return;
+        String f = fact.strip();
+        if (f.isEmpty()) return;
+        facts.remove(f);                  // dedup: a repeat moves to the most-recent end, not a duplicate
+        facts.add(f);
+        while (facts.size() > MAX) facts.remove(0);
         save();
     }
 

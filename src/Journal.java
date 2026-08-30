@@ -15,7 +15,7 @@ public class Journal {
     private final Path planFile;
 
     public Journal(String runId) {
-        Path dir = Paths.get(System.getProperty("user.home"), "vyom-workspace", "runs");
+        Path dir = Paths.get(AppDirs.workspace(), "runs");
         this.logFile = dir.resolve(runId + ".log");
         this.planFile = dir.resolve(runId + ".plan");
     }
@@ -96,7 +96,7 @@ public class Journal {
 
     public static List<String> listRuns() {
         List<String> ids = new ArrayList<>();
-        Path dir = Paths.get(System.getProperty("user.home"), "vyom-workspace", "runs");
+        Path dir = Paths.get(AppDirs.workspace(), "runs");
         if (!Files.exists(dir)) return ids;
         try {
             Files.list(dir)

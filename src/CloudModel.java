@@ -156,11 +156,16 @@ public class CloudModel {
             }
 
             HttpResponse<String> res = Kavach.I.callApi(http, b.build(), HttpResponse.BodyHandlers.ofString());
-            if (res.statusCode() != 200) return "";
+            if (res.statusCode() != 200) {
+                System.out.println("  [" + name + "] HTTP " + res.statusCode()   // surface, don't swallow
+                    + " - " + res.body().replaceAll("\\s+", " ").strip());
+                return "";
+            }
             return anthropic ? extractAnthropic(res.body())
                  : gemini    ? extractGemini(res.body())
                              : extractOpenAI(res.body());
         } catch (Exception e) {
+            System.out.println("  [" + name + "] request error: " + e.getMessage());
             return "";
         }
     }

@@ -1,0 +1,81 @@
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Tests - a tiny, dependency-free assertion runner for Vyom's core pure logic (docs/JARVIS-ROADMAP.md A1).
+ * Not part of the app (VyomUI is the entry point); run it directly:
+ *   java --module-path <fx> --add-modules ... -cp build/classes:lib/* Tests
+ * Prints PASS/FAIL per check and exits non-zero if anything fails, so it can gate a build.
+ */
+public class Tests {
+
+    private static int passed = 0, failed = 0;
+
+    public static void main(String[] args) {
+        parse_singleStep();
+        parse_multiStep_and_refs();
+        parse_ignoresProseAndFences();
+        relevance_tokensAndScore();
+        stepBudget_stepCap();
+        runContext_traceIndexAndRender();
+        conversation_compactsAndKeepsWindow();
+
+        System.out.println("\n" + passed + " passed, " + failed + " failed");
+        if (failed > 0) System.exit(1);
+    }
+
+    // ---- AiPlanner.parse ----
+    private static void parse_singleStep() {
+        List<Step> s = AiPlanner.parse("app.open | name=Safari");
+        check("parse: one step", s.size() == 1 && s.get(0).tool().equals("app.open")
+                && "Safari".equals(s.get(0).args().get("name")));
+    }
+    private static void parse_multiStep_and_refs() {
+        List<Step> s = AiPlanner.parse("fs.find | name=notes\nfs.read | path=${1}\nask | question=say: ${2}");
+        check("parse: three steps", s.size() == 3);
+        check("parse: ${n} kept verbatim", "${1}".equals(s.get(1).args().get("path")));
+    }
+    private static void parse_ignoresProseAndFences() {
+        List<Step> s = AiPlanner.parse("```\nHere is the plan:\nclock.now\n```");
+        check("parse: skips prose + fences, keeps tool", s.size() == 1 && s.get(0).tool().equals("clock.now"));
+    }
+
+    // ---- Relevance ----
+    private static void relevance_tokensAndScore() {
+        var q = Relevance.tokens("open my Safari browser");
+        check("relevance: drops short words", q.contains("safari") && q.contains("browser") && !q.contains("my"));
+        check("relevance: overlap score", Relevance.score("User prefers the Safari browser", q) == 2);
+        check("relevance: no overlap = 0", Relevance.score("something unrelated", q) == 0);
+    }
+
+    // ---- StepBudget ----
+    private static void stepBudget_stepCap() {
+        StepBudget b = StepBudget.forLoop(2, 60);
+        check("budget: fresh not exhausted", !b.exhausted());
+        b.tick(); b.tick();
+        check("budget: exhausted at cap", b.exhausted());
+    }
+
+    // ---- RunContext ----
+    private static void runContext_traceIndexAndRender() {
+        RunContext c = new RunContext(new java.util.LinkedHashMap<>(), StepBudget.unlimited());
+        check("ctx: first index is 1", c.nextIndex() == 1);
+        c.record("fs.find", Map.of("name", "notes"), true, "/Users/x/notes.txt");
+        check("ctx: index advances", c.nextIndex() == 2);
+        check("ctx: trace renders result", c.renderTrace().contains("fs.find") && c.renderTrace().contains("notes.txt"));
+    }
+
+    // ---- Conversation compaction ----
+    private static void conversation_compactsAndKeepsWindow() {
+        Conversation c = new Conversation();
+        for (int i = 0; i < 25; i++) c.add("ask number " + i, "answer " + i);
+        String flow = c.flowContext();
+        check("conv: recent turn present", flow.contains("ask number 24"));
+        check("conv: old turn summarized (not verbatim in window)", flow.contains("Earlier in this session"));
+    }
+
+    private static void check(String name, boolean ok) {
+        System.out.println((ok ? "PASS  " : "FAIL  ") + name);
+        if (ok) passed++; else failed++;
+    }
+}

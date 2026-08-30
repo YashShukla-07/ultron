@@ -228,6 +228,9 @@ public class VyomEngine {
             if (s == WorkflowEngine.StepStatus.FAILED || s == WorkflowEngine.StepStatus.DECLINED) return false;
         }
         if (!allowLoop) return true;
+        // If the seed plan already synthesized the final answer (ends in `ask`), the goal is served -
+        // don't spend a round-trip just to hear "DONE". Any other ending enters the agentic continuation.
+        if (!plan.isEmpty() && "ask".equals(plan.get(plan.size() - 1).tool())) return true;
 
         // Phase 2 - observe results and take follow-up steps, exactly like an agent turn
         while (!ctx.budget().exhausted()) {

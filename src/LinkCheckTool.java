@@ -30,8 +30,7 @@ public class LinkCheckTool implements Tool {
         String url = u.toString().strip();
         if (url.isEmpty()) return ToolResult.fail("empty url");
 
-        String home = System.getProperty("user.home");
-        File script = new File(home, "ALPHAP/ultron/scripts/checklink.py");
+        File script = new File(AppDirs.scripts(), "checklink.py");
         if (!script.exists()) return ToolResult.fail("checklink.py not found at " + script.getPath());
 
         // a macOS .app bundle launched from Finder has a minimal PATH and can't resolve a bare

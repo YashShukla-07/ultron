@@ -18,7 +18,7 @@ public class Lessons {
     private final Deque<String> lessons = new ArrayDeque<>();
 
     public Lessons() {
-        this.file = Paths.get(System.getProperty("user.home"), "vyom-workspace", "lessons.txt");
+        this.file = Paths.get(AppDirs.workspace(), "lessons.txt");
         load();
     }
 

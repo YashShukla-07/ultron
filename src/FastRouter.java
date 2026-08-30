@@ -81,7 +81,7 @@ public final class FastRouter {
             String rest = goalRaw.strip().replaceFirst("(?i)^(lab portal|captive portal|portal)\\s*", "").strip();
             String ssid = rest.isEmpty() ? "VYOM-LAB" : rest;
             Map<String, Object> a = new LinkedHashMap<>();
-            a.put("command", "~/ALPHAP/ultron/scripts/lab-portal.sh '" + ssid + "'");
+            a.put("command", AppDirs.scripts() + "/lab-portal.sh '" + ssid + "'");
             a.put("title", "captive-portal lab " + ssid);
             List<Step> s = new ArrayList<>(); s.add(new Step("console.run", a)); return s;
         }
@@ -96,11 +96,11 @@ public final class FastRouter {
                 Map<String, Object> a = new LinkedHashMap<>();
                 if (method.matches("evil2?|eviltwin|twin|portal|lab")) {
                     // "crack <ssid> evil2" -> the SAFE captive-portal lab (no password capture, no deauth)
-                    a.put("command", "~/ALPHAP/ultron/scripts/lab-portal.sh '" + name + "'");
+                    a.put("command", AppDirs.scripts() + "/lab-portal.sh '" + name + "'");
                     a.put("title", "captive-portal lab " + name);
                 } else {
                     if (!method.matches("wordlist|rules|hybrid|combinator|combo|masks|mask|prince|hcmask|john|brute|smart|nobrute|bench|benchmark|both|all")) method = "smart";
-                    a.put("command", "~/ALPHAP/ultron/scripts/vyom-crack.sh '" + name + "' " + method);
+                    a.put("command", AppDirs.scripts() + "/vyom-crack.sh '" + name + "' " + method);
                     a.put("title", "wifi crack " + name);
                 }
                 List<Step> s = new ArrayList<>(); s.add(new Step("console.run", a)); return s;
