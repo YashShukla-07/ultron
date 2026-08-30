@@ -282,6 +282,12 @@ public class VyomEngine {
             case "app.open":      return "open app";
             case "app.close":     return "close app";
             case "youtube.play":  return "youtube";
+            case "photo.show":    return "show photo";
+            case "video.show":    return "play video";
+            case "link.check":    return "check link";
+            case "clock.now":     return "check time";
+            case "disk.free":     return "check disk";
+            case "agent.run":     return "delegate";
             case "ask":           return "answer";
             default:              return tool;
         }
@@ -308,6 +314,12 @@ public class VyomEngine {
             case "app.open":      return "Opening the app…";
             case "app.close":     return "Closing the app…";
             case "youtube.play":  return "Finding it on YouTube…";
+            case "photo.show":    return "Opening the photo…";
+            case "video.show":    return "Playing the video…";
+            case "link.check":    return "Checking the link…";
+            case "clock.now":     return "Checking the time…";
+            case "disk.free":     return "Checking disk space…";
+            case "agent.run":     return "Handing off a sub-task…";
             case "ask":           return "Putting it together…";
             default:              return "Working…";
         }

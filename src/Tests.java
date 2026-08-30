@@ -19,6 +19,7 @@ public class Tests {
         stepBudget_stepCap();
         runContext_traceIndexAndRender();
         conversation_compactsAndKeepsWindow();
+        edit_uniqueMissingAmbiguousMultiline();
 
         System.out.println("\n" + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
@@ -72,6 +73,17 @@ public class Tests {
         String flow = c.flowContext();
         check("conv: recent turn present", flow.contains("ask number 24"));
         check("conv: old turn summarized (not verbatim in window)", flow.contains("Earlier in this session"));
+    }
+
+    // ---- EditTool pure core ----
+    private static void edit_uniqueMissingAmbiguousMultiline() {
+        check("edit: unique replace", "hello world".equals(EditTool.applyUniqueEdit("hello there", "there", "world")));
+        check("edit: missing -> null", EditTool.applyUniqueEdit("abc", "zzz", "x") == null);
+        check("edit: ambiguous -> null", EditTool.applyUniqueEdit("a a", "a", "b") == null);
+        check("edit: count non-overlapping", EditTool.count("aaaa", "aa") == 2);
+        check("edit: count zero", EditTool.count("abc", "x") == 0);
+        check("edit: multiline snippet", "x\nY\nz".equals(EditTool.applyUniqueEdit("x\nold\nz", "old", "Y")));
+        check("edit: literal not regex", "a.c".equals(EditTool.applyUniqueEdit("a[b]c", "[b]", ".")));
     }
 
     private static void check(String name, boolean ok) {

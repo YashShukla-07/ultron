@@ -42,19 +42,31 @@ public class EditTool implements Tool {
 
         try {
             String text = Files.readString(target);
-            int first = text.indexOf(oldS);
-            if (first < 0) return ToolResult.fail("couldn't find that exact text in " + target.getFileName());
-            // count occurrences - refuse an ambiguous edit rather than change the wrong one
-            int count = 0, i = 0;
-            while ((i = text.indexOf(oldS, i)) >= 0) { count++; i += oldS.length(); }
-            if (count > 1)
-                return ToolResult.fail("that text appears " + count + " times in " + target.getFileName()
+            int n = count(text, oldS);
+            if (n == 0) return ToolResult.fail("couldn't find that exact text in " + target.getFileName());
+            if (n > 1) return ToolResult.fail("that text appears " + n + " times in " + target.getFileName()
                         + " - include more surrounding context so it's unique");
-            String updated = text.substring(0, first) + newS + text.substring(first + oldS.length());
-            Files.writeString(target, updated);
+            Files.writeString(target, applyUniqueEdit(text, oldS, newS));
             return ToolResult.ok("edited " + target);
         } catch (IOException e) {
             return ToolResult.fail("io error (is it a text file?): " + e.getMessage());
         }
+    }
+
+    /** count NON-overlapping occurrences of {@code sub} in {@code text}. */
+    static int count(String text, String sub) {
+        if (sub.isEmpty()) return 0;
+        int n = 0, i = 0;
+        while ((i = text.indexOf(sub, i)) >= 0) { n++; i += sub.length(); }
+        return n;
+    }
+
+    /** replace the SOLE occurrence of {@code old} with {@code repl}; returns null if it's missing or not
+     *  unique. Pure string logic (no I/O), so it can be unit-tested directly. Not regex - literal text. */
+    static String applyUniqueEdit(String text, String old, String repl) {
+        int first = text.indexOf(old);
+        if (first < 0) return null;
+        if (text.indexOf(old, first + old.length()) >= 0) return null;   // a second occurrence -> ambiguous
+        return text.substring(0, first) + repl + text.substring(first + old.length());
     }
 }
