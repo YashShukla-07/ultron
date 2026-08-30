@@ -334,20 +334,28 @@ public class VyomUI extends Application {
         activityScroll.setMinHeight(150); activityScroll.setMaxHeight(170);
         VBox activityCard = titledCard("ACTIVITY", activityScroll);
 
-        VBox rail = new VBox(12, proc, chatCard, activityCard);
+        // ---------- BACKENDS: run targets, docked under ACTIVITY (click a chip -> terminal in a frame) ----------
+        Label localChip = backendChip("LOCAL");
+        kaliChip  = backendChip("KALI");
+        phoneChip = backendChip("PHONE");
+        HBox backends = new HBox(8, localChip, kaliChip, phoneChip);
+        backends.setAlignment(Pos.CENTER);
+        backends.setPadding(new Insets(2, 0, 2, 0));
+        // LOCAL is always available; kali/phone light up if configured
+        setChip(localChip, true);
+        setChip(kaliChip,  hasEnv("KALI_HOST"));
+        setChip(phoneChip, hasEnv("PHONE_HOST"));
+        // click a backend chip -> open an interactive terminal for that machine inside a Vyom frame
+        for (Label bc : new Label[]{ localChip, kaliChip, phoneChip }) {
+            bc.setCursor(Cursor.HAND);
+            String where = ((String) bc.getUserData()).toLowerCase();
+            bc.setOnMouseClicked(e -> openTerminal(where));
+        }
+
+        VBox rail = new VBox(12, proc, chatCard, activityCard, backends);
         rail.setPadding(new Insets(12));
         rail.setPrefWidth(360);
         rail.setPickOnBounds(false);
-
-        // ---------- BOTTOM: backends + voice ----------
-        kaliChip  = backendChip("KALI");
-        phoneChip = backendChip("PHONE");
-        HBox backends = new HBox(8, backendChip("LOCAL"), kaliChip, phoneChip);
-        backends.setAlignment(Pos.CENTER);
-        // LOCAL is always available; kali/phone light up if configured
-        setChip(backends.getChildren().get(0), true);
-        setChip(kaliChip,  hasEnv("KALI_HOST"));
-        setChip(phoneChip, hasEnv("PHONE_HOST"));
 
         voiceState = new Label("TAP TO SPEAK");
         voiceState.setStyle("-fx-font-size:12px;-fx-text-fill:"+AMBER+";-fx-font-family:"+MONO+";");
@@ -395,7 +403,7 @@ public class VyomUI extends Application {
             if (wake != null && !txt.isEmpty()) { wake.setPaused(true); wake.disarm(); }
         });
 
-        VBox voice = new VBox(10, backends, voiceState, mic, cmd);
+        VBox voice = new VBox(10, voiceState, mic, cmd);
         voice.setAlignment(Pos.CENTER);
         voice.setPadding(new Insets(0,0,22,0));
 
@@ -2619,6 +2627,62 @@ public class VyomUI extends Application {
      *  process stdin (for "press ENTER"/replug prompts), a — minimizes to a chip, ✕ stops+closes, and the
      *  final result is posted to the chat. Self-contained (its own frame in fxLayer; never a MediaFrame). */
     private void runInConsole(String title, String command){
+        openConsole(title, new String[]{ "/bin/bash", "-lc", command }, "$ " + command, true);
+    }
+
+    /** Click a backend chip -> open an interactive terminal for that machine (local shell / kali / phone).
+     *  We force a plain one-line prompt (a TextArea is not a VT100 emulator, so a themed zsh prompt with
+     *  right-prompts + cursor moves renders as garbage). Remote shells get PS1 set over the ssh command. */
+    private void openTerminal(String where){
+        // remote: force a clean `dir $ ` prompt and a plain bash, so nothing emits cursor-positioning escapes
+        final String REMOTE_INIT = "PS1='\\w \\$ '; export PS1; exec bash --norc -i 2>/dev/null || exec sh -i";
+        String title, banner; String[] argv;
+        if ("kali".equals(where)) {
+            String host = Env.get("KALI_HOST");
+            if (host == null || host.isBlank()) { addMsg("VYOM", "Kali isn't configured (KALI_HOST not set)."); return; }
+            host = host.strip();
+            title  = "KALI · " + host;
+            banner = "• ssh " + host + " …";
+            argv   = new String[]{ "ssh", "-tt", "-o", "StrictHostKeyChecking=no", "-o", "ConnectTimeout=12", host, REMOTE_INIT };
+        } else if ("phone".equals(where)) {
+            String host = Env.get("PHONE_HOST");
+            if (host == null || host.isBlank()) { addMsg("VYOM", "Phone isn't configured (PHONE_HOST not set)."); return; }
+            host = host.strip();
+            String port = Env.get("PHONE_PORT"); port = (port == null || port.isBlank()) ? "8022" : port.strip();
+            title  = "PHONE · " + host;
+            banner = "• ssh -p " + port + " " + host + " …";
+            argv   = new String[]{ "ssh", "-tt", "-p", port, "-o", "StrictHostKeyChecking=no", "-o", "ConnectTimeout=12", host, REMOTE_INIT };
+        } else {   // local Mac shell: a real PTY (via `script`) running plain bash with a clean prompt
+            title  = "LOCAL · bash";
+            banner = "• local shell";
+            String rc = writeTermRc();
+            argv = (rc != null)
+                ? new String[]{ "/usr/bin/script", "-q", "/dev/null", "/bin/bash", "--rcfile", rc, "-i" }
+                : new String[]{ "/usr/bin/script", "-q", "/dev/null", "/bin/bash", "-i" };
+        }
+        openConsole(title, argv, banner, false);
+    }
+
+    /** write a throwaway bashrc that sets a plain prompt + a couple of niceties, so the local terminal is tidy. */
+    private String writeTermRc(){
+        try {
+            java.io.File f = java.io.File.createTempFile("vyom-term", ".sh");
+            f.deleteOnExit();
+            java.nio.file.Files.writeString(f.toPath(),
+                "[ -f ~/.profile ] && . ~/.profile 2>/dev/null\n" +
+                "unset PROMPT_COMMAND\n" +
+                "export CLICOLOR=1\n" +
+                "PS1='\\w \\$ '\n");
+            return f.getAbsolutePath();
+        } catch (Exception e) { return null; }
+    }
+
+    /**
+     * Shared live-console frame: streams a process's PTY/stdout into a draggable Vyom frame with a stdin field.
+     * localEcho=true (console.run tasks, no PTY) echoes what you type; false (interactive PTY terminals) lets
+     * the shell echo instead. Reads raw chars (not lines) so prompts with no trailing newline still appear.
+     */
+    private void openConsole(String title, String[] argv, String banner, boolean localEcho){
         if (fxLayer == null || fxLayer.getWidth() <= 0) { addMsg("VYOM", "Can't open a console right now."); return; }
         double W = fxLayer.getWidth(), H = fxLayer.getHeight();
 
@@ -2629,7 +2693,7 @@ public class VyomUI extends Application {
         VBox.setVgrow(out, Priority.ALWAYS);
 
         TextField in = new TextField();
-        in.setPromptText("type + Enter to answer the task (e.g. just Enter to continue)…");
+        in.setPromptText("type + Enter…");
         in.setStyle("-fx-control-inner-background:#140a04;-fx-background-color:#140a04;-fx-text-fill:"+BRIGHT+";"
                   + "-fx-font-family:"+MONO+";-fx-font-size:11px;-fx-border-color:"+STROKE+";-fx-border-radius:8;-fx-background-radius:8;");
 
@@ -2661,41 +2725,44 @@ public class VyomUI extends Application {
 
         Process proc; java.io.BufferedWriter writer;
         try {
-            ProcessBuilder pb = new ProcessBuilder("/bin/bash", "-lc", command);
+            ProcessBuilder pb = new ProcessBuilder(argv);
             pb.redirectErrorStream(true);
+            pb.environment().put("TERM", "xterm-256color");
             proc = pb.start();
             writer = new java.io.BufferedWriter(new java.io.OutputStreamWriter(proc.getOutputStream()));
         } catch (Exception ex) {
             out.appendText("Failed to start: " + ex.getMessage() + "\n");
-            addMsg("VYOM", "Couldn't start the task: " + ex.getMessage());
+            addMsg("VYOM", "Couldn't start the terminal: " + ex.getMessage());
             return;
         }
         final Process fproc = proc; final java.io.BufferedWriter fwriter = writer;
-        out.appendText("$ " + command + "\n");
+        if (banner != null && !banner.isBlank()) out.appendText(banner + "\n");
 
         in.setOnAction(e -> {
             String line = in.getText(); in.clear();
             try { fwriter.write(line); fwriter.newLine(); fwriter.flush(); } catch (Exception ignored) {}
-            out.appendText(line + "\n"); out.setScrollTop(Double.MAX_VALUE);
+            if (localEcho) { out.appendText(line + "\n"); out.setScrollTop(Double.MAX_VALUE); }
         });
 
         final StringBuilder tail = new StringBuilder();
         Thread reader = new Thread(() -> {
-            try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(fproc.getInputStream()))) {
-                String ln;
-                while ((ln = br.readLine()) != null) {
-                    final String l = ln;
-                    synchronized (tail) { tail.append(l).append('\n'); if (tail.length() > 6000) tail.delete(0, tail.length() - 6000); }
-                    Platform.runLater(() -> { out.appendText(l + "\n"); out.setScrollTop(Double.MAX_VALUE); });
+            try (java.io.InputStreamReader r = new java.io.InputStreamReader(fproc.getInputStream())) {
+                char[] buf = new char[2048]; int n;
+                while ((n = r.read(buf)) != -1) {
+                    final String chunk = stripAnsi(new String(buf, 0, n));
+                    if (chunk.isEmpty()) continue;
+                    synchronized (tail) { tail.append(chunk); if (tail.length() > 8000) tail.delete(0, tail.length() - 8000); }
+                    Platform.runLater(() -> { out.appendText(chunk); out.setScrollTop(Double.MAX_VALUE); });
                 }
             } catch (Exception ignored) {}
             int code; try { code = fproc.waitFor(); } catch (Exception e) { code = -1; }
             final int fcode = code;
             Platform.runLater(() -> {
-                in.setDisable(true); in.setPromptText("task finished (exit " + fcode + ")");
-                ttl.setText("● " + title + "  (done)");
+                in.setDisable(true); in.setPromptText("session ended (exit " + fcode + ")");
+                ttl.setText("● " + title + "  (closed)");
                 String result; synchronized (tail) { result = extractConsoleResult(tail.toString()); }
-                addMsg("VYOM", result != null ? result : (title + " finished (exit " + fcode + ")."));
+                if (result != null) addMsg("VYOM", result);
+                else if (localEcho) addMsg("VYOM", title + " finished (exit " + fcode + ").");
             });
         }, "vyom-console");
         reader.setDaemon(true); reader.start();
@@ -2703,7 +2770,7 @@ public class VyomUI extends Application {
         final StackPane[] chip = new StackPane[1];
         minB.setOnAction(e -> {
             frame.setVisible(false); frame.setManaged(false);
-            Label c = mono("▶ " + title + "  (running — click to open)", 10, BRIGHT);
+            Label c = mono("▶ " + title + "  (click to open)", 10, BRIGHT);
             HBox cb = new HBox(c); cb.setPadding(new Insets(6, 12, 6, 12));
             cb.setStyle("-fx-background-color:rgba(10,6,3,0.92);-fx-background-radius:14;"
                       + "-fx-border-color:"+AMBER+";-fx-border-width:1;-fx-border-radius:14;-fx-cursor:hand;");
@@ -2713,10 +2780,20 @@ public class VyomUI extends Application {
             chip[0] = cs; fxLayer.getChildren().add(cs);
         });
         clsB.setOnAction(e -> {
+            try { fwriter.write("exit\n"); fwriter.flush(); } catch (Exception ignored) {}
             try { fproc.destroy(); } catch (Exception ignored) {}
             if (chip[0] != null) fxLayer.getChildren().remove(chip[0]);
             fxLayer.getChildren().remove(frame);
         });
+    }
+
+    /** strip the common ANSI escape sequences so an interactive PTY renders cleanly in the TextArea. */
+    private static String stripAnsi(String s){
+        if (s == null || s.isEmpty()) return "";
+        s = s.replaceAll("\u001B\\][^\u0007]*\u0007", "");            // OSC ... BEL  (e.g. window-title sets)
+        s = s.replaceAll("\u001B\\[[0-9;?=]*[ -/]*[@-~]", "");     // CSI          (colors, cursor moves)
+        s = s.replaceAll("[\u0007\u000E\u000F\u0008]", "");         // bell, shift-out/in, backspace
+        return s.replace("\r", "");
     }
 
     /** pull the headline result line out of a finished task's output for the chat (wifi-crack aware). */

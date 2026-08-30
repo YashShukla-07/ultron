@@ -101,6 +101,40 @@ public class Orb extends Canvas {
 
     /** the main orb: full detail, untinted. Shell trimmed 3000 -> 1000 particles (cuts CPU; GPU is compositor-bound,
      *  not particle-bound), with the draw's rim emphasis raised so 1000 read as dense at the visible edge. */
+    // ---- JARVIS build: extra layers (code-text sprites, orbiting debris, dust). Cage + shell reuse the existing
+    //      fields. Scatter is deterministic (seeded rnd) so it's stable across frames. ----
+    private static final String[] JCODE = {"sys.init()","0xFF3A","malloc()",">>SCAN","ACK","hash256","core.0","RDY","AES256","200 OK","fork()","fn main","spawn()","IRQ 0x7","DMA"};
+    private double[][] jTexts, jDebris, jDust;
+    private final double[] jRunX = new double[141], jRunY = new double[141];
+    private static double jh(double s){ double x=Math.sin(s*127.1+311.7)*43758.5; return x-Math.floor(x); }
+    private void buildJarvisScatter(){
+        jTexts=new double[70][7];
+        for(int i=0;i<70;i++){ double phi=Math.acos(2*rnd.nextDouble()-1), th0=rnd.nextDouble()*6.283, r=1.05+rnd.nextDouble()*0.1;
+            jTexts[i]=new double[]{phi,th0,r,0.3+rnd.nextDouble()*0.5,(int)(rnd.nextDouble()*JCODE.length),0.0003+rnd.nextDouble()*0.0008,rnd.nextDouble()>0.5?1:-1}; }
+        jDebris=new double[26][5];
+        for(int i=0;i<26;i++) jDebris[i]=new double[]{1.2+rnd.nextDouble()*1.5,0.3+rnd.nextDouble(),(rnd.nextDouble()-0.5)*2,rnd.nextDouble()*6.283,rnd.nextDouble()>0.6?1:0};
+        jDust=new double[420][3];
+        for(int i=0;i<420;i++){ double phi=Math.acos(2*rnd.nextDouble()-1), th=rnd.nextDouble()*6.283, r=0.5+Math.pow(rnd.nextDouble(),0.6)*2.3;
+            jDust[i]=new double[]{Math.sin(phi)*Math.cos(th)*r,Math.cos(phi)*r,Math.sin(phi)*Math.sin(th)*r}; }
+    }
+    /** JARVIS projection: whole-orb Y-rotation (ry) + a fixed viewing tilt. returns {px,py,depth}. */
+    private double[] jProj(double x,double y,double z,double R,double cx,double cy,double ry){
+        double cY=Math.cos(ry),sY=Math.sin(ry); double x1=x*cY-z*sY, z1=x*sY+z*cY;
+        double cT=Math.cos(0.42),sT=Math.sin(0.42); double y2=y*cT-z1*sT, z2=y*sT+z1*cT;
+        return new double[]{ cx+x1*R, cy+y2*R, z2 };
+    }
+    private void gyroJ(double cx,double cy,double rad,double spin,double squash,double runner){
+        double cS=Math.cos(spin),sS=Math.sin(spin),cT=Math.cos(0.42),sT=Math.sin(0.42); double[] prev=null;
+        for(int i=0;i<=140;i++){ double th=i/140.0*6.283; double x=Math.cos(th),z=Math.sin(th)*squash,y=Math.sin(th)*(1-squash)*0.35;
+            double xr=x*cS-z*sS,zr=x*sS+z*cS; double y2=y*cT-zr*sT,z2=y*sT+zr*cT; double px=cx+xr*rad,py=cy+y2*rad; jRunX[i]=px; jRunY[i]=py;
+            double[] p={px,py,z2}; if(prev!=null){ double d=(p[2]+prev[2])/2, al=0.10+0.36*(d+1)/2;
+                g.setStroke(Color.color(1,0.80,0.47,al*0.3)); g.setLineWidth(3.0); g.strokeLine(prev[0],prev[1],p[0],p[1]);
+                g.setStroke(Color.color(1,0.80,0.47,al)); g.setLineWidth(d>0?1.5:0.7); g.strokeLine(prev[0],prev[1],p[0],p[1]); } prev=p; }
+        int idx=(int)(((runner%140)+140)%140);
+        for(int k=-6;k<=6;k++){ int j=((idx+k)%140+140)%140; double a=1-Math.abs(k)/7.0; g.setFill(Color.color(1,0.96,0.84,a)); double s=1.6*a+0.6; g.fillOval(jRunX[j]-s,jRunY[j]-s,s*2,s*2); }
+    }
+    private static double clA(double x){ return x<0?0:(x>1?1:x); }
+
     public Orb(double w,double h){ this(w,h,1000,7,7,null); }
 
     /** parameterized orb: particle / bolt / cage-loop counts + an optional RGB tint on the fire palette. */
@@ -118,6 +152,7 @@ public class Orb extends Canvas {
         }
         buildCage();
         for (int i=0;i<BOLTS;i++){ Bolt b=newBolt(); b.life=rnd.nextDouble()*b.maxLife; bolts.add(b); }
+        buildJarvisScatter();
         start();
     }
 
@@ -199,7 +234,7 @@ public class Orb extends Canvas {
         } else {
             vLevelSmooth += (0 - vLevelSmooth)*0.1;
         }
-        rotY += 0.0025 + heat*0.004;
+        rotY += 0.0011 + heat*0.0022;   // slower, calmer drift (was 0.0025 + heat*0.004)
     }
 
     // ---- color helpers ----
@@ -225,30 +260,57 @@ public class Orb extends Canvas {
     private void draw(){
         double w=getWidth(), h=getHeight(); if (w<=0||h<=0) return;
         double cx=w/2, cy=h/2;
-        double R=Math.min(w,h)*0.306;   // orb radius (10% smaller than the original 0.34)
-        double cosY=Math.cos(rotY), sinY=Math.sin(rotY);
+        double R=Math.min(w,h)*0.28;
+        g.clearRect(0,0,w,h);
 
-        // trail fade instead of hard clear
-        g.setFill(Color.color(4/255.0,2/255.0,1/255.0,0.28));
-        g.fillRect(0,0,w,h);
+        // COLLAPSED (browsing/unfocused): skip the whole pipeline, draw the cheap star -> near-zero GPU.
+        if (collapse > 0.9){ drawStar(cx, cy, R * 0.072); return; }
+        R *= (1 - collapse * 0.9);   // shrink toward the star as it collapses; big-bang back on expand
 
-        // COLLAPSED: the HUD isn't focused -> skip the entire heavy pipeline and draw a cheap shining star. This is
-        // the whole point of the collapse: near-zero GPU while browsing. A brighter clear here so no trails linger.
-        if (collapse > 0.9){
-            g.setFill(Color.color(4/255.0,2/255.0,1/255.0,0.6)); g.fillRect(0,0,w,h);
-            drawStar(cx, cy, R * 0.072);   // 20% smaller star
-            return;
-        }
+        double T = t * 100;                                   // frame-equivalent clock for spins/runners
+        double hb = 1 + heat * 0.6 + vLevelSmooth * 0.5;      // "hot" boost: brighter when thinking/speaking/voice
 
-        // TRANSITION / OPEN: shrink the whole orb toward the core as it collapses (big-bang back out on expand)
-        R *= (1 - collapse * 0.9);
-
-        drawSkeleton(cx,cy,R);
-        drawLightning(cx,cy,R,cosY,sinY);
-        drawRings(cx,cy,R);
-        drawShell(cx,cy,R,cosY,sinY);
-        drawScan(cx,cy,R);
-        drawErrorWaves(cx,cy,R);
+        // outer glow
+        g.setFill(new javafx.scene.paint.RadialGradient(0,0,cx,cy,R*2.2,false,javafx.scene.paint.CycleMethod.NO_CYCLE,
+            new javafx.scene.paint.Stop(0,Color.color(1,0.55,0.16,clA(0.20*hb))), new javafx.scene.paint.Stop(0.5,Color.color(1,0.43,0.12,0.06)), new javafx.scene.paint.Stop(1,Color.color(1,0.43,0.12,0))));
+        g.fillOval(cx-R*2.2,cy-R*2.2,R*4.4,R*4.4);
+        // dust
+        for(double[] d:jDust){ double[] p=jProj(d[0],d[1],d[2],R,cx,cy,rotY); g.setFill(Color.color(1,0.59,0.20,clA(0.09+0.16*(p[2]+1)/2))); g.fillRect(p[0],p[1],1,1); }
+        // gyro ring (back)
+        gyroJ(cx,cy,R*1.42, 1.05+T*0.003, 0.5, T*0.7);
+        // woven spiral cage (rotates with the orb)
+        for(double[][] loop:cage){ double[] pv=null;
+            for(double[] v:loop){ double[] p=jProj(v[0],v[1],v[2],R,cx,cy,rotY);
+                if(pv!=null){ double d=(p[2]+pv[2])/2, al=0.10+0.42*(d+1)/2;
+                    g.setStroke(Color.color(1,0.59,0.22,clA(al*0.28))); g.setLineWidth(3.0); g.strokeLine(pv[0],pv[1],p[0],p[1]);
+                    g.setStroke(Color.color(1,0.88,0.67,clA(al))); g.setLineWidth(d>0?1.1:0.7); g.strokeLine(pv[0],pv[1],p[0],p[1]); } pv=p; } }
+        // partial arcs
+        for(int i=0;i<16;i++){ double lat=(jh(i+400)-0.5)*Math.PI*0.85, sl=jh(i+401)*6.283+T*0.002, arc=0.4+jh(i+402)*1.3, rr=Math.cos(lat)*1.08, y=Math.sin(lat)*1.08; double[] pv=null;
+            for(int jj=0;jj<=36;jj++){ double a=sl+jj/36.0*arc; double[] p=jProj(rr*Math.cos(a),y,rr*Math.sin(a),R,cx,cy,rotY);
+                if(pv!=null){ double d=(p[2]+pv[2])/2; g.setStroke(Color.color(1,0.69,0.29,clA(0.12+0.32*(d+1)/2))); g.setLineWidth(d>0?1.0:0.5); g.strokeLine(pv[0],pv[1],p[0],p[1]); } pv=p; } }
+        // orbiting debris
+        for(double[] d:jDebris){ double a=T*0.009*d[1]+d[3]; double[] p=jProj(Math.cos(a)*Math.cos(d[2])*d[0],Math.sin(d[2])*Math.sin(a*0.8)*d[0],Math.sin(a)*d[0],R,cx,cy,rotY);
+            g.setFill(d[4]>0?Color.color(1,0.75,0.35,0.8):Color.color(0.9,0.47,0.16,0.6)); double s=d[4]>0?2.2:1.5; g.fillRect(p[0]-s/2,p[1]-s/2,s,s); }
+        // drifting code-text
+        g.setFont(javafx.scene.text.Font.font("Menlo",9)); g.setTextAlign(javafx.scene.text.TextAlignment.CENTER);
+        for(double[] tx:jTexts){ double th=tx[1]+T*tx[5]*tx[6]; double[] p=jProj(Math.sin(tx[0])*Math.cos(th)*tx[2],Math.cos(tx[0])*tx[2],Math.sin(tx[0])*Math.sin(th)*tx[2],R,cx,cy,rotY);
+            g.setFill(Color.color(1,0.59,0.18,clA(tx[3]*(0.35+0.65*(p[2]+1)/2)))); g.fillText(JCODE[(int)tx[4]],p[0],p[1]); }
+        // fire-particle shell (dotted globe) - held STATIC (fixed rotation) while everything else spins
+        for(int i=0;i<N;i++){ double[] p=jProj(ux[i]*0.5,uy[i]*0.5,uz[i]*0.5,R,cx,cy,0.2); double d=p[2],rim=1-Math.abs(d); boolean front=d>0;
+            double sd=seed[i]/10.0, a=(front?0.6:0.18)*(0.15+0.85*Math.pow(rim,1.2))*(0.4+0.7*sd); if(a<0.05) continue;
+            setFill(fire(0.45+0.4*sd+heat*0.3), Math.min(0.95,a*hb)); double sz=0.6+1.5*rim; g.fillOval(p[0]-sz/2,p[1]-sz/2,sz,sz); }
+        // blinding core (steady; swells a touch with heat/voice)
+        double cs=1+heat*0.18+vLevelSmooth*0.28;
+        g.setFill(new javafx.scene.paint.RadialGradient(0,0,cx,cy,R*0.62*cs,false,javafx.scene.paint.CycleMethod.NO_CYCLE,
+            new javafx.scene.paint.Stop(0.0,Color.color(1,1,0.99,1)), new javafx.scene.paint.Stop(0.12,Color.color(1,0.97,0.88,0.95)), new javafx.scene.paint.Stop(0.34,Color.color(1,0.77,0.38,0.55)),
+            new javafx.scene.paint.Stop(0.62,Color.color(1,0.55,0.20,0.18)), new javafx.scene.paint.Stop(1.0,Color.color(1,0.51,0.16,0))));
+        g.fillOval(cx-R*0.62*cs,cy-R*0.62*cs,R*1.24*cs,R*1.24*cs);
+        g.setFill(Color.color(1,1,1,0.9)); g.fillOval(cx-R*0.05,cy-R*0.05,R*0.1,R*0.1);
+        // gyro rings (front)
+        gyroJ(cx,cy,R*1.24, T*0.0045, 1.05, -T*0.85); gyroJ(cx,cy,R*1.32, 2.15-T*0.006, 0.82, T*1.05);
+        // HUD tick ring
+        g.setStroke(Color.color(1,0.70,0.30,0.15)); g.setLineWidth(0.7);
+        for(int k=0;k<64;k++){ double a=k*Math.PI/32,r0=R*1.75,r1=R*(k%8==0?1.85:1.8); g.strokeLine(cx+Math.cos(a)*r0,cy+Math.sin(a)*r0,cx+Math.cos(a)*r1,cy+Math.sin(a)*r1); }
     }
 
     /** Compact "star" shown while collapsed: a miniature of the orb - a white-hot core, the same fire-palette radial
