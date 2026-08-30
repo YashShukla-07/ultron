@@ -23,6 +23,8 @@ public class Tests {
         fastRouter_routesAndContext();
         validator_rejectsBadSteps();
         cloudPicker_priorities();
+        complexity_heavyGoalsPick14b();
+        offlineOnly_14bNeverOnline();
 
         System.out.println("\n" + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
@@ -102,6 +104,30 @@ public class Tests {
         check("ctx: plain request not contextual", !FastRouter.isContextual("open safari"));
     }
 
+    // ---- 14B trigger: heavy goals classify COMPLEX so AiPlanner uses the 14B offline ----
+    private static void complexity_heavyGoalsPick14b() {
+        check("14b: multi-step goal -> COMPLEX",
+                FastRouter.complexity("plan a three day trip to jaipur with a budget and a daily schedule")
+                        == FastRouter.Complexity.COMPLEX);
+        check("14b: analyze/summarize goal -> COMPLEX",
+                FastRouter.complexity("analyze this folder and summarize what each project does")
+                        == FastRouter.Complexity.COMPLEX);
+        check("14b: simple action stays light (not COMPLEX)",
+                FastRouter.complexity("open downloads") != FastRouter.Complexity.COMPLEX);
+    }
+
+    // ---- offline-only 14B guard ----
+    private static void offlineOnly_14bNeverOnline() {
+        // Both the raw base and the dedicated planner are offline-only.
+        check("offline: qwen2.5:14b is offline-only",   FastRouter.isOfflineOnly("qwen2.5:14b"));
+        check("offline: vyom-think:14b is offline-only", FastRouter.isOfflineOnly("vyom-think:14b"));
+        // The other tiers are NOT offline-only (they may run online as fast fallbacks).
+        check("offline: 7b is not offline-only",  !FastRouter.isOfflineOnly("qwen2.5:7b"));
+        check("offline: 3b is not offline-only",  !FastRouter.isOfflineOnly("qwen2.5:3b"));
+        check("offline: vyom-fast:3b not offline-only", !FastRouter.isOfflineOnly("vyom-fast:3b"));
+        check("offline: null is not offline-only", !FastRouter.isOfflineOnly(null));
+    }
+
     // ---- Validator ----
     private static void validator_rejectsBadSteps() {
         Registry r = new Registry();
@@ -122,8 +148,9 @@ public class Tests {
     // ---- CloudPicker routing priorities ----
     private static void cloudPicker_priorities() {
         check("picker: planning leads with frontier", CloudPicker.planOrder().get(0).equals("claude-opus"));
-        check("picker: code favors sharp model", CloudPicker.order("debug this function").get(0).equals("mistral"));
-        check("picker: default fastest first", CloudPicker.order("something ordinary").get(0).equals("mistral-small"));
+        check("picker: code leads with fast strong groq", CloudPicker.order("debug this function").get(0).equals("groq"));
+        check("picker: default leads with fast strong groq", CloudPicker.order("something ordinary").get(0).equals("groq"));
+        check("picker: hard reasoning leads with a reasoner", CloudPicker.order("analyze this deeply").get(0).equals("or-deepseek"));
     }
 
     private static String tool(List<Step> p) { return (p == null || p.isEmpty()) ? "" : p.get(0).tool(); }

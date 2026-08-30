@@ -73,11 +73,22 @@ else
   echo "!! whisper-cli not found - app will use the system one"
 fi
 
-echo "==> bundle ollama binary (drop the Homebrew dependency)"
+echo "==> bundle ollama binary + runner (drop the Homebrew dependency)"
 OBIN=$(readlink -f "$(command -v ollama 2>/dev/null)" 2>/dev/null || true)
 if [[ -n "${OBIN:-}" && -f "$OBIN" ]]; then
   cp "$OBIN" "$BUILD/input/ollama"; codesign -f -s - "$BUILD/input/ollama" 2>/dev/null || true
-  echo "   bundled ollama"
+  # ollama execs lib/ollama/llama-server to actually run a model. Ship it next to the
+  # binary or every local model request dies with "llama-server binary not found".
+  ORUN="$(dirname "$OBIN")/lib/ollama"
+  if [[ -d "$ORUN" ]]; then
+    rm -rf "$BUILD/input/lib/ollama"; mkdir -p "$BUILD/input/lib/ollama"
+    # -L: deref symlinks (libmlxc.dylib points back into Homebrew) so the app is standalone.
+    cp -RL "$ORUN"/ "$BUILD/input/lib/ollama"/
+    find "$BUILD/input/lib/ollama" -type f -exec codesign -f -s - {} \; 2>/dev/null || true
+    echo "   bundled ollama + runner ($(du -sh "$BUILD/input/lib/ollama" | cut -f1))"
+  else
+    echo "!! ollama runner (lib/ollama) not found - LOCAL MODELS WILL FAIL"
+  fi
 else
   echo "!! ollama not found - app will use the system one"
 fi

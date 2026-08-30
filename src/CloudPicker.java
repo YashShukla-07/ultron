@@ -26,33 +26,39 @@ public class CloudPicker {
      * only as a last-resort fallback.
      */
     public static List<String> planOrder() {
-        // Claude first when ANTHROPIC_API_KEY is set (askClouds skips un-keyed models, so this is a no-op
-        // otherwise): the planning + agentic loop then reasons at frontier level. Free clouds follow.
-        return List.of("claude-opus", "claude-sonnet", "gemini", "mistral", "gemini-pro", "mistral-small");
+        // Sequential, sharpest-first: the first model that returns a VALID plan wins. Claude leads when
+        // keyed (else skipped, no-op). Without Claude, groq (sub-second 70B) becomes the lead planner -
+        // fast AND a strong instruction-follower - with OpenRouter reasoners as deeper fallbacks.
+        return List.of("claude-opus", "claude-sonnet", "groq", "or-deepseek", "gemini",
+                       "mistral", "or-qwen", "or-super", "or-ultra", "gemini-pro", "mistral-small");
     }
 
     public static List<String> order(String goal) {
         String g = goal.toLowerCase().strip();
-        // Working pool only: mistral-small (fast), mistral (large), gemini (flash), gemini-pro.
-        // The race takes the top 3; mistral-small usually wins (~0.5s).
+        // Fast-answer RACE: the top 3 (RACE_LIMIT) keyed models fire in parallel, fastest valid reply
+        // wins. groq (sub-second 70B) usually takes it; specialists lead the buckets where they matter
+        // (or-coder for code, or-deepseek/or-super for reasoning) so quality still steers the race.
 
         if (IMAGE_WORDS.stream().anyMatch(g::contains))
-            return List.of("gemini", "mistral-small", "mistral");
+            return List.of("gemini", "groq", "mistral-small");   // gemini for vision, groq for speed
 
-        // chat -> a richer model for personality
+        // chat -> a fast, lively voice for personality
         if (CHAT_WORDS.stream().anyMatch(w -> g.equals(w) || g.startsWith(w + " ") || g.contains(" " + w)))
-            return List.of("mistral", "gemini", "mistral-small");
+            return List.of("groq", "mistral", "gemini", "groq-instant");
 
-        // list / hard / code -> the sharper models first
+        // list / lots-of-items -> sharp + fast
         if (g.contains("list") || g.contains("give me the") || g.matches(".*\\b\\d{2,}\\b.*"))
-            return List.of("mistral", "gemini-pro", "gemini", "mistral-small");
+            return List.of("groq", "or-qwen", "gemini-pro", "mistral");
 
+        // hard reasoning -> reasoning specialists first, groq for speed, gemini-pro as depth
         if (HARD_WORDS.stream().anyMatch(g::contains))
-            return List.of("mistral", "gemini-pro", "gemini", "mistral-small");
+            return List.of("or-deepseek", "groq", "or-super", "gemini-pro", "or-ultra", "mistral");
 
+        // code -> groq's gpt-oss-120b is strong + fast at code; deepseek/gemini-pro as depth
         if (CODE_WORDS.stream().anyMatch(g::contains))
-            return List.of("mistral", "gemini-pro", "mistral-small", "gemini");
+            return List.of("groq", "or-deepseek", "gemini-pro", "mistral");
 
-        return List.of("mistral-small", "gemini", "mistral");   // default: fastest first
+        // default: fastest strong first, with the remaining keyed free models as deep fallbacks.
+        return List.of("groq", "mistral-small", "gemini", "groq-instant", "or-gemma", "groq-gemma");
     }
 }

@@ -423,14 +423,24 @@ public final class FastRouter {
 
     private static final Map<String, Model> REGISTRY = new LinkedHashMap<>();
     static {
-        reg(new Model("qwen2.5:3b",        false, 5, 2, 2));   // offline fast tier
-        reg(new Model("qwen2.5:7b",        false, 3, 3, 3));   // offline normal tier
-        reg(new Model("qwen2.5-coder:7b",  false, 3, 3, 5));   // offline code tier
-        reg(new Model("qwen2.5:14b",       false, 1, 5, 4));   // OFFLINE ONLY - hard rule
+        // Offline tiers are the dedicated Vyom models (base + instructions, raw bases deleted),
+        // plus the general qwen2.5:7b as the normal tier / universal local fallback.
+        reg(new Model("vyom-fast:3b",      false, 5, 2, 2));   // offline fast tier (on qwen2.5:3b)
+        reg(new Model("qwen2.5:7b",        false, 3, 3, 3));   // offline normal tier / local fallback
+        reg(new Model("vyom-code:7b",      false, 3, 3, 5));   // offline code tier (on qwen2.5-coder:7b)
+        reg(new Model("vyom-think:14b",    false, 1, 5, 4));   // dedicated planner on 14b - OFFLINE ONLY
         reg(new Model("mistral-small",     true,  5, 3, 3));   // online fast tier
         reg(new Model("gemini",            true,  4, 4, 4));   // online balanced
         reg(new Model("mistral",           true,  3, 4, 4));   // online strong
         reg(new Model("gemini-pro",        true,  2, 5, 5));   // online strongest
+        reg(new Model("groq",              true,  5, 4, 4));   // gpt-oss-120b on Groq - fast + strong
+        reg(new Model("groq-instant",      true,  5, 2, 2));   // gpt-oss-20b - ultra fast
+        reg(new Model("groq-gemma",        true,  5, 3, 3));
+        reg(new Model("or-deepseek",       true,  3, 5, 5));   // OpenRouter reasoning + code
+        reg(new Model("or-qwen",           true,  3, 4, 4));
+        reg(new Model("or-super",          true,  2, 5, 4));   // nemotron-120b
+        reg(new Model("or-ultra",          true,  1, 5, 5));   // nemotron-550b - deepest
+        reg(new Model("or-gemma",          true,  3, 3, 3));
     }
     private static void reg(Model m) { REGISTRY.put(m.name, m); }
 
@@ -438,13 +448,18 @@ public final class FastRouter {
     public static List<Model> models() { return new ArrayList<>(REGISTRY.values()); }
 
     /**
-     * THE HARD CONSTRAINT: the 14B model is offline-only. Any model tagged online=false
-     * that is NOT a plain local tier is treated as offline-only; concretely this catches
-     * qwen2.5:14b. Used to strip it from any list the moment we're online.
+     * THE HARD CONSTRAINT: the 14B brain is offline-only and must never run while online.
+     * This catches BOTH the raw base (qwen2.5:14b) and Vyom's dedicated planner built on it
+     * (vyom-think:14b, or any :14b tag), regardless of what it is renamed to. Matching is by
+     * intent (a 14B-class model or the think tier), not by one incidental substring, so a
+     * future rename can't silently disable the guard.
      */
     public static boolean isOfflineOnly(String modelName) {
         if (modelName == null) return false;
-        return modelName.contains(":14b");   // never route the 14B through a cloud/online path
+        String m = modelName.toLowerCase();
+        return m.contains(":14b")          // any 14B-tagged model (base or dedicated)
+            || m.contains("14b")           // 14B named without a tag separator
+            || m.contains("vyom-think");   // the heavy planner tier, whatever its base
     }
 
     // ======================================================================

@@ -14,9 +14,12 @@ public class Ai {
     // The 14B is the heavy OFFLINE-ONLY brain (never online); when online the cloud answers instead.
     private static java.util.List<String> localFor(String goal) {
         switch (FastRouter.complexity(goal)) {
-            case CODE:    return java.util.List.of("qwen2.5-coder:7b", "qwen2.5:7b");
-            case COMPLEX: return java.util.List.of("qwen2.5:14b", "qwen2.5:7b");   // heavy offline -> big model
-            case SIMPLE:  return java.util.List.of("qwen2.5:3b", "qwen2.5:7b");
+            // Dedicated per-tier models (models/*.Modelfile: base + Vyom instructions, no
+            // training). Their raw bases are deleted (weights live on inside the dedicated
+            // model - shared blob), so each falls back to the general qwen2.5:7b, never a base.
+            case CODE:    return java.util.List.of("vyom-code:7b",   "qwen2.5:7b");
+            case COMPLEX: return java.util.List.of("vyom-think:14b", "qwen2.5:7b");   // heavy offline -> big model
+            case SIMPLE:  return java.util.List.of("vyom-fast:3b",   "qwen2.5:7b");
             default:      return java.util.List.of("qwen2.5:7b", "qwen2.5:7b");
         }
     }

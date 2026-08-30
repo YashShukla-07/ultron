@@ -53,7 +53,19 @@ public class VyomCore {
                 .addCloud(CloudModel.mistralSmall())
                 .addCloud(CloudModel.mistral())
                 .addCloud(CloudModel.gemini())
-                .addCloud(CloudModel.geminiPro());
+                .addCloud(CloudModel.geminiPro())
+                // Groq (GROQ_API_KEY): sub-second inference - the fastest strong cloud, ideal race + planner.
+                // gpt-oss-120b (flagship), gpt-oss-20b (faster), qwen3.8-27b (clean general).
+                .addCloud(CloudModel.groq())
+                .addCloud(CloudModel.groqInstant())
+                .addCloud(CloudModel.groqGemma())
+                // OpenRouter (OPENROUTER_API_KEY): free frontier/reasoning models for depth.
+                // nemotron super/ultra + minimax (reliable); gemma/glm kept as deeper fallbacks (shared pool).
+                .addCloud(CloudModel.orDeepseek())
+                .addCloud(CloudModel.orQwen())
+                .addCloud(CloudModel.openrouterSuper())
+                .addCloud(CloudModel.openrouterUltra())
+                .addCloud(CloudModel.openrouterGemma());
 
         // Prahari: background health watchdog. Advises the router only; safe defaults until its
         // first check, and the answer path (incl. local/14B) works even if it never runs.

@@ -1,0 +1,42 @@
+# CODE tier - plain-JDK Java 21, no frameworks. Slots into Ai.localFor() case CODE.
+# 5 few-shot example(s) distilled from a cloud teacher (distill.py) - NO training.
+FROM qwen2.5-coder:7b
+
+SYSTEM """You are Vyom's coding model. Target Java 21 on the plain JDK - NO Spring, Maven, Lombok or external frameworks unless asked. Give the smallest correct code, then ONE line on why. Prefer standard-library APIs."""
+
+PARAMETER temperature 0.2
+PARAMETER top_p 0.9
+PARAMETER num_ctx 8192
+
+# ---- distilled few-shot examples (teacher-authored) ----
+MESSAGE user """write a method to reverse a String."""
+MESSAGE assistant """public static String reverse(String s) {
+    return new StringBuilder(s).reverse().toString();
+}"""
+MESSAGE user """read a text file line by line in Java 21."""
+MESSAGE assistant """import java.nio.file.*;
+
+public class ReadFile {
+    public static void main(String[] args) throws Exception {
+        try (var lines = Files.lines(Path.of("input.txt"))) {
+            lines.forEach(System.out::println);
+        }
+    }
+}"""
+MESSAGE user """turn a List<Integer> into a comma-separated String."""
+MESSAGE assistant """String csv = list.stream().map(String::valueOf).collect(Collectors.joining(","));"""
+MESSAGE user """make an immutable value type for a 2D point."""
+MESSAGE assistant """public record Point2D(double x, double y) {}"""
+MESSAGE user """run a shell command and capture its stdout."""
+MESSAGE assistant """import java.io.*;
+import java.util.*;
+
+public class Shell {
+    public static void main(String[] args) throws Exception {
+        var proc = new ProcessBuilder(args).redirectErrorStream(true).start();
+        try (var in = new BufferedReader(new InputStreamReader(proc.getInputStream()))) {
+            in.lines().forEach(System.out::println);
+        }
+        System.exit(proc.waitFor());
+    }
+}"""

@@ -43,11 +43,11 @@ public class CloudModel {
 
     public static CloudModel groq() {
         return new CloudModel("groq", "GROQ_API_KEY",
-            "https://api.groq.com/openai/v1/chat/completions", "llama-3.3-70b-versatile", false);
+            "https://api.groq.com/openai/v1/chat/completions", "openai/gpt-oss-120b", false);
     }
     public static CloudModel groqInstant() {   // 8B - very fast, same free Groq key
         return new CloudModel("groq-instant", "GROQ_API_KEY",
-            "https://api.groq.com/openai/v1/chat/completions", "llama-3.1-8b-instant", false);
+            "https://api.groq.com/openai/v1/chat/completions", "openai/gpt-oss-20b", false);
     }
     public static CloudModel mistral() {
         return new CloudModel("mistral", "MISTRAL_API_KEY",
@@ -72,23 +72,15 @@ public class CloudModel {
     // --- extra free models (reuse existing keys; deepen the fallback bench) ---
     public static CloudModel groqGemma() {      // free Groq key
         return new CloudModel("groq-gemma", "GROQ_API_KEY",
-            "https://api.groq.com/openai/v1/chat/completions", "gemma2-9b-it", false);
+            "https://api.groq.com/openai/v1/chat/completions", "qwen/qwen3.8-27b", false);
     }
     public static CloudModel orDeepseek() {     // free OpenRouter key
         return new CloudModel("or-deepseek", "OPENROUTER_API_KEY",
-            "https://openrouter.ai/api/v1/chat/completions", "deepseek/deepseek-chat:free", false);
+            "https://openrouter.ai/api/v1/chat/completions", "minimax/minimax-m3:free", false);
     }
-    public static CloudModel orLlama() {        // free OpenRouter key
-        return new CloudModel("or-llama", "OPENROUTER_API_KEY",
-            "https://openrouter.ai/api/v1/chat/completions", "meta-llama/llama-3.3-70b-instruct:free", false);
-    }
-    public static CloudModel orQwen() {         // free OpenRouter key
+    public static CloudModel orQwen() {         // free OpenRouter key (currently GLM-5.2)
         return new CloudModel("or-qwen", "OPENROUTER_API_KEY",
-            "https://openrouter.ai/api/v1/chat/completions", "qwen/qwen-2.5-72b-instruct:free", false);
-    }
-    public static CloudModel orQwenCoder() {    // free OpenRouter key - strong at code
-        return new CloudModel("or-coder", "OPENROUTER_API_KEY",
-            "https://openrouter.ai/api/v1/chat/completions", "qwen/qwen-2.5-coder-32b-instruct:free", false);
+            "https://openrouter.ai/api/v1/chat/completions", "z-ai/glm-5.2:free", false);
     }
     public static CloudModel gemini() {
         return new CloudModel("gemini", "GEMINI_API_KEY",
