@@ -9,15 +9,17 @@ public class AiPlanner {
     private final Registry registry;
     private final Validator validator;
     private final Memory memory;
+    private final Lessons lessons;
     private final Conversation conversation;
 
     private boolean lastPlanUsedCloud = false;
     public boolean lastPlanUsedCloud() { return lastPlanUsedCloud; }
 
-    public AiPlanner(Registry registry, Memory memory, AiRouter router, Conversation conversation) {
+    public AiPlanner(Registry registry, Memory memory, Lessons lessons, AiRouter router, Conversation conversation) {
         this.registry = registry;
         this.validator = new Validator(registry);
         this.memory = memory;
+        this.lessons = lessons;
         this.router = router;
         this.conversation = conversation;
     }
@@ -149,6 +151,7 @@ public class AiPlanner {
         String prompt = "You are executing a goal ONE step at a time for a tool-running system.\n"
                 + "Available tools:\n" + catalog() + "\n"
                 + memory.forPrompt()
+                + lessons.forPrompt()
                 + conversation.contextFor(goal, 20)
                 + "Goal: " + goal + "\n"
                 + ctx.renderTrace() + "\n"
@@ -186,6 +189,7 @@ public class AiPlanner {
                 + "its arguments. Only fall back to the ask tool when no tool actually fits.\n\n"
                 + "Available tools:\n" + catalog + "\n"
                 + memory.forPrompt()
+                + lessons.forPrompt()
                 + conversation.contextFor(goal, 20)  // full 20-turn context when the goal references earlier turns
                 + "Example - goal: save a poem to poem.txt\n"
                 + "fs.write | path=poem.txt | content=Roses are red\\nviolets are blue\n\n"

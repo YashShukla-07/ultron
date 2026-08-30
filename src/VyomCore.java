@@ -14,6 +14,7 @@ import java.util.function.Consumer;
 public class VyomCore {
 
     public final Memory memory;
+    public final Lessons lessons;   // error-driven learning: failures Vyom should avoid repeating
     public final Registry registry;
     public final WorkflowEngine engine;
     public final Conversation conversation;
@@ -33,6 +34,7 @@ public class VyomCore {
     public VyomCore(Scanner in, Consumer<String> pluginNotice) {
         FileAccess access = new FileAccess();       // internal: only tools use it
         memory   = new Memory();
+        lessons  = new Lessons();
         backends = new Backends();
         backends.add(new LocalBackend());
         backends.add(new DockerBackend("docker"));
@@ -97,7 +99,7 @@ public class VyomCore {
         gate = new Gate(in);
         engine = new WorkflowEngine(registry, gate);
 
-        planner   = new AiPlanner(registry, memory, router, conversation);
+        planner   = new AiPlanner(registry, memory, lessons, router, conversation);
         planCache = new PlanCache();
     }
 }

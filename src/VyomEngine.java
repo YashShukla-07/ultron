@@ -185,6 +185,7 @@ public class VyomEngine {
             if (err.startsWith("you declined")) {
                 if (lastOutput.isEmpty()) lastOutput = err;
             } else {
+                recordLesson(goal, ctx, err);   // JARVIS: learn from this failure so it isn't repeated
                 String smart = reflectOnFailure(goal, plan, err);
                 if (smart != null && !smart.isBlank()) lastOutput = smart;
                 else if (lastOutput.isEmpty()) lastOutput = err.isBlank() ? "That didn't work." : err;
@@ -211,6 +212,14 @@ public class VyomEngine {
      */
     private boolean runAgentic(String goal, java.util.List<Step> plan, RunContext ctx, Journal journal,
                                boolean allowLoop) {
+        // Announce the decomposed plan as a checklist (subtask tracking) for multi-step goals.
+        if (plan.size() >= 2) {
+            StringBuilder sb = new StringBuilder("Plan: ");
+            for (int i = 0; i < plan.size(); i++)
+                sb.append(i + 1).append(") ").append(taskLabel(plan.get(i).tool())).append(i < plan.size() - 1 ? "   " : "");
+            status(sb.toString());
+        }
+
         // Phase 1 - the seed plan
         for (Step step : plan) {
             status(narrate(step.tool()));            // live, in-voice progress on the HUD
@@ -233,6 +242,46 @@ public class VyomEngine {
         }
         if (ctx.budget().exhausted()) status("stopped: " + ctx.budget().reason());
         return true;
+    }
+
+    /** JARVIS error-driven learning: record a compact lesson from a failed attempt (deterministic, no LLM). */
+    private void recordLesson(String goal, RunContext ctx, String err) {
+        String tool = "";
+        if (!ctx.trace().isEmpty()) {
+            RunContext.Executed last = ctx.trace().get(ctx.trace().size() - 1);
+            if (!last.ok()) tool = last.tool();
+        }
+        String g = goal == null ? "" : goal.strip().replaceAll("\\s+", " ");
+        if (g.length() > 70) g = g.substring(0, 70) + "…";
+        String e = err == null ? "" : err.replaceAll("\\s+", " ");
+        if (e.length() > 90) e = e.substring(0, 90) + "…";
+        core.lessons.record("'" + g + "'" + (tool.isEmpty() ? "" : " via " + tool) + " failed: " + e);
+    }
+
+    /** short checklist label for a tool - used when announcing a multi-step plan (subtask tracking). */
+    private String taskLabel(String tool) {
+        switch (tool) {
+            case "fs.find":       return "find file";
+            case "fs.read":       return "read it";
+            case "fs.write":      return "write file";
+            case "fs.edit":       return "edit file";
+            case "fs.list":       return "list folder";
+            case "fs.move":       return "move it";
+            case "fs.delete":     return "remove it";
+            case "web.search":    return "search web";
+            case "web.fetch":     return "read page";
+            case "web.open":      return "open browser";
+            case "screen.read":   return "read screen";
+            case "image.look":    return "view image";
+            case "image.generate":return "make image";
+            case "shell.run":     return "run command";
+            case "console.run":   return "run console";
+            case "app.open":      return "open app";
+            case "app.close":     return "close app";
+            case "youtube.play":  return "youtube";
+            case "ask":           return "answer";
+            default:              return tool;
+        }
     }
 
     /** friendly, present-tense narration of a step for the HUD/voice - the loop's live commentary. */
