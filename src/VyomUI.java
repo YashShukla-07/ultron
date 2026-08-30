@@ -157,15 +157,19 @@ public class VyomUI extends Application {
         }
     }
 
-    // detect a saved image path in engine output, so we can show it inline
+    // detect a saved image path in engine output, so we can show it inline.
+    // NOTE: macOS paths routinely contain spaces ("WhatsApp Image ....jpeg", "Screenshot 2026-... .png"),
+    // so we allow spaces inside the path (bounded to one line, reluctant, ending at a known extension).
     private static final Pattern IMG_PATH =
-        Pattern.compile("(/[^\\s\"']+\\.(?:jpg|jpeg|png|gif|webp))", Pattern.CASE_INSENSITIVE);
-    // photo.show marks a path to PREVIEW (display only, no save/discard prompt)
+        Pattern.compile("(/[^\\r\\n\"']*?\\.(?:jpg|jpeg|png|gif|webp))(?=[\\s\"']|$)", Pattern.CASE_INSENSITIVE);
+    // photo.show marks a path to PREVIEW (display only, no save/discard prompt) - path runs to end of line
     private static final Pattern VIEW_PATH =
-        Pattern.compile("VYOM_VIEW\\s+(/[^\\s\"']+\\.(?:jpg|jpeg|png|gif|webp))", Pattern.CASE_INSENSITIVE);
-    // video.show marks a path to PLAY in the HUD frame
+        Pattern.compile("VYOM_VIEW[ \\t]+(\\S.*?\\.(?:jpg|jpeg|png|gif|webp))[ \\t]*$",
+            Pattern.CASE_INSENSITIVE | Pattern.MULTILINE);
+    // video.show marks a path to PLAY in the HUD frame - path runs to end of line
     private static final Pattern PLAY_PATH =
-        Pattern.compile("VYOM_PLAY\\s+(/[^\\s\"']+\\.(?:mp4|mov|m4v))", Pattern.CASE_INSENSITIVE);
+        Pattern.compile("VYOM_PLAY[ \\t]+(\\S.*?\\.(?:mp4|mov|m4v))[ \\t]*$",
+            Pattern.CASE_INSENSITIVE | Pattern.MULTILINE);
     // youtube.play markers: play an id in the WebView frame, or open a blocked video in the browser
     private static final Pattern YT_PLAY    = Pattern.compile("VYOM_YT_PLAY\\s+([A-Za-z0-9_-]{11})");
     private static final Pattern YT_BROWSER = Pattern.compile("VYOM_YT_BROWSER\\s+(\\S+)");
@@ -921,7 +925,9 @@ public class VyomUI extends Application {
     /** true if the reply carries a real image file path (a generated image result). */
     private boolean looksLikeImage(String text){
         if (text == null) return false;
-        Matcher m = IMG_PATH.matcher(text);
+        Matcher v = VIEW_PATH.matcher(text);                 // photo.show marker (preview)
+        while (v.find()) if (new File(v.group(1)).isFile()) return true;
+        Matcher m = IMG_PATH.matcher(text);                  // any saved image path
         while (m.find()) if (new File(m.group(1)).isFile()) return true;
         return false;
     }
