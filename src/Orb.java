@@ -135,7 +135,7 @@ public class Orb extends Canvas {
     }
     private static double clA(double x){ return x<0?0:(x>1?1:x); }
 
-    public Orb(double w,double h){ this(w,h,1000,7,7,null); }
+    public Orb(double w,double h){ this(w,h,1000,7,5,null); }   // 5 cage loops (was 7) - cleaner, less tangle
 
     /** parameterized orb: particle / bolt / cage-loop counts + an optional RGB tint on the fire palette. */
     public Orb(double w,double h,int particles,int boltCount,int loops,double[] rgbTint){
@@ -284,8 +284,8 @@ public class Orb extends Canvas {
                 if(pv!=null){ double d=(p[2]+pv[2])/2, al=0.10+0.42*(d+1)/2;
                     g.setStroke(Color.color(1,0.59,0.22,clA(al*0.28))); g.setLineWidth(3.0); g.strokeLine(pv[0],pv[1],p[0],p[1]);
                     g.setStroke(Color.color(1,0.88,0.67,clA(al))); g.setLineWidth(d>0?1.1:0.7); g.strokeLine(pv[0],pv[1],p[0],p[1]); } pv=p; } }
-        // partial arcs
-        for(int i=0;i<16;i++){ double lat=(jh(i+400)-0.5)*Math.PI*0.85, sl=jh(i+401)*6.283+T*0.002, arc=0.4+jh(i+402)*1.3, rr=Math.cos(lat)*1.08, y=Math.sin(lat)*1.08; double[] pv=null;
+        // partial arcs (fewer -> the clean gyro orbits read through instead of a tangle)
+        for(int i=0;i<8;i++){ double lat=(jh(i+400)-0.5)*Math.PI*0.85, sl=jh(i+401)*6.283+T*0.002, arc=0.4+jh(i+402)*1.3, rr=Math.cos(lat)*1.08, y=Math.sin(lat)*1.08; double[] pv=null;
             for(int jj=0;jj<=36;jj++){ double a=sl+jj/36.0*arc; double[] p=jProj(rr*Math.cos(a),y,rr*Math.sin(a),R,cx,cy,rotY);
                 if(pv!=null){ double d=(p[2]+pv[2])/2; g.setStroke(Color.color(1,0.69,0.29,clA(0.12+0.32*(d+1)/2))); g.setLineWidth(d>0?1.0:0.5); g.strokeLine(pv[0],pv[1],p[0],p[1]); } pv=p; } }
         // orbiting debris
@@ -301,10 +301,10 @@ public class Orb extends Canvas {
             setFill(fire(0.45+0.4*sd+heat*0.3), Math.min(0.95,a*hb)); double sz=0.6+1.5*rim; g.fillOval(p[0]-sz/2,p[1]-sz/2,sz,sz); }
         // blinding core (steady; swells a touch with heat/voice)
         double cs=1+heat*0.18+vLevelSmooth*0.28;
-        g.setFill(new javafx.scene.paint.RadialGradient(0,0,cx,cy,R*0.62*cs,false,javafx.scene.paint.CycleMethod.NO_CYCLE,
-            new javafx.scene.paint.Stop(0.0,Color.color(1,1,0.99,1)), new javafx.scene.paint.Stop(0.12,Color.color(1,0.97,0.88,0.95)), new javafx.scene.paint.Stop(0.34,Color.color(1,0.77,0.38,0.55)),
-            new javafx.scene.paint.Stop(0.62,Color.color(1,0.55,0.20,0.18)), new javafx.scene.paint.Stop(1.0,Color.color(1,0.51,0.16,0))));
-        g.fillOval(cx-R*0.62*cs,cy-R*0.62*cs,R*1.24*cs,R*1.24*cs);
+        g.setFill(new javafx.scene.paint.RadialGradient(0,0,cx,cy,R*0.46*cs,false,javafx.scene.paint.CycleMethod.NO_CYCLE,
+            new javafx.scene.paint.Stop(0.0,Color.color(1,1,0.99,1)), new javafx.scene.paint.Stop(0.14,Color.color(1,0.97,0.88,0.95)), new javafx.scene.paint.Stop(0.38,Color.color(1,0.77,0.38,0.55)),
+            new javafx.scene.paint.Stop(0.66,Color.color(1,0.55,0.20,0.18)), new javafx.scene.paint.Stop(1.0,Color.color(1,0.51,0.16,0))));
+        g.fillOval(cx-R*0.46*cs,cy-R*0.46*cs,R*0.92*cs,R*0.92*cs);
         g.setFill(Color.color(1,1,1,0.9)); g.fillOval(cx-R*0.05,cy-R*0.05,R*0.1,R*0.1);
         // gyro rings (front)
         gyroJ(cx,cy,R*1.24, T*0.0045, 1.05, -T*0.85); gyroJ(cx,cy,R*1.32, 2.15-T*0.006, 0.82, T*1.05);
