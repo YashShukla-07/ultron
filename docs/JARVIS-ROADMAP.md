@@ -1,5 +1,19 @@
 # Vyom → JARVIS: Capability Roadmap
 
+> **STATUS (implemented):** #1 agentic loop ✅ · #3 verification (partial: loop DONE-check + failure
+> reflection) ✅ · #4 relevance-ranked memory/lessons retrieval ✅ · #5 session compaction (rolling
+> summary) ✅ · #6 error-driven lessons ✅ · #7 sub-agent delegation (`agent.run`) ✅ · #9 subtask
+> tracking ✅ · #10 `fs.edit` surgical editing ✅ · #11 code write→run→verify (loop + prompt) ✅ ·
+> #12 live narration ✅ · #13 clarify-with-evidence ✅ · #14 authority scoping ✅ · #15 multi-source
+> cross-check ✅ · #16 step/time budget ✅ · plus Gson cloud layer + optional Claude frontier driver.
+>
+> **Deferred (with reason):** #2 native function-calling — a hot-path rewrite that needs live API
+> testing to avoid regressions; with the Gson layer + frontier-driver option the text tool format is
+> already reliable, so this is a refinement, not a blocker. #8 parallel tool calls — concurrent
+> execution of side-effecting Mac tools (screen/app/shell) is unsafe for marginal gain and needs
+> per-tool thread-safety review; the sequential loop is the correct default for this app.
+
+
 Goal: make Vyom reason and act like a top-tier agent (Claude Code / GPT-5 Codex class).
 This is a research-grounded gap analysis + concrete engine upgrades. Ranked by impact.
 

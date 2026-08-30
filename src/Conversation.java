@@ -18,9 +18,29 @@ public class Conversation {
     private record Turn(String user, String outcome) {}
     private final Deque<Turn> turns = new ArrayDeque<>();
 
+    // #5 compaction: turns evicted past the window aren't lost - they fold into a terse rolling summary
+    // (deterministic, no model call) so long sessions keep continuity beyond the last 20 turns.
+    private static final int MAX_SUMMARY = 1200;
+    private final StringBuilder older = new StringBuilder();
+
     public synchronized void add(String userGoal, String outcome) {
         turns.addLast(new Turn(compact(userGoal, MAX_USER), compact(outcome, MAX_OUTCOME)));
-        while (turns.size() > MAX_TURNS) turns.removeFirst();
+        while (turns.size() > MAX_TURNS) foldIntoSummary(turns.removeFirst());
+    }
+
+    private void foldIntoSummary(Turn t) {
+        older.append("· ").append(compact(t.user(), 60)).append(" -> ").append(compact(t.outcome(), 60)).append('\n');
+        while (older.length() > MAX_SUMMARY) {          // keep only the most recent, drop oldest lines
+            int nl = older.indexOf("\n");
+            if (nl < 0) { older.setLength(0); break; }
+            older.delete(0, nl + 1);
+        }
+    }
+
+    /** condensed summary of turns that fell out of the window (empty until the window overflows). */
+    private String summaryBlock() {
+        if (older.length() == 0) return "";
+        return "\nEarlier in this session (condensed, oldest first):\n" + older;
     }
 
     /**
@@ -45,7 +65,7 @@ public class Conversation {
 
     public synchronized boolean isEmpty() { return turns.isEmpty(); }
 
-    public synchronized void clear() { turns.clear(); }
+    public synchronized void clear() { turns.clear(); older.setLength(0); }
 
     /** Drop the most recent turn - used when the UI "rewinds" the last command so the model forgets it too. */
     public synchronized void removeLast() { if (!turns.isEmpty()) turns.removeLast(); }
@@ -63,7 +83,8 @@ public class Conversation {
     /** answer-model view: keep continuity and understand the flow of the chat so far. */
     public synchronized String flowContext() {
         if (turns.isEmpty()) return "";
-        StringBuilder sb = new StringBuilder(
+        StringBuilder sb = new StringBuilder(summaryBlock());   // #5: older context, condensed
+        sb.append(
             "\n\nRecent conversation so far (oldest first) - use it to keep continuity and to "
           + "understand references like 'it', 'that', 'the last one'. Answer the NEW question; "
           + "do not restate this history:\n");
@@ -82,7 +103,8 @@ public class Conversation {
         if (turns.isEmpty() || !FastRouter.isContextual(goal)) return "";
         java.util.List<Turn> recent = new java.util.ArrayList<>(turns);
         int from = Math.max(0, recent.size() - Math.max(1, maxTurns));
-        StringBuilder sb = new StringBuilder(
+        StringBuilder sb = new StringBuilder(summaryBlock());   // #5: older context, condensed
+        sb.append(
             "\n\nRecent conversation (oldest first) - use it only to resolve references like "
           + "'it', 'that', 'the last one', 'more'. Answer the NEW request; do not restate this:\n");
         for (int i = from; i < recent.size(); i++)

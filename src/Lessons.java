@@ -36,11 +36,24 @@ public class Lessons {
 
     public synchronized boolean isEmpty() { return lessons.isEmpty(); }
 
-    /** planner view: recent lessons to avoid repeating (empty string when there are none). */
-    public synchronized String forPrompt() {
+    public String forPrompt() { return forPrompt(null, Integer.MAX_VALUE); }
+
+    /** #4 retrieval: the lessons most RELEVANT to the goal (by word overlap), not the whole store. */
+    public synchronized String forPrompt(String goal, int k) {
         if (lessons.isEmpty()) return "";
+        java.util.List<String> all = new java.util.ArrayList<>(lessons);
+        java.util.List<String> picked;
+        if (goal == null || goal.isBlank() || all.size() <= k) {
+            picked = all;
+        } else {
+            java.util.Set<String> q = Relevance.tokens(goal);
+            all.sort((a, b) -> Integer.compare(Relevance.score(b, q), Relevance.score(a, q)));
+            picked = Relevance.score(all.get(0), q) == 0
+                    ? new java.util.ArrayList<>(lessons).subList(Math.max(0, lessons.size() - k), lessons.size())
+                    : all.subList(0, k);
+        }
         StringBuilder sb = new StringBuilder("\nLessons from past attempts (avoid repeating these mistakes):\n");
-        for (String l : lessons) sb.append("- ").append(l).append("\n");
+        for (String l : picked) sb.append("- ").append(l).append("\n");
         return sb.toString();
     }
 

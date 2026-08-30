@@ -101,5 +101,8 @@ public class VyomCore {
 
         planner   = new AiPlanner(registry, memory, lessons, router, conversation);
         planCache = new PlanCache();
+
+        // Sub-agent delegation - registered last because it needs the planner (which is built above).
+        registry.register(new DelegateTool(planner, registry, gate));
     }
 }

@@ -31,11 +31,29 @@ public class Memory {
 
     public boolean isEmpty() { return facts.isEmpty(); }
 
-    public String forPrompt() {
+    public String forPrompt() { return forPrompt(null, Integer.MAX_VALUE); }
+
+    /**
+     * #4 retrieval: return only the top-k facts most RELEVANT to the goal (by word overlap) instead of
+     * dumping the whole list - so memory scales as it grows. Small lists (<=k) or no goal return everything.
+     */
+    public synchronized String forPrompt(String goal, int k) {
         if (facts.isEmpty()) return "";
+        java.util.List<String> picked = relevant(goal, k);
+        if (picked.isEmpty()) return "";
         StringBuilder sb = new StringBuilder("\nKnown facts about the user and their setup:\n");
-        for (String f : facts) sb.append("- ").append(f).append("\n");
+        for (String f : picked) sb.append("- ").append(f).append("\n");
         return sb.toString();
+    }
+
+    private java.util.List<String> relevant(String goal, int k) {
+        if (goal == null || goal.isBlank() || facts.size() <= k) return new java.util.ArrayList<>(facts);
+        java.util.Set<String> q = Relevance.tokens(goal);
+        java.util.List<String> sorted = new java.util.ArrayList<>(facts);
+        sorted.sort((a, b) -> Integer.compare(Relevance.score(b, q), Relevance.score(a, q)));
+        if (Relevance.score(sorted.get(0), q) == 0)                       // nothing matched -> most recent k
+            return new java.util.ArrayList<>(facts.subList(Math.max(0, facts.size() - k), facts.size()));
+        return new java.util.ArrayList<>(sorted.subList(0, k));
     }
 
     private void load() {

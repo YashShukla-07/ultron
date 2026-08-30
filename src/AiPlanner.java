@@ -150,8 +150,8 @@ public class AiPlanner {
         boolean online = router.online() && !router.clouds().isEmpty();
         String prompt = "You are executing a goal ONE step at a time for a tool-running system.\n"
                 + "Available tools:\n" + catalog() + "\n"
-                + memory.forPrompt()
-                + lessons.forPrompt()
+                + memory.forPrompt(goal, 8)
+                + lessons.forPrompt(goal, 6)
                 + conversation.contextFor(goal, 20)
                 + "Goal: " + goal + "\n"
                 + ctx.renderTrace() + "\n"
@@ -188,8 +188,8 @@ public class AiPlanner {
                 + "play from YouTube; 'jot this into notes.txt' means write a file. Map meaning -> tool, then fill "
                 + "its arguments. Only fall back to the ask tool when no tool actually fits.\n\n"
                 + "Available tools:\n" + catalog + "\n"
-                + memory.forPrompt()
-                + lessons.forPrompt()
+                + memory.forPrompt(goal, 8)
+                + lessons.forPrompt(goal, 6)
                 + conversation.contextFor(goal, 20)  // full 20-turn context when the goal references earlier turns
                 + "Example - goal: save a poem to poem.txt\n"
                 + "fs.write | path=poem.txt | content=Roses are red\\nviolets are blue\n\n"
@@ -265,6 +265,11 @@ public class AiPlanner {
                 + "- FRESH INFO: treat 'latest/today/current/now/recent/this week/this year/price/stock/score/who won/released/weather' as REQUIRING web.search then web.fetch - these change over time, so NEVER answer them from memory. When choosing which result to fetch, prefer an official or well-established source over forums/aggregators. If the fetched page doesn't actually contain the answer, say so honestly - don't extrapolate beyond what it says.\n"
                 + "- If you don't know something and can't look it up, answer honestly that you're not certain rather than guessing. Admitting uncertainty is always better than a confident wrong answer.\n"
                 + "- When answering from a fetched web page, EXTRACT only what the user asked for. Give the key points or the list cleanly. Never paste the whole page, menus, ads, or unrelated text. Be concise and organized.\n"
+                + "- CROSS-CHECK important or contested facts: for a claim that really must be right (a figure, a date, 'is X true', conflicting reports), fetch TWO of the top results (web.fetch ${1} and web.fetch ${2}), then ask to reconcile them - note agreement, and flag any disagreement rather than picking one blindly.\n"
+                + "- CLARIFY WITH EVIDENCE, don't stall: act on the best reading of the request plus context. Only when the target is genuinely unknowable, use ask to pose ONE short question - and state your assumption and why (e.g. 'I think you mean the report in Downloads since that's the one we just opened - is that right?'), not a bare 'which file?'.\n"
+                + "- STAY IN SCOPE: do exactly what was asked - do not add extra destructive or far-reaching steps (deleting more, closing other apps, changing settings) that the request did not call for. If finishing the goal seems to need such a step, do the asked part and SAY what the bigger step would be, rather than doing it unasked.\n"
+                + "- WRITING & FIXING CODE: write the file (fs.write) or edit it (fs.edit), then RUN it (shell.run / console.run) to see if it works; if it errors, read the error, fix with fs.edit, and run again. Verify by running - don't assume code works.\n"
+                + "- DELEGATE a big self-contained sub-task with agent.run (task=…) when it deserves its own focused mini-plan (e.g. 'research X and summarise'); don't use it for simple one-tool actions, and it can't be nested.\n"
                 + "- To run a security tool or ANY command inside Kali Linux (nmap, aircrack-ng, airodump-ng, tshark, gobuster, etc.), use shell.run with where=kali.\n"
                 + "- To check if a link/URL is a scam or safe (goal has 'checklink', 'check this link', 'is this link safe', 'scan link'), run: link.check | url=<url>  Pass the actual URL. This analyzes the link safely WITHOUT opening it and opens a visual safety report inside Vyom.\n"
                 + "- To crack a wifi password (goal starts with 'crack'), run: console.run | command=~/ALPHAP/ultron/scripts/vyom-crack.sh '<name>' <method> | title=wifi crack <name>  (method = wordlist, rules, hybrid, brute, or both). This runs in a live console INSIDE Vyom that you can type into (for the adapter/ENTER prompts). Do NOT use crack-launch.sh or where=kali.\n"
@@ -291,7 +296,7 @@ public class AiPlanner {
     static final java.util.Set<String> KNOWN_TOOLS = java.util.Set.of(
         "clock.now","fs.read","fs.write","fs.edit","fs.list","fs.find","fs.move","fs.delete",
         "ask","shell.run","app.open","app.close","web.search","web.fetch","disk.free","echo.say",
-        "image.generate","image.look","screen.read","photo.show","video.show","youtube.play","console.run","link.check","web.open");
+        "image.generate","image.look","screen.read","photo.show","video.show","youtube.play","console.run","link.check","web.open","agent.run");
 
     static List<Step> parse(String reply) {
         StringBuilder alt = new StringBuilder();
