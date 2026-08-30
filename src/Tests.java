@@ -20,6 +20,7 @@ public class Tests {
         runContext_traceIndexAndRender();
         conversation_compactsAndKeepsWindow();
         edit_uniqueMissingAmbiguousMultiline();
+        fastRouter_routesAndContext();
 
         System.out.println("\n" + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
@@ -84,6 +85,24 @@ public class Tests {
         check("edit: count zero", EditTool.count("abc", "x") == 0);
         check("edit: multiline snippet", "x\nY\nz".equals(EditTool.applyUniqueEdit("x\nold\nz", "old", "Y")));
         check("edit: literal not regex", "a.c".equals(EditTool.applyUniqueEdit("a[b]c", "[b]", ".")));
+    }
+
+    // ---- FastRouter fast path + contextual detection (the hot path) ----
+    private static void fastRouter_routesAndContext() {
+        check("router: open app -> app.open Safari", firstIs(FastRouter.fastPlan("open safari"), "app.open", "name", "Safari"));
+        check("router: time -> clock.now", tool(FastRouter.fastPlan("what time is it")).equals("clock.now"));
+        check("router: url -> web.open", tool(FastRouter.fastPlan("web example.com")).equals("web.open"));
+        check("router: greeting -> ask", tool(FastRouter.fastPlan("hi")).equals("ask"));
+        check("router: image ext -> photo.show", tool(FastRouter.fastPlan("show me dog.jpg")).equals("photo.show"));
+        check("router: non-obvious -> null (defer to planner)",
+                FastRouter.fastPlan("compare the gdp of india and china in 2011") == null);
+        check("ctx: referent is contextual", FastRouter.isContextual("open it") && FastRouter.isContextual("do that again"));
+        check("ctx: plain request not contextual", !FastRouter.isContextual("open safari"));
+    }
+
+    private static String tool(List<Step> p) { return (p == null || p.isEmpty()) ? "" : p.get(0).tool(); }
+    private static boolean firstIs(List<Step> p, String t, String k, String v) {
+        return p != null && !p.isEmpty() && p.get(0).tool().equals(t) && v.equals(p.get(0).args().get(k));
     }
 
     private static void check(String name, boolean ok) {
