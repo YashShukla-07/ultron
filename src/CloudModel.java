@@ -1,3 +1,8 @@
+import com.google.gson.Gson;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -6,16 +11,34 @@ import java.time.Duration;
 
 public class CloudModel {
 
+    private static final Gson GSON = new Gson();
+
     public final String name;
     private final String envKey;
     private final String url;
     private final String model;
     private final boolean gemini;
+    private final boolean anthropic;
     private final HttpClient http = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(8)).build();
 
     private CloudModel(String name, String envKey, String url, String model, boolean gemini) {
-        this.name = name; this.envKey = envKey; this.url = url; this.model = model; this.gemini = gemini;
+        this(name, envKey, url, model, gemini, false);
+    }
+    private CloudModel(String name, String envKey, String url, String model, boolean gemini, boolean anthropic) {
+        this.name = name; this.envKey = envKey; this.url = url; this.model = model;
+        this.gemini = gemini; this.anthropic = anthropic;
+    }
+
+    // --- frontier driver: Claude via the Anthropic Messages API (raw HTTP, like every other provider here).
+    //     Gated by ANTHROPIC_API_KEY - absent -> skipped, so this is zero-change until you supply a key. ---
+    public static CloudModel claudeOpus() {     // "reason like Claude" - the strongest loop driver
+        return new CloudModel("claude-opus", "ANTHROPIC_API_KEY",
+            "https://api.anthropic.com/v1/messages", "claude-opus-5", false, true);
+    }
+    public static CloudModel claudeSonnet() {   // cheaper frontier option (same key)
+        return new CloudModel("claude-sonnet", "ANTHROPIC_API_KEY",
+            "https://api.anthropic.com/v1/messages", "claude-sonnet-5", false, true);
     }
 
     public static CloudModel groq() {
@@ -88,25 +111,55 @@ public class CloudModel {
     public String ask(String prompt) {
         if (!hasKey()) return "";
         try {
-            String body; String reqUrl = url;
-            if (gemini) {
-                body = "{\"contents\":[{\"parts\":[{\"text\":\"" + esc(prompt) + "\"}]}],"
-                     + "\"generationConfig\":{\"temperature\":0}}";
+            JsonObject body = new JsonObject();
+            String reqUrl = url;
+            if (anthropic) {
+                // Anthropic Messages API: max_tokens REQUIRED, NO temperature (rejected on Opus 5),
+                // effort=low keeps the planner snappy/cheap while still reasoning at frontier level.
+                body.addProperty("model", model);
+                body.addProperty("max_tokens", 4096);
+                JsonObject oc = new JsonObject(); oc.addProperty("effort", "low");
+                body.add("output_config", oc);
+                JsonObject msg = new JsonObject();
+                msg.addProperty("role", "user");
+                msg.addProperty("content", prompt);
+                JsonArray messages = new JsonArray(); messages.add(msg);
+                body.add("messages", messages);
+            } else if (gemini) {
+                JsonObject part = new JsonObject(); part.addProperty("text", prompt);
+                JsonArray parts = new JsonArray(); parts.add(part);
+                JsonObject content = new JsonObject(); content.add("parts", parts);
+                JsonArray contents = new JsonArray(); contents.add(content);
+                body.add("contents", contents);
+                JsonObject gc = new JsonObject(); gc.addProperty("temperature", 0);
+                body.add("generationConfig", gc);
                 reqUrl = url + "?key=" + key();
             } else {
-                body = "{\"model\":\"" + model + "\",\"temperature\":0,"
-                     + "\"messages\":[{\"role\":\"user\",\"content\":\"" + esc(prompt) + "\"}]}";
+                body.addProperty("model", model);
+                body.addProperty("temperature", 0);
+                JsonObject msg = new JsonObject();
+                msg.addProperty("role", "user");
+                msg.addProperty("content", prompt);
+                JsonArray messages = new JsonArray(); messages.add(msg);
+                body.add("messages", messages);
             }
             HttpRequest.Builder b = HttpRequest.newBuilder()
                     .uri(URI.create(reqUrl))
-                    .timeout(Duration.ofSeconds(30))
+                    .timeout(Duration.ofSeconds(anthropic ? 90 : 30))   // frontier models may think longer
                     .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(body));
-            if (!gemini) b.header("Authorization", "Bearer " + key());
+                    .POST(HttpRequest.BodyPublishers.ofString(GSON.toJson(body)));
+            if (anthropic) {
+                b.header("x-api-key", key());
+                b.header("anthropic-version", "2023-06-01");
+            } else if (!gemini) {
+                b.header("Authorization", "Bearer " + key());
+            }
 
             HttpResponse<String> res = Kavach.I.callApi(http, b.build(), HttpResponse.BodyHandlers.ofString());
             if (res.statusCode() != 200) return "";
-            return gemini ? extractGemini(res.body()) : extractOpenAI(res.body());
+            return anthropic ? extractAnthropic(res.body())
+                 : gemini    ? extractGemini(res.body())
+                             : extractOpenAI(res.body());
         } catch (Exception e) {
             return "";
         }
@@ -122,7 +175,10 @@ public class CloudModel {
         if (!hasKey()) return -1;
         try {
             HttpRequest.Builder b;
-            if (gemini) {
+            if (anthropic) {
+                b = HttpRequest.newBuilder().uri(URI.create("https://api.anthropic.com/v1/models"))
+                        .header("x-api-key", key()).header("anthropic-version", "2023-06-01");
+            } else if (gemini) {
                 int i = url.indexOf("/models/");
                 String listUrl = (i > 0 ? url.substring(0, i) : url) + "/models?key=" + key();
                 b = HttpRequest.newBuilder().uri(URI.create(listUrl));
@@ -141,30 +197,50 @@ public class CloudModel {
         }
     }
 
+    /** Concatenate the text blocks out of an Anthropic Messages response (skips thinking/other blocks). */
+    private String extractAnthropic(String json) {
+        try {
+            JsonObject root = JsonParser.parseString(json).getAsJsonObject();
+            JsonArray content = root.getAsJsonArray("content");
+            if (content == null || content.isEmpty()) return "";
+            StringBuilder sb = new StringBuilder();
+            for (JsonElement el : content) {
+                JsonObject blk = el.getAsJsonObject();
+                if (blk.has("type") && "text".equals(blk.get("type").getAsString())
+                        && blk.has("text") && !blk.get("text").isJsonNull())
+                    sb.append(blk.get("text").getAsString());
+            }
+            return sb.toString();
+        } catch (Exception e) { return ""; }
+    }
+
+    /** Pull the assistant text out of an OpenAI-shape response, robustly (handles missing/null fields). */
     private String extractOpenAI(String json) {
-        int c = json.indexOf("\"content\":\"");
-        if (c < 0) return "";
-        return unesc(readString(json, c + 11));
+        try {
+            JsonObject root = JsonParser.parseString(json).getAsJsonObject();
+            JsonArray choices = root.getAsJsonArray("choices");
+            if (choices == null || choices.isEmpty()) return "";
+            JsonObject msg = choices.get(0).getAsJsonObject().getAsJsonObject("message");
+            if (msg == null || !msg.has("content") || msg.get("content").isJsonNull()) return "";
+            return msg.get("content").getAsString();
+        } catch (Exception e) { return ""; }
     }
+    /** Pull the text out of a Gemini-shape response, concatenating all text parts. */
     private String extractGemini(String json) {
-        int c = json.indexOf("\"text\":\"");
-        if (c < 0) return "";
-        return unesc(readString(json, c + 8));
-    }
-    private String readString(String json, int start) {
-        StringBuilder b = new StringBuilder();
-        for (int i = start; i < json.length(); i++) {
-            char ch = json.charAt(i);
-            if (ch == '\\') { b.append(ch).append(json.charAt(++i)); }
-            else if (ch == '"') break;
-            else b.append(ch);
-        }
-        return b.toString();
-    }
-    private String unesc(String s) {
-        return s.replace("\\n","\n").replace("\\t","\t").replace("\\\"","\"").replace("\\\\","\\");
-    }
-    private String esc(String s) {
-        return s.replace("\\","\\\\").replace("\"","\\\"").replace("\n","\\n").replace("\r","\\r").replace("\t","\\t");
+        try {
+            JsonObject root = JsonParser.parseString(json).getAsJsonObject();
+            JsonArray candidates = root.getAsJsonArray("candidates");
+            if (candidates == null || candidates.isEmpty()) return "";
+            JsonObject content = candidates.get(0).getAsJsonObject().getAsJsonObject("content");
+            if (content == null) return "";
+            JsonArray parts = content.getAsJsonArray("parts");
+            if (parts == null || parts.isEmpty()) return "";
+            StringBuilder sb = new StringBuilder();
+            for (JsonElement p : parts) {
+                JsonObject po = p.getAsJsonObject();
+                if (po.has("text") && !po.get("text").isJsonNull()) sb.append(po.get("text").getAsString());
+            }
+            return sb.toString();
+        } catch (Exception e) { return ""; }
     }
 }
