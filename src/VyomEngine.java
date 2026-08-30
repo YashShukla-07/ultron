@@ -52,8 +52,15 @@ public class VyomEngine {
 
         core.prahari.setLog(this::status);   // watchdog state changes -> HUD activity feed (fail loud)
         Kavach.I.setLog(this::status);       // security shield: blocked requests -> HUD activity feed
+
+        // JARVIS self-correct: when a step fails at runtime, let the planner propose ONE alternative.
+        engine.setRecovery((failed, error, resultsSoFar, idx) ->
+            planner.recoverStep(activeGoal, failed.tool(), failed.args(), error));
+
         status("vyom ready - " + registry.all().size() + " tools");
     }
+
+    private volatile String activeGoal = "";   // the goal currently running (for the recovery hook)
 
     /** compact health summary for the HUD, e.g. "clouds 3/4 · ollama up". */
     public String healthSummary(){ return core.prahari.summary(); }
@@ -118,6 +125,7 @@ public class VyomEngine {
         }
 
         // ---- normal goal: plan then run (mirrors Main.java) ----
+        activeGoal = goal;   // for the self-correct recovery hook
         phase("thinking");
 
         String winnerBefore = core.router.lastCloudWinner();   // to detect if a cloud answered this turn
@@ -152,7 +160,13 @@ public class VyomEngine {
         status("running " + plan.size() + " steps  [" + runId + "]");
         phase("speaking");
 
-        boolean done = engine.run(plan, journal);
+        // Agentic loop (like a real agent turn): run the seed plan, then keep deciding the next step from
+        // the observed results until the goal is DONE. Fast-path plans are deterministic - run them as-is,
+        // no loop. Safety is the SAME as mine: every WRITE/DANGEROUS step still passes the Gate, and the
+        // StepBudget hard-caps total steps + time so it can never run away. See docs/JARVIS-ROADMAP.md #1.
+        StepBudget budget = lastFastPath ? StepBudget.unlimited() : StepBudget.forLoop(6, 90);
+        RunContext ctx = new RunContext(journal.doneOutputs(), budget);
+        boolean done = runAgentic(goal, plan, ctx, journal, !lastFastPath);
 
         // cloud vs local for the HUD: fast path -> did a cloud actually answer this turn;
         // planned path -> keep the existing signal (which model produced the plan).
@@ -162,12 +176,164 @@ public class VyomEngine {
 
         String lastOutput = journal.doneOutputs().values().stream()
                 .reduce((a, b) -> b).orElse("");
-        // if a step stopped the plan, surface WHY (e.g. the screen-recording hint) instead of a bare "plan stopped"
-        if (lastOutput.isEmpty() && !done && !engine.lastError().isBlank())
-            lastOutput = engine.lastError();
+
+        if (!done) {
+            // JARVIS self-check & recover: a step failed or was declined. For a genuine failure, turn the
+            // raw error into an honest, human, useful line (what went wrong + the best next step). A user
+            // decline is their choice - leave it plain.
+            String err = engine.lastError();
+            if (err.startsWith("you declined")) {
+                if (lastOutput.isEmpty()) lastOutput = err;
+            } else {
+                String smart = reflectOnFailure(goal, plan, err);
+                if (smart != null && !smart.isBlank()) lastOutput = smart;
+                else if (lastOutput.isEmpty()) lastOutput = err.isBlank() ? "That didn't work." : err;
+            }
+        } else {
+            // JARVIS proactivity: when there's an obvious, grounded next step, offer it (rare, never invented).
+            String hint = proactiveHint(ctx, lastOutput);
+            if (hint != null && !lastOutput.isBlank()) lastOutput = lastOutput + "\n\n" + hint;
+        }
 
         conversation.add(goal, lastOutput);
+        maybeLearn(goal);   // JARVIS memory: quietly note durable preferences (async, non-blocking)
         phase("idle");
         return lastOutput.isEmpty() ? (done ? "plan complete" : "plan stopped") : lastOutput;
+    }
+
+    /**
+     * The agentic loop - the same act/observe/decide cycle a real agent turn runs.
+     *   Phase 1: run the seed plan (Vyom's first-guess steps), recording every result into the trace.
+     *   Phase 2: keep asking the planner "given what happened, the next step - or DONE?" and run it,
+     *            until the goal is done, the budget is spent, or it would just repeat itself.
+     * Safety: every step (seed or self-proposed) goes through runStep -> the Gate, so no WRITE/DANGEROUS
+     * action ever runs without approval; the StepBudget caps the whole loop. Returns false on a hard stop.
+     */
+    private boolean runAgentic(String goal, java.util.List<Step> plan, RunContext ctx, Journal journal,
+                               boolean allowLoop) {
+        // Phase 1 - the seed plan
+        for (Step step : plan) {
+            status(narrate(step.tool()));            // live, in-voice progress on the HUD
+            int n = ctx.nextIndex();
+            WorkflowEngine.StepStatus s = engine.runStep(step, ctx, journal, n);
+            if (s == WorkflowEngine.StepStatus.FAILED || s == WorkflowEngine.StepStatus.DECLINED) return false;
+        }
+        if (!allowLoop) return true;
+
+        // Phase 2 - observe results and take follow-up steps, exactly like an agent turn
+        while (!ctx.budget().exhausted()) {
+            status("deciding the next step…");
+            Step next = planner.nextAction(goal, ctx);
+            if (next == null) break;                 // model judged the goal fully achieved (DONE)
+            if (isRepeat(next, ctx)) break;          // no-progress guard: don't rerun the same step
+            status(narrate(next.tool()));
+            int n = ctx.nextIndex();
+            WorkflowEngine.StepStatus s = engine.runStep(next, ctx, journal, n);
+            if (s == WorkflowEngine.StepStatus.FAILED || s == WorkflowEngine.StepStatus.DECLINED) return false;
+        }
+        if (ctx.budget().exhausted()) status("stopped: " + ctx.budget().reason());
+        return true;
+    }
+
+    /** friendly, present-tense narration of a step for the HUD/voice - the loop's live commentary. */
+    private String narrate(String tool) {
+        switch (tool) {
+            case "fs.find":       return "Looking for that…";
+            case "fs.read":       return "Reading it…";
+            case "fs.write":      return "Writing the file…";
+            case "fs.edit":       return "Editing the file…";
+            case "fs.list":       return "Listing the folder…";
+            case "fs.move":       return "Moving it…";
+            case "fs.delete":     return "Removing it…";
+            case "web.search":    return "Searching the web…";
+            case "web.fetch":     return "Reading the page…";
+            case "web.open":      return "Opening the browser…";
+            case "screen.read":   return "Looking at your screen…";
+            case "image.look":    return "Looking at the image…";
+            case "image.generate":return "Creating the image…";
+            case "shell.run":     return "Running a command…";
+            case "console.run":   return "Running it in a console…";
+            case "app.open":      return "Opening the app…";
+            case "app.close":     return "Closing the app…";
+            case "youtube.play":  return "Finding it on YouTube…";
+            case "ask":           return "Putting it together…";
+            default:              return "Working…";
+        }
+    }
+
+    /** no-progress guard: true if the proposed step is identical to the one that just ran. */
+    private boolean isRepeat(Step next, RunContext ctx) {
+        java.util.List<RunContext.Executed> tr = ctx.trace();
+        if (tr.isEmpty()) return false;
+        RunContext.Executed last = tr.get(tr.size() - 1);
+        return next.tool().equals(last.tool())
+            && String.valueOf(next.args()).equals(String.valueOf(last.args()));
+    }
+
+    /** JARVIS self-check: a task failed - produce a short honest, in-voice line (what broke + next step). */
+    private String reflectOnFailure(String goal, java.util.List<Step> plan, String error) {
+        if (!core.router.online() || core.router.clouds().isEmpty()) return null;
+        StringBuilder attempted = new StringBuilder();
+        for (Step s : plan) attempted.append(s.tool()).append(' ');
+        String prompt = Personality.CORE + "\n\n"
+                + "A task you attempted for him did NOT fully succeed. In ONE or two short sentences, be honest "
+                + "and useful: say plainly what went wrong in human terms (not raw error text or jargon), then "
+                + "offer the most sensible next step or ask for the single thing you need. No apology-marathon.\n\n"
+                + "His request: " + goal + "\n"
+                + "Tools attempted: " + attempted.toString().trim() + "\n"
+                + "The failure: " + error + "\n";
+        String reply = core.router.askClouds(prompt, CloudPicker.planOrder());
+        return (reply == null || reply.isBlank()) ? null : reply.strip();
+    }
+
+    /** JARVIS proactivity: a grounded, deterministic next-step offer based on the LAST step actually run. */
+    private String proactiveHint(RunContext ctx, String lastOutput) {
+        if (lastOutput == null || ctx.trace().isEmpty()) return null;
+        RunContext.Executed last = ctx.trace().get(ctx.trace().size() - 1);
+        if (!last.ok()) return null;
+        switch (last.tool()) {
+            case "fs.find":
+            case "fs.list":
+                return lastOutput.contains("/") ? "Want me to open or read one of these, sir?" : null;
+            case "image.generate":
+                return "Say the word if you want a variation or a different style.";
+            default:
+                return null;
+        }
+    }
+
+    /** JARVIS memory: if the user STATED a durable preference/fact about themselves, remember it (async). */
+    private void maybeLearn(String goal) {
+        if (goal == null || goal.length() < 6) return;
+        if (!core.router.online() || core.router.clouds().isEmpty()) return;
+        // cheap gate: only spend a call when the message plausibly states something about HIM (first-person
+        // signal). Skips the common commands/questions ("open notes", "what's the weather") for free.
+        String lg = goal.toLowerCase();
+        boolean firstPerson = lg.matches(".*\\b(i|i'm|im|my|me|mine|myself|call me)\\b.*")
+                || lg.startsWith("remember") || lg.contains("i use") || lg.contains("i prefer") || lg.contains("i like");
+        if (!firstPerson) return;
+        final String g = goal;
+        Thread t = new Thread(() -> {
+            try {
+                String prompt = "Decide if the user's message STATES a durable fact or preference about "
+                        + "themselves or their setup worth remembering long-term (e.g. 'I use zsh', 'call me Yash', "
+                        + "'I prefer Safari', 'my main project is X', 'my phone is a Pixel'). Only things they stated "
+                        + "about themselves - NOT one-off tasks, NOT questions, NOT commands, and NEVER sensitive data "
+                        + "(no passwords, cards, IDs, locations). If yes, output it as ONE short third-person line "
+                        + "('User prefers Safari'). If there is nothing durable, output only NONE.\n\n"
+                        + "Message: " + g + "\n";
+                String reply = core.router.askClouds(prompt, java.util.List.of("mistral-small", "gemini"));
+                if (reply == null) return;
+                String fact = reply.strip();
+                if (fact.isEmpty() || fact.equalsIgnoreCase("NONE") || fact.length() > 140) return;
+                if (fact.toLowerCase().startsWith("none")) return;
+                for (String f : memory.all())   // dedup against what's already known
+                    if (f.equalsIgnoreCase(fact) || f.toLowerCase().contains(fact.toLowerCase())) return;
+                memory.remember(fact);
+                status("noted: " + fact);
+            } catch (Exception ignored) {}
+        }, "vyom-learn");
+        t.setDaemon(true);
+        t.start();
     }
 }

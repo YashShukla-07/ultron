@@ -44,6 +44,10 @@ public class VyomCore {
         // only models that actually work: Groq's IDs are stale and OpenRouter dropped free access,
         // so the pool is Mistral (fast + reliable) + Gemini.
         router = new AiRouter()
+                // Frontier driver (only active if ANTHROPIC_API_KEY is set - else skipped, zero change):
+                // makes Claude the brain of the planning/agentic loop so Vyom reasons at frontier level.
+                .addCloud(CloudModel.claudeOpus())
+                .addCloud(CloudModel.claudeSonnet())
                 .addCloud(CloudModel.mistralSmall())
                 .addCloud(CloudModel.mistral())
                 .addCloud(CloudModel.gemini())
@@ -60,6 +64,7 @@ public class VyomCore {
         registry = new Registry();
         registry.register(new ClockTool());
         registry.register(new WriteTool(access));
+        registry.register(new EditTool(access));   // surgical file edit (patch part of a file, not overwrite)
         registry.register(new ReadTool(access));
         registry.register(new ListTool(access));
         registry.register(new ShellTool(backends));

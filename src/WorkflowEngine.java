@@ -2,7 +2,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-public class WorkflowEngine{
+/**
+ * WorkflowEngine - executes tool steps. Two entry points share one primitive:
+ *   - run(List, Journal)          : the classic one-shot path - run a fixed plan to completion (unchanged).
+ *   - runStep(Step, RunContext..) : the SINGLE-STEP primitive both paths use; the agentic loop drives this
+ *                                   one step at a time, observing each result before choosing the next.
+ * See docs/JARVIS-ROADMAP.md (#1 agentic loop).
+ */
+public class WorkflowEngine {
 
     private final Registry registry;
     private final Gate gate;
@@ -13,56 +20,105 @@ public class WorkflowEngine{
     }
 
     private String lastError = "";
-    /** why the most recent run() stopped (empty if it completed). */
+    /** why the most recent step stopped (empty if it completed). */
     public String lastError() { return lastError; }
 
+    /** JARVIS self-correct hook: given a failed step + its error, return ONE alternative step to try
+     *  (same tool with fixed args, or a better tool), or null to give up. Set by VyomEngine. */
+    public interface Recovery {
+        Step recover(Step failed, String error, Map<Integer, String> resultsSoFar, int stepIndex);
+    }
+    private Recovery recovery;
+    public void setRecovery(Recovery r) { this.recovery = r; }
+
+    /** outcome of a single executed step. */
+    public enum StepStatus { OK, SKIPPED, FAILED, DECLINED }
+
+    /** Classic entry point: run a fixed plan to completion. Behavior identical to before the refactor. */
     public boolean run(List<Step> steps, Journal journal) {
-
         lastError = "";
-        Map<Integer, String> results = journal.doneOutputs();
+        RunContext ctx = new RunContext(journal.doneOutputs(), StepBudget.unlimited());
         int n = 0;
-
         for (Step step : steps) {
             n++;
+            StepStatus s = runStep(step, ctx, journal, n);
+            if (s == StepStatus.OK || s == StepStatus.SKIPPED) continue;
+            return false;   // FAILED or DECLINED - lastError already set
+        }
+        return true;
+    }
 
-            if (results.containsKey(n)) {
-                System.out.println("  step " + n + " skipped - already done");
-                continue;
-            }
+    /**
+     * Execute ONE step against the shared RunContext: skip-if-already-done, resolve ${n}, gate, run,
+     * self-correct on failure (one alternative), and record to the journal + the observable trace.
+     * Sets lastError on FAILED/DECLINED. This is the single primitive the agentic loop is built on.
+     */
+    public StepStatus runStep(Step step, RunContext ctx, Journal journal, int n) {
+        Map<Integer, String> results = ctx.results();
 
-            Tool tool = registry.get(step.tool());
-
-            if (tool == null) {
-                lastError = "unknown tool: " + step.tool();
-                journal.record(n, step.tool(), "FAILED", null);
-                System.out.println("  step " + n + " FAILED - " + lastError);
-                return false;
-            }
-
-            Step filled = fill(step, results);
-
-            if (!gate.approve(tool, filled)) {
-                lastError = "you declined " + tool.name();
-                journal.record(n, tool.name(), "DECLINED", null);
-                System.out.println("  step " + n + " DECLINED by user");
-                return false;
-            }
-
-            ToolResult result = tool.run(filled.args());
-
-            if (!result.ok()) {
-                lastError = result.error() == null ? "" : result.error();
-                journal.record(n, tool.name(), "FAILED", null);
-                System.out.println("  step " + n + " FAILED - " + result.error());
-                return false;
-            }
-
-            results.put(n, result.output());
-            journal.record(n, tool.name(), "DONE", result.output());
-            System.out.println("  step " + n + " ok - " + result.output());
+        if (results.containsKey(n)) {
+            System.out.println("  step " + n + " skipped - already done");
+            return StepStatus.SKIPPED;
         }
 
-        return true;
+        Tool tool = registry.get(step.tool());
+        if (tool == null) {
+            lastError = "unknown tool: " + step.tool();
+            journal.record(n, step.tool(), "FAILED", null);
+            ctx.record(step.tool(), step.args(), false, lastError);
+            System.out.println("  step " + n + " FAILED - " + lastError);
+            return StepStatus.FAILED;
+        }
+
+        Step filled = fill(step, results);
+
+        if (!gate.approve(tool, filled)) {
+            lastError = "you declined " + tool.name();
+            journal.record(n, tool.name(), "DECLINED", null);
+            ctx.record(tool.name(), filled.args(), false, lastError);
+            System.out.println("  step " + n + " DECLINED by user");
+            return StepStatus.DECLINED;
+        }
+
+        ctx.budget().tick();
+        ToolResult result = tool.run(filled.args());
+
+        if (!result.ok()) {
+            String err = result.error() == null ? "" : result.error();
+            // JARVIS self-correct: try ONE alternative for this step before giving up.
+            if (recovery != null) {
+                Step alt = null;
+                try { alt = recovery.recover(filled, err, results, n); } catch (Exception ignored) {}
+                Tool altTool = (alt == null) ? null : registry.get(alt.tool());
+                if (altTool != null) {
+                    Step altFilled = fill(alt, results);
+                    System.out.println("  step " + n + " failed - trying recovery: " + alt.tool());
+                    if (gate.approve(altTool, altFilled)) {
+                        ctx.budget().tick();
+                        ToolResult r2 = altTool.run(altFilled.args());
+                        if (r2.ok()) {
+                            results.put(n, r2.output());
+                            journal.record(n, altTool.name(), "DONE", r2.output());
+                            ctx.record(altTool.name(), altFilled.args(), true, r2.output());
+                            System.out.println("  step " + n + " recovered via " + altTool.name());
+                            return StepStatus.OK;
+                        }
+                        if (r2.error() != null && !r2.error().isBlank()) err = r2.error();
+                    }
+                }
+            }
+            lastError = err;
+            journal.record(n, tool.name(), "FAILED", null);
+            ctx.record(tool.name(), filled.args(), false, err);
+            System.out.println("  step " + n + " FAILED - " + err);
+            return StepStatus.FAILED;
+        }
+
+        results.put(n, result.output());
+        journal.record(n, tool.name(), "DONE", result.output());
+        ctx.record(tool.name(), filled.args(), true, result.output());
+        System.out.println("  step " + n + " ok - " + result.output());
+        return StepStatus.OK;
     }
 
     private static Step fill(Step step, Map<Integer, String> results) {

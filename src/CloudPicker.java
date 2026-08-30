@@ -18,6 +18,19 @@ public class CloudPicker {
         "how are you", "who are you", "what are you", "thanks", "thank you",
         "tell me about yourself", "your name");
 
+    /**
+     * Model order for the PLANNING step (goal -> tool steps). Sharpest instruction-followers FIRST,
+     * and used SEQUENTIALLY (not a fastest-wins race), so the BEST available model always makes the
+     * tool decision. Planning is one call where being right >> being 0.5s faster; letting the fastest
+     * (weakest) model plan is what made Vyom feel like it needed exact keywords. mistral-small stays
+     * only as a last-resort fallback.
+     */
+    public static List<String> planOrder() {
+        // Claude first when ANTHROPIC_API_KEY is set (askClouds skips un-keyed models, so this is a no-op
+        // otherwise): the planning + agentic loop then reasons at frontier level. Free clouds follow.
+        return List.of("claude-opus", "claude-sonnet", "gemini", "mistral", "gemini-pro", "mistral-small");
+    }
+
     public static List<String> order(String goal) {
         String g = goal.toLowerCase().strip();
         // Working pool only: mistral-small (fast), mistral (large), gemini (flash), gemini-pro.

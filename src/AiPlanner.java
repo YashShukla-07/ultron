@@ -68,8 +68,10 @@ public class AiPlanner {
             for (int attempt = 1; attempt <= 2; attempt++) {   // fail over faster, don't hang
 
                 String prompt = buildPrompt(catalog, goal, errorNote);
+                // Planning uses the SHARPEST model in priority order (sequential, not a fastest-wins
+                // race) so intent is understood well - a weak-but-fast planner is what forced keywords.
                 String reply = isCloud
-                        ? router.askCloudsRace(prompt, CloudPicker.order(goal))
+                        ? router.askClouds(prompt, CloudPicker.planOrder())
                         : router.askModel(model, prompt);
 
                 if (reply == null || reply.isBlank()) break;
@@ -109,6 +111,61 @@ public class AiPlanner {
         return new ArrayList<>();
     }
 
+    /**
+     * JARVIS self-correct: one step failed at runtime. Ask the sharp model for ONE alternative step
+     * (same tool with fixed arguments, or a more suitable tool) that achieves the same intent, or null
+     * if there's no sensible retry. Kept to a single step so recovery can't loop or balloon.
+     */
+    public Step recoverStep(String goal, String failedTool, Map<String, Object> failedArgs, String error) {
+        boolean online = router.online() && !router.clouds().isEmpty();
+        String argsStr = failedArgs == null ? "" : failedArgs.toString();
+        String prompt = "You fix ONE failed step in a tool-running system.\n"
+                + "Available tools:\n" + catalog() + "\n"
+                + "The user's goal: " + goal + "\n"
+                + "The step that FAILED: " + failedTool + " with args " + argsStr + "\n"
+                + "The error was: " + error + "\n\n"
+                + "Reply with exactly ONE corrected step that achieves the same intent - either the same tool with "
+                + "fixed arguments, or a more suitable tool - in the format: toolname | key=value | key=value\n"
+                + "Do NOT repeat the exact same failing step. If there is no sensible alternative, reply only NONE.\n";
+        String reply = online ? router.askClouds(prompt, CloudPicker.planOrder())
+                              : router.askModel("qwen2.5:7b", prompt);
+        if (reply == null || reply.isBlank()) return null;
+        List<Step> steps = parse(reply);
+        if (steps.isEmpty()) return null;
+        Step s = steps.get(0);
+        if (s.tool().equals(failedTool) && String.valueOf(s.args()).equals(argsStr)) return null;  // no-op retry
+        if (!validator.check(List.of(s)).isEmpty()) return null;                                     // invalid
+        return s;
+    }
+
+    /**
+     * ReAct seam for the agentic loop (docs/JARVIS-ROADMAP.md #1): given the goal and EVERYTHING done so
+     * far (the observable trace), return the SINGLE next step to make progress, or null if the goal is
+     * already fully achieved (DONE). This is what lets Vyom observe a tool result and decide what to do
+     * next, instead of running a frozen plan. Not yet wired into the default path - the loop will call it.
+     */
+    public Step nextAction(String goal, RunContext ctx) {
+        boolean online = router.online() && !router.clouds().isEmpty();
+        String prompt = "You are executing a goal ONE step at a time for a tool-running system.\n"
+                + "Available tools:\n" + catalog() + "\n"
+                + memory.forPrompt()
+                + conversation.contextFor(goal, 20)
+                + "Goal: " + goal + "\n"
+                + ctx.renderTrace() + "\n"
+                + "If the goal is now FULLY achieved by the steps above, reply with exactly: DONE\n"
+                + "Otherwise reply with the SINGLE next step in the format: toolname | key=value | key=value\n"
+                + "Use ${n} to reference the output of an earlier step n above. One line only, no explanation.\n";
+        String reply = online ? router.askClouds(prompt, CloudPicker.planOrder())
+                              : router.askModel("qwen2.5:7b", prompt);
+        if (reply == null || reply.isBlank()) return null;
+        if (reply.strip().equalsIgnoreCase("DONE")) return null;
+        List<Step> steps = parse(reply);
+        if (steps.isEmpty()) return null;
+        Step s = steps.get(0);
+        if (!validator.check(List.of(s)).isEmpty()) return null;
+        return s;
+    }
+
     private String catalog() {
         StringBuilder c = new StringBuilder();
         for (Tool t : registry.all()) {
@@ -120,7 +177,13 @@ public class AiPlanner {
     }
 
     private String buildPrompt(String catalog, String goal, String errorNote) {
-        return "You convert a goal into steps for a tool-running system.\n\n"
+        return "You convert a goal into steps for a tool-running system.\n"
+                + "UNDERSTAND THE USER'S INTENT from natural, casual, everyday language - never require exact "
+                + "keywords or command words. People phrase things loosely; figure out what they actually WANT and "
+                + "pick the tool whose purpose matches that meaning. 'can you pull up that beach pic' means show a "
+                + "photo; 'what's the deal with X' or 'look X up' means search the web; 'throw on some lofi' means "
+                + "play from YouTube; 'jot this into notes.txt' means write a file. Map meaning -> tool, then fill "
+                + "its arguments. Only fall back to the ask tool when no tool actually fits.\n\n"
                 + "Available tools:\n" + catalog + "\n"
                 + memory.forPrompt()
                 + conversation.contextFor(goal, 20)  // full 20-turn context when the goal references earlier turns
@@ -154,17 +217,48 @@ public class AiPlanner {
                 + "fs.find | name=notes\n"
                 + "fs.read | path=${1}\n"
                 + "ask | question=Tell the user what this says: ${2}\n\n"
+                + "Example - goal: can you pull up that beach picture from earlier (natural phrasing -> show a photo)\n"
+                + "photo.show | query=beach\n\n"
+                + "Example - goal: throw on the newest mkbhd video (natural phrasing -> play from youtube)\n"
+                + "youtube.play | query=mkbhd newest video\n\n"
+                + "Example - goal: what's the deal with the mars mission lately (natural phrasing -> search the web)\n"
+                + "web.search | query=mars mission latest news\n"
+                + "web.fetch | url=${1} | about=mars mission latest developments\n"
+                + "ask | question=From this page content, extract ONLY what answers the user's request, clearly and concisely: ${2}\n\n"
+                + "Some right-vs-wrong choices (learn the distinction; only the shown step is correct):\n"
+                + "Example - goal: let me see the sunset shot I saved\n"
+                + "photo.show | query=sunset\n"
+                + "(they want to SEE an existing file -> photo.show. NOT image.generate, which creates a new image; NOT image.look, which analyzes one.)\n\n"
+                + "Example - goal: exactly how many moons does jupiter have\n"
+                + "web.search | query=number of moons of Jupiter\n"
+                + "web.fetch | url=${1} | about=exact current count of Jupiter's moons\n"
+                + "ask | question=Answer using only this data: ${2}\n"
+                + "(a specific number/fact must be looked up first. NOT a single ask answered from memory.)\n\n"
+                + "Example - goal: haha nice, appreciate that\n"
+                + "ask | question=haha nice, appreciate that\n"
+                + "(chat, thanks, and greetings always go to the ask tool. NEVER echo.say for talking to the user.)\n\n"
+                + "Example - goal: what does this error on my screen say\n"
+                + "screen.read | question=What error is currently shown on the screen? Read all visible text.\n"
+                + "(a question about what is live ON THE SCREEN right now -> screen.read. NOT image.look, which is for a saved image file.)\n\n"
+                + "Example - goal: read it (an earlier step in this conversation already located the file /Users/your-user/notes.txt)\n"
+                + "fs.read | path=/Users/your-user/notes.txt\n"
+                + "ask | question=Tell the user what this says: ${1}\n"
+                + "('it' resolves to the file found earlier in the conversation - use the real path, don't ask which file.)\n\n"
                 + "Rules:\n"
                 + "- One step per line. Never put two tools on the same line.\n"
                 + "- Line format: toolname | key=value | key=value\n"
                 + "- Use only the argument names listed for that tool.\n"
                 + "- A tool with no arguments is written as just its name.\n"
+                + "- RESOLVE REFERENCES from the conversation context above: 'it', 'that', 'this', 'the file', 'the last one', 'the one you found', 'again' all point at something already in the dialogue (the file just found, the app just opened, the photo just shown, the command just run). Fill the CONCRETE target into the tool's arguments. 'do it again' / 'same thing' = repeat the last action's tool with the same arguments.\n"
+                + "- BEST GUESS FROM CONTEXT, don't stall: prefer to ACT using the request plus the conversation. Only when the target is genuinely unknowable from BOTH the request AND the context, use the ask tool to pose ONE short question back naming exactly what's missing (e.g. 'which file?') - never guess a wrong target, and never ask when the context already answers it.\n"
+                + "- Interpret casual, short, imperative, or lightly-misspelled phrasing charitably: map the MEANING to the closest tool rather than needing exact command words.\n"
                 + "- Steps are numbered from 1. To use an earlier step's output, write ${n}.\n"
                 + "- When using web.fetch, ALWAYS include an 'about' argument describing what you're looking for on that page. It focuses the extraction.\n"
                 + "- For any greeting, chat, or conversational message (hi, hey, how are you, thanks), use the ask tool with the user's message as the question. NEVER use echo.say for talking to the user.\n"
                 + "- TRUTH OVER COMPLETENESS. Never invent facts. If you are not confident a specific detail (a name, date, number, or list item) is correct, do not make one up.\n"
                 + "- For SPECIFIC factual lists, detailed data, statistics, or anything where being exactly right matters (e.g. 'list all 51 shakti peethas', 'members of X', 'exact figures'), do NOT answer from memory - search first: web.search, then web.fetch the top URL with an about argument, then ask to answer from the real content.\n"
                 + "- For well-known general facts you are genuinely sure of (capital of France, what recursion is, how photosynthesis works), answer directly with ask - no search needed.\n"
+                + "- FRESH INFO: treat 'latest/today/current/now/recent/this week/this year/price/stock/score/who won/released/weather' as REQUIRING web.search then web.fetch - these change over time, so NEVER answer them from memory. When choosing which result to fetch, prefer an official or well-established source over forums/aggregators. If the fetched page doesn't actually contain the answer, say so honestly - don't extrapolate beyond what it says.\n"
                 + "- If you don't know something and can't look it up, answer honestly that you're not certain rather than guessing. Admitting uncertainty is always better than a confident wrong answer.\n"
                 + "- When answering from a fetched web page, EXTRACT only what the user asked for. Give the key points or the list cleanly. Never paste the whole page, menus, ads, or unrelated text. Be concise and organized.\n"
                 + "- To run a security tool or ANY command inside Kali Linux (nmap, aircrack-ng, airodump-ng, tshark, gobuster, etc.), use shell.run with where=kali.\n"
@@ -172,6 +266,7 @@ public class AiPlanner {
                 + "- To crack a wifi password (goal starts with 'crack'), run: console.run | command=~/ALPHAP/ultron/scripts/vyom-crack.sh '<name>' <method> | title=wifi crack <name>  (method = wordlist, rules, hybrid, brute, or both). This runs in a live console INSIDE Vyom that you can type into (for the adapter/ENTER prompts). Do NOT use crack-launch.sh or where=kali.\n"
                 + "- For the current time or date, always use clock.now, never ask.\n"
                 + "- To locate a file by name, use fs.find with a plain name (no wildcards like *).\n"
+                + "- To CHANGE PART of an existing file, use fs.edit with path, old (the exact snippet to find - must be unique), and new (the replacement). Use fs.write ONLY to create a new file or replace one entirely - never fs.write to make a small change.\n"
                 + "- To move or rename a file, use fs.move with from and to. To delete a file, use fs.delete with a path.\n"
                 + "- To open a Mac app, use app.open with a name argument, e.g. name=Safari.\n"
                 + "- To close/quit a Mac app, use app.close with a name argument, e.g. name=Spotify.\n"
@@ -190,7 +285,7 @@ public class AiPlanner {
     }
 
     static final java.util.Set<String> KNOWN_TOOLS = java.util.Set.of(
-        "clock.now","fs.read","fs.write","fs.list","fs.find","fs.move","fs.delete",
+        "clock.now","fs.read","fs.write","fs.edit","fs.list","fs.find","fs.move","fs.delete",
         "ask","shell.run","app.open","app.close","web.search","web.fetch","disk.free","echo.say",
         "image.generate","image.look","screen.read","photo.show","video.show","youtube.play","console.run","link.check","web.open");
 
