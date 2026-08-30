@@ -21,6 +21,8 @@ public class Tests {
         conversation_compactsAndKeepsWindow();
         edit_uniqueMissingAmbiguousMultiline();
         fastRouter_routesAndContext();
+        validator_rejectsBadSteps();
+        cloudPicker_priorities();
 
         System.out.println("\n" + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
@@ -98,6 +100,30 @@ public class Tests {
                 FastRouter.fastPlan("compare the gdp of india and china in 2011") == null);
         check("ctx: referent is contextual", FastRouter.isContextual("open it") && FastRouter.isContextual("do that again"));
         check("ctx: plain request not contextual", !FastRouter.isContextual("open safari"));
+    }
+
+    // ---- Validator ----
+    private static void validator_rejectsBadSteps() {
+        Registry r = new Registry();
+        r.register(new Tool() {
+            public String name() { return "t.x"; }
+            public String description() { return ""; }
+            public Risk risk() { return Risk.SAFE; }
+            public List<String> argNames() { return List.of("a"); }
+            public ToolResult run(Map<String, Object> a) { return ToolResult.ok(""); }
+        });
+        Validator v = new Validator(r);
+        check("validator: valid step ok", v.check(List.of(new Step("t.x", Map.<String, Object>of("a", "1")))).isEmpty());
+        check("validator: unknown tool flagged", v.check(List.of(new Step("nope", Map.of()))).toString().contains("unknown"));
+        check("validator: missing arg flagged", v.check(List.of(new Step("t.x", Map.of()))).toString().contains("missing"));
+        check("validator: unexpected arg flagged", v.check(List.of(new Step("t.x", Map.<String, Object>of("b", "1")))).toString().contains("unexpected"));
+    }
+
+    // ---- CloudPicker routing priorities ----
+    private static void cloudPicker_priorities() {
+        check("picker: planning leads with frontier", CloudPicker.planOrder().get(0).equals("claude-opus"));
+        check("picker: code favors sharp model", CloudPicker.order("debug this function").get(0).equals("mistral"));
+        check("picker: default fastest first", CloudPicker.order("something ordinary").get(0).equals("mistral-small"));
     }
 
     private static String tool(List<Step> p) { return (p == null || p.isEmpty()) ? "" : p.get(0).tool(); }
