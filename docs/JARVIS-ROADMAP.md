@@ -1,0 +1,90 @@
+# Vyom → JARVIS: Capability Roadmap
+
+Goal: make Vyom reason and act like a top-tier agent (Claude Code / GPT-5 Codex class).
+This is a research-grounded gap analysis + concrete engine upgrades. Ranked by impact.
+
+Sources mined: the leaked system prompts of Claude Code (opus-4.8), OpenAI Codex (gpt-5.6),
+Cursor, Perplexity; plus 2026 agent-architecture literature (ReAct / Plan-and-Execute /
+Reflexion). Links at the bottom.
+
+---
+
+## Where Vyom is today (honest baseline)
+
+- **Pattern:** one-shot **Plan-and-Execute**. `FastRouter`/`AiPlanner` emit a *fixed linear
+  plan* of `tool | key=value` steps; `WorkflowEngine` runs them with `${n}` substitution.
+- **Just added (this session):** self-correct on step failure (1 retry), reflect-on-failure
+  into a human message, async auto-learn of stated preferences, grounded proactive hints,
+  sharp-model planning, intent + contrastive + referent NLU rules, fresh-info web rule.
+- **Tools:** fs read/write/find/move/delete, app open/close, shell (local/kali/phone), web
+  search/fetch/open (Chromium), image gen/look, screen read, photo/video/youtube, console.run,
+  link.check, clock.
+- **Memory:** flat text list (`memory.txt`) + rolling 20-turn conversation.
+
+## The core gap
+
+Vyom **plans once and never looks back**. It substitutes earlier outputs into later steps but
+never *reasons about a tool result to choose the next action*, never revises the plan mid-task
+(except on hard failure), never verifies it actually succeeded. That single-shot nature is the
+whole distance between "command runner" and "agent."
+
+---
+
+## TIER 1 — The core leap (this is what makes it feel like an agent)
+
+| # | Capability | What a top agent does | Vyom gap | Engine upgrade | Effort |
+|---|-----------|----------------------|----------|----------------|--------|
+| 1 | **Agentic loop (ReAct + replanning)** | Think → act → **observe result** → decide next → repeat until done. Revises approach based on what tools return. | One-shot; no observe/rethink. | Replace `WorkflowEngine.run(plan)` with an **iterate loop**: run one step, feed its real output back to the planner, ask "next action / revise / done?", cap at ~6–8 iterations + a token budget. Keep Plan-and-Execute as the *first* plan, then loop. | High |
+| 2 | **Native structured tool-calling** | Uses the model's function-calling / JSON tool API — reliable, schema-validated. | Fragile hand-parsed `tool \| key=value` text; small models mis-format. | For cloud models, send tools as JSON schemas and parse tool-call objects. Keep the text parser as the local-model fallback. Biggest *reliability* win. | Med |
+| 3 | **Success self-verification (Reflexion)** | After acting, checks "did this satisfy the goal?" and iterates if not. | Only reflects on *failure*; a wrong-but-"successful" result passes silently. | Add a cheap verify pass on completion (sharp model): goal + what happened → OK / needs-more. If needs-more, loop (Tier 1.1). Cap iterations (returns diminish after 2–3). | Med |
+
+## TIER 2 — Memory & context (so it knows and remembers like an agent)
+
+| # | Capability | What a top agent does | Vyom gap | Engine upgrade | Effort |
+|---|-----------|----------------------|----------|----------------|--------|
+| 4 | **Semantic / RAG memory** | Retrieves *relevant* memories/notes/files by meaning before acting. | Dumps the whole flat list into every prompt; won't scale. | Embed memories (+ optional notes/recent files) locally; retrieve top-k by cosine similarity for the prompt. A small local embedding model or a cloud embed endpoint. | Med |
+| 5 | **Context compaction** | Summarizes long sessions so it stays coherent over many turns. | Hard 20-turn window; older context just falls off. | Rolling summary: when the window fills, summarize the oldest turns into a compact "so far" note kept in context. | Med |
+| 6 | **Error-driven learning (lessons)** | Records *why* something failed and avoids repeating it. | Auto-learn covers preferences, not failures. | On a failed/recovered run, store a one-line "lesson" (what didn't work) and surface relevant lessons into future planning. Extends `maybeLearn`. | Low |
+
+## TIER 3 — Capability breadth (so it can *do* more)
+
+| # | Capability | What a top agent does | Vyom gap | Engine upgrade | Effort |
+|---|-----------|----------------------|----------|----------------|--------|
+| 7 | **Sub-agents / delegation** | Spawns a focused worker for a subtask (research, multi-file op) with its own tools. | Single planner does everything in one context. | A `spawn` tool that runs a scoped sub-plan for a subtask and returns a result. The four organs (Prahari/Kavach/Netra/Vaani) are a natural home. | High |
+| 8 | **Parallel tool execution** | Runs independent tool calls at once. | Strictly sequential. | Detect independent steps (no `${n}` cross-refs) and run them on a small pool. | Low |
+| 9 | **Todo / subtask tracking** | Decomposes a big goal into tracked subtasks, marks progress, reports. | No decomposition or tracking surface. | A task list the planner writes/updates; render it live in the HUD (perfect fit for the activity panel). | Med |
+| 10 | **Real file editing (patch)** | Surgical edits (str-replace / apply_patch), not whole-file rewrite. | fs.write overwrites; risky for code. | An `fs.edit` tool doing exact-match replacement with a read-before-write guard. | Low |
+| 11 | **Code execution + test loop** | Writes code, runs it, reads the error, fixes, repeats. | Can run shell but doesn't close the write→run→verify loop. | Wire console.run/shell into the Tier-1 loop as a verification step for code goals. | Med |
+| 12 | **Streaming progress preambles** | Narrates what it's doing in real time. | Status logs exist but aren't in-voice progress. | Emit short in-voice "doing X now" lines per loop iteration to the HUD/voice. The HUD already has the surface. | Low |
+
+## TIER 4 — Polish & safety rails
+
+| # | Capability | Upgrade | Effort |
+|---|-----------|---------|--------|
+| 13 | **Clarify with evidence** | When clarifying, state the assumption + reasoning + what's missing (not a bare question). Upgrade the existing best-guess/clarify rule. | Low |
+| 14 | **Authority scoping** | Confirm when an action is a *meaningful expansion* beyond implied intent (not just risk-tier). Extends Gate/Kavach. | Low |
+| 15 | **Multi-source web synthesis** | Fetch 2–3 sources, cross-check, cite. Extends the current single-URL web flow. | Med |
+| 16 | **Iteration caps + token budgets** | Hard caps on the agentic loop so it can't spin or burn quota. **Prerequisite for Tier 1.** | Low |
+
+---
+
+## Recommended build sequence
+
+1. **#16 caps/budgets** (safety rail — do this *with* #1).
+2. **#1 agentic loop** — the transformative change; everything else compounds on it.
+3. **#2 native tool-calling** — reliability, removes the fragile text parser for cloud.
+4. **#3 success verification** — closes the loop into Reflexion.
+5. **#9 todo tracking + #12 preambles** — makes the loop *visible* in the HUD (huge JARVIS feel, low effort).
+6. **#6 lessons + #4 RAG memory** — it starts to genuinely learn and remember.
+7. Breadth: **#10 file edit, #8 parallel, #11 code loop, #7 sub-agents**.
+
+After #1–#4 Vyom stops being a command router and starts being an agent that plans, acts,
+watches what happens, corrects itself, and knows when it's actually done — the JARVIS core.
+
+## Sources
+- [Claude Code opus-4.8 system prompt (leak)](https://github.com/asgeirtj/system_prompts_leaks)
+- [OpenAI Codex gpt-5.6 system prompt (leak)](https://github.com/asgeirtj/system_prompts_leaks)
+- [LLM Agent Architectures in 2026 — futureagi](https://futureagi.com/blog/llm-agent-architectures-core-components/)
+- [ReAct, Plan-and-Execute, or Reflection — dev.to](https://dev.to/gabrielanhaia/react-plan-and-execute-or-reflection-the-three-agent-patterns-every-engineer-needs-in-2026-355p)
+- [Agentic Design Patterns 2026 — SitePoint](https://www.sitepoint.com/the-definitive-guide-to-agentic-design-patterns-in-2026/)
+- [Secure Plan-then-Execute (arXiv 2509.08646)](https://arxiv.org/pdf/2509.08646)
