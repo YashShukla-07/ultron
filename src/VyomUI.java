@@ -97,6 +97,7 @@ public class VyomUI extends Application {
     private AgentOrb vaaniOrb;                                         // the equalizer emblem, driven by Vyom's voice
     private Circle phaseDot, ollamaDot;
     private VBox chat, activity;
+    private WorkBlock work;    // live "what Vyom is doing right now" block for the turn in flight
     private ScrollPane chatScroll, activityScroll;
     private TextField cmdBox;                                   // the command input (for history + "reuse")
     private final java.util.List<String> cmdHistory = new java.util.ArrayList<>();   // typed/spoken commands, oldest first
@@ -219,6 +220,12 @@ public class VyomUI extends Application {
             vyom.setListener(new VyomEngine.Listener() {
                 public void onStatus(String line){ Platform.runLater(() -> log(line)); }
                 public void onPhase(String phase){ Platform.runLater(() -> applyPhase(phase)); }
+                public void onStep(String tool, String label){
+                    Platform.runLater(() -> { if (work != null) work.step(label); });
+                }
+                public void onStepEnd(String tool, boolean ok){
+                    Platform.runLater(() -> { if (work != null) work.stepEnd(ok); });
+                }
             });
             vyom.setApprover(this::requestApproval);   // GUI approval dialog instead of stdin
             Platform.runLater(() -> {
@@ -505,6 +512,7 @@ public class VyomUI extends Application {
         // thread blocks on f.get() until you click Allow/Deny, exactly like the old modal.
         Platform.runLater(() -> {
             log("approval needed: " + tool.name() + " [" + tool.risk() + "]");
+            if (work != null) work.note("Waiting for your approval — " + tool.name() + "…");
             Label q = mono("Allow  " + tool.name() + "  [" + tool.risk() + "] ?", 11, INK);
             Label detail = mono(String.valueOf(step.args()), 9, DIM);
             detail.setWrapText(true); detail.setMaxWidth(360);
@@ -711,6 +719,7 @@ public class VyomUI extends Application {
         histIdx = cmdHistory.size(); histDraft = "";
         dismissDetail();   // close any transient detail/picker panel; open MEDIA frames persist across commands
         addMsg("YASH", goal);
+        work = new WorkBlock();   // live progress, inline in the transcript, until this turn finishes
         long t0 = System.nanoTime();
         new Thread(() -> {
             String reply = vyom.run(goal);
@@ -721,6 +730,7 @@ public class VyomUI extends Application {
                 routeLabel.setText(cloud ? (winner.isBlank() ? "CLOUD" : winner.toUpperCase()) : "LOCAL");
                 routeLabel.setTextFill(Color.web(cloud ? BRIGHT : DIM));
                 log("done in " + fmt(ms) + " · " + (cloud ? ("cloud:"+winner) : "local"));
+                if (work != null) { work.finish(); work = null; }
                 Matcher cm = CONSOLE_MARK.matcher(reply);
                 Matcher rm = REPORT_MARK.matcher(reply);
                 Matcher wm = WEB_MARK.matcher(reply);
@@ -901,6 +911,119 @@ public class VyomUI extends Application {
         while (activity.getChildren().size() > 200) activity.getChildren().remove(0);
         fadeIn(l);
         if (activityScroll!=null) Platform.runLater(() -> activityScroll.setVvalue(1.0));
+    }
+
+    /**
+     * WorkBlock - the live progress strip that sits in the TRANSCRIPT directly under your command,
+     * so a long turn never looks stuck. While the turn runs it shows a spinner, the step Vyom is on
+     * right now, and the elapsed time; when the turn ends it collapses to ONE summary line
+     * ("Ran 4 steps · 3.2s ›") which expands on click to show every step, ticked ✓ or ✗.
+     *
+     * A trivial turn (one step, no failure, under 3s - i.e. a plain answer) removes its own block, so
+     * ordinary conversation stays clean and only real work leaves a trace.
+     */
+    private final class WorkBlock {
+        private static final String[] SPIN = {"⠋","⠙","⠹","⠸","⠼","⠴","⠦","⠧","⠇","⠏"};
+
+        private final VBox row, details = new VBox(2);
+        private final Label head = new Label();
+        private final Timeline tick;
+        private final long t0 = System.nanoTime();
+
+        private Label running;              // the step line in flight, ticked ✓/✗ when it ends
+        private String now = "Thinking…";   // what the headline says while working
+        private int steps;
+        private boolean failed, open, done;
+
+        WorkBlock(){
+            head.setStyle(style(DIM));
+            head.setCursor(Cursor.HAND);
+            head.setOnMouseClicked(e -> toggle());
+            head.setText(SPIN[0] + "  " + now);
+
+            details.setPadding(new Insets(3,0,2,14));
+            details.setVisible(false); details.setManaged(false);
+
+            row = new VBox(1, head, details);
+            row.setPadding(new Insets(1,0,1,8));
+            row.setStyle("-fx-border-color:transparent transparent transparent rgba(240,144,46,0.28);"
+                       + "-fx-border-width:0 0 0 2;");
+            chat.getChildren().add(row);
+            fadeIn(row);
+
+            final int[] f = {0};
+            tick = new Timeline(new KeyFrame(Duration.millis(90), e -> {
+                f[0]++;
+                head.setText(SPIN[f[0] % SPIN.length] + "  " + now + "   " + fmt(elapsedMs()));
+            }));
+            tick.setCycleCount(Timeline.INDEFINITE);
+            tick.play();
+        }
+
+        private String style(String colour){
+            return "-fx-font-size:10px;-fx-font-family:"+MONO+";-fx-text-fill:"+colour+";-fx-padding:1 4;";
+        }
+        private long elapsedMs(){ return (System.nanoTime()-t0)/1_000_000; }
+
+        /** a step is starting: it becomes the headline and joins the (collapsed) step list. */
+        void step(String label){
+            if (done) return;
+            steps++;
+            now = label;
+            running = line("·  " + label, DIM);
+            details.getChildren().add(running);
+            while (details.getChildren().size() > 60) details.getChildren().remove(0);
+            if (open && chatScroll != null) chatScroll.setVvalue(1.0);
+        }
+
+        /** the announced step finished: tick it ✓ or ✗ in the step list. */
+        void stepEnd(boolean ok){
+            if (done || running == null) return;
+            if (!ok) failed = true;
+            running.setText((ok ? "✓  " : "✗  ") + running.getText().substring(3));
+            running.setStyle(lineStyle(ok ? DIM : OFFRED));
+            running = null;
+        }
+
+        /** a non-step beat worth showing in place (e.g. waiting on your approval). */
+        void note(String s){
+            if (done) return;
+            now = s;
+            details.getChildren().add(line("·  " + s, DIM));
+        }
+
+        private Label line(String text, String colour){
+            Label l = new Label(text);
+            l.setWrapText(true); l.setMaxWidth(290);
+            l.setStyle(lineStyle(colour));
+            return l;
+        }
+        private String lineStyle(String colour){
+            return "-fx-font-size:9.5px;-fx-font-family:"+MONO+";-fx-text-fill:"+colour+";";
+        }
+
+        private void toggle(){
+            open = !open;
+            details.setVisible(open); details.setManaged(open);
+            if (done) head.setText(summary());
+            if (chatScroll != null) Platform.runLater(() -> chatScroll.setVvalue(1.0));
+        }
+
+        private String summary(){
+            return (failed ? "✗  " : "✓  ") + "Ran " + steps + (steps == 1 ? " step" : " steps")
+                 + " · " + fmt(elapsedMs()) + "   " + (open ? "⌄" : "›");
+        }
+
+        /** the turn is over: collapse to the summary line, or drop the block if nothing worth keeping. */
+        void finish(){
+            if (done) return;
+            stepEnd(true);                      // tick anything still in flight before we close
+            done = true;
+            tick.stop();
+            if (steps <= 1 && !failed && elapsedMs() < 3000) { chat.getChildren().remove(row); return; }
+            head.setText(summary());
+            head.setStyle(style(failed ? OFFRED : DIM));
+        }
     }
 
     /**

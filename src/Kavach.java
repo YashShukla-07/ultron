@@ -41,7 +41,14 @@ public final class Kavach {
         "image.pollinations.ai",
         "api.cloudflare.com",
         "api-inference.huggingface.co",
+        // web.search backends (multi-provider fallback chain, all key-free):
+        //   api.duckduckgo.com  - Instant Answer JSON (direct factual answers)
+        //   lite/html.duck...   - full-text result scraping (lite is the most rate-limit resistant)
+        //   www.bing.com        - independent fallback engine when DDG soft-throttles (202/429)
+        "api.duckduckgo.com",
+        "lite.duckduckgo.com",
         "html.duckduckgo.com",
+        "www.bing.com",
         // YouTube Data API v3 (youtube.play search/channel/embeddable checks go through callApi).
         // NOTE: the WebView embed loads via WebKit's OWN networking, which does NOT pass through Kavach.
         "www.googleapis.com",

@@ -22,6 +22,13 @@ public class CloudModel {
     private final HttpClient http = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(8)).build();
 
+    // Rate-limit cooldown: when the provider answers 429, we bench this model until `cooldownUntil`
+    // (from its Retry-After) so the race stops re-hammering a throttled endpoint. Purely advisory -
+    // available() gates selection; a benched model simply isn't picked until the window passes.
+    private volatile long cooldownUntil = 0;
+    private static final long DEFAULT_COOLDOWN_MS = 15_000;   // when the provider gives no Retry-After
+    private static final long MAX_COOLDOWN_MS     = 60_000;   // never bench a model longer than this
+
     private CloudModel(String name, String envKey, String url, String model, boolean gemini) {
         this(name, envKey, url, model, gemini, false);
     }
@@ -100,6 +107,12 @@ public class CloudModel {
         return k != null && !k.isBlank();
     }
 
+    /** Selectable right now? Keyed AND not inside a rate-limit cooldown window. */
+    public boolean available() { return hasKey() && System.currentTimeMillis() >= cooldownUntil; }
+
+    /** Remaining cooldown in ms (0 = ready). For the HUD / diagnostics. */
+    public long cooldownRemainingMs() { return Math.max(0, cooldownUntil - System.currentTimeMillis()); }
+
     public String ask(String prompt) {
         if (!hasKey()) return "";
         try {
@@ -148,6 +161,12 @@ public class CloudModel {
             }
 
             HttpResponse<String> res = Kavach.I.callApi(http, b.build(), HttpResponse.BodyHandlers.ofString());
+            if (res.statusCode() == 429) {
+                long ms = retryAfterMs(res);
+                cooldownUntil = System.currentTimeMillis() + ms;   // bench this model so the race skips it
+                System.out.println("  [" + name + "] HTTP 429 rate-limited - cooling down " + (ms / 1000) + "s");
+                return "";
+            }
             if (res.statusCode() != 200) {
                 System.out.println("  [" + name + "] HTTP " + res.statusCode()   // surface, don't swallow
                     + " - " + res.body().replaceAll("\\s+", " ").strip());
@@ -160,6 +179,23 @@ public class CloudModel {
             System.out.println("  [" + name + "] request error: " + e.getMessage());
             return "";
         }
+    }
+
+    /** How long to bench a 429'd model: the Retry-After header if present, else the provider's
+     *  "try again in Xs" body hint (Groq/OpenAI style), else a default - all capped to MAX. */
+    private long retryAfterMs(HttpResponse<String> res) {
+        long ms = -1;
+        String hdr = res.headers().firstValue("retry-after").orElse("").strip();
+        if (hdr.matches("\\d+")) {                       // Retry-After: <delta-seconds>
+            try { ms = Long.parseLong(hdr) * 1000L; } catch (NumberFormatException ignored) {}
+        }
+        if (ms < 0) {                                    // fall back to the body hint: "try again in 9.975s"
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("try again in ([0-9.]+)s").matcher(res.body());
+            if (m.find()) { try { ms = (long) (Double.parseDouble(m.group(1)) * 1000); } catch (NumberFormatException ignored) {} }
+        }
+        if (ms < 0) ms = DEFAULT_COOLDOWN_MS;
+        return Math.min(Math.max(ms, 1000), MAX_COOLDOWN_MS);   // clamp to [1s, MAX]
     }
 
     /**

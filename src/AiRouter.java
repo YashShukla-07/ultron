@@ -84,7 +84,7 @@ public class AiRouter {
         for (String wantName : order) {
             for (CloudModel c : clouds) {
                 if (!c.name.equals(wantName)) continue;
-                if (!c.hasKey()) continue;
+                if (!c.available()) continue;   // skip un-keyed or rate-limit-cooling models
                 long t0 = System.nanoTime();
                 String reply = c.ask(prompt);
                 reportOutcome(c.name, reply, (System.nanoTime() - t0) / 1_000_000);
@@ -156,7 +156,7 @@ public class AiRouter {
         for (String want : order) {
             if (cands.size() >= RACE_LIMIT) break;
             for (CloudModel c : clouds)
-                if (c.name.equals(want) && c.hasKey() && !cands.contains(c)
+                if (c.name.equals(want) && c.available() && !cands.contains(c)   // available() = keyed AND not in 429 cooldown
                         && (!useHealth || h == null || h.usable(c.name))) cands.add(c);
         }
         return cands;

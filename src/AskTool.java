@@ -30,13 +30,49 @@ public class AskTool implements Tool {
         // the FULL rolling memory of the last 20 turns, so Vyom keeps continuity across the chat.
         String flow = conversation != null ? conversation.flowContext() : "";
 
+        // When this ask is the synthesis step of a web lookup, the question already carries freshly
+        // fetched DATA (search results / page text). The model must ground in THAT - not fall back to
+        // its own (possibly stale) training. This is the fix for "who is president -> Joe Biden": the
+        // fetched data said otherwise, but the model trusted its prior. Grounded answers get a hard
+        // "use only this data" preamble; ordinary chat keeps the normal voice.
+        // The date anchor is essential: the model has NO idea what year it is (Vyom's personality even
+        // says so), so "current president" collapses to its ~training-era prior - it answered "Joe Biden"
+        // even when the fetched data plainly said "Donald Trump (2025-present) (incumbent)". Telling it
+        // today's date + that 'present/incumbent/most-recent-date' wins gives it the anchor to TRUST the
+        // data over its memory for time-sensitive facts.
+        boolean grounded = looksGrounded(question.toString());
+        String today = java.time.LocalDate.now().toString();   // e.g. 2026-08-31
+        String task = grounded
+            ? "Today's date is " + today + ". Treat this as the present moment - do NOT rely on any date "
+              + "you remember from training. The request below includes DATA just fetched live from the web "
+              + "for the user. That data is MORE CURRENT than your own training, so treat it as the source of "
+              + "truth: answer using ONLY the facts in it, and do NOT override or 'correct' it with your prior "
+              + "knowledge. For a 'current/latest/now/who is' question, the entry the data marks as 'present', "
+              + "'incumbent', or carrying the MOST RECENT date IS the answer - even if it differs from what you "
+              + "recall. Write a direct, concise answer in your own words - NEVER paste, list, or repeat the "
+              + "search results, page titles, or URLs back to the user; they are your source, not your reply. "
+              + "If the data is only a list of links or website names WITHOUT the actual answer, or doesn't "
+              + "contain what was asked, say plainly that you couldn't find it and offer to look again - never "
+              + "guess, never fall back to a remembered value, and never dump the raw results."
+              + flow + "\n\n" + question
+            : "Answer the following clearly and concisely, in your own voice:" + flow
+              + "\n\nQuestion: " + question;
+
         // speak as Vyom: warm, capable, honest, occasionally witty
-        String prompt = Personality.voice(question.toString(),
-                "Answer the following clearly and concisely, in your own voice:" + flow
-                + "\n\nQuestion: " + question);
+        String prompt = Personality.voice(question.toString(), task);
         String answer = ai.ask(prompt, question.toString());   // route by the actual question
 
         if (answer == null || answer.isBlank()) return ToolResult.fail("no answer");
         return ToolResult.ok(answer.strip());
+    }
+
+    /** True when the question embeds freshly fetched web data (the markers web.search/web.fetch emit,
+     *  a substituted URL, or a large data blob) - i.e. this ask is a synthesis step, not plain chat. */
+    static boolean looksGrounded(String q) {
+        if (q == null) return false;
+        return q.contains("TABLE DATA FROM PAGE") || q.contains("LIST ITEMS FROM PAGE")
+            || q.contains("DIRECT ANSWER:") || q.contains("URL:") || q.contains("SEARCH RESULTS:")
+            || q.contains("http://") || q.contains("https://")
+            || q.length() > 600;   // a big substituted ${n} data blob
     }
 }

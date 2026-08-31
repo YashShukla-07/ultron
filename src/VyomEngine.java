@@ -18,6 +18,10 @@ public class VyomEngine {
     public interface Listener {
         void onStatus(String line);   // status/log line for the HUD
         void onPhase(String phase);   // "thinking" | "unload" | "download" | "speaking" | "idle"
+        /** a tool step is about to run - drives the live work block in the transcript. */
+        default void onStep(String tool, String label){}
+        /** the step announced by onStep finished (ok = it produced a result). */
+        default void onStepEnd(String tool, boolean ok){}
     }
 
     private final VyomCore core;
@@ -39,6 +43,19 @@ public class VyomEngine {
     public void setApprover(Gate.Approver a) { core.gate.setApprover(a); }
     private void status(String s){ if (listener!=null) listener.onStatus(s); }
     private void phase(String p){ if (listener!=null) listener.onPhase(p); }
+
+    /** Announce a step that is ABOUT to run: the activity feed gets the line, and the transcript's
+     *  live work block gets a structured event so it can show "what Vyom is doing right now". */
+    private void announce(String tool){
+        String label = narrate(tool);
+        status(label);
+        if (listener != null) listener.onStep(tool, label);
+    }
+    /** Close the step announced above, so the work block can tick it done or failed. */
+    private void announceEnd(String tool, WorkflowEngine.StepStatus s){
+        if (listener != null)
+            listener.onStepEnd(tool, s == WorkflowEngine.StepStatus.OK || s == WorkflowEngine.StepStatus.SKIPPED);
+    }
 
     public VyomEngine(java.util.Scanner sharedIn) {
         // ---- shared setup, defined once in VyomCore ----
@@ -222,9 +239,10 @@ public class VyomEngine {
 
         // Phase 1 - the seed plan
         for (Step step : plan) {
-            status(narrate(step.tool()));            // live, in-voice progress on the HUD
+            announce(step.tool());                   // live, in-voice progress on the HUD + transcript
             int n = ctx.nextIndex();
             WorkflowEngine.StepStatus s = engine.runStep(step, ctx, journal, n);
+            announceEnd(step.tool(), s);
             if (s == WorkflowEngine.StepStatus.FAILED || s == WorkflowEngine.StepStatus.DECLINED) return false;
         }
         if (!allowLoop) return true;
@@ -238,9 +256,10 @@ public class VyomEngine {
             Step next = planner.nextAction(goal, ctx);
             if (next == null) break;                 // model judged the goal fully achieved (DONE)
             if (isRepeat(next, ctx)) break;          // no-progress guard: don't rerun the same step
-            status(narrate(next.tool()));
+            announce(next.tool());
             int n = ctx.nextIndex();
             WorkflowEngine.StepStatus s = engine.runStep(next, ctx, journal, n);
+            announceEnd(next.tool(), s);
             if (s == WorkflowEngine.StepStatus.FAILED || s == WorkflowEngine.StepStatus.DECLINED) return false;
         }
         if (ctx.budget().exhausted()) status("stopped: " + ctx.budget().reason());
