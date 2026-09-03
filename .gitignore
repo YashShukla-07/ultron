@@ -7,3 +7,9 @@ vyom
 .checklink-keys
 scripts/*
 !scripts/setup-signing.sh
+# voice daemons are app code (not secrets) - track them so the stack travels to a clone
+!scripts/vaani_ear.py
+!scripts/kokoro_daemon.py
+!scripts/vaani_aec.py
+!scripts/setup-vaani-ear.sh
+!scripts/setup-vaani-aec.sh
