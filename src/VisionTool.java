@@ -40,6 +40,7 @@ public class VisionTool implements Tool {
       + "Describe the layout and what each part shows. Be thorough - miss nothing.";
 
     public ToolResult run(Map<String, Object> args) {
+        if (Abort.stopped()) return Abort.stoppedResult();
         Object pathObj = args.get("path");
         if (pathObj == null) return ToolResult.fail("missing arg: path");
         Object qObj = args.get("question");

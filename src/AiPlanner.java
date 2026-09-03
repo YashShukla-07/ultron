@@ -74,6 +74,7 @@ public class AiPlanner {
             System.out.println("--- using: " + (isCloud ? "clouds" : model) + " ---");
 
             for (int attempt = 1; attempt <= 2; attempt++) {   // fail over faster, don't hang
+                if (SpeakStream.cancelled()) return List.of();
 
                 String prompt = buildPrompt(catalog, goal, errorNote);
                 // Planning uses the SHARPEST model in priority order (sequential, not a fastest-wins
@@ -125,6 +126,7 @@ public class AiPlanner {
      * if there's no sensible retry. Kept to a single step so recovery can't loop or balloon.
      */
     public Step recoverStep(String goal, String failedTool, Map<String, Object> failedArgs, String error) {
+        if (SpeakStream.cancelled()) return null;
         boolean online = router.online() && !router.clouds().isEmpty();
         String argsStr = failedArgs == null ? "" : failedArgs.toString();
         String prompt = "You fix ONE failed step in a tool-running system.\n"
@@ -153,6 +155,7 @@ public class AiPlanner {
      * next, instead of running a frozen plan. Not yet wired into the default path - the loop will call it.
      */
     public Step nextAction(String goal, RunContext ctx) {
+        if (SpeakStream.cancelled()) return null;
         boolean online = router.online() && !router.clouds().isEmpty();
         String prompt = "You are executing a goal ONE step at a time for a tool-running system.\n"
                 + "Available tools:\n" + catalog() + "\n"
@@ -285,6 +288,7 @@ public class AiPlanner {
                 + "- DELEGATE a big self-contained sub-task with agent.run (task=…) when it deserves its own focused mini-plan (e.g. 'research X and summarise'); don't use it for simple one-tool actions, and it can't be nested.\n"
                 + "- To run a security tool or ANY command inside Kali Linux (nmap, aircrack-ng, airodump-ng, tshark, gobuster, etc.), use shell.run with where=kali.\n"
                 + "- To check if a link/URL is a scam or safe (goal has 'checklink', 'check this link', 'is this link safe', 'scan link'), run: link.check | url=<url>  Pass the actual URL. This analyzes the link safely WITHOUT opening it and opens a visual safety report inside Vyom.\n"
+                + "- To open GOLDEN EYE (the Golden Gods Eye cockpit in Chromium), run: web.open | url=http://127.0.0.1:4000  Do NOT web.search for the James Bond film.\n"
                 + "- To crack a wifi password (goal starts with 'crack'), run: console.run | command=" + scripts + "/vyom-crack.sh '<name>' <method> | title=wifi crack <name>  (method = wordlist, rules, hybrid, brute, or both). This runs in a live console INSIDE Vyom that you can type into (for the adapter/ENTER prompts). Do NOT use crack-launch.sh or where=kali.\n"
                 + "- For the current time or date, always use clock.now, never ask.\n"
                 + "- To locate a file by name, use fs.find with a plain name (no wildcards like *).\n"

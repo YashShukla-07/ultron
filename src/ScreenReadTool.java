@@ -50,6 +50,7 @@ public class ScreenReadTool implements Tool {
       + "Vyom - open System Settings > Privacy & Security > Screen Recording, enable Vyom, then try again.";
 
     public ToolResult run(Map<String, Object> args) {
+        if (Abort.stopped()) return Abort.stoppedResult();
         Object qObj = args == null ? null : args.get("question");
         String question = (qObj == null) ? "" : qObj.toString();
 

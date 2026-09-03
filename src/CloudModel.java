@@ -181,6 +181,67 @@ public class CloudModel {
         }
     }
 
+    public boolean supportsOpenAiStream() { return !gemini && !anthropic; }
+
+    /** SSE chat.completions stream. {@code onPartial} gets the accumulated assistant text. */
+    public String askStream(String prompt, java.util.function.Consumer<String> onPartial) {
+        if (!hasKey() || !supportsOpenAiStream()) return "";
+        try {
+            JsonObject body = new JsonObject();
+            body.addProperty("model", model);
+            body.addProperty("temperature", 0);
+            body.addProperty("stream", true);
+            JsonObject msg = new JsonObject();
+            msg.addProperty("role", "user");
+            msg.addProperty("content", prompt);
+            JsonArray messages = new JsonArray(); messages.add(msg);
+            body.add("messages", messages);
+            HttpRequest.Builder b = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .timeout(Duration.ofSeconds(45))
+                    .header("Content-Type", "application/json")
+                    .header("Authorization", "Bearer " + key())
+                    .POST(HttpRequest.BodyPublishers.ofString(GSON.toJson(body)));
+            HttpResponse<java.io.InputStream> res = Kavach.I.callApi(http, b.build(),
+                    HttpResponse.BodyHandlers.ofInputStream());
+            if (res.statusCode() == 429) {
+                cooldownUntil = System.currentTimeMillis() + DEFAULT_COOLDOWN_MS;
+                return "";
+            }
+            if (res.statusCode() != 200) return "";
+            StringBuilder acc = new StringBuilder();
+            try (java.io.BufferedReader r = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(res.body(), java.nio.charset.StandardCharsets.UTF_8))) {
+                String line;
+                long gen = SpeakStream.epoch();
+                while ((line = r.readLine()) != null) {
+                    if (!line.startsWith("data:")) continue;
+                    String data = line.substring(5).strip();
+                    if (data.isEmpty() || "[DONE]".equals(data)) continue;
+                    String piece = extractOpenAIDelta(data);
+                    if (piece.isEmpty()) continue;
+                    acc.append(piece);
+                    if (!SpeakStream.live(gen)) break;
+                    if (onPartial != null) onPartial.accept(acc.toString());
+                }
+            }
+            return acc.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private String extractOpenAIDelta(String json) {
+        try {
+            JsonObject root = JsonParser.parseString(json).getAsJsonObject();
+            JsonArray choices = root.getAsJsonArray("choices");
+            if (choices == null || choices.isEmpty()) return "";
+            JsonObject delta = choices.get(0).getAsJsonObject().getAsJsonObject("delta");
+            if (delta == null || !delta.has("content") || delta.get("content").isJsonNull()) return "";
+            return delta.get("content").getAsString();
+        } catch (Exception e) { return ""; }
+    }
+
     /** How long to bench a 429'd model: the Retry-After header if present, else the provider's
      *  "try again in Xs" body hint (Groq/OpenAI style), else a default - all capped to MAX. */
     private long retryAfterMs(HttpResponse<String> res) {

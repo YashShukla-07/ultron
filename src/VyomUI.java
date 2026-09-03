@@ -77,10 +77,8 @@ public class VyomUI extends Application {
     private static final String MONO   = "'SF Mono','Menlo',monospace";
 
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss");
-    private static final String[] ACKS = {"Yes?", "Yes, sir?", "Go ahead.", "I'm listening.", "Yes boss?"};
 
     private Orb orb;
-    private VoiceInput voiceIn;
     private VoiceOutput voiceOut;
     private final SpeechToText stt = new SpeechToText();
     private Wake wake;
@@ -108,7 +106,9 @@ public class VyomUI extends Application {
     private Pane fxLayer;          // absolute-positioned overlay for the image animation
     private Region voiceGlow;      // Siri-style bottom-edge glow while taking voice input
     private FadeTransition glowPulse;
+    private PauseTransition glowTimeout;
     private Timeline currentType;  // the reply currently typing out (so it can be interrupted)
+    private PauseTransition fillerWait;
     private volatile boolean lastInputVoice = false;   // was the current turn started by voice? (for auto follow-up)
     // ---- multi-frame media viewer: several photo/video/YouTube frames can be open at once ----
     private final java.util.List<MediaFrame> frames = new java.util.ArrayList<>();
@@ -187,23 +187,19 @@ public class VyomUI extends Application {
         this.stage = stage;
         ollama.ensureUp();
         orb = new Orb(760, 760);
-        voiceIn = new VoiceInput();
         voiceOut = new VoiceOutput();
-        voiceOut.warmUp();   // preload the voice so speech isn't late on the first reply
-        // pause wake-word listening while Vyom is talking, so it never hears itself say "Vyom"
+        voiceOut.warmUp();
         voiceOut.setSpeechListener(new VoiceOutput.SpeechListener(){
             public void onSpeakStart(){
-                if (wake != null) wake.setSpeaking(true);   // keep listening for "stop"
-                if (vaaniOrb != null) vaaniOrb.setSpeaking(true);   // the equalizer swells while Vyom talks
+                if (wake != null) wake.setSpeaking(true);
+                if (vaaniOrb != null) vaaniOrb.setSpeaking(true);
             }
             public void onSpeakEnd(){
-                if (wake != null) { wake.setSpeaking(false); wake.cooldown(900); }
+                if (wake != null) { wake.setSpeaking(false); }
                 if (vaaniOrb != null) vaaniOrb.setSpeaking(false);
-                // continuous conversation: listen for a follow-up. Safe now - the mic was muted the
-                // whole time Vyom spoke, so there's no echo to loop on.
                 if (wake != null && wake.isRunning() && lastInputVoice
-                        && (voiceIn == null || !voiceIn.isListening())) {
-                    Platform.runLater(() -> { wake.arm(); voiceState.setText("LISTENING…"); setVoiceGlow(true); armGlowTimeout(); });
+                        && voiceOut != null && voiceOut.keepListening()) {
+                    Platform.runLater(() -> { wake.follow(); voiceState.setText("LISTENING…"); setVoiceGlow(true); armGlowTimeout(); });
                 }
             }
         });
@@ -237,8 +233,6 @@ public class VyomUI extends Application {
             });
         }, "vyom-engine-init").start();
 
-        voiceIn.setLevelListener(level -> orb.setVoiceLevel(level));
-
         stage.setScene(buildScene());
         stage.setTitle("Vyom");
         stage.show();
@@ -271,12 +265,28 @@ public class VyomUI extends Application {
 
     private void applyPhase(String phase){
         switch (phase){
-            case "thinking" -> { orb.setThinking(); setProc("THINKING","reasoning", BRIGHT); }
-            case "unload"   -> { orb.setUnload();   setProc("UNLOADING","freeing model", DIM); }
-            case "download" -> { orb.setDownload(); setProc("LOADING","loading model", DIM); }
-            case "speaking" -> { orb.setSpeaking(); setProc("WORKING","executing", OKGRN); }
-            default          -> { orb.setIdle();     setProc("IDLE","all systems nominal", AMBER); }
+            case "thinking" -> { orb.setThinking(); setProc("THINKING","reasoning", BRIGHT); armFiller(); }
+            case "unload"   -> { orb.setUnload();   setProc("UNLOADING","freeing model", DIM); cancelFiller(); }
+            case "download" -> { orb.setDownload(); setProc("LOADING","loading model", DIM); cancelFiller(); }
+            case "speaking" -> { orb.setSpeaking(); setProc("WORKING","executing", OKGRN); cancelFiller(); }
+            default          -> { orb.setIdle();     setProc("IDLE","all systems nominal", AMBER); cancelFiller(); }
         }
+    }
+
+    private void armFiller() {
+        cancelFiller();
+        if (!lastInputVoice) return;
+        fillerWait = new PauseTransition(Duration.millis(1200));
+        fillerWait.setOnFinished(e -> {
+            if (voiceOut != null && !voiceOut.isPlaying() && !voiceOut.liveSpoke()
+                    && !voiceOut.aborted() && !SpeakStream.cancelled())
+                voiceOut.speakQuick("One moment");
+        });
+        fillerWait.play();
+    }
+
+    private void cancelFiller() {
+        if (fillerWait != null) { fillerWait.stop(); fillerWait = null; }
     }
 
     private Scene buildScene() {
@@ -374,8 +384,8 @@ public class VyomUI extends Application {
         Label mic = new Label("◉  SPEAK");
         mic.setStyle(micStyle(false));
         mic.setOnMouseEntered(e -> mic.setStyle(micStyle(true)));
-        mic.setOnMouseExited(e -> mic.setStyle(micStyle(voiceIn!=null && voiceIn.isListening())));
-        mic.setOnMouseClicked(e -> { toggleVoice(); mic.setStyle(micStyle(voiceIn.isListening())); });
+        mic.setOnMouseExited(e -> mic.setStyle(micStyle(wake != null && wake.isTap())));
+        mic.setOnMouseClicked(e -> { toggleVoice(); mic.setStyle(micStyle(wake != null && wake.isTap())); });
 
         TextField cmd = new TextField();
         cmd.setPromptText("type command…");
@@ -607,21 +617,31 @@ public class VyomUI extends Application {
         t.start();
     }
 
-    /** start always-on "Hey Vyom" listening (needs Whisper). */
+    /** start always-on "Hey Vyom" listening (whisper.cpp and/or the ear sidecar). */
     private void startWakeWord(){
-        if (!stt.available()) { log("voice off - whisper not set up"); return; }
-        wake = new PortableVoice(stt);
-        log("voice engine: portable (whisper + software barge-in)");
+        if (!stt.available()) { log("voice off - whisper/ear not set up"); return; }
+        VaaniEar ear = new VaaniEar(stt, vyom != null ? vyom.vaani() : null);
+        ear.setLevelListener(v -> {
+            orb.setVoiceLevel(v);
+            orb.setVoiceActive(v > 0.04);
+        });
+        wake = ear;
+        log("voice engine: vaani (portable AEC/NS/AGC, smart-turn, sentence TTS" + (stt.hasEar() ? ", ear sidecar" : "") + ")");
         wake.setListener(new Wake.Listener(){
-            public void onCommand(String cmd){ Platform.runLater(() -> { lastInputVoice = true; setVoiceGlow(false); orb.setThinking(); submit(cmd); }); }
+            public void onCommand(String cmd){ Platform.runLater(() -> voiceSubmit(cmd, false)); }
+            public void onOverlap(String cmd){ Platform.runLater(() -> voiceSubmit(cmd, true)); }
             public void onArmed(){ Platform.runLater(() -> {
                 lastInputVoice = true;
                 voiceState.setText("LISTENING…"); setVoiceGlow(true); armGlowTimeout();
-                String ack = ACKS[(int)(Math.random()*ACKS.length)];   // answer when called by name
-                addMsg("VYOM", ack);          // show instantly
-                voiceOut.speakQuick(ack);     // speak instantly (no render delay)
             }); }
             public void onInterrupt(){ Platform.runLater(() -> stopSpeaking()); }
+            public void onUnclear(){ Platform.runLater(() -> {
+                lastInputVoice = true;
+                voiceState.setText("LISTENING…"); setVoiceGlow(true); armGlowTimeout();
+                addMsg("VYOM", "Sorry, say that again.");
+                voiceOut.speakQuick("Sorry, say that again");
+                if (wake != null) wake.arm();
+            }); }
         });
         wake.start();
         voiceState.setText(idlePrompt());
@@ -651,9 +671,10 @@ public class VyomUI extends Application {
 
     /** auto-hide the glow if an armed "Hey Vyom" gets no follow-up command. */
     private void armGlowTimeout(){
-        PauseTransition p = new PauseTransition(Duration.seconds(6.5));
-        p.setOnFinished(e -> setVoiceGlow(false));
-        p.play();
+        if (glowTimeout != null) glowTimeout.stop();
+        glowTimeout = new PauseTransition(Duration.seconds(12));
+        glowTimeout.setOnFinished(e -> setVoiceGlow(false));
+        glowTimeout.play();
     }
 
     /** honest macOS memory usage % (wired+active+compressed)/total via vm_stat; -1 if unavailable. */
@@ -676,57 +697,77 @@ public class VyomUI extends Application {
     }
 
     private void toggleVoice(){
-        if (voiceIn.isListening()){
-            voiceIn.stopListening(); orb.setVoiceActive(false); setVoiceGlow(false);
-            voiceState.setText("TRANSCRIBING…"); orb.setThinking();
-            log("transcribing voice…");
-            new Thread(() -> {
-                String text = "";
-                try {
-                    java.nio.file.Path wav = java.nio.file.Files.createTempFile("vyom-voice", ".wav");
-                    java.nio.file.Path saved = voiceIn.saveWav(wav);
-                    if (saved != null) text = stt.transcribe(saved);
-                    java.nio.file.Files.deleteIfExists(wav);
-                } catch (Exception ignored) {}
-                final String heard = text;
-                Platform.runLater(() -> {
-                    if (wake != null) wake.setPaused(false);   // resume wake listening after SPEAK
-                    voiceState.setText(idlePrompt());
-                    if (!heard.isBlank()) {
-                        lastInputVoice = true;
-                        submit(heard);
-                    } else {
-                        orb.setIdle();
-                        addMsg("VYOM", stt.available()
-                                ? "(didn't catch that)"
-                                : "(voice not set up - install whisper-cpp + a model)");
-                    }
-                });
-            }, "vyom-stt").start();
-        } else {
-            if (wake != null) wake.setPaused(true);   // one mic user at a time
-            voiceIn.startListening(); orb.setVoiceActive(true); setVoiceGlow(true);
-            voiceState.setText("LISTENING…"); orb.setThinking();
-            log("listening…");
+        if (wake == null || !wake.isRunning()) {
+            log("voice off - ear not running");
+            return;
         }
+        if (wake.isTap()) {
+            wake.tapDisarm();
+            orb.setVoiceActive(false); setVoiceGlow(false);
+            voiceState.setText(idlePrompt());
+            return;
+        }
+        lastInputVoice = true;
+        wake.tapArm();
+        orb.setVoiceActive(true); setVoiceGlow(true); armGlowTimeout();
+        voiceState.setText("LISTENING…");
+        log("tap listen — speak");
     }
 
-    private void submit(String goal){
+    private void voiceSubmit(String cmd, boolean overlap) {
+        lastInputVoice = true;
+        setVoiceGlow(false);
+        orb.setThinking();
+        boolean mid = overlap || (voiceOut != null && (voiceOut.isPlaying() || voiceOut.isLive())) || work != null;
+        String heard = (voiceOut != null) ? voiceOut.heardText() : "";
+        if (mid) stopSpeaking();
+        String goal = (mid && heard != null && !heard.isBlank()) ? VaaniLex.continueTurn(heard, cmd) : cmd;
+        submit(goal, cmd);
+    }
+
+    private void cue(String say, String shown) {
+        if (voiceOut == null) { addMsg("VYOM", shown); return; }
+        if (voiceOut.aborted() || voiceOut.liveSpoke() || voiceOut.isBusy()) {
+            typeMsg("VYOM", shown, speechDurationMs(shown));
+            return;
+        }
+        voiceOut.speak(say, d -> Platform.runLater(() ->
+            typeMsg("VYOM", shown, d > 0 ? d : speechDurationMs(shown))));
+    }
+
+    private void submit(String goal){ submit(goal, goal); }
+
+    private void submit(String goal, String display){
         if (vyom == null){ addMsg("VYOM","(engine still starting…)"); return; }
         // record for ↑/↓ history (skip a pure repeat of the last one), and reset the cursor to the fresh line
         if (goal != null && !goal.isBlank()
             && (cmdHistory.isEmpty() || !cmdHistory.get(cmdHistory.size() - 1).equals(goal))) cmdHistory.add(goal);
         histIdx = cmdHistory.size(); histDraft = "";
         dismissDetail();   // close any transient detail/picker panel; open MEDIA frames persist across commands
-        addMsg("YASH", goal);
+        addMsg("YASH", display == null || display.isBlank() ? goal : display);
         work = new WorkBlock();   // live progress, inline in the transcript, until this turn finishes
+        if (wake != null) wake.setBusy(true);
         long t0 = System.nanoTime();
         new Thread(() -> {
-            String reply = vyom.run(goal);
+            long gen = SpeakStream.begin();
+            SpeakStream.set(acc -> {
+                Platform.runLater(this::cancelFiller);
+                voiceOut.feedLive(acc);
+            });
+            voiceOut.beginLive();
+            String reply;
+            try {
+                reply = vyom.run(goal);
+            } finally {
+                SpeakStream.clear();
+                voiceOut.endLive();
+                if (wake != null) wake.setBusy(false);
+            }
             long ms = (System.nanoTime()-t0)/1_000_000;
             boolean cloud = vyom.lastUsedCloud();
             String winner = vyom.lastCloudWinner();
             Platform.runLater(() -> {
+                if (gen != SpeakStream.epoch()) return;
                 routeLabel.setText(cloud ? (winner.isBlank() ? "CLOUD" : winner.toUpperCase()) : "LOCAL");
                 routeLabel.setTextFill(Color.web(cloud ? BRIGHT : DIM));
                 log("done in " + fmt(ms) + " · " + (cloud ? ("cloud:"+winner) : "local"));
@@ -736,8 +777,7 @@ public class VyomUI extends Application {
                 Matcher wm = WEB_MARK.matcher(reply);
                 if (cm.find()) {
                     runInConsole(cm.group(1), cm.group(2));
-                    voiceOut.speak("Opening console",
-                        d -> Platform.runLater(() -> typeMsg("VYOM", "Opening a console for: " + cm.group(1), d > 0 ? d : speechDurationMs("Opening console"))));
+                    cue("Opening console", "Opening a console for: " + cm.group(1));
                 } else if (wm.find()) {
                     java.util.List<String> urls = new java.util.ArrayList<>();
                     wm.reset();
@@ -753,40 +793,41 @@ public class VyomUI extends Application {
                         pt.play();
                     }
                     final int nOpened = urls.size();
-                    voiceOut.speak("Opening the web engine",
-                        d -> Platform.runLater(() -> typeMsg("VYOM", nOpened > 1 ? "Opening " + nOpened + " pages in Chromium." : "Opening it in the Chromium engine.", d > 0 ? d : speechDurationMs("Opening the web engine"))));
+                    cue("Opening the web engine", nOpened > 1 ? "Opening " + nOpened + " pages in Chromium." : "Opening it in the Chromium engine.");
                 } else if (rm.find()) {
                     String verdict = reply.contains(" - verdict: ")
                         ? reply.substring(reply.indexOf("verdict:")).split("\\R")[0].trim() : "";
                     revealReport(rm.group(1), rm.group(2), rm.group(3));
                     String say = verdict.isBlank() ? "Here's the link safety report" : ("Link report ready. " + verdict);
-                    voiceOut.speak(say,
-                        d -> Platform.runLater(() -> typeMsg("VYOM", "Here's the link safety report" + (verdict.isBlank() ? "." : " — " + verdict + "."), d > 0 ? d : speechDurationMs(say))));
+                    cue(say, "Here's the link safety report" + (verdict.isBlank() ? "." : " — " + verdict + "."));
                 } else if (reply.contains("VYOM_YT_PICK")) {
                     showYouTubePicker(reply);
-                    voiceOut.speak("Here's what I found",
-                        d -> Platform.runLater(() -> typeMsg("VYOM", "Here's what I found on YouTube.", d > 0 ? d : speechDurationMs("Here's what I found on YouTube"))));
+                    cue("Here's what I found", "Here's what I found on YouTube.");
                 } else if (looksLikeYouTubePlay(reply)) {
                     maybePlayYouTube(reply);
-                    voiceOut.speak("Playing from YouTube",
-                        d -> Platform.runLater(() -> typeMsg("VYOM", "Playing from YouTube.", d > 0 ? d : speechDurationMs("Playing from YouTube"))));
+                    cue("Playing from YouTube", "Playing from YouTube.");
                 } else if (reply.contains("VYOM_YT_BROWSER")) {
                     openYouTubeInBrowser(reply);
-                    voiceOut.speak("That one won't embed, opening it in your browser",
-                        d -> Platform.runLater(() -> typeMsg("VYOM", "That one won't embed — opened it in your browser.", d > 0 ? d : speechDurationMs("opening in your browser"))));
+                    cue("That one won't embed, opening it in your browser", "That one won't embed — opened it in your browser.");
                 } else if (looksLikeVideo(reply)) {
                     // play the located video in the HUD frame; speak a clean line (not the marker/path)
                     maybePlayVideo(reply);
-                    voiceOut.speak("Here is your video",
-                        d -> Platform.runLater(() -> typeMsg("VYOM", "Here's your video.", d > 0 ? d : speechDurationMs("Here is your video"))));
+                    cue("Here is your video", "Here's your video.");
                 } else if (looksLikeImage(reply)) {
                     // don't echo the raw "image saved (...): /path"; show a clean line + animation
                     maybeShowImage(reply);
-                    voiceOut.speak("Here is your image",
-                        d -> Platform.runLater(() -> typeMsg("VYOM", "Here's your image.", d > 0 ? d : speechDurationMs("Here is your image"))));
-                } else if (worthSpeaking(reply)) {
-                    // type the text out letter-by-letter, over the voice's exact duration
-                    voiceOut.speak(reply, d -> Platform.runLater(() -> typeMsg("VYOM", reply, d > 0 ? d : speechDurationMs(reply))));
+                    cue("Here is your image", "Here's your image.");
+                } else if (looksRawWebDump(reply)) {
+                    /* don't paste TABLE DATA / SEARCH RESULTS into the transcript */
+                    } else if (worthSpeaking(reply)) {
+                    if (voiceOut.aborted()) {
+                        String heard = voiceOut.heardText();
+                        addMsg("VYOM", (heard == null || heard.isBlank()) ? reply : heard);
+                    } else if (voiceOut.liveSpoke() || voiceOut.isBusy()) {
+                        typeMsg("VYOM", reply, speechDurationMs(reply));
+                    } else {
+                        voiceOut.speak(reply, d -> Platform.runLater(() -> typeMsg("VYOM", reply, d > 0 ? d : speechDurationMs(reply))));
+                    }
                 } else {
                     addMsg("VYOM", reply);    // not spoken -> show immediately
                 }
@@ -884,7 +925,11 @@ public class VyomUI extends Application {
 
     /** barge-in: stop Vyom talking (and freeze the typing) when the user says "stop"/"vyom". */
     private void stopSpeaking(){
+        String heard = voiceOut.heardText();
+        String script = voiceOut.fullScript();
         voiceOut.stop();
+        if (vyom != null && script != null && !script.isBlank())
+            vyom.truncateLastSpoken(heard, script);
         if (currentType != null) currentType.stop();
         orb.setIdle();
         setVoiceGlow(false);
@@ -1024,6 +1069,13 @@ public class VyomUI extends Application {
             head.setText(summary());
             head.setStyle(style(failed ? OFFRED : DIM));
         }
+    }
+
+    /** Raw fetch/search blobs must not land in the transcript as the "answer". */
+    private static boolean looksRawWebDump(String r){
+        if (r == null) return false;
+        return r.contains("TABLE DATA FROM PAGE") || r.contains("SEARCH RESULTS:")
+                || r.contains("LIST ITEMS FROM PAGE") || r.contains("DIRECT ANSWER:");
     }
 
     /**
@@ -2702,13 +2754,9 @@ public class VyomUI extends Application {
      *  returns to high-quality audio and the mic can't hear the video. Remember it ONLY if the mic was
      *  actually listening, so we never turn it back on if it was off. */
     private void pauseMicForMedia(){
-        boolean listening = (wake != null && wake.isRunning() && !wake.isPaused())
-                         || (voiceIn != null && voiceIn.isListening());
+        boolean listening = wake != null && wake.isRunning() && !wake.isPaused();
         if (!listening) { mediaHoldsMic = false; return; }
         mediaHoldsMic = true;
-        if (voiceIn != null && voiceIn.isListening()) {
-            voiceIn.stopListening(); orb.setVoiceActive(false); setVoiceGlow(false);
-        }
         if (wake != null) { wake.setPaused(true); wake.disarm(); }
     }
 
@@ -2760,6 +2808,8 @@ public class VyomUI extends Application {
         openConsole(title, new String[]{ "/bin/bash", "-lc", command }, "$ " + command, true);
     }
 
+    private volatile boolean kaliTermBusy;
+
     /** Click a backend chip -> open an interactive terminal for that machine (local shell / kali / phone).
      *  We force a plain one-line prompt (a TextArea is not a VT100 emulator, so a themed zsh prompt with
      *  right-prompts + cursor moves renders as garbage). Remote shells get PS1 set over the ssh command. */
@@ -2771,9 +2821,19 @@ public class VyomUI extends Application {
             String host = Env.get("KALI_HOST");
             if (host == null || host.isBlank()) { addMsg("VYOM", "Kali isn't configured (KALI_HOST not set)."); return; }
             host = host.strip();
+            if (vyom == null) { addMsg("VYOM", "Engine isn't ready yet — try the KALI chip in a moment."); return; }
+            if (kaliTermBusy) { log("Kali: already opening"); return; }
+            kaliTermBusy = true;
             title  = "KALI · " + host;
-            banner = "• ssh " + host + " …";
-            argv   = new String[]{ "ssh", "-tt", "-o", "StrictHostKeyChecking=no", "-o", "ConnectTimeout=12", host, REMOTE_INIT };
+            banner = "• ssh " + host;
+            argv   = new String[]{ "ssh", "-tt",
+                    "-o", "StrictHostKeyChecking=no",
+                    "-o", "ConnectTimeout=4",
+                    "-o", "ConnectionAttempts=2",
+                    host, REMOTE_INIT };
+            new Thread(() -> { try { vyom.wakeKali(); } finally { kaliTermBusy = false; } }, "kali-wake").start();
+            openConsole(title, argv, banner, false);
+            return;
         } else if ("phone".equals(where)) {
             String host = Env.get("PHONE_HOST");
             if (host == null || host.isBlank()) { addMsg("VYOM", "Phone isn't configured (PHONE_HOST not set)."); return; }
@@ -3233,7 +3293,14 @@ public class VyomUI extends Application {
             case "vaani": {
                 Vaani v = (vyom != null) ? vyom.vaani() : null;
                 if (v == null) { b.append("(starting…)"); break; }
-                b.append("STT active: ").append(v.activeStt()).append("\nTTS active: ").append(v.activeTts()).append("\n\nSTT pool:\n");
+                b.append("STT active: ").append(v.activeStt()).append("\nTTS active: ").append(v.activeTts()).append("\n");
+                b.append("phase: ").append(v.phase()).append("\n");
+                b.append(v.dspSummary()).append("\n");
+                b.append(v.latencyHud()).append("\n");
+                b.append("ear: ").append(v.earPresent()
+                        ? (v.earEngines().isBlank() ? "installed (idle)" : v.earEngines())
+                        : "off (whisper.cpp / groq)").append("\n");
+                b.append("vad: dual-pass (32ms halt)   barge: duck/stop/resume   echo: webrtc-apm\n\nSTT pool:\n");
                 for (String pr : v.sttPool())
                     b.append("  ").append(pr).append(": fails=").append(v.failCount(pr))
                      .append(" down=").append(v.isDown(pr)).append(" cd=").append(v.cooldownRemainingMs(pr) / 1000).append("s\n");
@@ -3299,13 +3366,13 @@ public class VyomUI extends Application {
         save.setOnAction(e -> {
             chat.getChildren().remove(row);
             log("saved: " + f.getName());
-            voiceOut.speak("Image saved", d -> Platform.runLater(() -> typeMsg("VYOM", "Image saved.", d > 0 ? d : speechDurationMs("Image saved"))));
+            cue("Image saved", "Image saved.");
         });
         dont.setOnAction(e -> {
             chat.getChildren().remove(row);
             try { java.nio.file.Files.deleteIfExists(f.toPath()); } catch (Exception ignored) {}
             log("discarded (not saved): " + f.getName());
-            voiceOut.speak("Image discarded", d -> Platform.runLater(() -> typeMsg("VYOM", "Image discarded.", d > 0 ? d : speechDurationMs("Image discarded"))));
+            cue("Image discarded", "Image discarded.");
         });
     }
 

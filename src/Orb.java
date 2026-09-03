@@ -57,7 +57,7 @@ public class Orb extends Canvas {
     private double t=0, rotY=0;
     private double heat=0.0;      // mirrored from behavior each frame
     private double absorb=0.0;    // mirrored from behavior each frame
-    // voice reactivity (Siri-like) - set from VoiceInput via the app
+    // voice reactivity (Siri-like) - set from VaaniEar via the app
     private volatile double voiceLevel=0.0;   // 0..1 live mic amplitude
     private volatile boolean voiceActive=false;
     private double vLevelSmooth=0.0;

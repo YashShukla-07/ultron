@@ -12,9 +12,9 @@ import java.nio.file.Paths;
 import java.time.Duration;
 
 /**
- * SpeechToText - turns a recorded WAV into text using local whisper.cpp, fully
- * offline. Same shell-out pattern as VoiceOutput (which uses macOS `say`): we run
- * the whisper binary as a subprocess and read its output. Nothing leaves the machine.
+ * SpeechToText - turns a recorded WAV into text. Vaani owns provider order:
+ * Groq Whisper (cloud commands), the optional ~/vyom-ear sidecar (faster-whisper /
+ * Moonshine), then local whisper.cpp. Wake / barge-in stay on-device.
  *
  * Config (env, with sensible defaults):
  *   WHISPER_BIN    - the whisper.cpp binary (default: whichever of whisper-cli /
@@ -46,10 +46,37 @@ public class SpeechToText {
     /** is the cloud STT provider (Groq Whisper) configured? Vaani skips it entirely if not. */
     public boolean hasGroq() { String k = Env.get("GROQ_API_KEY"); return k != null && !k.isBlank(); }
 
+    // optional faster-whisper / Moonshine sidecar (~/vyom-ear). Resolved once; null if absent.
+    private final VaaniDaemon ear = VaaniDaemon.resolve();
+
+    /** local STT sidecar present (venv + script). Models load on first call. */
+    public boolean hasEar() { return ear != null; }
+    String earEngines() { return ear == null ? "" : ear.engines(); }
+
     /** EXECUTOR: carry out one STT provider's transcription for the provider Vaani directs. */
     String callModel(String provider, Path wav) {
-        if ("groq".equals(provider)) return clean(groqTranscribe(wav));   // cloud, via Kavach
-        return transcribe(wav, null, false);                              // local whisper (base)
+        return callScored(provider, wav).text;
+    }
+
+    SttHit callScored(String provider, Path wav) {
+        if ("groq".equals(provider)) return groqHit(wav);
+        if ("ear".equals(provider) || "ear-cmd".equals(provider))
+            return ear == null ? SttHit.NONE : ear.sttHit(wav, "cmd");
+        if ("ear-wake".equals(provider))
+            return ear == null ? SttHit.NONE : ear.sttHit(wav, "wake");
+        if ("ear-stream".equals(provider))
+            return ear == null ? SttHit.NONE : ear.sttHit(wav, "stream");
+        if ("ear-kws".equals(provider))
+            return ear == null ? SttHit.NONE : SttHit.of(ear.wakeKws(wav));
+        return SttHit.of(transcribe(wav, null, false));
+    }
+
+    SttHit pcm(byte[] pcm) { return ear == null ? SttHit.NONE : ear.pcm(pcm, false); }
+    void resetPcm() { if (ear != null) ear.pcm(null, true); }
+
+    String earOp(String op, String text, int silenceMs) {
+        if (ear == null || !"turn".equals(op)) return "";
+        return ear.turn(text, silenceMs);
     }
 
     public SpeechToText() {
@@ -62,6 +89,7 @@ public class SpeechToText {
         this.wakeModel = (wm != null && !wm.isBlank())
                 ? Paths.get(wm)
                 : Paths.get(System.getProperty("user.home"), "whisper", "models", "ggml-tiny.en.bin");
+        if (ear != null) Runtime.getRuntime().addShutdownHook(new Thread(ear::kill));
     }
 
     /** pick the whisper binary: env override, else the copy bundled in the app, else PATH/Homebrew. */
@@ -103,9 +131,10 @@ public class SpeechToText {
         } catch (Exception e) { return false; }
     }
 
-    /** true only if we can actually transcribe (binary resolved + model file present). */
+    /** true if any local listen path works (whisper.cpp and/or the ear sidecar). */
     public boolean available() {
-        return bin != null && model != null && Files.exists(model);
+        boolean whisper = bin != null && model != null && Files.exists(model);
+        return whisper || hasEar();
     }
 
     /**
@@ -120,8 +149,9 @@ public class SpeechToText {
      * @param fast use the small/fast model (tiny) if present - for wake detection; else the accurate one.
      */
     public String transcribe(Path wav, String bias, boolean fast) {
-        if (!available() || wav == null || !Files.exists(wav)) return "";
+        if (bin == null || wav == null || !Files.exists(wav)) return "";
         Path m = (fast && wakeModel != null && Files.exists(wakeModel)) ? wakeModel : model;
+        if (m == null || !Files.exists(m)) return "";
         try {
             // -nt: no timestamps, plain text to stdout.  -l en: English.  logs go to stderr.
             java.util.List<String> args = new java.util.ArrayList<>(java.util.List.of(
@@ -156,9 +186,11 @@ public class SpeechToText {
     }
 
     /** Groq Whisper transcription via a hand-built multipart POST. "" on any failure. */
-    private String groqTranscribe(Path wav) {
+    private String groqTranscribe(Path wav) { return groqHit(wav).text; }
+
+    private SttHit groqHit(Path wav) {
         String key = Env.get("GROQ_API_KEY");
-        if (key == null || key.isBlank()) return "";
+        if (key == null || key.isBlank() || Abort.stopped()) return SttHit.NONE;
         try {
             byte[] audio = Files.readAllBytes(wav);
             String boundary = "----vyom" + System.currentTimeMillis();
@@ -170,21 +202,60 @@ public class SpeechToText {
             b.write(("\r\n--" + boundary + "\r\n"
                    + "Content-Disposition: form-data; name=\"model\"\r\n\r\n" + GROQ_STT_MODEL + "\r\n"
                    + "--" + boundary + "\r\n"
-                   + "Content-Disposition: form-data; name=\"response_format\"\r\n\r\ntext\r\n"
+                   + "Content-Disposition: form-data; name=\"response_format\"\r\n\r\nverbose_json\r\n"
                    + "--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
 
             HttpRequest req = HttpRequest.newBuilder()
                     .uri(URI.create(GROQ_STT_URL))
-                    .timeout(Duration.ofSeconds(20))
+                    .timeout(Duration.ofSeconds(12))
                     .header("Authorization", "Bearer " + key)
                     .header("Content-Type", "multipart/form-data; boundary=" + boundary)
                     .POST(HttpRequest.BodyPublishers.ofByteArray(b.toByteArray()))
                     .build();
             HttpResponse<String> res = Kavach.I.callApi(http, req, HttpResponse.BodyHandlers.ofString());
-            return res.statusCode() == 200 ? res.body().strip() : "";
+            if (res.statusCode() != 200) return SttHit.NONE;
+            return parseGroq(res.body());
         } catch (Exception e) {
-            return "";
+            return SttHit.NONE;
         }
+    }
+
+    static SttHit parseGroq(String body) {
+        if (body == null || body.isBlank()) return SttHit.NONE;
+        String raw = body.strip();
+        if (!raw.startsWith("{")) return SttHit.of(clean(raw));
+        String text = jsonStr(raw, "text");
+        double conf = -1;
+        int idx = raw.indexOf("\"avg_logprob\"");
+        if (idx >= 0) {
+            int colon = raw.indexOf(':', idx);
+            if (colon > 0) {
+                int end = colon + 1;
+                while (end < raw.length() && " \t".indexOf(raw.charAt(end)) >= 0) end++;
+                int n = end;
+                while (n < raw.length() && "-+.eE0123456789".indexOf(raw.charAt(n)) >= 0) n++;
+                try {
+                    double lp = Double.parseDouble(raw.substring(end, n));
+                    conf = 1.0 / (1.0 + Math.exp(-5.0 * (lp + 0.35)));
+                } catch (Exception ignored) {}
+            }
+        }
+        return new SttHit(clean(text.isEmpty() ? raw : text), conf);
+    }
+
+    private static String jsonStr(String json, String key) {
+        String needle = "\"" + key + "\":\"";
+        int i = json.indexOf(needle);
+        if (i < 0) return "";
+        i += needle.length();
+        StringBuilder b = new StringBuilder();
+        for (; i < json.length(); i++) {
+            char c = json.charAt(i);
+            if (c == '\\' && i + 1 < json.length()) { b.append(json.charAt(++i)); continue; }
+            if (c == '"') break;
+            b.append(c);
+        }
+        return b.toString();
     }
 
     /** strip whisper's non-speech markers like [BLANK_AUDIO] or (wind blowing) and tidy up. */

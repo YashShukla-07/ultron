@@ -50,6 +50,7 @@ public class WebFetchTool implements Tool {
         int tried = 0;
         String lastError = null;
         for (String u : urls) {
+            if (SpeakStream.cancelled()) return ToolResult.fail("stopped");
             if (tried >= 3) break;
             tried++;
             try {

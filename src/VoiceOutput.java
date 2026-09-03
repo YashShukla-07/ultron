@@ -2,78 +2,97 @@ import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioInputStream;
 import javax.sound.sampled.AudioSystem;
 import javax.sound.sampled.DataLine;
+import javax.sound.sampled.FloatControl;
 import javax.sound.sampled.SourceDataLine;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.File;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.LinkedBlockingDeque;
 import java.util.function.DoubleConsumer;
 
 /**
- * VoiceOutput - lets Vyom speak, fully self-owned (no macOS voices by default).
+ * VoiceOutput - portable TTS. No macOS Voice Processing, {@code say}, or {@code afplay}.
  *
- * Engine priority (highest quality first), each a local, portable option:
- *   1. Kokoro  - near-neural quality, run as a PERSISTENT daemon (model loaded once,
- *                held warm) in the ~/vyom-kokoro venv. Best sounding.
- *   2. Piper   - the ~/vyom-piper venv; solid and light.
- *   3. macOS `say` - last-resort fallback, or forced with VYOM_TTS=say.
- * Kokoro/Piper synth to a WAV that Java Sound plays; if synth fails at runtime it
- * falls through to the next engine, so voice never breaks. The caller gets the exact
- * audio duration up front (onStart) so the typed text can be paced to the voice.
+ *   1. Kokoro  - local neural daemon (~/vyom-kokoro)
+ *   2. Qwen TTS - optional (~/vyom-qwen-tts), skipped if absent
+ *   3. Piper   - local (~/vyom-piper)
+ *   4. espeak-ng / espeak - portable WAV floor (Linux/mac/Windows if installed)
  *
- * Env: VYOM_TTS (say|mac|piper|kokoro to force one), VYOM_KOKORO_VOICE (default
- * am_michael), VYOM_KOKORO_SPEED (default 0.95), VYOM_VOICE_SPEED (Piper length-scale),
- * VYOM_VOICE (the `say` voice).
+ * Playback is always Java Sound so AEC sees the far-end. Kokoro can stream PCM
+ * chunks for the first clause; later clauses still prefetch as WAV. Ducking drops
+ * speaker gain when the user talks over TTS.
  */
 public class VoiceOutput {
 
-    private static final String RATE = "170";   // words/min for the `say` engine
-
-    private volatile Process current;                    // say/afplay subprocess
-    private volatile SourceDataLine playLine;            // Java Sound playback
+    private volatile Process current;
+    private volatile SourceDataLine playLine;
+    private volatile boolean duck;
 
     // ---- Kokoro (persistent daemon) ----
     private final boolean useKokoro;
     private final String kokoroPy, kokoroScript, kokoroVoice, kokoroSpeed;
     private Process kokoroProc;
     private BufferedWriter kokoroIn;
-    private BufferedReader kokoroOut;
+    private InputStream kokoroRaw;
     private final Object kokoroLock = new Object();
+    /** second Kokoro process: synth the next clause while the primary streams PCM. */
+    private Process kokoroPreProc;
+    private BufferedWriter kokoroPreIn;
+    private InputStream kokoroPreRaw;
+    private final Object kokoroPreLock = new Object();
 
-    // ---- Piper / say ----
-    private final boolean usePiper;
+    // ---- optional Qwen TTS (same JSON-lines daemon shape as Kokoro) ----
+    private final boolean useQwen;
+    private final String qwenPy, qwenScript;
+    private Process qwenProc;
+    private BufferedWriter qwenIn;
+    private BufferedReader qwenOut;
+    private final Object qwenLock = new Object();
+
+    // ---- Piper / espeak ----
+    private final boolean usePiper, useEspeak;
     private final String piperPy, piperVoice, piperSpeed;
-    private final String voice;                          // `say` voice (fallback)
+    private final String espeakBin;
 
     public VoiceOutput() {
         String tts = Env.get("VYOM_TTS");
-        boolean forceSay   = eq(tts, "say") || eq(tts, "mac") || eq(tts, "macos");
+        boolean forceEspeak = eq(tts, "espeak") || eq(tts, "say") || eq(tts, "mac") || eq(tts, "macos");
         boolean forcePiper = eq(tts, "piper");
         boolean forceKokoro = eq(tts, "kokoro");
 
-        String[] kk = forceSay || forcePiper ? null : resolveKokoro();
+        String[] kk = forceEspeak || forcePiper ? null : resolveKokoro();
         this.useKokoro = kk != null;
         this.kokoroPy = kk != null ? kk[0] : null;
         this.kokoroScript = kk != null ? kk[1] : null;
         String kv = Env.get("VYOM_KOKORO_VOICE");
         this.kokoroVoice = (kv != null && !kv.isBlank()) ? kv : "am_michael";
         String ks = Env.get("VYOM_KOKORO_SPEED");
-        this.kokoroSpeed = (ks != null && !ks.isBlank()) ? ks : "0.95";   // slightly slower = clearer
+        this.kokoroSpeed = (ks != null && !ks.isBlank()) ? ks : "0.95";
 
-        String[] pp = (forceSay || (forceKokoro && useKokoro)) ? null : resolvePiper();
+        String[] qq = forceEspeak || forcePiper ? null : resolveQwen();
+        this.useQwen = qq != null;
+        this.qwenPy = qq != null ? qq[0] : null;
+        this.qwenScript = qq != null ? qq[1] : null;
+        if (useQwen) Runtime.getRuntime().addShutdownHook(new Thread(this::killQwen));
+
+        String[] pp = (forceEspeak || (forceKokoro && useKokoro)) ? null : resolvePiper();
         this.usePiper = pp != null;
         this.piperPy = pp != null ? pp[0] : null;
         this.piperVoice = pp != null ? pp[1] : null;
         String sp = Env.get("VYOM_VOICE_SPEED");
         this.piperSpeed = (sp != null && !sp.isBlank()) ? sp : "1.18";
 
-        this.voice = resolveVoice();
-        // never leave the Kokoro daemon orphaned if the JVM is killed (stdin EOF also stops it)
-        if (useKokoro) Runtime.getRuntime().addShutdownHook(new Thread(this::killKokoro));
+        this.espeakBin = (forceKokoro && useKokoro) || (forcePiper && usePiper) ? null : resolveEspeak();
+        this.useEspeak = espeakBin != null;
+        if (useKokoro) Runtime.getRuntime().addShutdownHook(new Thread(() -> { killKokoro(); killKokoroPre(); }));
     }
 
     private static boolean eq(String a, String b) { return a != null && a.equalsIgnoreCase(b); }
@@ -84,36 +103,68 @@ public class VoiceOutput {
     public void setVaani(Vaani v) { this.vaani = v; }
     private Vaani vaani() { if (vaani == null) vaani = new Vaani(null, this, null); return vaani; }
 
-    /** which WAV engines are available here (say is the always-present local floor, not a wav engine). */
+    /** WAV engines Vaani can pick (espeak is the portable floor, not a macOS voice). */
     boolean hasEngine(String name) {
         if ("kokoro".equals(name)) return useKokoro;
+        if ("qwen".equals(name)) return useQwen;
         if ("piper".equals(name)) return usePiper;
-        return "say".equals(name);
+        return "espeak".equals(name) && useEspeak;
     }
 
-    /** EXECUTOR: synth text into wav with the ONE engine Vaani directs. true if a WAV was produced. */
     boolean callModel(String engine, String text, File wav) {
         if ("kokoro".equals(engine)) return kokoroSynth(text, wav);
+        if ("qwen".equals(engine)) return qwenSynth(text, wav);
         if ("piper".equals(engine)) return piperSynth(text, wav);
+        if ("espeak".equals(engine)) return espeakSynth(text, wav);
         return false;
     }
+
+    private volatile boolean cancel, parked, live, liveSpoke, firstAudio, aborted;
+    private volatile boolean livePump, partsPump, keepListening;
+    private volatile long speakEpoch;
+    private volatile String playedSoFar = "";
+    private volatile String fullScript = "";
+    private volatile String currentPart = "";
+    private volatile double currentPartMs, currentPartPlayedMs;
+    private final List<String> parkRest = new ArrayList<>();
+    private final LinkedBlockingDeque<String> liveQ = new LinkedBlockingDeque<>(32);
+    private final Object parkGate = new Object();
+    private Thread liveThread;
 
     public interface SpeechListener { void onSpeakStart(); void onSpeakEnd(); }
     private SpeechListener listener;
     public void setSpeechListener(SpeechListener l) { this.listener = l; }
 
+    /** last text actually played (barge-in may cut the rest). */
+    public String playedSoFar() { return playedSoFar; }
+    public String fullScript() { return fullScript; }
+    public boolean isLive() { return live; }
+    public boolean liveSpoke() { return liveSpoke; }
+    public boolean isPlaying() { return playLine != null || livePump || partsPump; }
+    public boolean isBusy() { return isPlaying(); }
+    public boolean keepListening() { return keepListening; }
+    /** true after a confirmed barge-in {@link #stop()} this utterance. */
+    public boolean aborted() { return aborted; }
+
+    /** playback-aligned words the user could have heard (including the in-flight clause). */
+    public String heardText() {
+        String done = playedSoFar == null ? "" : playedSoFar;
+        String mid = VaaniLex.wordPrefix(currentPart, currentPartMs <= 0 ? 0 : currentPartPlayedMs / currentPartMs);
+        return (done + " " + mid).strip();
+    }
+
     /** preload the engine so the first reply isn't slow (Kokoro/Piper load their model). */
     public void warmUp() {
+        VaaniAec.I.start();
         new Thread(() -> {
             try {
-                if (useKokoro) { synchronized (kokoroLock) { ensureKokoro(); } }
-                else if (usePiper) { File w = File.createTempFile("vyom-warm", ".wav"); piperSynth("Ready", w); w.delete(); }
-                else {
-                    List<String> cmd = new ArrayList<>(List.of("say", "-r", RATE));
-                    if (voice != null) { cmd.add("-v"); cmd.add(voice); }
-                    cmd.add(" ");
-                    new ProcessBuilder(cmd).redirectErrorStream(true).start().waitFor();
+                if (useKokoro) {
+                    synchronized (kokoroLock) { ensureKokoro(); }
+                    synchronized (kokoroPreLock) { ensureKokoroPre(); }
                 }
+                else if (useQwen) { synchronized (qwenLock) { ensureQwen(); } }
+                else if (usePiper) { File w = File.createTempFile("vyom-warm", ".wav"); piperSynth("Ready", w); w.delete(); }
+                else if (useEspeak) { File w = File.createTempFile("vyom-warm", ".wav"); espeakSynth("Ready", w); w.delete(); }
             } catch (Exception ignored) {}
         }, "vyom-voice-warmup").start();
     }
@@ -127,85 +178,566 @@ public class VoiceOutput {
     public void speak(String text, DoubleConsumer onStart) {
         String spoken = cleanForSpeech(text);
         if (spoken.isBlank()) { if (onStart != null) onStart.accept(0); return; }
-        stop();
-        new Thread(() -> {
-            File wav = null;
-            try {
-                wav = (useKokoro || usePiper) ? File.createTempFile("vyom-tts", ".wav") : null;
-                boolean wavOk = wav != null && vaani().synth(spoken, wav) != null;   // Vaani picks the engine
-                if (wavOk) {
-                    double dur = wavDurationMs(wav);
-                    if (listener != null) listener.onSpeakStart();
-                    if (onStart != null) onStart.accept(dur);
-                    playWav(wav);
-                } else {
-                    vaani().recordTts("say");
-                    saySpeak(spoken, onStart);   // no wav engine, or synth failed -> macOS say floor
+        if ((livePump || partsPump || playLine != null) && !aborted) {
+            if (onStart != null) onStart.accept(0);
+            return;
+        }
+        keepListening = false;
+        vaani().setSpoken(spoken);
+        cutPlayback(false);
+        cancel = false;
+        parked = false;
+        aborted = false;
+        speakEpoch++;
+        playedSoFar = "";
+        fullScript = spoken;
+        firstAudio = true;
+        VoiceDsp.I.reset();
+        playParts(SmartTurn.clauses(spoken), onStart, true, true);
+    }
+
+    /** pause current TTS and keep unplayed clauses for {@link #resume()}. */
+    public void park() {
+        if (parked) return;
+        parked = true;
+        cancel = true;
+        SourceDataLine l = playLine; playLine = null;
+        if (l != null) { try { l.stop(); l.flush(); l.close(); } catch (Exception ignored) {} }
+        vaani().setPhase(Vaani.Phase.FLUSH);
+        synchronized (parkGate) { parkGate.notifyAll(); }
+    }
+
+    /** continue parked clauses (false barge-in / backchannel / echo). */
+    public void resume() {
+        Thread pump = liveThread;
+        if ((live || livePump) && pump != null && pump.isAlive()) {
+            parked = false;
+            cancel = false;
+            synchronized (parkGate) { parkGate.notifyAll(); }
+            return;
+        }
+        List<String> rest;
+        synchronized (parkRest) {
+            if (parkRest.isEmpty()) { parked = false; cancel = false; return; }
+            rest = new ArrayList<>(parkRest);
+            parkRest.clear();
+        }
+        parked = false;
+        cancel = false;
+        firstAudio = false;
+        vaani().setSpoken((playedSoFar + " " + String.join(" ", rest)).strip());
+        playParts(rest, null, false, true);
+    }
+
+    /** LLM tokens while the turn is still running — speak complete clauses as they arrive. */
+    public void beginLive() {
+        cancel = false;
+        parked = false;
+        live = true;
+        livePump = false;
+        keepListening = true;
+        liveSpoke = false;
+        aborted = false;
+        speakEpoch++;
+        liveGen = SpeakStream.epoch();
+        liveSentClauses = 0;
+        playedSoFar = "";
+        fullScript = "";
+        firstAudio = true;
+        liveQ.clear();
+        synchronized (parkGate) { parkGate.notifyAll(); }
+        if (liveThread == null || !liveThread.isAlive()) {
+            liveThread = new Thread(this::liveLoop, "vyom-voice-live");
+            liveThread.setDaemon(true);
+            liveThread.start();
+        }
+    }
+
+    public void feedLive(String accumulated) {
+        if (!live || accumulated == null) return;
+        if (aborted || liveGen != SpeakStream.epoch()) return;
+        String spoken = cleanForSpeech(accumulated);
+        fullScript = spoken;
+        vaani().setSpoken(spoken);
+        List<String> clauses = SmartTurn.liveReady(spoken);
+        if (clauses.isEmpty()) return;
+        int n = clauses.size();
+        int sent = liveSentClauses;
+        while (sent < n && sent < clauses.size()) {
+            String c = clauses.get(sent);
+            if (liveQ.offer(c)) {
+                liveSentClauses = ++sent;
+                liveSpoke = true;
+            } else break;
+        }
+    }
+
+    private volatile int liveSentClauses;
+    private volatile long liveGen;
+
+    public void endLive() {
+        live = false;
+        if (!aborted && liveGen == SpeakStream.epoch()) {
+            String rest = fullScript;
+            List<String> all = SmartTurn.clauses(rest);
+            int sent = liveSentClauses;
+            for (int i = sent; i < all.size(); i++) {
+                // stop at the first clause that will not fit: skipping one and queueing the
+                // next would speak the reply with a hole in the middle.
+                if (!liveQ.offer(all.get(i))) break;
+                liveSpoke = true;
+            }
+        }
+        endSentinel();
+        liveSentClauses = 0;
+        if (!liveSpoke) {
+            Thread t = liveThread;
+            if (t != null) {
+                try { t.join(400); } catch (InterruptedException ignored) {}
+            }
+            liveThread = null;
+        }
+    }
+
+    /**
+     * Queue the end-of-reply marker. It MUST land: without it liveLoop blocks in take()
+     * forever, livePump stays true and onSpeakEnd() never fires, which wedges speak()
+     * for the rest of the session. A full queue costs a trailing clause, not the turn.
+     */
+    private void endSentinel() {
+        while (!liveQ.offer("\0")) {
+            if (liveQ.pollLast() == null) return;
+        }
+    }
+
+    private void waitIfParked() {
+        synchronized (parkGate) {
+            while (parked && !aborted && liveGen == SpeakStream.epoch()) {
+                try { parkGate.wait(200); } catch (InterruptedException e) { return; }
+            }
+        }
+    }
+
+    private void liveLoop() {
+        boolean started = false;
+        File ready = null;
+        try {
+            while (true) {
+                String part;
+                try { part = liveQ.take(); } catch (InterruptedException e) { return; }
+                if ("\0".equals(part)) break;
+                if (aborted || liveGen != SpeakStream.epoch()) {
+                    if (ready != null) try { ready.delete(); } catch (Exception ignored) {}
+                    ready = null;
+                    continue;
                 }
+                waitIfParked();
+                if (aborted || liveGen != SpeakStream.epoch()) continue;
+                if (cancel && !parked) continue;
+                if (!started) {
+                    started = true;
+                    livePump = true;
+                    if (listener != null) listener.onSpeakStart();
+                    vaani().setPhase(Vaani.Phase.SPEAK);
+                }
+                String nxt = liveQ.peek();
+                File nf = null;
+                Thread prefetch = null;
+                if (nxt != null && !"\0".equals(nxt) && !cancel) {
+                    try {
+                        nf = File.createTempFile("vyom-tts", ".wav");
+                        final File into = nf;
+                        final String upcoming = nxt;
+                        prefetch = new Thread(() -> synthPartInto(upcoming, into), "vyom-tts-live-prefetch");
+                        prefetch.setDaemon(true);
+                        prefetch.start();
+                    } catch (Exception e) { nf = null; }
+                }
+                boolean done = playOne(part, null, ready);
+                ready = null;
+                if (prefetch != null) {
+                    try { prefetch.join(20_000); } catch (InterruptedException e) { break; }
+                    ready = nf;
+                } else if (nf != null) {
+                    try { nf.delete(); } catch (Exception ignored) {}
+                }
+                if (parked && !aborted && !done) {
+                    double frac = currentPartMs <= 0 ? 0 : currentPartPlayedMs / currentPartMs;
+                    String rest = VaaniLex.wordSuffix(part, frac);
+                    if (!rest.isBlank()) {
+                        if (!liveQ.offerFirst(rest)) {
+                            liveQ.pollLast();
+                            liveQ.offerFirst(rest);
+                        }
+                    }
+                    waitIfParked();
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (ready != null) try { ready.delete(); } catch (Exception ignored) {}
+            current = null;
+            livePump = false;
+            if (started) {
+                vaani().setPhase(cancel ? Vaani.Phase.FLUSH : Vaani.Phase.LISTEN);
+                if (listener != null) listener.onSpeakEnd();
+            }
+        }
+    }
+
+    private void playParts(List<String> parts, DoubleConsumer onStart, boolean resetDsp, boolean notify) {
+        if (parts == null || parts.isEmpty()) return;
+        new Thread(() -> {
+            partsPump = true;
+            try {
+                if (notify && listener != null) listener.onSpeakStart();
+                if (onStart != null) onStart.accept(estimateMs(String.join(" ", parts)));
+                vaani().setPhase(Vaani.Phase.SPEAK);
+                File next = null;
+                Thread prefetch = null;
+                for (int i = 0; i < parts.size(); i++) {
+                    if (cancel) {
+                        if (parked) stashRest(parts, i);
+                        break;
+                    }
+                    String part = parts.get(i);
+                    File wav = next;
+                    next = null;
+                    prefetch = null;
+                    if (i + 1 < parts.size() && !cancel) {
+                        final String upcoming = parts.get(i + 1);
+                        File nf = File.createTempFile("vyom-tts", ".wav");
+                        prefetch = new Thread(() -> synthPartInto(upcoming, nf), "vyom-tts-prefetch");
+                        prefetch.setDaemon(true);
+                        prefetch.start();
+                        next = nf;
+                    }
+                    boolean finished;
+                    if (wav != null && wav.length() > 0) {
+                        finished = playWav(wav, part);
+                        try { wav.delete(); } catch (Exception ignored) {}
+                        if (finished && !cancel) {
+                            playedSoFar = (playedSoFar + " " + part).strip();
+                            vaani().setSpoken(playedSoFar);
+                        } else {
+                            playedSoFar = heardText();
+                            vaani().setSpoken(playedSoFar);
+                        }
+                    } else {
+                        // prefetch produced nothing (synth failed) - drop its temp file
+                        // before falling back, or it is orphaned in /tmp.
+                        if (wav != null) try { wav.delete(); } catch (Exception ignored) {}
+                        finished = playOne(part, null, null);
+                    }
+                    if (!finished || cancel) {
+                        if (parked) stashRest(parts, i);
+                        break;
+                    }
+                    if (prefetch != null) {
+                        try { prefetch.join(20_000); } catch (InterruptedException e) { break; }
+                    }
+                }
+                if (next != null) try { next.delete(); } catch (Exception ignored) {}
             } catch (Exception ignored) {
             } finally {
                 current = null;
-                if (wav != null) try { wav.delete(); } catch (Exception ignored) {}
-                if (listener != null) listener.onSpeakEnd();
+                currentPart = "";
+                partsPump = false;
+                if (cancel) vaani().setPhase(Vaani.Phase.FLUSH);
+                else vaani().setPhase(Vaani.Phase.LISTEN);
+                if (notify && listener != null && !live) listener.onSpeakEnd();
             }
         }, "vyom-voice-output").start();
     }
 
-    /** quick speech for short cues (the wake ack). */
-    public void speakQuick(String text) {
-        String spoken = cleanForSpeech(text);
-        if (spoken.isBlank()) return;
-        stop();
-        new Thread(() -> {
-            File wav = null;
-            try {
-                if (listener != null) listener.onSpeakStart();
-                wav = (useKokoro || usePiper) ? File.createTempFile("vyom-tts-q", ".wav") : null;
-                if (wav != null && vaani().synth(spoken, wav) != null) {
-                    playWav(wav);
-                } else {
-                    vaani().recordTts("say");
-                    List<String> cmd = new ArrayList<>(List.of("say", "-r", RATE));
-                    if (voice != null) { cmd.add("-v"); cmd.add(voice); }
-                    cmd.add(spoken);
-                    current = new ProcessBuilder(cmd).redirectErrorStream(true).start();
-                    current.waitFor();
-                }
-            } catch (Exception ignored) {
-            } finally {
-                current = null;
-                if (wav != null) try { wav.delete(); } catch (Exception ignored) {}
-                if (listener != null) listener.onSpeakEnd();
-            }
-        }, "vyom-voice-quick").start();
+    private boolean finishedPlay(String part) {
+        if (!cancel) {
+            playedSoFar = (playedSoFar + " " + part).strip();
+            vaani().setSpoken(playedSoFar);
+            return true;
+        }
+        playedSoFar = heardText();
+        vaani().setSpoken(playedSoFar);
+        return false;
     }
 
-    public void stop() {
+    private boolean playOne(String part, DoubleConsumer onStart, File ready) {
+        if (part == null || part.isBlank()) {
+            if (ready != null) try { ready.delete(); } catch (Exception ignored) {}
+            return true;
+        }
+        if (ready != null && ready.length() > 0) {
+            try {
+                if (onStart != null) onStart.accept(estimateMs(part));
+                boolean finished = playWav(ready, part);
+                if (finished && !cancel) {
+                    playedSoFar = (playedSoFar + " " + part).strip();
+                    vaani().setSpoken(playedSoFar);
+                    return true;
+                }
+                playedSoFar = heardText();
+                vaani().setSpoken(playedSoFar);
+                return false;
+            } catch (Exception ignored) {
+                return false;
+            } finally {
+                try { ready.delete(); } catch (Exception ignored) {}
+            }
+        }
+        if (tryKokoroStream(part)) {
+            if (onStart != null) onStart.accept(estimateMs(part));
+            return finishedPlay(part);
+        }
+        File wav = synthPart(part);
+        try {
+            if (onStart != null) onStart.accept(estimateMs(part));
+            boolean finished = wav != null && wav.length() > 0 && playWav(wav, part);
+            if (finished && !cancel) {
+                playedSoFar = (playedSoFar + " " + part).strip();
+                vaani().setSpoken(playedSoFar);
+                return true;
+            }
+            playedSoFar = heardText();
+            vaani().setSpoken(playedSoFar);
+            return false;
+        } catch (Exception ignored) {
+            return false;
+        } finally {
+            if (wav != null) try { wav.delete(); } catch (Exception ignored) {}
+        }
+    }
+
+    private void stashRest(List<String> parts, int from) {
+        synchronized (parkRest) {
+            parkRest.clear();
+            double frac = currentPartMs <= 0 ? 0 : currentPartPlayedMs / currentPartMs;
+            String cur = currentPart == null ? "" : currentPart;
+            String rest = VaaniLex.wordSuffix(cur, frac);
+            int start = from;
+            if (!rest.isBlank()) {
+                parkRest.add(rest);
+                if (from >= 0 && from < parts.size() && cur.equals(parts.get(from)))
+                    start = from + 1;
+            }
+            for (int j = start; j < parts.size(); j++) parkRest.add(parts.get(j));
+        }
+    }
+
+    /** quick speech for short cues (retry prompts). Never cuts a live reply. */
+    public void speakQuick(String text) {
+        if (live || livePump) return;
+        String spoken = cleanForSpeech(text);
+        if (spoken.isBlank()) return;
+        vaani().setSpoken(spoken);
+        cutPlayback(false);
+        cancel = false;
+        parked = false;
+        aborted = false;
+        speakEpoch++;
+        playedSoFar = "";
+        fullScript = spoken;
+        firstAudio = true;
+        VoiceDsp.I.reset();
+        playParts(List.of(spoken), null, true, true);
+    }
+
+    /** drop speaker volume while the user talks over TTS (portable; Java Sound gain). */
+    public void setDuck(boolean on) {
+        duck = on;
+        applyDuck(playLine);
+    }
+
+    private void applyDuck(SourceDataLine line) {
+        if (line == null) return;
+        try {
+            if (!line.isControlSupported(FloatControl.Type.MASTER_GAIN)) return;
+            FloatControl g = (FloatControl) line.getControl(FloatControl.Type.MASTER_GAIN);
+            float want = duck ? -8f : 0f;
+            want = Math.max(g.getMinimum(), Math.min(g.getMaximum(), want));
+            g.setValue(want);
+        } catch (Exception ignored) {}
+    }
+
+    private File synthPart(String part) {
+        try {
+            File wav = File.createTempFile("vyom-tts", ".wav");
+            if (vaani().synth(part, wav) != null && wav.length() > 0) return wav;
+            wav.delete();
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    private void synthPartInto(String part, File wav) {
+        if (useKokoro && kokoroWav(part, wav, true)) return;
+        if (useKokoro) return;
+        try { vaani().synth(part, wav); } catch (Exception ignored) {}
+    }
+
+    public void stop() { cutPlayback(true); }
+
+    private void cutPlayback(boolean userAbort) {
+        cancel = true;
+        parked = false;
+        live = false;
+        synchronized (parkGate) { parkGate.notifyAll(); }
+        if (userAbort) {
+            aborted = true;
+            SpeakStream.cancel();
+        }
+        duck = false;
+        synchronized (parkRest) { parkRest.clear(); }
+        liveQ.clear();
+        try { liveQ.offer("\0"); } catch (Exception ignored) {}
         if (current != null) { current.destroy(); current = null; }
         SourceDataLine l = playLine; playLine = null;
         if (l != null) { try { l.stop(); l.flush(); l.close(); } catch (Exception ignored) {} }
-        // note: the Kokoro daemon is intentionally left running (kept warm)
+        currentPart = "";
+        vaani().setPhase(Vaani.Phase.FLUSH);
     }
 
     // ---- Kokoro (persistent daemon) ----
     private boolean kokoroSynth(String text, File wav) {
-        synchronized (kokoroLock) {
+        return kokoroWav(text, wav, false);
+    }
+
+    private boolean kokoroWav(String text, File wav, boolean prefetch) {
+        Object lock = prefetch ? kokoroPreLock : kokoroLock;
+        synchronized (lock) {
             try {
-                if (!ensureKokoro()) return false;
-                String req = "{\"text\":\"" + jsonEsc(text) + "\",\"voice\":\"" + kokoroVoice
-                           + "\",\"speed\":" + kokoroSpeed + ",\"out\":\"" + jsonEsc(wav.getPath()) + "\"}";
-                kokoroIn.write(req); kokoroIn.write("\n"); kokoroIn.flush();
-                String line;
-                while ((line = kokoroOut.readLine()) != null) {
-                    if (line.startsWith("OK"))  return wav.length() > 0;
-                    if (line.startsWith("ERR")) return false;
+                if (prefetch) {
+                    if (!ensureKokoroPre()) return false;
+                    return kokoroExchange(kokoroPreIn, kokoroPreRaw, text, wav, false);
                 }
-                return false;   // daemon closed its output
+                if (!ensureKokoro()) return false;
+                return kokoroExchange(kokoroIn, kokoroRaw, text, wav, false);
             } catch (Exception e) {
-                killKokoro();    // restart cleanly next time
+                if (prefetch) killKokoroPre();
+                else killKokoro();
                 return false;
             }
         }
+    }
+
+    private boolean kokoroExchange(BufferedWriter in, InputStream raw, String text, File wav, boolean stream)
+            throws Exception {
+        String req = "{\"text\":\"" + jsonEsc(text) + "\",\"voice\":\"" + kokoroVoice
+                   + "\",\"speed\":" + kokoroSpeed + ",\"out\":\"" + jsonEsc(wav.getPath()) + "\""
+                   + (stream ? ",\"stream\":true" : "") + "}";
+        in.write(req); in.write("\n"); in.flush();
+        String line;
+        while ((line = readLine(raw)) != null) {
+            if (line.startsWith("OK")) return wav.length() > 0;
+            if (line.startsWith("ERR")) return false;
+        }
+        return false;
+    }
+
+    /** stream first-clause PCM from Kokoro; false = use WAV synth instead (old daemon / fail). */
+    private boolean tryKokoroStream(String text) {
+        if (!useKokoro || text == null || text.isBlank() || cancel) return false;
+        File wav;
+        try { wav = File.createTempFile("vyom-tts", ".wav"); }
+        catch (Exception e) { return false; }
+        try {
+            synchronized (kokoroLock) {
+                if (!ensureKokoro()) return false;
+                String req = "{\"text\":\"" + jsonEsc(text) + "\",\"voice\":\"" + kokoroVoice
+                           + "\",\"speed\":" + kokoroSpeed + ",\"out\":\"" + jsonEsc(wav.getPath())
+                           + "\",\"stream\":true}";
+                kokoroIn.write(req); kokoroIn.write("\n"); kokoroIn.flush();
+                String line = readLine(kokoroRaw);
+                if (line != null && line.startsWith("PCM")) {
+                    int sr = 24000;
+                    try {
+                        String rest = line.substring(3).strip();
+                        if (!rest.isBlank()) sr = Integer.parseInt(rest.split("\\s+")[0]);
+                    } catch (Exception ignored) {}
+                    return playPcmStream(kokoroRaw, sr, text);
+                }
+                if (line != null && line.startsWith("OK"))
+                    return wav.length() > 0 && playWav(wav, text);
+                return false;
+            }
+        } catch (Exception e) {
+            killKokoro();
+            return false;
+        } finally {
+            try { wav.delete(); } catch (Exception ignored) {}
+        }
+    }
+
+    private boolean playPcmStream(InputStream in, int sampleRate, String part) throws Exception {
+        AudioFormat fmt = new AudioFormat(sampleRate, 16, 1, true, false);
+        currentPart = part == null ? "" : part;
+        currentPartPlayedMs = 0;
+        currentPartMs = 1;
+        DataLine.Info info = new DataLine.Info(SourceDataLine.class, fmt);
+        SourceDataLine line = (SourceDataLine) AudioSystem.getLine(info);
+        int bufBytes = Math.max(fmt.getFrameSize() * 256, 1024);
+        line.open(fmt, bufBytes); line.start();
+        playLine = line;
+        applyDuck(line);
+        double bytesPerMs = fmt.getFrameRate() * fmt.getFrameSize() / 1000.0;
+        boolean finished = true, desync = false;
+        long total = 0;
+        while (true) {
+            int n = readU32(in);
+            if (n <= 0) break;
+            if (n > MAX_PCM_CHUNK) { finished = false; desync = true; break; }
+            byte[] buf = in.readNBytes(n);
+            if (buf.length < n) { finished = false; break; }
+            if (playLine != line || cancel) { finished = false; desync = !drainRemain(in); break; }
+            if (firstAudio) { firstAudio = false; vaani().markTtfa(); }
+            VoiceDsp.I.pushPlayback(buf, buf.length, fmt);
+            line.write(buf, 0, buf.length);
+            total += buf.length;
+            if (bytesPerMs > 0) currentPartPlayedMs += buf.length / bytesPerMs;
+        }
+        if (total > 0 && bytesPerMs > 0) currentPartMs = Math.max(currentPartMs, total / bytesPerMs);
+        if (playLine == line && finished && !cancel) { line.drain(); playLine = null; }
+        else { try { line.flush(); } catch (Exception ignored) {} }
+        line.stop(); line.close();
+        if (playLine == line) playLine = null;
+        if (finished) currentPart = "";
+        // A desynced frame length means the rest of stdout is no longer PCM (e.g. the daemon
+        // reported an error mid-stream). Reading it would block on bytes that never arrive,
+        // and we hold kokoroLock - so drop the process and let the next call respawn it.
+        if (desync) killKokoro();
+        return finished && !cancel && total > 0;
+    }
+
+    /** Skip to the end of a PCM stream so the daemon stays in sync. false = unparseable. */
+    private static boolean drainRemain(InputStream in) {
+        try {
+            while (true) {
+                int n = readU32(in);
+                if (n <= 0) return true;
+                if (n > MAX_PCM_CHUNK) return false;
+                in.skipNBytes(n);
+            }
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    /** Sanity bound on one streamed PCM frame (~87 s at 24 kHz). Beyond this the stream is desynced. */
+    private static final int MAX_PCM_CHUNK = 4 << 20;
+
+    private static int readU32(InputStream in) throws Exception {
+        int b0 = in.read(), b1 = in.read(), b2 = in.read(), b3 = in.read();
+        if (b0 < 0 || b1 < 0 || b2 < 0 || b3 < 0) return -1;
+        return (b0 & 0xff) | ((b1 & 0xff) << 8) | ((b2 & 0xff) << 16) | ((b3 & 0xff) << 24);
+    }
+
+    private static String readLine(InputStream in) throws Exception {
+        if (in == null) return null;
+        StringBuilder sb = new StringBuilder();
+        int c;
+        while ((c = in.read()) >= 0) {
+            if (c == '\n') break;
+            if (c != '\r') sb.append((char) c);
+        }
+        return sb.length() == 0 && c < 0 ? null : sb.toString();
     }
 
     /** ensure the daemon is up and has loaded its model (waits for READY). Call under kokoroLock. */
@@ -215,12 +747,12 @@ public class VoiceOutput {
         try {
             Process p = new ProcessBuilder(kokoroPy, kokoroScript)
                     .redirectError(ProcessBuilder.Redirect.DISCARD).start();
-            BufferedReader out = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8));
+            InputStream raw = p.getInputStream();
             BufferedWriter in = new BufferedWriter(new OutputStreamWriter(p.getOutputStream(), StandardCharsets.UTF_8));
             String line;
-            while ((line = out.readLine()) != null) { if (line.startsWith("READY")) break; }
+            while ((line = readLine(raw)) != null) { if (line.startsWith("READY")) break; }
             if (line == null) { p.destroy(); return false; }
-            kokoroProc = p; kokoroIn = in; kokoroOut = out;
+            kokoroProc = p; kokoroIn = in; kokoroRaw = raw;
             return true;
         } catch (Exception e) {
             killKokoro();
@@ -230,7 +762,75 @@ public class VoiceOutput {
 
     private void killKokoro() {
         if (kokoroProc != null) { try { kokoroProc.destroyForcibly(); } catch (Exception ignored) {} }
-        kokoroProc = null; kokoroIn = null; kokoroOut = null;
+        kokoroProc = null; kokoroIn = null; kokoroRaw = null;
+    }
+
+    private boolean ensureKokoroPre() {
+        if (kokoroPy == null) return false;
+        if (kokoroPreProc != null && kokoroPreProc.isAlive()) return true;
+        killKokoroPre();
+        try {
+            Process p = new ProcessBuilder(kokoroPy, kokoroScript)
+                    .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+            InputStream raw = p.getInputStream();
+            BufferedWriter in = new BufferedWriter(new OutputStreamWriter(p.getOutputStream(), StandardCharsets.UTF_8));
+            String line;
+            while ((line = readLine(raw)) != null) { if (line.startsWith("READY")) break; }
+            if (line == null) { p.destroy(); return false; }
+            kokoroPreProc = p; kokoroPreIn = in; kokoroPreRaw = raw;
+            return true;
+        } catch (Exception e) {
+            killKokoroPre();
+            return false;
+        }
+    }
+
+    private void killKokoroPre() {
+        if (kokoroPreProc != null) { try { kokoroPreProc.destroyForcibly(); } catch (Exception ignored) {} }
+        kokoroPreProc = null; kokoroPreIn = null; kokoroPreRaw = null;
+    }
+
+    private boolean qwenSynth(String text, File wav) {
+        synchronized (qwenLock) {
+            try {
+                if (!ensureQwen()) return false;
+                String req = "{\"text\":\"" + jsonEsc(text) + "\",\"out\":\"" + jsonEsc(wav.getPath()) + "\"}";
+                qwenIn.write(req); qwenIn.write("\n"); qwenIn.flush();
+                String line;
+                while ((line = qwenOut.readLine()) != null) {
+                    if (line.startsWith("OK"))  return wav.length() > 0;
+                    if (line.startsWith("ERR")) return false;
+                }
+                return false;
+            } catch (Exception e) {
+                killQwen();
+                return false;
+            }
+        }
+    }
+
+    private boolean ensureQwen() {
+        if (qwenProc != null && qwenProc.isAlive()) return true;
+        killQwen();
+        try {
+            Process p = new ProcessBuilder(qwenPy, qwenScript)
+                    .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+            BufferedReader out = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8));
+            BufferedWriter in = new BufferedWriter(new OutputStreamWriter(p.getOutputStream(), StandardCharsets.UTF_8));
+            String line;
+            while ((line = out.readLine()) != null) { if (line.startsWith("READY")) break; }
+            if (line == null) { p.destroy(); return false; }
+            qwenProc = p; qwenIn = in; qwenOut = out;
+            return true;
+        } catch (Exception e) {
+            killQwen();
+            return false;
+        }
+    }
+
+    private void killQwen() {
+        if (qwenProc != null) { try { qwenProc.destroyForcibly(); } catch (Exception ignored) {} }
+        qwenProc = null; qwenIn = null; qwenOut = null;
     }
 
     private static String jsonEsc(String s) {
@@ -252,57 +852,110 @@ public class VoiceOutput {
         } catch (Exception e) { return false; }
     }
 
-    private void playWav(File f) throws Exception {
+    private boolean playWav(File f, String part) throws Exception {
+        currentPart = part == null ? "" : part;
+        currentPartPlayedMs = 0;
+        currentPartMs = 1;
         try (AudioInputStream in = AudioSystem.getAudioInputStream(f)) {
             AudioFormat fmt = in.getFormat();
+            long frames = in.getFrameLength();
+            if (frames > 0 && fmt.getFrameRate() > 0)
+                currentPartMs = frames * 1000.0 / fmt.getFrameRate();
             DataLine.Info info = new DataLine.Info(SourceDataLine.class, fmt);
             SourceDataLine line = (SourceDataLine) AudioSystem.getLine(info);
-            line.open(fmt); line.start();
+            int bufBytes = Math.max(fmt.getFrameSize() * 256, 1024);   // ~5–15 ms — flush under 20 ms
+            line.open(fmt, bufBytes); line.start();
             playLine = line;
-            byte[] buf = new byte[4096]; int n;
+            applyDuck(line);
+            double bytesPerMs = fmt.getFrameRate() * fmt.getFrameSize() / 1000.0;
+            byte[] buf = new byte[1024]; int n;
+            boolean finished = true;
             while ((n = in.read(buf)) != -1) {
-                if (playLine != line) break;   // stopped
+                if (playLine != line || cancel) { finished = false; break; }
+                if (firstAudio) {
+                    firstAudio = false;
+                    vaani().markTtfa();
+                }
+                VoiceDsp.I.pushPlayback(buf, n, fmt);
                 line.write(buf, 0, n);
+                if (bytesPerMs > 0) currentPartPlayedMs += n / bytesPerMs;
             }
-            if (playLine == line) { line.drain(); playLine = null; }
+            if (playLine == line && finished && !cancel) { line.drain(); playLine = null; }
+            else { try { line.flush(); } catch (Exception ignored) {} }
             line.stop(); line.close();
+            if (playLine == line) playLine = null;
+            if (finished) currentPart = "";
+            return finished && !cancel;
         }
     }
 
-    /** macOS `say` playback path (fallback or VYOM_TTS=say). */
-    private void saySpeak(String spoken, DoubleConsumer onStart) throws Exception {
-        File aiff = File.createTempFile("vyom-say", ".aiff");
+    private boolean espeakSynth(String text, File wav) {
+        if (espeakBin == null || text == null || wav == null) return false;
         try {
-            List<String> gen = new ArrayList<>(List.of("say", "-r", RATE, "-o", aiff.getPath()));
-            if (voice != null) { gen.add("-v"); gen.add(voice); }
-            gen.add(spoken);
-            new ProcessBuilder(gen).redirectErrorStream(true).start().waitFor();
-            double dur = sayDurationMs(aiff);
-            if (listener != null) listener.onSpeakStart();
-            if (onStart != null) onStart.accept(dur);
-            current = new ProcessBuilder("afplay", aiff.getPath()).redirectErrorStream(true).start();
-            current.waitFor();
-        } finally {
-            try { aiff.delete(); } catch (Exception ignored) {}
-        }
+            Process p = new ProcessBuilder(espeakBin, "-w", wav.getPath(), "-s", "155", "-a", "140", text)
+                    .redirectErrorStream(true).start();
+            p.getInputStream().readAllBytes();
+            p.waitFor();
+            return wav.length() > 0;
+        } catch (Exception e) { return false; }
     }
 
-    private static double wavDurationMs(File f) {
-        try (AudioInputStream in = AudioSystem.getAudioInputStream(f)) {
-            long frames = in.getFrameLength();
-            float rate = in.getFormat().getFrameRate();
-            if (frames > 0 && rate > 0) return frames / rate * 1000.0;
-        } catch (Exception ignored) {}
-        return 0;
+    private static String resolveEspeak() {
+        String env = Env.get("VYOM_ESPEAK");
+        if (env != null && !env.isBlank() && Files.isExecutable(Paths.get(env))) return env;
+        for (String cand : new String[]{"espeak-ng", "espeak"}) {
+            if (onPath(cand)) return cand;
+            for (String dir : new String[]{"/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"}) {
+                java.nio.file.Path p = Paths.get(dir, cand);
+                if (Files.isExecutable(p)) return p.toString();
+            }
+        }
+        return null;
+    }
+
+    private static boolean onPath(String cmd) {
+        try {
+            Process p = new ProcessBuilder("which", cmd).redirectErrorStream(true).start();
+            boolean ok = p.waitFor() == 0;
+            p.destroy();
+            return ok;
+        } catch (Exception e) { return false; }
+    }
+
+    static double estimateMs(String t) {
+        int words = (t == null || t.isBlank()) ? 1 : t.trim().split("\\s+").length;
+        return words * (60000.0 / 165);
     }
 
     private static String[] resolveKokoro() {
         String home = System.getProperty("user.home");
         File py = new File(home, "vyom-kokoro/bin/python");
-        File script = new File(home, "vyom-kokoro/kokoro_daemon.py");
         File model = new File(home, "vyom-kokoro/kokoro-v1.0.onnx");
         File voices = new File(home, "vyom-kokoro/voices-v1.0.bin");
+        File script = bundledKokoroScript();
+        if (script == null || !script.isFile())
+            script = new File(home, "vyom-kokoro/kokoro_daemon.py");
         if (py.canExecute() && script.isFile() && model.isFile() && voices.isFile())
+            return new String[]{ py.getPath(), script.getPath() };
+        return null;
+    }
+
+    private static File bundledKokoroScript() {
+        try {
+            java.io.File jar = new java.io.File(
+                    VoiceOutput.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+            File next = new File(jar.getParentFile(), "kokoro_daemon.py");
+            if (next.isFile()) return next;
+        } catch (Exception ignored) {}
+        File cwd = new File("scripts/kokoro_daemon.py");
+        return cwd.isFile() ? cwd : null;
+    }
+
+    private static String[] resolveQwen() {
+        String home = System.getProperty("user.home");
+        File py = new File(home, "vyom-qwen-tts/bin/python");
+        File script = new File(home, "vyom-qwen-tts/tts_daemon.py");
+        if (py.canExecute() && script.isFile())
             return new String[]{ py.getPath(), script.getPath() };
         return null;
     }
@@ -326,43 +979,6 @@ public class VoiceOutput {
             voicePath = best.getPath();
         }
         return new String[]{ py.getPath(), voicePath };
-    }
-
-    // ---- macOS `say` fallback ----
-    private static double sayDurationMs(File f) {
-        try {
-            Process p = new ProcessBuilder("afinfo", f.getPath()).redirectErrorStream(true).start();
-            String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            p.waitFor();
-            java.util.regex.Matcher m = java.util.regex.Pattern.compile("estimated duration:\\s*([0-9.]+)").matcher(out);
-            if (m.find()) return Double.parseDouble(m.group(1)) * 1000.0;
-        } catch (Exception ignored) {}
-        return 0;
-    }
-
-    private static String resolveVoice() {
-        java.util.Set<String> have = installedVoices();
-        String env = Env.get("VYOM_VOICE");
-        if (env != null && !env.isBlank() && have.contains(env)) return env;
-        for (String v : new String[]{"Daniel", "Rishi", "Aman", "Tom", "Alex", "Fred"})
-            if (have.contains(v)) return v;
-        return null;
-    }
-
-    private static java.util.Set<String> installedVoices() {
-        java.util.Set<String> s = new java.util.HashSet<>();
-        try {
-            Process p = new ProcessBuilder("say", "-v", "?").redirectErrorStream(true).start();
-            String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            p.waitFor();
-            for (String line : out.split("\n")) {
-                String name = line.split("\\s{2,}")[0].trim();
-                int par = name.indexOf(" (");
-                if (par > 0) name = name.substring(0, par);
-                if (!name.isEmpty()) s.add(name);
-            }
-        } catch (Exception ignored) {}
-        return s;
     }
 
     /** make text sound natural aloud: no markdown symbols, no raw URLs/paths. */

@@ -19,6 +19,7 @@ public class ClockTool implements Tool {
          return Risk.SAFE;
     }
     public ToolResult run(Map<String, Object> args) {
+        if (Abort.stopped()) return Abort.stoppedResult();
         String now = LocalDateTime.now()
                 .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
         return ToolResult.ok(now);

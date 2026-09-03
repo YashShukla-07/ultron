@@ -25,6 +25,7 @@ public class ImageTool implements Tool {
     public Risk risk() { return Risk.WRITE; }
 
     public ToolResult run(Map<String, Object> args) {
+        if (Abort.stopped()) return Abort.stoppedResult();
         Object p = args.get("prompt");
         if (p == null || p.toString().isBlank()) return ToolResult.fail("missing arg: prompt");
         String prompt = p.toString().strip();
@@ -41,6 +42,7 @@ public class ImageTool implements Tool {
         byte[] image = null;
         String used = "";
         for (String provider : order) {
+            if (Abort.stopped()) return Abort.stoppedResult();
             image = switch (provider) {
                 case "pollinations" -> pollinations(prompt);
                 case "cloudflare"   -> cloudflare(prompt);

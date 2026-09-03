@@ -45,6 +45,7 @@ public class YouTubeTool implements Tool {
     public Risk risk() { return Risk.SAFE; }
 
     public ToolResult run(Map<String, Object> args) {
+        if (Abort.stopped()) return Abort.stoppedResult();
         Object q = args.get("query");
         if (q == null) return ToolResult.fail("missing arg: query");
         String query = q.toString().strip();

@@ -51,6 +51,8 @@ public class AskTool implements Tool {
               + "'incumbent', or carrying the MOST RECENT date IS the answer - even if it differs from what you "
               + "recall. Write a direct, concise answer in your own words - NEVER paste, list, or repeat the "
               + "search results, page titles, or URLs back to the user; they are your source, not your reply. "
+              + "State the answer as plain fact - do NOT refer to 'the data', 'the table provided', 'the "
+              + "results', or 'the page' in your reply; the user never saw those. "
               + "If the data is only a list of links or website names WITHOUT the actual answer, or doesn't "
               + "contain what was asked, say plainly that you couldn't find it and offer to look again - never "
               + "guess, never fall back to a remembered value, and never dump the raw results."
@@ -60,8 +62,12 @@ public class AskTool implements Tool {
 
         // speak as Vyom: warm, capable, honest, occasionally witty
         String prompt = Personality.voice(question.toString(), task);
-        String answer = ai.ask(prompt, question.toString());   // route by the actual question
+        String answer = ai.ask(prompt, question.toString(), SpeakStream.current());
 
+        if (SpeakStream.cancelled()) {
+            if (answer == null || answer.isBlank()) return ToolResult.fail("stopped");
+            return ToolResult.ok(answer.strip());
+        }
         if (answer == null || answer.isBlank()) return ToolResult.fail("no answer");
         return ToolResult.ok(answer.strip());
     }

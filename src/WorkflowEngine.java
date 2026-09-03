@@ -32,7 +32,7 @@ public class WorkflowEngine {
     public void setRecovery(Recovery r) { this.recovery = r; }
 
     /** outcome of a single executed step. */
-    public enum StepStatus { OK, SKIPPED, FAILED, DECLINED }
+    public enum StepStatus { OK, SKIPPED, FAILED, DECLINED, STOPPED }
 
     /** Classic entry point: run a fixed plan to completion. Behavior identical to before the refactor. */
     public boolean run(List<Step> steps, Journal journal) {
@@ -43,7 +43,7 @@ public class WorkflowEngine {
             n++;
             StepStatus s = runStep(step, ctx, journal, n);
             if (s == StepStatus.OK || s == StepStatus.SKIPPED) continue;
-            return false;   // FAILED or DECLINED - lastError already set
+            return false;   // FAILED, DECLINED, or STOPPED - lastError already set
         }
         return true;
     }
@@ -55,6 +55,11 @@ public class WorkflowEngine {
      */
     public StepStatus runStep(Step step, RunContext ctx, Journal journal, int n) {
         Map<Integer, String> results = ctx.results();
+
+        if (SpeakStream.cancelled()) {
+            lastError = "stopped";
+            return StepStatus.STOPPED;
+        }
 
         if (results.containsKey(n)) {
             System.out.println("  step " + n + " skipped - already done");
@@ -83,10 +88,24 @@ public class WorkflowEngine {
         ctx.budget().tick();
         ToolResult result = tool.run(filled.args());
 
+        if (SpeakStream.cancelled()) {
+            lastError = "stopped";
+            if (result != null && result.ok()) {
+                results.put(n, result.output());
+                journal.record(n, tool.name(), "DONE", result.output());
+                ctx.record(tool.name(), filled.args(), true, result.output());
+            }
+            return StepStatus.STOPPED;
+        }
+
         if (!result.ok()) {
             String err = result.error() == null ? "" : result.error();
+            if ("stopped".equals(err)) {
+                lastError = "stopped";
+                return StepStatus.STOPPED;
+            }
             // JARVIS self-correct: try ONE alternative for this step before giving up.
-            if (recovery != null) {
+            if (recovery != null && !SpeakStream.cancelled()) {
                 Step alt = null;
                 try { alt = recovery.recover(filled, err, results, n); } catch (Exception ignored) {}
                 Tool altTool = (alt == null) ? null : registry.get(alt.tool());

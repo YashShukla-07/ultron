@@ -46,6 +46,7 @@ public class WebSearchTool implements Tool {
         if (q == null) return ToolResult.fail("missing arg: query");
         String query = q.toString().strip();
         if (query.isEmpty()) return ToolResult.fail("empty query");
+        if (SpeakStream.cancelled()) return ToolResult.fail("stopped");
 
         // 0) Instant Answer - a synthesizeable fact for many queries, and near-immune to throttling.
         String direct = instantAnswer(query);
@@ -54,6 +55,7 @@ public class WebSearchTool implements Tool {
         List<String> results = new ArrayList<>();
         StringBuilder diag = new StringBuilder();
         for (String provider : new String[]{"ddg-lite", "ddg-html", "bing"}) {
+            if (SpeakStream.cancelled()) return ToolResult.fail("stopped");
             try {
                 results = search(provider, query);
             } catch (Exception e) {
@@ -80,6 +82,7 @@ public class WebSearchTool implements Tool {
         int attempts = 3;
         long backoff = 350;
         for (int a = 0; a < attempts; a++) {
+            if (SpeakStream.cancelled()) return new ArrayList<>();
             HttpRequest req = buildRequest(provider, enc);
             HttpResponse<String> res = Kavach.I.callApi(http, req, HttpResponse.BodyHandlers.ofString());
             int code = res.statusCode();

@@ -15,6 +15,7 @@ public class MoveTool implements Tool {
     public Risk risk() { return Risk.WRITE; }
 
     public ToolResult run(Map<String, Object> args) {
+        if (Abort.stopped()) return Abort.stoppedResult();
         Object from = args.get("from"), to = args.get("to");
         if (from == null) return ToolResult.fail("missing arg: from");
         if (to == null) return ToolResult.fail("missing arg: to");

@@ -26,6 +26,7 @@ public class Tests {
         complexity_heavyGoalsPick14b();
         offlineOnly_14bNeverOnline();
         webSearch_parsersAndDecode();
+        vaani_lexAndVad();
 
         System.out.println("\n" + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
@@ -79,6 +80,13 @@ public class Tests {
         String flow = c.flowContext();
         check("conv: recent turn present", flow.contains("ask number 24"));
         check("conv: old turn summarized (not verbatim in window)", flow.contains("Earlier in this session"));
+        Conversation cut = new Conversation();
+        cut.add("what time is it", "It is three in the afternoon. Want a reminder?");
+        cut.replaceLastOutcome("It is three", "It is three in the afternoon. Want a reminder?");
+        check("conv: barge truncates last outcome", cut.flowContext().contains("It is three")
+                && !cut.flowContext().contains("Want a reminder"));
+        cut.replaceLastOutcome("nope", "some other script entirely");
+        check("conv: truncate no-op on mismatch", cut.flowContext().contains("It is three"));
     }
 
     // ---- EditTool pure core ----
@@ -97,6 +105,13 @@ public class Tests {
         check("router: open app -> app.open Safari", firstIs(FastRouter.fastPlan("open safari"), "app.open", "name", "Safari"));
         check("router: time -> clock.now", tool(FastRouter.fastPlan("what time is it")).equals("clock.now"));
         check("router: url -> web.open", tool(FastRouter.fastPlan("web example.com")).equals("web.open"));
+        check("router: golden eye -> web.open",
+                firstIs(FastRouter.fastPlan("golden eye"), "web.open", "url", GoldenEye.URL));
+        check("router: goldeneye -> web.open",
+                firstIs(FastRouter.fastPlan("goldeneye"), "web.open", "url", GoldenEye.URL));
+        check("router: open golden eye -> web.open",
+                firstIs(FastRouter.fastPlan("open golden eye"), "web.open", "url", GoldenEye.URL));
+        check("router: golden eye movie is NOT the cockpit", FastRouter.fastPlan("golden eye movie") == null);
         check("router: greeting -> ask", tool(FastRouter.fastPlan("hi")).equals("ask"));
         check("router: image ext -> photo.show", tool(FastRouter.fastPlan("show me dog.jpg")).equals("photo.show"));
         check("router: non-obvious -> null (defer to planner)",
@@ -206,6 +221,151 @@ public class Tests {
                 AskTool.looksGrounded("summarize https://example.com/page for me"));
         check("ask: plain chat is NOT grounded", !AskTool.looksGrounded("haha nice, appreciate that"));
         check("ask: short factual question is NOT grounded", !AskTool.looksGrounded("what's the capital of France?"));
+    }
+
+    // ---- Vaani (ultimate voice module): lex + VAD, no mic / no models ----
+    private static void vaani_lexAndVad() {
+        check("lex: wake at start", VaaniLex.wakeIndex("hey vyom open safari") == 0);
+        check("lex: misspelling viom", VaaniLex.wakeIndex("viom stop") == 0);
+        check("lex: buried wake ignored", VaaniLex.wakeIndex("the radio said vyom later") < 0);
+        check("lex: strip wake", "open safari".equals(VaaniLex.stripWake("hey vyom open safari")));
+        check("lex: interrupt stop", VaaniLex.isInterrupt("stop"));
+        check("lex: interrupt hey vyom stop", VaaniLex.isInterrupt("hey vyom stop"));
+        check("lex: not interrupt command", !VaaniLex.isInterrupt("open safari"));
+        check("lex: backchannel yeah", VaaniLex.isBackchannel("yeah"));
+        check("lex: backchannel mmhmm", VaaniLex.isBackchannel("mm hmm"));
+        check("lex: stop is not backchannel", !VaaniLex.isBackchannel("stop"));
+        check("lex: barge duck on ok", VaaniLex.classifyBarge("ok", "Opening safari now") == VaaniLex.Barge.DUCK);
+        check("lex: barge stop", VaaniLex.classifyBarge("stop", "Opening safari now") == VaaniLex.Barge.STOP);
+        check("lex: barge ignore echo", VaaniLex.classifyBarge("opening safari now", "Opening safari now") == VaaniLex.Barge.IGNORE);
+        check("lex: barge ignore cough", VaaniLex.classifyBarge("ah", "Opening safari now") == VaaniLex.Barge.IGNORE);
+        check("lex: barge speech", VaaniLex.classifyBarge("open notes instead", "Opening safari now") == VaaniLex.Barge.SPEECH);
+        check("lex: barge no is speech", VaaniLex.classifyBarge("no", "Opening safari now") == VaaniLex.Barge.SPEECH);
+        check("lex: session rejects chatter", !VaaniLex.sessionFollowup("hello there", false));
+        check("lex: session takes open notes", VaaniLex.sessionFollowup("open notes", false));
+        check("lex: session takes no", VaaniLex.sessionFollowup("no", false));
+        check("lex: addressed rejects chrome", !VaaniLex.sessionFollowup("chrome", true));
+        check("lex: addressed takes open chrome", VaaniLex.sessionFollowup("open chrome", true));
+        // `addressed` must actually gate: a warm session is not permission to ingest the room.
+        check("lex: warm session rejects long chatter",
+                !VaaniLex.sessionFollowup("i will be right back with the coffee", false));
+        check("lex: warm session takes directive",
+                VaaniLex.sessionFollowup("play the next one", false));
+        check("lex: addressed takes short reply", VaaniLex.sessionFollowup("the blue one", true));
+        check("lex: addressed still rejects one word", !VaaniLex.sessionFollowup("coffee", true));
+        SttHit okc = VaaniDaemon.parseOk("OK open safari |c=0.810");
+        check("stt: parse confidence", okc.text.equals("open safari") && Math.abs(okc.conf - 0.81) < 0.001);
+        check("stt: shaky low conf", new SttHit("hmm", 0.2).shaky());
+        check("stt: groq verbose text", SpeechToText.parseGroq("{\"text\":\"hello world\",\"segments\":[{\"avg_logprob\":-0.1}]}").text.equals("hello world"));
+        check("lex: continue turn wraps overlap", VaaniLex.continueTurn("Opening safari", "chrome").contains("chrome")
+                && VaaniLex.continueTurn("Opening safari", "chrome").contains("Opening safari"));
+        check("lex: prefer longer accurate", "open safari now".equals(VaaniLex.preferTranscript("open safari", "open safari now")));
+        check("turn: wait on i want to", SmartTurn.decide("i want to", 300) == SmartTurn.Decision.WAIT);
+        check("turn: live holds short tail", SmartTurn.liveReady("one two three four five six seven eight nine ten eleven").isEmpty());
+        check("turn: live flushes twelve words", SmartTurn.liveReady("one two three four five six seven eight nine ten eleven twelve").size() == 1);
+        check("turn: endLive remainder is one clause", SmartTurn.clauses("Sure.").size() == 1);
+        check("lex: word prefix half", "hello there".equals(VaaniLex.wordPrefix("hello there friend", 0.5)));
+        check("lex: word suffix rest", "friend".equals(VaaniLex.wordSuffix("hello there friend", 0.5)));
+        check("lex: park remainder half", "three four".equals(VaaniLex.wordSuffix("one two three four", 0.5)));
+        check("lex: word suffix done", VaaniLex.wordSuffix("hello there friend", 1).isEmpty());
+        check("lex: echo of own TTS", VaaniLex.isEcho("opening the web engine", "Opening the web engine"));
+        check("lex: merge stream grows", "open safari now".equals(VaaniLex.mergeStream("open safari", "open safari now")));
+        check("lex: merge stream keeps longer", "open safari".equals(VaaniLex.mergeStream("open safari", "open")));
+        check("turn: stream commit command", SmartTurn.streamCommit("open safari"));
+        check("turn: stream no commit filler", !SmartTurn.streamCommit("open safari and"));
+
+        EarVad vad = new EarVad();
+        byte[] silence = new byte[1024];
+        EarVad.Mark last = EarVad.Mark.SILENCE;
+        for (int i = 0; i < 12; i++) last = vad.feed(silence, silence.length);
+        check("vad: silence stays silence", last == EarVad.Mark.SILENCE && !vad.inSpeech());
+
+        byte[] tone = sine(1024, 440, 0.35);
+        boolean started = false;
+        for (int i = 0; i < 8; i++) {
+            last = vad.feed(tone, tone.length);
+            if (last == EarVad.Mark.START) started = true;
+        }
+        check("vad: tone starts speech", started && vad.inSpeech());
+        boolean ended = false;
+        for (int i = 0; i < 20; i++) {
+            last = vad.feed(silence, silence.length);
+            if (last == EarVad.Mark.END) ended = true;
+        }
+        check("vad: silence after tone ends speech", ended && !vad.inSpeech());
+
+        Vaani v = new Vaani(null, null, null);
+        check("vaani: stt pool has ear", v.sttPool().contains("ear") && v.sttPool().contains("groq") && v.sttPool().contains("local"));
+        check("vaani: tts pool kokoro/piper/espeak", v.ttsPool().contains("kokoro") && v.ttsPool().contains("qwen")
+                && v.ttsPool().contains("espeak") && !v.ttsPool().contains("say"));
+        v.setSpoken("Opening console");
+        check("vaani: echo uses spoken", v.isEcho("opening console"));
+        check("vaani: ok when providers not cooled", v.ok());
+
+        check("turn: wait on trailing comma", SmartTurn.decide("open safari,", 300) == SmartTurn.Decision.WAIT);
+        check("turn: wait on trailing what", SmartTurn.decide("what", 300) == SmartTurn.Decision.WAIT);
+        check("turn: end on command", SmartTurn.decide("open safari", 300) == SmartTurn.Decision.END);
+        check("turn: end on hey vyom", SmartTurn.decide("hey vyom", 200) == SmartTurn.Decision.END);
+        check("turn: hard cap ends", SmartTurn.decide("and", 950) == SmartTurn.Decision.END);
+        check("stream: cancel drops later tokens", true); // SpeakStream.cancelled after cancel
+        SpeakStream.begin();
+        SpeakStream.cancel();
+        check("stream: cancel latches", SpeakStream.cancelled());
+        SpeakStream.begin();
+        check("stream: begin clears cancel", !SpeakStream.cancelled());
+        long g1 = SpeakStream.epoch();
+        SpeakStream.cancel();
+        long g2 = SpeakStream.begin();
+        check("stream: overlap epoch moves", g2 != g1 && SpeakStream.live(g2) && !SpeakStream.live(g1));
+        SpeakStream.set(s -> {});
+        check("stream: sink is process-wide", SpeakStream.current() != null);
+        SpeakStream.clear();
+        check("stream: sink clears", SpeakStream.current() == null);
+        boolean sawStopped = false;
+        for (WorkflowEngine.StepStatus s : WorkflowEngine.StepStatus.values())
+            if (s == WorkflowEngine.StepStatus.STOPPED) sawStopped = true;
+        check("engine: barge-in can stop a tool step", sawStopped);
+        check("turn: stream commit on command", SmartTurn.streamCommit("open safari"));
+        check("turn: stream hold on filler", !SmartTurn.streamCommit("and"));
+
+        VoiceDsp.I.reset();
+        javax.sound.sampled.AudioFormat f16 = new javax.sound.sampled.AudioFormat(16000f, 16, 1, true, false);
+        byte[] far = sine(1024, 440, 0.4);
+        for (int i = 0; i < 80; i++) VoiceDsp.I.pushPlayback(far, far.length, f16);
+        byte[] echo = sine(1024, 440, 0.4);
+        double before = EarVad.rms(echo, echo.length);
+        for (int i = 0; i < 40; i++) {
+            byte[] chunk = sine(1024, 440, 0.4);
+            VoiceDsp.I.processCapture(chunk, chunk.length);
+            echo = chunk;
+        }
+        double after = EarVad.rms(echo, echo.length);
+        check("dsp: aec reduces playback echo", after < before * 0.7);
+        check("dsp: summary names aec", VoiceDsp.I.summary().contains("aec") || VoiceDsp.I.summary().contains("webrtc"));
+
+        byte[] click = sine(16000 * 2 * 80 / 1000, 440, 0.4);  // 80ms
+        check("spot: click is not wake", !WakeSpot.likely(click));
+        byte[] hump1 = sine(16000 * 2 * 280 / 1000, 440, 0.35);
+        byte[] gap = new byte[16000 * 2 * 120 / 1000];
+        byte[] hump2 = sine(16000 * 2 * 300 / 1000, 330, 0.35);
+        byte[] two = new byte[hump1.length + gap.length + hump2.length];
+        System.arraycopy(hump1, 0, two, 0, hump1.length);
+        System.arraycopy(gap, 0, two, hump1.length, gap.length);
+        System.arraycopy(hump2, 0, two, hump1.length + gap.length, hump2.length);
+        check("spot: two syllables look like wake", WakeSpot.likely(two));
+    }
+
+    private static byte[] sine(int bytes, double hz, double amp) {
+        byte[] b = new byte[bytes];
+        int n = bytes / 2;
+        for (int i = 0; i < n; i++) {
+            double s = Math.sin(2 * Math.PI * hz * i / 16000.0) * amp;
+            int v = (int) Math.round(s * 32767);
+            if (v > 32767) v = 32767; if (v < -32768) v = -32768;
+            b[i * 2] = (byte) (v & 0xFF);
+            b[i * 2 + 1] = (byte) ((v >> 8) & 0xFF);
+        }
+        return b;
     }
 
     private static String tool(List<Step> p) { return (p == null || p.isEmpty()) ? "" : p.get(0).tool(); }

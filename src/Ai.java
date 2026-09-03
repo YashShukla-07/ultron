@@ -31,19 +31,31 @@ public class Ai {
 
     /** @param goalHint the raw question/goal, used to pick the best models for the task. */
     public String ask(String prompt, String goalHint) {
-        // ONLINE: answer with the cloud models (fast) - no local model loads.
+        return ask(prompt, goalHint, null);
+    }
+
+    /** @param onPartial accumulated answer so far (TTS can start on the first sentence). */
+    public String ask(String prompt, String goalHint, java.util.function.Consumer<String> onPartial) {
+        // ONLINE: stream the first OpenAI-compatible cloud (Groq etc.) so TTS can start early.
         if (router != null) {
+            if (onPartial != null) {
+                for (CloudModel c : router.clouds()) {
+                    if (!c.available() || !c.supportsOpenAiStream()) continue;
+                    String cloud = c.askStream(prompt, onPartial);
+                    if (cloud != null && !cloud.isBlank()) return cloud.strip();
+                }
+            }
             String cloud = router.askBest(prompt, goalHint);
-            if (cloud != null && !cloud.isBlank()) return cloud.strip();
+            if (cloud != null && !cloud.isBlank()) {
+                if (onPartial != null) onPartial.accept(cloud.strip());
+                return cloud.strip();
+            }
         }
-        // Online but cloud didn't answer -> a quick 7b (never the heavy 14b, keep it snappy).
-        // OFFLINE -> local tiers: 3b trivial, 7b normal, 14b for heavy.
         boolean online = router != null && router.online();
         java.util.List<String> models = online ? java.util.List.of("qwen2.5:7b") : localFor(goalHint);
         for (String model : models) {
-            // HARD RULE: the 14B is OFFLINE-ONLY. If we're online, it must never run.
             if (online && FastRouter.isOfflineOnly(model)) continue;
-            String r = callOllama(model, prompt);
+            String r = onPartial != null ? callOllamaStream(model, prompt, onPartial) : callOllama(model, prompt);
             if (r != null && !r.isBlank()) return r.strip();
         }
         return "";
@@ -82,6 +94,48 @@ public class Ai {
             FastRouter.record(model, (System.nanoTime() - t0) / 1_000_000, false);
             System.out.println("  ollama not reachable: " + e.getMessage());
             return "";
+        }
+    }
+
+    private String callOllamaStream(String model, String prompt, java.util.function.Consumer<String> onPartial) {
+        long t0 = System.nanoTime();
+        try {
+            String body = "{"
+                    + "\"model\":\"" + model + "\","
+                    + "\"stream\":true,"
+                    + "\"keep_alive\":\"5m\","
+                    + "\"options\":{\"temperature\":0},"
+                    + "\"prompt\":\"" + escape(prompt) + "\""
+                    + "}";
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create("http://127.0.0.1:11434/api/generate"))
+                    .timeout(Duration.ofMinutes(3))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(body))
+                    .build();
+            HttpResponse<java.util.stream.Stream<String>> response =
+                    http.send(request, HttpResponse.BodyHandlers.ofLines());
+            boolean ok = response.statusCode() == 200;
+            StringBuilder acc = new StringBuilder();
+            if (ok) {
+                long gen = SpeakStream.epoch();
+                try (java.util.stream.Stream<String> lines = response.body()) {
+                    var it = lines.iterator();
+                    while (it.hasNext() && SpeakStream.live(gen)) {
+                        String line = it.next();
+                        String piece = field(line, "response");
+                        if (!piece.isEmpty()) {
+                            acc.append(piece);
+                            onPartial.accept(acc.toString());
+                        }
+                    }
+                }
+            }
+            FastRouter.record(model, (System.nanoTime() - t0) / 1_000_000, ok && acc.length() > 0);
+            return acc.toString();
+        } catch (Exception e) {
+            FastRouter.record(model, (System.nanoTime() - t0) / 1_000_000, false);
+            return callOllama(model, prompt);
         }
     }
 

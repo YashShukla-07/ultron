@@ -70,6 +70,29 @@ public class Conversation {
     /** Drop the most recent turn - used when the UI "rewinds" the last command so the model forgets it too. */
     public synchronized void removeLast() { if (!turns.isEmpty()) turns.removeLast(); }
 
+    /**
+     * Barge-in: the user only heard part of the last reply. Replace that outcome so later
+     * turns do not pretend Vyom finished a sentence that never played.
+     * {@code script} is the full text that was queued for TTS; if it does not match the last
+     * turn (live TTS during an in-flight run), this is a no-op.
+     */
+    public synchronized void replaceLastOutcome(String heard, String script) {
+        if (turns.isEmpty()) return;
+        Turn t = turns.removeLast();
+        String o = t.outcome() == null ? "" : t.outcome().replace(" …", "").strip();
+        String sc = script == null ? "" : script.strip();
+        boolean same = !sc.isEmpty() && !o.isEmpty()
+                && (sc.startsWith(o)
+                    || o.startsWith(sc.substring(0, Math.min(48, sc.length())))
+                    || sc.contains(o.substring(0, Math.min(32, o.length()))));
+        if (!same) {
+            turns.addLast(t);
+            return;
+        }
+        String h = (heard == null || heard.isBlank()) ? "(interrupted)" : heard;
+        turns.addLast(new Turn(t.user(), compact(h, MAX_OUTCOME)));
+    }
+
     /** planner view: resolve words like 'it', 'that', 'the file' against recent turns. */
     public synchronized String forPrompt() {
         if (turns.isEmpty()) return "";

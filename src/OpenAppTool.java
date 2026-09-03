@@ -13,6 +13,7 @@ public class OpenAppTool implements Tool {
     public Risk risk() { return Risk.SAFE; }
 
     public ToolResult run(Map<String, Object> args) {
+        if (Abort.stopped()) return Abort.stoppedResult();
         Object app = args.get("name");
         if (app == null) return ToolResult.fail("missing arg: name");
 

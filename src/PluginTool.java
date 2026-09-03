@@ -25,6 +25,7 @@ public class PluginTool implements Tool {
     public List<String> argNames() { return args; }
 
     public ToolResult run(Map<String, Object> a) {
+        if (Abort.stopped()) return Abort.stoppedResult();
         String cmd = template;
         for (String arg : args) {
             Object v = a.get(arg);

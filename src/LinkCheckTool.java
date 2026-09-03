@@ -25,6 +25,7 @@ public class LinkCheckTool implements Tool {
     public Risk risk() { return Risk.SAFE; }
 
     public ToolResult run(Map<String, Object> args) {
+        if (Abort.stopped()) return Abort.stoppedResult();
         Object u = args.get("url");
         if (u == null) return ToolResult.fail("missing arg: url");
         String url = u.toString().strip();

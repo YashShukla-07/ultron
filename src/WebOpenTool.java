@@ -14,6 +14,7 @@ public class WebOpenTool implements Tool {
     public Risk risk() { return Risk.SAFE; }
 
     public ToolResult run(Map<String, Object> args) {
+        if (Abort.stopped()) return Abort.stoppedResult();
         Object u = args.get("url");
         if (u == null) return ToolResult.fail("missing arg: url");
         String raw = u.toString().strip();
@@ -30,6 +31,8 @@ public class WebOpenTool implements Tool {
             n++;
         }
         if (n == 0) return ToolResult.fail("no usable url");
+        String first = raw.split("[\\s,]+")[0].strip();
+        if (GoldenEye.isUrl(first) || GoldenEye.isUrl(raw)) GoldenEye.ensureUp();
         return ToolResult.ok(out.toString().stripTrailing());
     }
 }

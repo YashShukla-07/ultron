@@ -16,6 +16,7 @@ public class ShellTool implements Tool {
     public ToolResult run(Map<String, Object> args) {
         Object command = args.get("command");
         if (command == null) return ToolResult.fail("missing arg: command");
+        if (Abort.stopped()) return Abort.stoppedResult();
 
         String where = args.get("where") == null ? "local" : String.valueOf(args.get("where")).strip();
         if (where.isEmpty() || where.equals(".")) where = "local";

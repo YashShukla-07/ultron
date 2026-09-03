@@ -35,6 +35,7 @@ public class EditTool implements Tool {
         String oldS = oldO.toString();
         String newS = newO.toString();
         if (oldS.isEmpty()) return ToolResult.fail("'old' is empty - nothing to find");
+        if (Abort.stopped()) return Abort.stoppedResult();
 
         Path target = access.resolve(path.toString());
         if (target == null) return ToolResult.fail("path not in an allowed folder: " + path);

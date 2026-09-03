@@ -1,5 +1,3 @@
-import java.util.concurrent.TimeUnit;
-
 public class PhoneBackend implements Backend {
 
     private final String host;   // e.g. u0_a142@100.91.134.127
@@ -21,6 +19,7 @@ public class PhoneBackend implements Backend {
         if (!reachable())
             return ToolResult.fail("phone not reachable - make sure Termux is open, sshd is running (type 'sshd'), and Tailscale is on");
 
+        if (Abort.stopped()) return Abort.stoppedResult();
         try {
             Process p = new ProcessBuilder(
                     "ssh", "-p", port,
@@ -28,12 +27,11 @@ public class PhoneBackend implements Backend {
                     "-o", "ConnectTimeout=10",
                     host, command)
                     .redirectErrorStream(true).start();
-            String out = new String(p.getInputStream().readAllBytes()).strip();
-            if (!p.waitFor(120, TimeUnit.SECONDS)) {
-                p.destroyForcibly();
-                return ToolResult.fail("phone command timed out after 120s");
-            }
+            String out = Abort.drain(p, 120);
+            if (Abort.stopped()) return Abort.stoppedResult();
+            if (p.isAlive()) { p.destroyForcibly(); return ToolResult.fail("phone command timed out after 120s"); }
             int code = p.exitValue();
+            out = out == null ? "" : out.strip();
             return code == 0 ? ToolResult.ok(out.isEmpty() ? "(done, no output)" : out)
                              : ToolResult.fail("exit " + code + ": " + out);
         } catch (Exception e) {

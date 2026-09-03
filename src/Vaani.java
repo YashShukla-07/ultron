@@ -7,37 +7,35 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
 /**
- * Vaani (वाणी - "voice/speech") - Vyom's voice agent. Like Netra owns vision, Vaani OWNS voice:
- * the provider pools, health-aware fallback, active-provider tracking, and status. SpeechToText
- * and VoiceOutput are its thin EXECUTORS - each just carries out the single provider call Vaani
- * directs (SpeechToText.callModel / VoiceOutput.callModel).
+ * Vaani (वाणी - "voice/speech") - Vyom's voice agent. Owns the full stack:
  *
- * Voice differs from vision in shape, so the pattern is adapted (not copied blindly):
- *   - TWO independent paths: STT pool [groq, local]; TTS pool [kokoro, piper, say].
- *   - SEQUENTIAL fallback, not a parallel race (racing TTS would overlap audio).
- *   - Mostly LOCAL: only Groq-STT is a cloud call (already routed through Kavach); the rest stay
- *     local, so if the internet/Kavach fails entirely, voice still works.
- *   - Prahari does not probe voice providers, so Vaani owns its OWN 3-fail + cooldown hysteresis
- *     for provider selection. It also feeds the one cloud provider's outcome to Prahari.observe
- *     for visibility (like Netra feeds gemini) - it does not extend Prahari's tracking otherwise.
+ *   listen  VaaniEar + VoiceDsp (portable AEC/NS/AGC, no macOS Voice Processing)
+ *           + EarVad + SmartTurn + barge-in + session follow-up
+ *   STT     pool [groq, ear, local]  — Groq Whisper, faster-whisper/Moonshine sidecar, whisper.cpp
+ *   TTS     pool [kokoro, piper, espeak] — no macOS say / Voice Processing
  *
- * Deterministic, thread-safe (volatile active-provider, concurrent health maps), fail-loud (a
- * provider going DOWN is logged), and safe-default (starts on the preferred available provider).
+ * SpeechToText and VoiceOutput are thin EXECUTORS. Prahari does not probe voice
+ * providers; Vaani owns 3-fail + cooldown hysteresis and reports groq-stt to Prahari
+ * for visibility. The ear sidecar is optional — without ~/vyom-ear, Groq + local
+ * whisper + Kokoro still run.
  */
 public final class Vaani {
 
     private static final int  FAIL_THRESHOLD = 3;
     private static final long COOLDOWN_MS    = 20_000;
 
-    private final SpeechToText stt;   // STT executor (may be null in a TTS-only lazy default)
-    private final VoiceOutput  tts;   // TTS executor (may be null in an STT-only lazy default)
-    private final Prahari prahari;    // visibility only (observe); may be null
+    private final SpeechToText stt;
+    private final VoiceOutput  tts;
+    private final Prahari prahari;
 
     private volatile String activeStt;
     private volatile String activeTts;
+    private volatile String spoken = "";
     private volatile Consumer<String> log;
 
-    // Vaani-owned health: consecutive failures + cooldown-until, per provider name.
+    public enum Phase { LISTEN, PROCESS, SPEAK, FLUSH }
+    private volatile Phase phase = Phase.LISTEN;
+
     private final Map<String, Integer> fails   = new ConcurrentHashMap<>();
     private final Map<String, Long>    downTil = new ConcurrentHashMap<>();
 
@@ -53,29 +51,59 @@ public final class Vaani {
 
     /** Transcribe a command utterance: try healthy providers in order, first non-blank wins. */
     public String hear(Path wav) {
+        return hearScored(wav).text;
+    }
+
+    public SttHit hearScored(Path wav) {
         for (String p : sttCandidates()) {
-            String text = stt.callModel(p, wav);
-            boolean ok = text != null && !text.isBlank();
+            SttHit hit = stt.callScored(p, wav);
+            boolean ok = hit != null && !hit.blank();
             record(p, ok);
-            if ("groq".equals(p) && prahari != null) prahari.observe("groq-stt", ok, 0);  // visibility only
-            if (ok) { activeStt = p; return text; }
+            if ("groq".equals(p) && prahari != null) prahari.observe("groq-stt", ok, 0);
+            if (ok) { activeStt = p; return hit; }
         }
-        return "";   // nothing transcribed (local is always last in the pool)
+        return SttHit.NONE;
+    }
+
+    public SttHit hearPcm(byte[] pcm) {
+        if (stt == null || !stt.hasEar() || down("ear")) return SttHit.NONE;
+        SttHit hit = stt.pcm(pcm);
+        if (hit != null && !hit.blank()) { activeStt = "ear"; }
+        return hit == null ? SttHit.NONE : hit;
+    }
+
+    public void resetPcm() { if (stt != null) stt.resetPcm(); }
+
+    /**
+     * Fast local-only listen (wake / barge-in). Never hits Groq — continuous mic audio
+     * stays on-device. Prefers the ear sidecar (Moonshine / faster-whisper tiny), else
+     * whisper.cpp tiny. Empty is not a failure (silence).
+     */
+    public String hearWake(Path wav) {
+        if (stt != null && stt.hasEar() && !down("ear")) {
+            if (earHas("wake-onnx")) {
+                String k = stt.callModel("ear-kws", wav);
+                if (k != null && k.strip().equals("1")) return "vyom";
+            }
+            String t = stt.callModel("ear-stream", wav);
+            if (t != null && !t.isBlank()) { activeStt = "ear"; return t.toLowerCase().strip(); }
+            t = stt.callModel("ear-wake", wav);
+            if (t != null && !t.isBlank()) { activeStt = "ear"; return t.toLowerCase().strip(); }
+        }
+        if (stt == null) return "";
+        return stt.transcribe(wav, "Vyom", true).toLowerCase().strip();
     }
 
     private List<String> sttCandidates() {
         List<String> c = new ArrayList<>();
-        if (stt != null && stt.hasGroq() && !down("groq")) c.add("groq");   // cloud (via Kavach), when healthy
-        c.add("local");                                                     // local whisper - always the floor
+        if (stt != null && stt.hasGroq() && !down("groq")) c.add("groq");
+        if (stt != null && stt.hasEar()  && !down("ear"))  c.add("ear");
+        c.add("local");
         return c;
     }
 
-    // ===================== TTS: synth (produce a WAV with an engine) =====================
+    // ===================== TTS: synth =====================
 
-    /**
-     * Synthesize {@code text} into {@code wav} using the best healthy WAV engine (kokoro/piper),
-     * in order. Returns the engine that succeeded, or null (VoiceOutput then does its `say` floor).
-     */
     public String synth(String text, File wav) {
         for (String e : ttsCandidates()) {
             boolean ok = tts.callModel(e, text, wav);
@@ -88,14 +116,51 @@ public final class Vaani {
     private List<String> ttsCandidates() {
         List<String> c = new ArrayList<>();
         if (tts != null && tts.hasEngine("kokoro") && !down("kokoro")) c.add("kokoro");
+        if (tts != null && tts.hasEngine("qwen")   && !down("qwen"))   c.add("qwen");
         if (tts != null && tts.hasEngine("piper")  && !down("piper"))  c.add("piper");
-        return c;   // if empty, VoiceOutput falls to `say` (its local floor) and calls recordTts
+        if (tts != null && tts.hasEngine("espeak") && !down("espeak")) c.add("espeak");
+        return c;
     }
 
-    /** VoiceOutput tells Vaani when it fell through to the `say` floor. */
     public void recordTts(String engine) { activeTts = engine; }
 
-    // ===================== Vaani-owned hysteresis (3-fail + cooldown) =====================
+    /** last TTS utterance, used to drop acoustic echo of ourselves. */
+    public void setSpoken(String text) { this.spoken = text == null ? "" : text; }
+    public String spoken() { return spoken; }
+    public boolean isEcho(String heard) { return VaaniLex.isEcho(heard, spoken); }
+    public void setPhase(Phase p) { if (p != null) phase = p; }
+    public Phase phase() { return phase; }
+    public String dspSummary() { return VoiceDsp.I.summary() + " · smart-turn"; }
+
+    private volatile long vadAt, sttMs, ttfaMs;
+    public void markVad() { vadAt = System.currentTimeMillis(); }
+    public void markStt() {
+        if (vadAt > 0) sttMs = Math.max(0, System.currentTimeMillis() - vadAt);
+    }
+    public void markTtfa() {
+        if (vadAt > 0) ttfaMs = Math.max(0, System.currentTimeMillis() - vadAt);
+        else if (sttMs > 0) ttfaMs = sttMs;
+    }
+    public String latencyHud() {
+        return "vad→stt " + sttMs + "ms · first-audio " + ttfaMs + "ms";
+    }
+
+    public void parkSpeak() { if (tts != null) tts.park(); }
+    public void resumeSpeak() { if (tts != null) tts.resume(); }
+    public boolean earHas(String engine) {
+        String e = earEngines();
+        return e != null && e.toLowerCase().contains(engine.toLowerCase());
+    }
+    public SmartTurn.Decision earTurn(String text, int silenceMs) {
+        if (stt != null && stt.hasEar() && !down("ear")) {
+            String r = stt.earOp("turn", text, silenceMs);
+            if ("WAIT".equalsIgnoreCase(r)) return SmartTurn.Decision.WAIT;
+            if ("END".equalsIgnoreCase(r)) return SmartTurn.Decision.END;
+        }
+        return SmartTurn.decide(text, silenceMs);
+    }
+
+    // ===================== hysteresis =====================
 
     private void record(String name, boolean ok) {
         if (ok) {
@@ -110,39 +175,45 @@ public final class Vaani {
         }
     }
 
-    /** DOWN only during the cooldown window; after it, the provider is retried (self-healing). */
     private boolean down(String name) {
         Long u = downTil.get(name);
         return u != null && System.currentTimeMillis() < u;
     }
 
-    private String defaultStt() { return (stt != null && stt.hasGroq()) ? "groq" : "local"; }
+    private String defaultStt() {
+        if (stt != null && stt.hasGroq()) return "groq";
+        if (stt != null && stt.hasEar())  return "ear";
+        return "local";
+    }
     private String defaultTts() {
         if (tts == null) return "kokoro";
         if (tts.hasEngine("kokoro")) return "kokoro";
+        if (tts.hasEngine("qwen"))   return "qwen";
         if (tts.hasEngine("piper"))  return "piper";
-        return "say";
+        if (tts.hasEngine("espeak")) return "espeak";
+        return "none";
     }
 
-    // ===================== status surface (fail loud) =====================
+    // ===================== status =====================
 
-    /** OK unless the preferred cloud STT or preferred TTS engine is currently in cooldown-DOWN. */
-    public boolean ok() { return !down("groq") && !down("kokoro"); }
+    public boolean ok() { return !down(activeStt) && !down(activeTts); }
     public String activeStt() { return activeStt; }
     public String activeTts() { return activeTts; }
 
-    // ---- read-only introspection for the detail view ----
-    public List<String> sttPool() { return List.of("groq", "local"); }
-    public List<String> ttsPool() { return List.of("kokoro", "piper", "say"); }
+    public List<String> sttPool() { return List.of("groq", "ear", "local"); }
+    public List<String> ttsPool() { return List.of("kokoro", "qwen", "piper", "espeak"); }
+
+    public void duck(boolean on) { if (tts != null) tts.setDuck(on); }
     public int  failCount(String provider) { return fails.getOrDefault(provider, 0); }
     public boolean isDown(String provider)  { return down(provider); }
-    /** milliseconds left in this provider's cooldown (0 if not in cooldown). */
     public long cooldownRemainingMs(String provider) {
         Long u = downTil.get(provider);
         return u == null ? 0 : Math.max(0, u - System.currentTimeMillis());
     }
 
-    /** combined chip: "vaani <stt>·<tts>", e.g. "vaani groq·kokoro". */
+    public boolean earPresent() { return stt != null && stt.hasEar(); }
+    public String earEngines() { return stt == null ? "" : stt.earEngines(); }
+
     public String summary() { return "vaani " + activeStt + "·" + activeTts; }
 
     private void emit(String line) {

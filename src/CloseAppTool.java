@@ -13,6 +13,7 @@ public class CloseAppTool implements Tool {
     public Risk risk() { return Risk.SAFE; }   // a graceful quit (apps still prompt to save), like app.open
 
     public ToolResult run(Map<String, Object> args) {
+        if (Abort.stopped()) return Abort.stoppedResult();
         Object app = args.get("name");
         if (app == null) return ToolResult.fail("missing arg: name");
 

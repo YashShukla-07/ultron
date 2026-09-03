@@ -39,6 +39,11 @@ public class VyomEngine {
     /** Forget the most recent turn - the GUI calls this when it "rewinds" the last command. */
     public void undoLastTurn() { conversation.removeLast(); }
 
+    /** Barge-in: keep LLM memory aligned with what actually played. */
+    public void truncateLastSpoken(String heard, String script) {
+        conversation.replaceLastOutcome(heard, script);
+    }
+
     /** Route approval prompts for risky tools to a custom handler (e.g. a GUI dialog). */
     public void setApprover(Gate.Approver a) { core.gate.setApprover(a); }
     private void status(String s){ if (listener!=null) listener.onStatus(s); }
@@ -85,6 +90,18 @@ public class VyomEngine {
     /** Netra (vision agent) status for the HUD, e.g. "netra gemini" / "netra no vision". */
     public String netraSummary(){ return core.netra.summary(); }
     public boolean netraOk(){ return core.netra.ok(); }
+
+    /** Start Kali headless without waiting for SSH (HUD chip). */
+    public void wakeKali() {
+        Backend b = core.backends.get("kali");
+        if (b instanceof KaliBackend k) k.wakeHeadless();
+    }
+
+    /** Start Kali if SSH isn't up (same path as {@code shell.run where=kali}). Null = ready. */
+    public String ensureKaliUp() {
+        Backend b = core.backends.get("kali");
+        return (b instanceof KaliBackend k) ? k.ensureUp() : "Kali backend not available";
+    }
 
     /** Prahari instance, so the voice front-end (which owns the STT/TTS executors) can wire Vaani. */
     public Prahari prahari(){ return core.prahari; }
@@ -165,6 +182,11 @@ public class VyomEngine {
             }
         }
 
+        if (SpeakStream.cancelled()) {
+            phase("idle");
+            return "";
+        }
+
         if (plan.isEmpty()) {
             conversation.add(goal, "(couldn't do it)");
             phase("idle");
@@ -184,6 +206,7 @@ public class VyomEngine {
         StepBudget budget = lastFastPath ? StepBudget.unlimited() : StepBudget.forLoop(6, 90);
         RunContext ctx = new RunContext(journal.doneOutputs(), budget);
         boolean done = runAgentic(goal, plan, ctx, journal, !lastFastPath);
+        boolean stopped = SpeakStream.cancelled() || "stopped".equals(engine.lastError());
 
         // cloud vs local for the HUD: fast path -> did a cloud actually answer this turn;
         // planned path -> keep the existing signal (which model produced the plan).
@@ -194,12 +217,18 @@ public class VyomEngine {
         String lastOutput = journal.doneOutputs().values().stream()
                 .reduce((a, b) -> b).orElse("");
 
+        if (stopped) {
+            phase("idle");
+            if (!lastOutput.isBlank()) conversation.add(goal, lastOutput);
+            return lastOutput;
+        }
+
         if (!done) {
             // JARVIS self-check & recover: a step failed or was declined. For a genuine failure, turn the
             // raw error into an honest, human, useful line (what went wrong + the best next step). A user
             // decline is their choice - leave it plain.
             String err = engine.lastError();
-            if (err.startsWith("you declined")) {
+            if (err.startsWith("you declined") || err.equals("stopped")) {
                 if (lastOutput.isEmpty()) lastOutput = err;
             } else {
                 recordLesson(goal, ctx, err);   // JARVIS: learn from this failure so it isn't repeated
@@ -239,19 +268,27 @@ public class VyomEngine {
 
         // Phase 1 - the seed plan
         for (Step step : plan) {
+            if (SpeakStream.cancelled()) return false;
             announce(step.tool());                   // live, in-voice progress on the HUD + transcript
             int n = ctx.nextIndex();
             WorkflowEngine.StepStatus s = engine.runStep(step, ctx, journal, n);
             announceEnd(step.tool(), s);
+            if (s == WorkflowEngine.StepStatus.STOPPED) return false;
             if (s == WorkflowEngine.StepStatus.FAILED || s == WorkflowEngine.StepStatus.DECLINED) return false;
         }
         if (!allowLoop) return true;
-        // If the seed plan already synthesized the final answer (ends in `ask`), the goal is served -
-        // don't spend a round-trip just to hear "DONE". Any other ending enters the agentic continuation.
-        if (!plan.isEmpty() && "ask".equals(plan.get(plan.size() - 1).tool())) return true;
+        if (plan.isEmpty()) return true;
+        String lastTool = plan.get(plan.size() - 1).tool();
+        // Seed already did the job — don't "decide the next step" into a web search
+        // (that dumped Wikipedia tables into the transcript after opening a page).
+        if (lastTool.equals("ask") || lastTool.equals("web.open") || lastTool.equals("photo.show")
+                || lastTool.equals("video.show") || lastTool.equals("youtube.play")
+                || lastTool.equals("console.run") || lastTool.equals("link.check"))
+            return true;
 
         // Phase 2 - observe results and take follow-up steps, exactly like an agent turn
         while (!ctx.budget().exhausted()) {
+            if (SpeakStream.cancelled()) return false;
             status("deciding the next step…");
             Step next = planner.nextAction(goal, ctx);
             if (next == null) break;                 // model judged the goal fully achieved (DONE)
@@ -260,6 +297,7 @@ public class VyomEngine {
             int n = ctx.nextIndex();
             WorkflowEngine.StepStatus s = engine.runStep(next, ctx, journal, n);
             announceEnd(next.tool(), s);
+            if (s == WorkflowEngine.StepStatus.STOPPED) return false;
             if (s == WorkflowEngine.StepStatus.FAILED || s == WorkflowEngine.StepStatus.DECLINED) return false;
         }
         if (ctx.budget().exhausted()) status("stopped: " + ctx.budget().reason());

@@ -14,6 +14,7 @@ public class DeleteTool implements Tool {
     public Risk risk() { return Risk.DANGEROUS; }
 
     public ToolResult run(Map<String, Object> args) {
+        if (Abort.stopped()) return Abort.stoppedResult();
         Object path = args.get("path");
         if (path == null) return ToolResult.fail("missing arg: path");
 

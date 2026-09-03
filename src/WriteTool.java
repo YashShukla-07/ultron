@@ -20,6 +20,7 @@ public class WriteTool implements Tool {
         Object content = args.get("content");
         if (path == null) return ToolResult.fail("missing arg: path");
         if (content == null) return ToolResult.fail("missing arg: content");
+        if (Abort.stopped()) return Abort.stoppedResult();
 
         Path target = access.resolve(path.toString());
         if (target == null) return ToolResult.fail("path not in an allowed folder: " + path);

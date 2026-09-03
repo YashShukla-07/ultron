@@ -43,6 +43,7 @@ public final class Http {
 
     /** Sleep that preserves the interrupt flag (so a shut-down pool actually stops). */
     public static void sleep(long ms) {
+        if (SpeakStream.cancelled()) return;
         try { Thread.sleep(ms); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
     }
 }

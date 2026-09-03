@@ -1,6 +1,5 @@
 /**
- * Wake - common interface for a voice listener, so VyomUI can use either the
- * native macOS engine (NativeVoice) or the Whisper fallback (WakeWord).
+ * Wake - common interface for a voice listener (VaaniEar). Portable; no native macOS engine.
  */
 public interface Wake {
 
@@ -8,6 +7,10 @@ public interface Wake {
         void onCommand(String command);
         void onArmed();
         void onInterrupt();
+        default void onUnclear() {}
+        default void onLowConf(String guess) { onUnclear(); }
+        /** talked over TTS / a live turn — same conversation, not a cold wake. */
+        default void onOverlap(String command) { onCommand(command); }
     }
 
     void setListener(Listener l);
@@ -21,7 +24,14 @@ public interface Wake {
     /** what Vyom is currently saying - used to cancel its own words from the mic (barge-in). */
     default void setSpokenText(String text) {}
     void arm();
+    /** tap-to-speak: next utterance is a command without the wake word. */
+    default void tapArm() { arm(); }
+    default void tapDisarm() { disarm(); }
+    default boolean isTap() { return false; }
     /** cancel any armed follow-up so the wake word ("Vyom") is required again. */
     default void disarm() {}
+    default void follow() {}
     void cooldown(long ms);
+    /** agent turn in flight — keep the ear hot so the user can talk over thinking. */
+    default void setBusy(boolean busy) {}
 }

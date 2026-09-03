@@ -16,6 +16,7 @@ public class FindTool implements Tool {
     public Risk risk() { return Risk.SAFE; }
 
     public ToolResult run(Map<String, Object> args) {
+        if (Abort.stopped()) return Abort.stoppedResult();
         Object nameObj = args.get("name");
         if (nameObj == null) return ToolResult.fail("missing arg: name");
         String needle = nameObj.toString().toLowerCase().replace("*", "").replace("?", "").strip();
@@ -23,6 +24,7 @@ public class FindTool implements Tool {
 
         List<Path> allFiles = new ArrayList<>();
         for (Path root : access.roots()) {
+            if (Abort.stopped()) return Abort.stoppedResult();
             if (!Files.isDirectory(root)) continue;
             try (Stream<Path> walk = Files.walk(root, 6)) {
                 walk.filter(Files::isRegularFile).forEach(allFiles::add);
@@ -31,6 +33,7 @@ public class FindTool implements Tool {
 
         List<String> exact = new ArrayList<>();
         for (Path p : allFiles) {
+            if (Abort.stopped()) return Abort.stoppedResult();
             if (p.getFileName().toString().toLowerCase().contains(needle)) {
                 exact.add(p.toString());
                 if (exact.size() >= 50) break;

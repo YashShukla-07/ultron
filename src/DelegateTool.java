@@ -28,6 +28,7 @@ public class DelegateTool implements Tool {
     public Risk risk() { return Risk.SAFE; }   // the sub-steps themselves are gated individually
 
     public ToolResult run(Map<String, Object> args) {
+        if (Abort.stopped()) return Abort.stoppedResult();
         Object t = args.get("task");
         if (t == null || t.toString().isBlank()) return ToolResult.fail("missing arg: task");
         if (INSIDE.get()) return ToolResult.fail("delegation can't be nested");

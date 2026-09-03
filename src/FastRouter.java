@@ -62,12 +62,12 @@ public final class FastRouter {
         String g = goalRaw.strip().toLowerCase();
         if (g.isEmpty()) return null;
 
-        // ---- "web <url>" / "gods eye" / "world view" -> open in the Chromium subsystem (web.open) ----
-        if (g.startsWith("web ") || g.startsWith("open web ") || g.equals("gods eye")
-                || g.startsWith("gods eye") || g.startsWith("world view") || g.startsWith("open in chromium")) {
+        // ---- "web <url>" / "golden eye" / "gods eye" / "world view" -> Chromium (web.open) ----
+        if (g.startsWith("web ") || g.startsWith("open web ") || g.startsWith("open in chromium")
+                || isGoldenEye(g)) {
             String u;
-            if (g.startsWith("gods eye") || g.startsWith("world view")) {
-                u = "http://localhost:4173";   // the gods-eye-view dev server (run: npm run dev)
+            if (isGoldenEye(g)) {
+                u = GoldenEye.URL;   // cockpit shell (golden_gods_eye) — not a web search for the Bond film
             } else {
                 java.util.List<String> urls = extractUrls(goalRaw);   // "web a.com b.com c.com" -> open all of them
                 if (!urls.isEmpty()) u = String.join(" ", urls);
@@ -494,6 +494,14 @@ public final class FastRouter {
     }
 
     // ---- tiny helpers ----
+    /** Golden Eye product command — not the Bond film. */
+    static boolean isGoldenEye(String g) {
+        if (g == null || g.isEmpty()) return false;
+        String n = g.replace('_', ' ').replace('-', ' ').replaceAll("\\s+", " ").strip();
+        if (n.matches(".*\\b(movie|film|bond|brosnan|pierce)\\b.*")) return false;
+        return n.matches("^(open |show |launch |start |run |pull up )?(the )?(golden gods eye|golden eye|goldeneye|gods eye|godseye|world view)$");
+    }
+
     private static boolean contains(String g, String[] words) {
         for (String w : words) if (g.contains(w)) return true; return false;
     }

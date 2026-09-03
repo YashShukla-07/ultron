@@ -6,6 +6,7 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandler;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
@@ -130,19 +131,34 @@ public final class Kavach {
     private <T> HttpResponse<T> guardedSend(HttpClient client, HttpRequest req, BodyHandler<T> handler,
                                             long timeoutMs, long maxBytes, String host) {
         try {
-            HttpResponse<T> res = client
-                    .sendAsync(req, limited(handler, maxBytes))          // reject oversize before download
-                    .orTimeout(timeoutMs, TimeUnit.MILLISECONDS)          // hard wall-clock backstop
-                    .get();
-            // return-and-log: callers keep handling status themselves; we only note anomalies.
+            var fut = client
+                    .sendAsync(req, limited(handler, maxBytes))
+                    .orTimeout(timeoutMs, TimeUnit.MILLISECONDS);
+            HttpResponse<T> res;
+            while (true) {
+                if (Abort.stopped()) {
+                    fut.cancel(true);
+                    throw new KavachException("stopped");
+                }
+                try {
+                    res = fut.get(120, TimeUnit.MILLISECONDS);
+                    break;
+                } catch (TimeoutException e) {
+                    /* still in flight — poll abort again */
+                }
+            }
+            if (Abort.stopped()) {
+                fut.cancel(true);
+                throw new KavachException("stopped");
+            }
             if (res.statusCode() / 100 != 2)
                 note("non-2xx " + res.statusCode() + " from " + host);
             return res;
         } catch (Exception e) {
+            if (Abort.stopped()) throw new KavachException("stopped");
             for (Throwable c = e; c != null; c = c.getCause())
                 if (c instanceof KavachException) { blocked.incrementAndGet(); emit(((KavachException) c).getMessage()); throw (KavachException) c; }
             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
-            // network error / timeout: NOT a security block, but still fail closed & fast.
             throw new KavachException("request to " + host + " failed: " + e.getClass().getSimpleName());
         }
     }
