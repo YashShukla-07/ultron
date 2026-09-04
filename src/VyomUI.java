@@ -160,6 +160,8 @@ public class VyomUI extends Application {
         double ar = 16.0 / 9.0, cascade = 0;
         boolean userPlaced = false, dragging = false, silent = false, minimized = false;   // silent: WebView with no audio (report) -> no mic ref-count
         Region strip, grip; javafx.scene.Node controls; Button close;
+        StackPane chip; javafx.animation.Timeline chipPoll;   // minimized media-control chip + its poller
+        Slider chipSeek; Button chipPP; Label chipTime;
         javafx.animation.PauseTransition idle;
         javafx.event.EventHandler<javafx.scene.input.MouseEvent> fsMove;
         MediaFrame(String k){ kind = k; }
@@ -1587,11 +1589,9 @@ public class VyomUI extends Application {
             if (mp.getStatus() == MediaPlayer.Status.PLAYING) { mp.pause(); pp.setText("▶"); }
             else { mp.play(); pp.setText("⏸"); }
         });
-        Button minb = new Button("—");      minb.setStyle(btn);   // minimize to a corner player
         back.setOnAction(e -> seekRelative(mp, -10));
         fwd.setOnAction(e -> seekRelative(mp, +10));
         full.setOnAction(e -> toggleFullscreen(mf));
-        minb.setOnAction(e -> toggleMinimize(mf));
 
         Label time = new Label("0:00 / 0:00");
         time.setStyle("-fx-text-fill:"+INK+";-fx-font-family:"+MONO+";-fx-font-size:11px;");
@@ -1610,7 +1610,7 @@ public class VyomUI extends Application {
         seek.setOnMouseClicked(e -> { mp.seek(Duration.seconds(seek.getValue())); e.consume(); });   // click track -> seek
 
         Region spacer = new Region(); HBox.setHgrow(spacer, Priority.ALWAYS);
-        HBox row = new HBox(8, back, pp, fwd, spacer, time, minb, full);
+        HBox row = new HBox(8, back, pp, fwd, spacer, time, full);
         row.setAlignment(Pos.CENTER_LEFT);
         VBox bar = new VBox(4, seek, row);
         bar.setMaxWidth(Double.MAX_VALUE);
@@ -1626,15 +1626,18 @@ public class VyomUI extends Application {
         overlay.setPickOnBounds(false);
         overlay.setBottom(bar);
 
-        // ✕ close (stays TOP-RIGHT): closes just THIS frame (clean release: stop audio + dispose).
+        // TOP-RIGHT: minimize (—) beside close (✕). Minimize collapses to the media chip.
+        Button minb = new Button("—"); minb.setStyle(btn);
+        minb.setOnAction(e -> toggleMinimize(mf)); minb.setOnMouseClicked(e -> e.consume());
         Button close = new Button("✕");
         close.setStyle(btn);
         close.setOnAction(e -> closeFrame(mf));
         close.setOnMouseClicked(e -> e.consume());
+        HBox topRight = new HBox(6, minb, close); topRight.setPickOnBounds(false);
 
-        StackPane frame = new StackPane(mv, overlay, close);   // MediaView is child(0) so reposition/fill refits it
-        StackPane.setAlignment(close, Pos.TOP_RIGHT);
-        StackPane.setMargin(close, new Insets(6, 6, 0, 0));
+        StackPane frame = new StackPane(mv, overlay, topRight);   // MediaView is child(0) so reposition/fill refits it
+        StackPane.setAlignment(topRight, Pos.TOP_RIGHT);
+        StackPane.setMargin(topRight, new Insets(6, 6, 0, 0));
         frame.setPadding(new Insets(pad));
         frame.setPrefSize(fw, fh); frame.setMaxSize(fw, fh); frame.setMinSize(fw, fh);
         frame.setStyle("-fx-background-color: linear-gradient(to bottom, rgba(30,18,10,0.88) 0%, rgba(10,6,3,0.85) 55%, rgba(4,2,1,0.92) 100%);"
@@ -1775,10 +1778,9 @@ public class VyomUI extends Application {
         if (first) animateOrb(tx, scale);
 
         String btn = glassBtn(AMBER);
-        Button minb  = new Button("—");         minb.setStyle(btn);  minb.setOnAction(e -> toggleMinimize(mf));
         Button full  = new Button("⛶");         full.setStyle(btn);  full.setOnAction(e -> toggleFullscreen(mf));
         Button openb = new Button("⧉ browser"); openb.setStyle(btn); openb.setOnAction(e -> openBrowser(watchUrl));
-        HBox row = new HBox(8, minb, full, openb); row.setAlignment(Pos.CENTER_LEFT);
+        HBox row = new HBox(8, full, openb); row.setAlignment(Pos.CENTER_LEFT);
         VBox bar = new VBox(row);
         bar.setPadding(new Insets(6, 30, 8, 12));   // extra right pad so buttons clear the resize grip
         bar.setStyle("-fx-background-color: linear-gradient(to bottom, rgba(20,12,6,0.55) 0%, rgba(4,2,1,0.75) 100%);"
@@ -1786,12 +1788,16 @@ public class VyomUI extends Application {
         bar.setOnMousePressed(e -> e.consume()); bar.setOnMouseClicked(e -> e.consume());
         BorderPane overlay = new BorderPane(); overlay.setPickOnBounds(false); overlay.setBottom(bar);
 
+        // TOP-RIGHT: minimize (—) beside close (✕). Minimize collapses to the media chip.
+        Button minb = new Button("—"); minb.setStyle(btn);
+        minb.setOnAction(e -> toggleMinimize(mf)); minb.setOnMouseClicked(e -> e.consume());
         Button close = new Button("✕"); close.setStyle(btn);
         close.setOnAction(e -> closeFrame(mf)); close.setOnMouseClicked(e -> e.consume());
+        HBox topRight = new HBox(6, minb, close); topRight.setPickOnBounds(false);
 
-        StackPane frame = new StackPane(web, overlay, close);   // WebView is child(0) so reposition/fill refits it
-        StackPane.setAlignment(close, Pos.TOP_RIGHT);
-        StackPane.setMargin(close, new Insets(6, 6, 0, 0));
+        StackPane frame = new StackPane(web, overlay, topRight);   // WebView is child(0) so reposition/fill refits it
+        StackPane.setAlignment(topRight, Pos.TOP_RIGHT);
+        StackPane.setMargin(topRight, new Insets(6, 6, 0, 0));
         frame.setPadding(new Insets(pad));
         frame.setPrefSize(fw, fh); frame.setMaxSize(fw, fh); frame.setMinSize(fw, fh);
         frame.setStyle("-fx-background-color: linear-gradient(to bottom, rgba(30,18,10,0.88) 0%, rgba(10,6,3,0.85) 55%, rgba(4,2,1,0.92) 100%);"
@@ -2982,27 +2988,131 @@ public class VyomUI extends Application {
 
     /** Minimize a media frame to a small player parked in the bottom-left (keeps playing);
      *  click the frame or the minimize button again to restore. No-op in fullscreen. */
+    /** Minimize the media frame to a compact control chip (bottom-left) that keeps the
+     *  audio playing and drives play/pause, +-5s, seek and volume. Toggling restores the
+     *  full frame. Works for local video (MediaPlayer) and YouTube (YT IFrame API). */
     private void toggleMinimize(MediaFrame mf){
         if (mf == null || mf.node == null) return;
         if (stage != null && stage.isFullScreen()) { stage.setFullScreen(false); }
         mf.minimized = !mf.minimized;
         if (mf.minimized) {
-            double cw = 300, ch = cw / (mf.ar <= 0 ? 16.0/9.0 : mf.ar), pad = FRAME_PAD;
-            double fw = cw + 2 * pad, fh = ch + 2 * pad;
-            fitMediaTo(mf, cw, ch);
-            mf.node.setPrefSize(fw, fh); mf.node.setMaxSize(fw, fh); mf.node.setMinSize(fw, fh);
-            mf.node.setTranslateX(0); mf.node.setTranslateY(0);
-            double[] s = stageBounds();
-            mf.node.setLayoutX(Math.max(8, s[0] + 8));            // bottom-left, clear of the agent column edge
-            mf.node.setLayoutY(Math.max(8, s[3] - fh - 6));
-            mf.userPlaced = true;                                  // don't let auto-layout move it
-            mf.node.toFront();
-            if (frames.size() == 1) { orb.setTranslateX(0); animateOrb(0, 1); }   // give the orb the space back
+            mf.node.setVisible(false); mf.node.setManaged(false);   // hide the big frame; media keeps playing
+            if (mf.chip == null) mf.chip = buildMediaChip(mf);
+            if (!fxLayer.getChildren().contains(mf.chip)) fxLayer.getChildren().add(mf.chip);
+            mf.chip.setVisible(true); mf.chip.setManaged(true); mf.chip.toFront();
+            Platform.runLater(() -> {                               // place bottom-left after it sizes
+                double[] s = stageBounds();
+                double cw = mf.chip.prefWidth(-1), chh = mf.chip.prefHeight(-1);
+                mf.chip.setLayoutX(Math.max(8, s[0] + 6));
+                mf.chip.setLayoutY(Math.max(8, s[3] - chh - 6));
+            });
+            startChipPoll(mf);
+            if (frames.size() == 1) { orb.setTranslateX(0); animateOrb(0, 1); }   // give the orb its space back
         } else {
+            stopChipPoll(mf);
+            if (mf.chip != null) { mf.chip.setVisible(false); mf.chip.setManaged(false); }
+            mf.node.setVisible(true); mf.node.setManaged(true); mf.node.toFront();
             mf.userPlaced = false;
             positionFrame(mf);
         }
     }
+
+    /** Absolute seek (seconds) for either backend. */
+    private void seekAbsolute(MediaFrame mf, double sec){
+        if (mf.player != null) { try { mf.player.seek(Duration.seconds(sec)); } catch (Exception ignore) {} }
+        else if (mf.web != null) { try { mf.web.getEngine().executeScript("try{window.__vyomYT.seekTo(" + sec + ",true)}catch(_){}"); } catch (Exception ignore) {} }
+    }
+    /** Relative seek (seconds) for either backend. */
+    private void mediaSeek(MediaFrame mf, double delta){
+        if (mf.player != null) seekRelative(mf.player, delta);
+        else if (mf.web != null) { try { mf.web.getEngine().executeScript("window.vyomSeek&&window.vyomSeek(" + delta + ")"); } catch (Exception ignore) {} }
+    }
+    /** Toggle play/pause for either backend. */
+    private void mediaPlayPause(MediaFrame mf){
+        if (mf.player != null) {
+            if (mf.player.getStatus() == MediaPlayer.Status.PLAYING) mf.player.pause(); else mf.player.play();
+        } else if (mf.web != null) {
+            try {
+                Object st = mf.web.getEngine().executeScript("window.vyomState?window.vyomState():''");
+                boolean playing = st != null && st.toString().startsWith("1");
+                mf.web.getEngine().executeScript(playing ? "window.vyomPause&&window.vyomPause()"
+                                                         : "window.vyomPlay&&window.vyomPlay()");
+            } catch (Exception ignore) {}
+        }
+    }
+    /** Set volume 0..1 for either backend. */
+    private void mediaVol(MediaFrame mf, double v){
+        if (mf.player != null) { try { mf.player.setVolume(v); } catch (Exception ignore) {} }
+        else if (mf.web != null) { try { mf.web.getEngine().executeScript("window.vyomVol&&window.vyomVol(" + (int)(v * 100) + ")"); } catch (Exception ignore) {} }
+    }
+
+    /** Build the minimized media-control chip (glass pill): -5s / play-pause / +5s,
+     *  seek bar + time, volume slider, restore (up-arrow) and close. */
+    private StackPane buildMediaChip(MediaFrame mf){
+        String bs = glassBtn(AMBER);
+        Button back = new Button("⏪ 5"); back.setStyle(bs); back.setOnAction(e -> mediaSeek(mf, -5));
+        Button pp   = new Button("▶");    pp.setStyle(bs);   pp.setOnAction(e -> mediaPlayPause(mf));
+        Button fwd  = new Button("5 ⏩"); fwd.setStyle(bs); fwd.setOnAction(e -> mediaSeek(mf, +5));
+        mf.chipPP = pp;
+
+        Slider seek = new Slider(0, 1, 0); seek.setPrefWidth(150); mf.chipSeek = seek;
+        seek.setStyle("-fx-base:#2a160b;-fx-control-inner-background:#3a1e0e;");
+        seek.valueChangingProperty().addListener((o, was, now) -> { if (was && !now) seekAbsolute(mf, seek.getValue()); });
+        seek.setOnMouseReleased(e -> seekAbsolute(mf, seek.getValue()));
+
+        Label time = mono("0:00 / 0:00", 10, INK); mf.chipTime = time;
+
+        Label volLbl = mono("VOL", 8, DIM);
+        Slider vol = new Slider(0, 1, mf.player != null ? mf.player.getVolume() : 1); vol.setPrefWidth(64);
+        vol.setStyle("-fx-base:#2a160b;-fx-control-inner-background:#3a1e0e;");
+        vol.valueProperty().addListener((o, a, b) -> mediaVol(mf, b.doubleValue()));
+
+        Button expand = new Button("⤢"); expand.setStyle(bs); expand.setOnAction(e -> toggleMinimize(mf));
+        Button close  = new Button("✕"); close.setStyle(bs);  close.setOnAction(e -> closeFrame(mf));
+
+        HBox row = new HBox(7, back, pp, fwd, seek, time, volLbl, vol, expand, close);
+        row.setAlignment(Pos.CENTER_LEFT); row.setPadding(new Insets(8, 12, 8, 12));
+        StackPane chip = new StackPane(row);
+        chip.setStyle(cardStyle());
+        chip.setEffect(bubbleFloat());
+        chip.setMaxSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
+        // drag anywhere on the chip to move it
+        final double[] d = new double[4];
+        chip.setOnMousePressed(e -> { d[0]=e.getSceneX(); d[1]=e.getSceneY(); d[2]=chip.getLayoutX(); d[3]=chip.getLayoutY(); });
+        chip.setOnMouseDragged(e -> { chip.setLayoutX(d[2]+(e.getSceneX()-d[0])); chip.setLayoutY(d[3]+(e.getSceneY()-d[1])); });
+        return chip;
+    }
+
+    private void startChipPoll(MediaFrame mf){
+        stopChipPoll(mf);
+        mf.chipPoll = new Timeline(new KeyFrame(Duration.millis(500), e -> updateChip(mf)));
+        mf.chipPoll.setCycleCount(javafx.animation.Animation.INDEFINITE);
+        mf.chipPoll.play();
+        updateChip(mf);
+    }
+    private void stopChipPoll(MediaFrame mf){ if (mf.chipPoll != null) { mf.chipPoll.stop(); mf.chipPoll = null; } }
+
+    private void updateChip(MediaFrame mf){
+        double cur = 0, dur = 0; boolean playing = false;
+        if (mf.player != null) {
+            try {
+                cur = mf.player.getCurrentTime().toSeconds();
+                dur = mf.player.getTotalDuration() != null ? mf.player.getTotalDuration().toSeconds() : 0;
+                playing = mf.player.getStatus() == MediaPlayer.Status.PLAYING;
+            } catch (Exception ignore) {}
+        } else if (mf.web != null) {
+            try {
+                Object st = mf.web.getEngine().executeScript("window.vyomState?window.vyomState():''");
+                String[] p = (st == null ? "" : st.toString()).split(",");
+                if (p.length >= 3) { playing = "1".equals(p[0].trim()); cur = parseSec(p[1]); dur = parseSec(p[2]); }
+            } catch (Exception ignore) {}
+        }
+        if (mf.chipPP != null) mf.chipPP.setText(playing ? "⏸" : "▶");
+        if (mf.chipSeek != null && !mf.chipSeek.isValueChanging() && dur > 0) { mf.chipSeek.setMax(dur); mf.chipSeek.setValue(cur); }
+        if (mf.chipTime != null) mf.chipTime.setText(fmtClock(cur) + " / " + fmtClock(dur));
+    }
+    private static double parseSec(String s){ try { return Double.parseDouble(s.trim()); } catch (Exception e){ return 0; } }
+    private static String fmtClock(double sec){ int s=(int)Math.max(0,sec); return (s/60) + ":" + String.format("%02d", s%60); }
 
     private void enterFsLayout(MediaFrame mf){
         if (mf == null || mf.node == null) return;
@@ -3114,6 +3224,8 @@ public class VyomUI extends Application {
             if (stage != null && stage.isFullScreen()) stage.setFullScreen(false);   // listener sees fullscreenFrame==null -> no-op
         }
         stopIdle(mf);
+        stopChipPoll(mf);                   // stop the minimized-chip poller
+        if (mf.chip != null && fxLayer != null) fxLayer.getChildren().remove(mf.chip);
         mf.release();                       // stop audio + dispose player / about:blank the WebView
         if (mf.node != null) burst(mf.node);
         if (wasAudio) closeAudio();

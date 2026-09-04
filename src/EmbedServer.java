@@ -42,10 +42,17 @@ final class EmbedServer {
                 + "<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}"
                 + "#player{width:100%;height:100%}</style></head><body><div id=\"player\"></div>"
                 + "<script>var t=document.createElement('script');t.src='https://www.youtube.com/iframe_api';"
-                + "document.head.appendChild(t);function onYouTubeIframeAPIReady(){new YT.Player('player',"
+                + "document.head.appendChild(t);function onYouTubeIframeAPIReady(){window.__vyomYT=new YT.Player('player',"
                 + "{videoId:'" + vid + "',width:'100%',height:'100%',playerVars:{autoplay:1,rel:0,"
                 + "modestbranding:1,playsinline:1,iv_load_policy:3,fs:1},"
-                + "events:{onReady:function(e){try{e.target.playVideo();}catch(_){}}}});}</script>"
+                + "events:{onReady:function(e){try{e.target.playVideo();}catch(_){}}}});}"
+                // Java (WebEngine.executeScript) drives these to power the minimized media chip.
+                + "window.vyomPlay=function(){try{window.__vyomYT.playVideo();}catch(_){}};"
+                + "window.vyomPause=function(){try{window.__vyomYT.pauseVideo();}catch(_){}};"
+                + "window.vyomSeek=function(d){try{var p=window.__vyomYT;p.seekTo(p.getCurrentTime()+d,true);}catch(_){}};"
+                + "window.vyomVol=function(v){try{window.__vyomYT.setVolume(v);}catch(_){}};"
+                + "window.vyomState=function(){try{var p=window.__vyomYT;return [p.getPlayerState(),p.getCurrentTime(),p.getDuration(),p.getVolume()].join(',');}catch(_){return '';}};"
+                + "</script>"
                 + "</body></html>";
             byte[] b = html.getBytes(StandardCharsets.UTF_8);
             ex.getResponseHeaders().add("Content-Type", "text/html; charset=utf-8");
