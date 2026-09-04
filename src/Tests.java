@@ -27,9 +27,38 @@ public class Tests {
         offlineOnly_14bNeverOnline();
         webSearch_parsersAndDecode();
         vaani_lexAndVad();
+        planCache_learnsFromOutcomes();
+        playbook_recordsAndRetrieves();
+        manthan_parsesConsolidation();
+        council_gatingAndDistill();
+        habits_detectsRecurringGoals();
+        embeddings_cosine();
+        appdirs_atomicWrite();
 
         System.out.println("\n" + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
+    }
+
+    // ---- Council (multi-model deliberation): gating, insight distillation, prompt assembly ----
+    private static void council_gatingAndDistill() {
+        check("council: convenes on a hard analytical question",
+            Council.worthDebating("compare the pros and cons of microservices versus a monolith in depth"));
+        check("council: skips a greeting", !Council.worthDebating("hey there Vyom"));
+        check("council: skips a quick factual lookup", !Council.worthDebating("what time is it"));
+        check("council: skips too-short input", !Council.worthDebating("why"));
+
+        String insight = Council.distillInsight("Should I use Postgres or MongoDB for a ledger?",
+            "Use Postgres. It gives ACID transactions a financial ledger needs. Mongo trades that for scale.");
+        check("council: insight names the question",
+            insight.startsWith("Council settled '") && insight.contains("ledger"));
+        check("council: insight keeps only the first sentence",
+            insight.contains("Use Postgres.") && !insight.contains("Mongo trades"));
+
+        check("council: prompts embed proposal + critique",
+            Council.proposePrompt("Q1", "").contains("Q1")
+            && Council.critiquePrompt("Q1", "PROP").contains("PROP")
+            && Council.judgePrompt("Q1", "PROP", "CRIT").contains("PROP")
+            && Council.judgePrompt("Q1", "PROP", "CRIT").contains("CRIT"));
     }
 
     // ---- AiPlanner.parse ----
@@ -366,6 +395,160 @@ public class Tests {
             b[i * 2 + 1] = (byte) ((v >> 8) & 0xFF);
         }
         return b;
+    }
+
+    // ---- PlanCache reinforcement (learn from outcomes) ----
+    private static void planCache_learnsFromOutcomes() {
+        try {
+            java.nio.file.Path f = java.nio.file.Files.createTempFile("vyom-plancache-test", ".txt");
+            f.toFile().deleteOnExit();
+            java.nio.file.Files.delete(f);   // start empty; PlanCache creates on save
+
+            List<Step> planA = List.of(new Step("app.open", Map.<String, Object>of("name", "Safari")));
+            List<Step> planB = List.of(new Step("app.open", Map.<String, Object>of("name", "Chrome")));
+
+            PlanCache pc = new PlanCache(f);
+            check("plancache: unknown goal is null", pc.get("open browser") == null);
+
+            // success teaches it (learn-from-success)
+            pc.reinforce("open browser", planA);
+            check("plancache: reinforced plan is remembered", firstIs(pc.get("open browser"), "app.open", "name", "Safari"));
+
+            // one failure after one win -> still trusted (score 0); a second -> demoted below zero, evicted
+            pc.penalize("open browser");
+            check("plancache: one fail after a win still kept", pc.get("open browser") != null);
+            pc.penalize("open browser");
+            check("plancache: net-negative plan is evicted", pc.get("open browser") == null);
+
+            // a revised plan that works replaces the stored one and clears its losses
+            pc.reinforce("open browser", planA);
+            pc.penalize("open browser");                       // losses=1
+            pc.reinforce("open browser", planB);               // different plan -> replace, losses reset
+            check("plancache: working revision replaces stored plan",
+                    firstIs(pc.get("open browser"), "app.open", "name", "Chrome"));
+            pc.penalize("open browser");
+            check("plancache: replaced plan kept losses reset", pc.get("open browser") != null);
+
+            // persistence + backward-compat: an old 2-column line loads as trusted (wins=1)
+            java.nio.file.Files.writeString(f, "old goal\tapp.open|name=Notes\n");
+            PlanCache reloaded = new PlanCache(f);
+            check("plancache: legacy 2-column line loads trusted",
+                    firstIs(reloaded.get("old goal"), "app.open", "name", "Notes"));
+        } catch (Exception e) {
+            check("plancache: test threw " + e, false);
+        }
+    }
+
+    // ---- AppDirs.writeAtomic (crash-safe persistence for the learning stores) ----
+    private static void appdirs_atomicWrite() {
+        try {
+            java.nio.file.Path d = java.nio.file.Files.createTempDirectory("vyom-atomic");
+            java.nio.file.Path f = d.resolve("x.txt");
+            AppDirs.writeAtomic(f, "hello");
+            check("atomic: content written", java.nio.file.Files.readString(f).equals("hello"));
+            AppDirs.writeAtomic(f, "world");
+            check("atomic: content replaced in place", java.nio.file.Files.readString(f).equals("world"));
+            check("atomic: no .tmp left behind", !java.nio.file.Files.exists(d.resolve("x.txt.tmp")));
+        } catch (Exception e) {
+            check("atomic: test threw " + e, false);
+        }
+    }
+
+    // ---- Embeddings (semantic memory math) ----
+    private static void embeddings_cosine() {
+        float[] a = {1, 0, 0}, b = {1, 0, 0}, c = {0, 1, 0}, d = {2, 0, 0};
+        check("cosine: identical vectors = 1", Math.abs(Embeddings.cosine(a, b) - 1.0) < 1e-6);
+        check("cosine: orthogonal vectors = 0", Math.abs(Embeddings.cosine(a, c)) < 1e-6);
+        check("cosine: same direction (scaled) = 1", Math.abs(Embeddings.cosine(a, d) - 1.0) < 1e-6);
+        check("cosine: length mismatch -> 0", Embeddings.cosine(a, new float[]{1, 0}) == 0);
+        check("cosine: null -> 0", Embeddings.cosine(a, null) == 0);
+        check("cosine: zero vector -> 0", Embeddings.cosine(a, new float[]{0, 0, 0}) == 0);
+    }
+
+    // ---- Habits (temporal / recurrence learning) ----
+    private static long at(int y, int mo, int d, int h, int mi) {
+        return java.time.LocalDateTime.of(y, mo, d, h, mi)
+                .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();
+    }
+    private static void habits_detectsRecurringGoals() {
+        try {
+            java.nio.file.Path f = java.nio.file.Files.createTempFile("vyom-habits-test", ".txt");
+            f.toFile().deleteOnExit();
+            java.nio.file.Files.delete(f);
+
+            Habits h = new Habits(f);
+            // "play lofi" three times, two distinct days, all evening (17-22 local) -> a habit
+            h.record("play lofi", at(2026, 1, 10, 19, 0));
+            h.record("play lofi", at(2026, 1, 11, 20, 0));
+            h.record("play lofi", at(2026, 1, 11, 18, 30));
+            h.record("open notes", at(2026, 1, 10, 9, 0));   // once -> not a habit
+
+            List<String> found = h.detect(3, 2);
+            check("habits: detects a recurring evening habit",
+                    found.size() == 1 && found.get(0).equals("User often play lofi (3x, usually evening)"));
+
+            // three times but all on ONE day -> excluded (needs >= 2 distinct days)
+            Habits h2 = new Habits(java.nio.file.Files.createTempFile("vyom-habits-test2", ".txt"));
+            h2.record("check email", at(2026, 2, 1, 8, 0));
+            h2.record("check email", at(2026, 2, 1, 8, 30));
+            h2.record("check email", at(2026, 2, 1, 9, 0));
+            check("habits: single-day repetition is not a habit", h2.detect(3, 2).isEmpty());
+
+            // persistence: reload from disk and still detect
+            Habits reloaded = new Habits(f);
+            check("habits: log persists and reloads", reloaded.detect(3, 2).size() == 1);
+        } catch (Exception e) {
+            check("habits: test threw " + e, false);
+        }
+    }
+
+    // ---- Manthan (idle memory consolidation) ----
+    private static void manthan_parsesConsolidation() {
+        check("manthan: null reply -> no change", Manthan.parseReply(null) == null);
+        check("manthan: blank reply -> no change", Manthan.parseReply("   ") == null);
+        check("manthan: NONE -> no change", Manthan.parseReply("NONE") == null);
+        check("manthan: lowercase none -> no change", Manthan.parseReply("none") == null);
+
+        List<String> got = Manthan.parseReply("- User prefers Safari\n2. User uses zsh\n\n* Calls himself Yash");
+        check("manthan: strips bullets/numbering + blanks", got != null && got.size() == 3
+                && got.get(0).equals("User prefers Safari")
+                && got.get(1).equals("User uses zsh")
+                && got.get(2).equals("Calls himself Yash"));
+
+        List<String> mixed = Manthan.parseReply("User uses a Pixel phone\nNONE\nUser's main project is Vyom");
+        check("manthan: drops a stray NONE line among facts", mixed != null && mixed.size() == 2
+                && mixed.get(1).equals("User's main project is Vyom"));
+    }
+
+    // ---- Playbook (success-driven learning) ----
+    private static void playbook_recordsAndRetrieves() {
+        try {
+            java.nio.file.Path f = java.nio.file.Files.createTempFile("vyom-playbook-test", ".txt");
+            f.toFile().deleteOnExit();
+            java.nio.file.Files.delete(f);
+
+            Playbook pb = new Playbook(f);
+            check("playbook: empty at start", pb.isEmpty());
+
+            pb.record("play some jazz on youtube", List.of(
+                    new Step("web.search", Map.<String, Object>of("query", "jazz")),
+                    new Step("youtube.play", Map.<String, Object>of("query", "jazz"))));
+            String hit = pb.forPrompt("play some jazz on youtube", 4);
+            check("playbook: surfaces a relevant approach", hit.contains("youtube.play") && hit.contains("web.search"));
+
+            // an unrelated goal gets nothing (a proven route for another task is just noise)
+            check("playbook: no overlap -> empty", pb.forPrompt("delete a file from disk", 4).isEmpty());
+
+            // dedup: recording the same approach twice keeps one entry
+            pb.record("play some jazz on youtube", List.of(
+                    new Step("web.search", Map.<String, Object>of("query", "jazz")),
+                    new Step("youtube.play", Map.<String, Object>of("query", "jazz"))));
+            Playbook reloaded = new Playbook(f);
+            long lines = java.nio.file.Files.readAllLines(f).stream().filter(s -> !s.isBlank()).count();
+            check("playbook: identical approach deduped + persisted", lines == 1 && !reloaded.isEmpty());
+        } catch (Exception e) {
+            check("playbook: test threw " + e, false);
+        }
     }
 
     private static String tool(List<Step> p) { return (p == null || p.isEmpty()) ? "" : p.get(0).tool(); }

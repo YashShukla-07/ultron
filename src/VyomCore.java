@@ -15,6 +15,8 @@ public class VyomCore {
 
     public final Memory memory;
     public final Lessons lessons;   // error-driven learning: failures Vyom should avoid repeating
+    public final Playbook playbook; // success-driven learning: approaches that worked, reused on similar goals
+    public final Habits habits;     // temporal learning: recurring goals -> habits folded into memory
     public final Registry registry;
     public final WorkflowEngine engine;
     public final Conversation conversation;
@@ -24,6 +26,8 @@ public class VyomCore {
     public final AiRouter router;
     public final Prahari prahari;   // background health watchdog; advises the router
     public final Netra netra;       // vision agent; owns the vision model pool + fallback + status
+    public final Manthan manthan;   // background self-consolidation: churns long-term memory while idle
+    public final Council council;   // multi-model deliberation chamber for hard questions
     public final Gate gate;
 
     /**
@@ -35,6 +39,8 @@ public class VyomCore {
         FileAccess access = new FileAccess();       // internal: only tools use it
         memory   = new Memory();
         lessons  = new Lessons();
+        playbook = new Playbook();
+        habits   = new Habits();
         backends = new Backends();
         backends.add(new LocalBackend());
         backends.add(new DockerBackend("docker"));
@@ -73,6 +79,10 @@ public class VyomCore {
         router.setHealth(prahari);
         prahari.start();
 
+        // Council: multi-model deliberation over the router (proposer -> critic -> chair). Built here so the
+        // AskTool can convene it for hard questions and Manthan can fold its resolved debates into the Playbook.
+        council = new Council(router);
+
         conversation = new Conversation();   // rolling short-term memory (last 20 turns)
 
         registry = new Registry();
@@ -82,7 +92,7 @@ public class VyomCore {
         registry.register(new ReadTool(access));
         registry.register(new ListTool(access));
         registry.register(new ShellTool(backends));
-        registry.register(new AskTool(router, conversation));   // answers understand the flow
+        registry.register(new AskTool(router, conversation, council));   // answers understand the flow; hard ones go to the council
         registry.register(new FindTool(access));
         registry.register(new PhotoShowTool(access));   // preview an existing photo in the HUD frame (stage 1)
         registry.register(new VideoShowTool(access));    // play an existing local video in the HUD frame (stage 2)
@@ -111,8 +121,13 @@ public class VyomCore {
         gate = new Gate(in);
         engine = new WorkflowEngine(registry, gate);
 
-        planner   = new AiPlanner(registry, memory, lessons, router, conversation);
+        planner   = new AiPlanner(registry, memory, lessons, playbook, router, conversation);
         planCache = new PlanCache();
+
+        // Manthan: background self-consolidation. It churns long-term memory (merge/prune/de-dupe) while
+        // the user is idle. Safe when offline (no-op) and never blocks a turn; started here like Prahari.
+        manthan = new Manthan(memory, habits, router, playbook, council);
+        manthan.start();
 
         // Sub-agent delegation - registered last because it needs the planner (which is built above).
         registry.register(new DelegateTool(planner, registry, gate));

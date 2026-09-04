@@ -7,6 +7,14 @@
 > #12 live narration ✅ · #13 clarify-with-evidence ✅ · #14 authority scoping ✅ · #15 multi-source
 > cross-check ✅ · #16 step/time budget ✅ · plus Gson cloud layer + optional Claude frontier driver.
 >
+> **SELF-LEARNING subsystem (new):** Vyom now learns from experience in five ways — reinforced
+> **PlanCache** (successful plans promoted, failing remembered plans demoted/evicted), a **Playbook**
+> of approaches that worked (fed into planning, the positive mirror of Lessons #6), **Manthan** — a
+> background daemon that consolidates long-term memory while idle (merge/prune/de-dupe + fold in
+> habits), **Habits** (recurring goals + time-of-day become durable facts), and **semantic memory**
+> (#4 upgraded: local nomic-embed-text vectors + cosine recall, with lexical fallback). Each is a
+> no-op when offline / model-absent, never blocks a turn, and is gated by the unit suite (`Tests`).
+>
 > **Deferred (with reason):** #2 native function-calling — a hot-path rewrite that needs live API
 > testing to avoid regressions; with the Gson layer + frontier-driver option the text tool format is
 > already reliable, so this is a refinement, not a blocker. #8 parallel tool calls — concurrent

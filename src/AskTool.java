@@ -5,11 +5,14 @@ public class AskTool implements Tool {
 
     private final Ai ai;
     private final Conversation conversation;   // recent dialogue, for continuity (may be null)
+    private final Council council;             // multi-model deliberation for hard questions (may be null)
 
-    public AskTool(AiRouter router) { this(router, null); }
-    public AskTool(AiRouter router, Conversation conversation) {
+    public AskTool(AiRouter router) { this(router, null, null); }
+    public AskTool(AiRouter router, Conversation conversation) { this(router, conversation, null); }
+    public AskTool(AiRouter router, Conversation conversation, Council council) {
         this.ai = new Ai(router);
         this.conversation = conversation;
+        this.council = council;
     }
 
     public String name() { return "ask"; }
@@ -41,6 +44,20 @@ public class AskTool implements Tool {
         // today's date + that 'present/incumbent/most-recent-date' wins gives it the anchor to TRUST the
         // data over its memory for time-sensitive facts.
         boolean grounded = looksGrounded(question.toString());
+
+        // Council: for a genuinely hard, open-reasoning question (NOT a web-grounded synthesis step, which
+        // must answer strictly from the fetched data), convene the multi-model council - proposer, critic,
+        // chair. Returns null when offline/un-keyed/cancelled, in which case we fall through to the normal
+        // single-model path. The final verdict is pushed to the live stream so TTS/HUD still speak it.
+        if (council != null && !grounded && Council.worthDebating(question.toString()) && !SpeakStream.cancelled()) {
+            String verdict = council.deliberate(question.toString(), flow);
+            if (verdict != null && !verdict.isBlank() && !SpeakStream.cancelled()) {
+                var sink = SpeakStream.current();
+                if (sink != null) sink.accept(verdict.strip());
+                return ToolResult.ok(verdict.strip());
+            }
+        }
+
         String today = java.time.LocalDate.now().toString();   // e.g. 2026-08-31
         String task = grounded
             ? "Today's date is " + today + ". Treat this as the present moment - do NOT rely on any date "

@@ -39,6 +39,16 @@ public class VyomEngine {
     /** Forget the most recent turn - the GUI calls this when it "rewinds" the last command. */
     public void undoLastTurn() { conversation.removeLast(); }
 
+    /**
+     * Stop the engine's background agents cleanly when the app closes. Idempotent and fast: the self-learning
+     * stores all persist atomically as they learn, so there's nothing to flush here - this just ends the
+     * background daemons (Manthan) so nothing keeps running after the window is gone. Prahari is a JVM daemon
+     * thread that dies with the process; the child-process daemons are torn down by VyomUI.stop() directly.
+     */
+    public void shutdown() {
+        try { core.manthan.stop(); } catch (Throwable ignore) {}
+    }
+
     /** Barge-in: keep LLM memory aligned with what actually played. */
     public void truncateLastSpoken(String heard, String script) {
         conversation.replaceLastOutcome(heard, script);
@@ -73,6 +83,7 @@ public class VyomEngine {
         planCache    = core.planCache;
 
         core.prahari.setLog(this::status);   // watchdog state changes -> HUD activity feed (fail loud)
+        core.manthan.setLog(this::status);   // background memory consolidation -> HUD activity feed
         Kavach.I.setLog(this::status);       // security shield: blocked requests -> HUD activity feed
 
         // JARVIS self-correct: when a step fails at runtime, let the planner propose ONE alternative.
@@ -133,6 +144,7 @@ public class VyomEngine {
     public synchronized String run(String goal) {
         goal = goal == null ? "" : goal.strip();
         if (goal.isEmpty()) return "";
+        core.manthan.touch();   // user is active - defer any background memory consolidation
 
         // built-in commands (mirrors Main.java)
         if (goal.equals("memory")) {
@@ -160,6 +172,7 @@ public class VyomEngine {
 
         // ---- normal goal: plan then run (mirrors Main.java) ----
         activeGoal = goal;   // for the self-correct recovery hook
+        core.habits.record(goal);   // temporal learning: log real goals so recurring ones become habits
         phase("thinking");
 
         String winnerBefore = core.router.lastCloudWinner();   // to detect if a cloud answered this turn
@@ -168,6 +181,7 @@ public class VyomEngine {
         // simple concept question) become steps deterministically - NO planning LLM round-trip.
         // Validated against the live registry so a rule can never run an unknown tool.
         List<Step> plan = FastRouter.fastPlan(goal);
+        boolean fromCache = false;   // did this plan come from the remembered-plan store? (drives learning)
         if (plan != null && registry.get(plan.get(0).tool()) != null) {
             status("fast path (" + plan.get(0).tool() + ") - no planning needed");
             lastFastPath = true;
@@ -175,9 +189,11 @@ public class VyomEngine {
             lastFastPath = false;
             plan = planCache.get(goal);
             if (plan == null) {
+                // don't cache yet: a plan is only worth remembering once it actually works. It's
+                // reinforced after a successful run below (learn-from-success), never before.
                 plan = planner.plan(goal);
-                if (!plan.isEmpty() && !planner.lastPlanUsedCloud()) planCache.put(goal, plan);
             } else {
+                fromCache = true;
                 status("(using remembered plan)");
             }
         }
@@ -240,6 +256,21 @@ public class VyomEngine {
             // JARVIS proactivity: when there's an obvious, grounded next step, offer it (rare, never invented).
             String hint = proactiveHint(ctx, lastOutput);
             if (hint != null && !lastOutput.isBlank()) lastOutput = lastOutput + "\n\n" + hint;
+        }
+
+        // Self-learning: let this run's outcome shape the remembered-plan store (JARVIS-ROADMAP - learn
+        // from SUCCESSES, not only failures). A planned goal that finished promotes its plan so next time
+        // it replays instantly; a REMEMBERED plan that failed is demoted and eventually evicted so a stale
+        // plan stops being replayed. Fast-path (deterministic) and fresh cloud plans are left out, as before.
+        if (!lastFastPath) {
+            if (done) {
+                if (fromCache || !planner.lastPlanUsedCloud()) planCache.reinforce(goal, plan);
+                // Also learn the APPROACH (the tool-chain) so a new-but-similar goal can reuse a proven
+                // route, even a cloud-planned one - the Playbook generalises where PlanCache is exact-match.
+                if (plan.size() >= 2) core.playbook.record(goal, plan);
+            } else if (fromCache) {
+                planCache.penalize(goal);
+            }
         }
 
         conversation.add(goal, lastOutput);

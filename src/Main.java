@@ -89,14 +89,13 @@ public class Main {
             }
 
             List<Step> plan = planCache.get(goal);
+            boolean fromCache = false;
             if (plan != null) {
+                fromCache = true;
                 System.out.println("(using remembered plan - instant)");
             } else {
+                // learn the plan only if it works (reinforced after a successful run below), never before.
                 plan = planner.plan(goal);
-                // only cache LOCAL plans (7b/14b), never cloud - cloud answers stay fresh
-                if (!plan.isEmpty() && !planner.lastPlanUsedCloud()) {
-                    planCache.put(goal, plan);
-                }
             }
 
             if (plan.isEmpty()) {
@@ -112,6 +111,14 @@ public class Main {
 
             boolean done = engine.run(plan, journal);
             System.out.println(done ? "plan complete" : "plan stopped");
+
+            // self-learning: a plan that worked is promoted (remembered for instant replay); a remembered
+            // plan that failed is demoted and eventually evicted. Fresh cloud plans stay uncached, as before.
+            if (done) {
+                if (fromCache || !planner.lastPlanUsedCloud()) planCache.reinforce(goal, plan);
+            } else if (fromCache) {
+                planCache.penalize(goal);
+            }
 
             String lastOutput = journal.doneOutputs().values().stream()
                     .reduce((a, b) -> b).orElse("");

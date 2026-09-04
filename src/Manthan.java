@@ -1,0 +1,191 @@
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
+
+/**
+ * Manthan (मंथन - "the churning", as in Samudra Manthan, the churning of the ocean to draw out the nectar)
+ * - Vyom's background self-consolidation agent. While the user is idle, it reflects over long-term Memory
+ * and distils it: merging duplicate/near-duplicate facts, dropping stale or contradicted ones, keeping only
+ * what is durable. This is the "learns by itself while you sleep" organ - the counterpart to Prahari (health)
+ * and Netra (vision). See docs/JARVIS-ROADMAP.md.
+ *
+ * Follows Prahari's daemon contract for SCHEDULING: a low-priority daemon thread on a slow interval, safe
+ * defaults, never blocks a turn, and a complete no-op when offline. It only ever runs a consolidation pass
+ * when: online with a cloud, the user has been idle a while, enough time has passed since the last pass, and
+ * there are enough facts to be worth churning. The rewrite itself is the model's call (full autonomy) - the
+ * only guardrails are a memory.bak written before each write (in {@link Memory#replaceAll}) and skipping the
+ * write entirely if the model returns nothing usable (never overwrite good memory with garbage).
+ */
+public class Manthan {
+
+    // ---- tuning (deterministic scheduling; the pass itself is a single cheap cloud call) ----
+    private static final long CHECK_INTERVAL_MS = 60_000;        // how often the daemon wakes to consider a pass
+    private static final long IDLE_MS           = 180_000;       // user must be idle this long before a pass
+    private static final long MIN_GAP_MS        = 20 * 60_000L;  // min time between consolidation passes
+    private static final int  MIN_FACTS         = 5;             // nothing to churn below this
+
+    private final Memory memory;
+    private final Habits habits;
+    private final AiRouter router;
+    private final Playbook playbook;   // where resolved-debate insights land (may be null)
+    private final Council council;     // source of resolved-debate insights (may be null)
+
+    private volatile long lastActivity = System.currentTimeMillis();
+    private volatile long lastPass     = System.currentTimeMillis();   // don't churn the instant the app opens
+    private volatile boolean started   = false;
+    private volatile boolean stopped   = false;
+    private Thread thread;
+    private Consumer<String> log = s -> {};
+
+    public Manthan(Memory memory, Habits habits, AiRouter router) {
+        this(memory, habits, router, null, null);
+    }
+
+    /** full form: also fold the Council's resolved-debate insights into the Playbook during a pass. */
+    public Manthan(Memory memory, Habits habits, AiRouter router, Playbook playbook, Council council) {
+        this.memory = memory;
+        this.habits = habits;
+        this.router = router;
+        this.playbook = playbook;
+        this.council = council;
+    }
+
+    /** route Manthan's notices to a log sink (e.g. the HUD activity feed). */
+    public void setLog(Consumer<String> log) { if (log != null) this.log = log; }
+
+    /** the front end calls this on every user turn so Manthan knows the user is active (defers a pass). */
+    public void touch() { lastActivity = System.currentTimeMillis(); }
+
+    /** start the background daemon (idempotent). Called when the app opens (from VyomCore). */
+    public synchronized void start() {
+        if (started) return;
+        started = true;
+        thread = new Thread(this::loop, "vyom-manthan");
+        thread.setDaemon(true);
+        thread.setPriority(Thread.MIN_PRIORITY);
+        thread.start();
+    }
+
+    /**
+     * Stop the daemon cleanly (called when the app closes). Idempotent. There is no state to flush - every
+     * consolidation persists to disk atomically the moment it happens - so this just ends the loop so the
+     * thread doesn't keep waking after shutdown begins.
+     */
+    public synchronized void stop() {
+        stopped = true;
+        if (thread != null) thread.interrupt();
+    }
+
+    private void loop() {
+        while (!stopped) {
+            try {
+                Thread.sleep(CHECK_INTERVAL_MS);
+                if (dueForPass()) consolidate();
+            } catch (InterruptedException e) {
+                return;
+            } catch (Exception ignored) {
+                // never let a bad pass kill the daemon; try again next interval.
+            }
+        }
+    }
+
+    private boolean dueForPass() {
+        long now = System.currentTimeMillis();
+        if (now - lastActivity < IDLE_MS) return false;             // user is active - stay out of the way
+        if (now - lastPass < MIN_GAP_MS) return false;              // not long enough since the last pass
+        if (SpeakStream.cancelled()) return false;                  // mid barge-in - leave it alone
+        if (!router.online() || router.clouds().isEmpty()) return false;   // offline - no-op
+        if (memory.snapshot().size() >= MIN_FACTS) return true;
+        if (council != null && playbook != null && council.hasInsights()) return true;  // debates to fold in
+        return habits != null && !habits.detect(3, 2).isEmpty();    // or there's a fresh habit worth folding in
+    }
+
+    /**
+     * One idle pass: (1) ask a cloud to distil the fact list (merge/prune/de-dupe), then (2) fold any
+     * detected habits in as durable facts. A single memory write covers both, and only happens if something
+     * actually changed - so a quiet pass writes nothing (and makes no backup).
+     */
+    void consolidate() {
+        lastPass = System.currentTimeMillis();   // set first, so a failure doesn't cause a tight retry loop
+        List<String> facts = memory.snapshot();
+        List<String> working = new ArrayList<>(facts);
+
+        // (1) model consolidation of the existing facts (only worth a call once there are a few)
+        if (facts.size() >= MIN_FACTS) {
+            List<String> cleaned = parseReply(router.askClouds(prompt(facts), List.of("mistral-small", "gemini")));
+            if (cleaned != null && !sameSet(facts, cleaned)) working = cleaned;
+        }
+
+        // (2) fold in habits: one current line per habit, replacing any earlier version of the same one
+        if (habits != null) {
+            for (String h : habits.detect(3, 2)) {
+                String prefix = h.contains(" (") ? h.substring(0, h.indexOf(" (")) : h;
+                working.removeIf(f -> f.startsWith(prefix));   // drop the stale count/time version
+                working.add(h);
+            }
+        }
+
+        // (3) fold the Council's resolved debates into the Playbook: a hard-won verdict becomes a reusable
+        // approach note, so a similar future goal draws on it and Vyom is permanently a little smarter. This
+        // is independent of the memory rewrite below - a quiet-memory pass can still consolidate debates.
+        if (council != null && playbook != null) {
+            List<String> drained = council.drainInsights();
+            if (!drained.isEmpty()) {
+                for (String insight : drained) playbook.record(insight);
+                log.accept("manthan: folded " + drained.size() + " council insight(s) into the playbook");
+            }
+        }
+
+        if (sameSet(facts, working)) return;     // nothing changed -> don't rewrite (or back up) for nothing
+        memory.replaceAll(working);
+        log.accept("manthan: consolidated memory (" + facts.size() + " -> " + working.size() + " facts)");
+    }
+
+    private static String prompt(List<String> facts) {
+        StringBuilder sb = new StringBuilder(
+            "You are consolidating an AI assistant's long-term memory about its user. Below are the stored "
+            + "facts, numbered oldest to newest (a HIGHER number is more recent). Rewrite them into a clean, "
+            + "deduplicated list:\n"
+            + "- Merge duplicates and near-duplicates into one clear line.\n"
+            + "- Drop anything a more recent fact contradicts, plus anything stale, trivial, or not durable.\n"
+            + "- Keep only durable facts/preferences about the user or their setup, phrased in the third person.\n"
+            + "- NEVER include sensitive data (passwords, cards, IDs, precise home/work location).\n"
+            + "Return the cleaned facts, ONE per line, no numbering and no commentary. If the list is already "
+            + "clean and needs no change, reply with exactly: NONE\n\nFacts:\n");
+        int i = 1;
+        for (String f : facts) sb.append(i++).append(". ").append(f).append("\n");
+        return sb.toString();
+    }
+
+    /**
+     * Parse a consolidation reply into a fact list, or null to signal "make no change" (the model said NONE,
+     * or returned nothing usable). Strips bullets/numbering and drops empty and lone-NONE lines. Package-
+     * private and static so it can be unit-tested without a live model.
+     */
+    static List<String> parseReply(String reply) {
+        if (reply == null) return null;
+        String r = reply.strip();
+        if (r.isEmpty()) return null;
+        if (r.equalsIgnoreCase("NONE")) return null;
+        List<String> out = new ArrayList<>();
+        for (String raw : r.split("\\r?\\n")) {
+            String line = raw.strip()
+                    .replaceFirst("^[-*\\u2022]\\s+", "")       // leading bullet
+                    .replaceFirst("^\\d+[.)]\\s+", "")           // leading "1. " / "1) "
+                    .strip();
+            if (line.isEmpty()) continue;
+            if (line.equalsIgnoreCase("NONE")) continue;
+            out.add(line);
+        }
+        return out.isEmpty() ? null : out;
+    }
+
+    /** order-independent equality on the trimmed lines, so a pure reorder isn't treated as a change. */
+    private static boolean sameSet(List<String> a, List<String> b) {
+        if (a.size() != b.size()) return false;
+        java.util.Set<String> sa = new java.util.HashSet<>();
+        for (String s : a) sa.add(s.strip());
+        for (String s : b) if (!sa.contains(s.strip())) return false;
+        return true;
+    }
+}

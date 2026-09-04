@@ -69,8 +69,7 @@ public class Lessons {
 
     private void save() {
         try {
-            Files.createDirectories(file.getParent());
-            Files.writeString(file, String.join("\n", lessons) + (lessons.isEmpty() ? "" : "\n"));
+            AppDirs.writeAtomic(file, String.join("\n", lessons) + (lessons.isEmpty() ? "" : "\n"));
         } catch (IOException e) {
             System.out.println("  lessons save failed: " + e.getMessage());
         }

@@ -4266,6 +4266,7 @@ public class VyomUI extends Application {
         // shutdown hook - so the daemons + Golden Eye would otherwise leak whenever a web
         // window was opened this session. Each kill is idempotent.
         try { if (wake != null) wake.stop(); } catch (Throwable ignore) {}
+        try { if (vyom != null) vyom.shutdown(); } catch (Throwable ignore) {}   // stop self-learning daemons (Manthan)
         try { ollama.shutdown(); } catch (Throwable ignore) {}
         try { GoldenEye.shutdown(); } catch (Throwable ignore) {}
         try { if (voiceOut != null) voiceOut.shutdownDaemons(); } catch (Throwable ignore) {}

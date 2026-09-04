@@ -7,13 +7,42 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * PlanCache - remembers a working plan per goal so a repeated task replays instantly instead of
+ * re-planning. It also LEARNS FROM OUTCOMES (self-learning, docs/JARVIS-ROADMAP.md): every entry
+ * carries a win/loss score. A run that succeeds {@link #reinforce}s its plan (promote); a remembered
+ * plan that later fails is {@link #penalize}d (demote) and evicted once it has failed more than it has
+ * worked. So the cache doesn't just memorise the first attempt - it keeps what keeps working and lets
+ * go of what stops working, with no model call. Deterministic and instant.
+ *
+ * File format (tab-separated), backward compatible with the original 2-column file:
+ *   key \t serializedPlan [ \t wins \t losses \t lastUsedMillis ]
+ * Old 2-column lines load as a trusted plan (wins=1), so upgrading loses nothing.
+ */
 public class PlanCache {
 
     private final Path file;
-    private final Map<String, List<Step>> cache = new LinkedHashMap<>();
+    private final Map<String, Entry> cache = new LinkedHashMap<>();
+
+    /** one learned plan and how it has fared. score = wins - losses; kept only while score >= 0. */
+    private static final class Entry {
+        List<Step> plan;
+        int wins;
+        int losses;
+        long lastUsed;
+        Entry(List<Step> plan, int wins, int losses, long lastUsed) {
+            this.plan = plan; this.wins = wins; this.losses = losses; this.lastUsed = lastUsed;
+        }
+        int score() { return wins - losses; }
+    }
 
     public PlanCache() {
-        this.file = Paths.get(System.getProperty("user.home"), "vyom-workspace", "plancache.txt");
+        this(Paths.get(System.getProperty("user.home"), "vyom-workspace", "plancache.txt"));
+    }
+
+    /** test seam: back the cache with an explicit file so unit tests never touch the real store. */
+    PlanCache(Path file) {
+        this.file = file;
         load();
     }
 
@@ -21,25 +50,93 @@ public class PlanCache {
         return goal.strip().toLowerCase().replaceAll("\\s+", " ");
     }
 
+    /** the remembered plan for this goal, or null if none is trusted (unknown, or demoted below zero). */
     public List<Step> get(String goal) {
-        return cache.get(key(goal));
+        Entry e = cache.get(key(goal));
+        return (e != null && e.score() >= 0) ? e.plan : null;
     }
 
+    /**
+     * Seed a plan for a goal (trusted). Kept for the terminal REPL's cache-on-plan behaviour; the GUI
+     * prefers {@link #reinforce} (cache-on-success). Seeding an existing goal refreshes the plan without
+     * inflating its win count.
+     */
     public void put(String goal, List<Step> plan) {
-        cache.put(key(goal), plan);
+        String k = key(goal);
+        Entry e = cache.get(k);
+        if (e == null) {
+            cache.put(k, new Entry(plan, 1, 0, System.currentTimeMillis()));
+        } else {
+            e.plan = plan;
+            if (e.wins < 1) e.wins = 1;
+            e.lastUsed = System.currentTimeMillis();
+        }
+        save();
+    }
+
+    /**
+     * A run for this goal SUCCEEDED with this plan - learn it. Creates the entry if new (wins=1), or
+     * promotes the existing one (wins++). If the plan that actually worked differs from what was stored
+     * (the agentic loop revised it), the working plan replaces the stored one and its losses reset -
+     * Vyom remembers the version that works, not the one that didn't.
+     */
+    public synchronized void reinforce(String goal, List<Step> plan) {
+        if (plan == null || plan.isEmpty()) return;
+        String k = key(goal);
+        Entry e = cache.get(k);
+        long now = System.currentTimeMillis();
+        if (e == null) {
+            cache.put(k, new Entry(plan, 1, 0, now));
+        } else if (samePlan(e.plan, plan)) {
+            e.wins++;
+            e.lastUsed = now;
+        } else {
+            e.plan = plan;               // the working revision wins
+            e.wins = Math.max(1, e.wins);
+            e.losses = 0;
+            e.lastUsed = now;
+        }
+        save();
+    }
+
+    /**
+     * A REMEMBERED plan for this goal just failed - demote it. Once it has failed more than it has
+     * worked (score < 0) it is evicted, so a stale plan stops being replayed and the next run re-plans
+     * fresh. No-op for goals that were never cached.
+     */
+    public synchronized void penalize(String goal) {
+        String k = key(goal);
+        Entry e = cache.get(k);
+        if (e == null) return;
+        e.losses++;
+        e.lastUsed = System.currentTimeMillis();
+        if (e.score() < 0) cache.remove(k);   // failed more than it worked -> forget it
         save();
     }
 
     public int size() { return cache.size(); }
 
+    private static boolean samePlan(List<Step> a, List<Step> b) {
+        if (a == b) return true;
+        if (a == null || b == null || a.size() != b.size()) return false;
+        for (int i = 0; i < a.size(); i++) {
+            Step x = a.get(i), y = b.get(i);
+            if (!x.tool().equals(y.tool()) || !x.args().equals(y.args())) return false;
+        }
+        return true;
+    }
+
     private void save() {
         try {
             Files.createDirectories(file.getParent());
             StringBuilder sb = new StringBuilder();
-            for (Map.Entry<String, List<Step>> e : cache.entrySet()) {
-                sb.append(e.getKey()).append("\t").append(serialize(e.getValue())).append("\n");
+            for (Map.Entry<String, Entry> me : cache.entrySet()) {
+                Entry e = me.getValue();
+                sb.append(me.getKey()).append("\t").append(serialize(e.plan))
+                  .append("\t").append(e.wins).append("\t").append(e.losses)
+                  .append("\t").append(e.lastUsed).append("\n");
             }
-            Files.writeString(file, sb.toString());
+            AppDirs.writeAtomic(file, sb.toString());
         } catch (IOException e) {
             System.out.println("  plancache save failed: " + e.getMessage());
         }
@@ -49,15 +146,29 @@ public class PlanCache {
         if (!Files.exists(file)) return;
         try {
             for (String line : Files.readAllLines(file)) {
-                int tab = line.indexOf('\t');
-                if (tab < 0) continue;
-                String g = line.substring(0, tab);
-                List<Step> steps = deserialize(line.substring(tab + 1));
-                if (!steps.isEmpty()) cache.put(g, steps);
+                if (line.isBlank()) continue;
+                String[] cols = line.split("\t", -1);
+                if (cols.length < 2) continue;
+                String g = cols[0];
+                List<Step> steps = deserialize(cols[1]);
+                if (steps.isEmpty()) continue;
+                int wins   = cols.length > 2 ? parseInt(cols[2], 1) : 1;   // old 2-col line -> trusted
+                int losses = cols.length > 3 ? parseInt(cols[3], 0) : 0;
+                long used  = cols.length > 4 ? parseLong(cols[4], System.currentTimeMillis())
+                                             : System.currentTimeMillis();
+                if (wins - losses < 0) continue;   // never load an already-demoted plan
+                cache.put(g, new Entry(steps, wins, losses, used));
             }
         } catch (Exception e) {
             System.out.println("  plancache load failed: " + e.getMessage());
         }
+    }
+
+    private static int parseInt(String s, int def) {
+        try { return Integer.parseInt(s.strip()); } catch (Exception e) { return def; }
+    }
+    private static long parseLong(String s, long def) {
+        try { return Long.parseLong(s.strip()); } catch (Exception e) { return def; }
     }
 
     private String serialize(List<Step> plan) {
@@ -66,7 +177,7 @@ public class PlanCache {
             StringBuilder one = new StringBuilder(s.tool());
             for (Map.Entry<String, Object> a : s.args().entrySet()) {
                 String v = String.valueOf(a.getValue())
-                        .replace("\\", "\\\\").replace("\n", "\\n")
+                        .replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t")
                         .replace("|", "\\p").replace(";;", "\\s");
                 one.append("|").append(a.getKey()).append("=").append(v);
             }
@@ -88,7 +199,7 @@ public class PlanCache {
                 String k = parts[i].substring(0, eq);
                 String v = parts[i].substring(eq + 1)
                         .replace("\\s", ";;").replace("\\p", "|")
-                        .replace("\\n", "\n").replace("\\\\", "\\");
+                        .replace("\\t", "\t").replace("\\n", "\n").replace("\\\\", "\\");
                 args.put(k, v);
             }
             steps.add(new Step(tool, args));

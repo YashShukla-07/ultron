@@ -10,16 +10,24 @@ public class AiPlanner {
     private final Validator validator;
     private final Memory memory;
     private final Lessons lessons;
+    private final Playbook playbook;
     private final Conversation conversation;
 
     private boolean lastPlanUsedCloud = false;
     public boolean lastPlanUsedCloud() { return lastPlanUsedCloud; }
 
-    public AiPlanner(Registry registry, Memory memory, Lessons lessons, AiRouter router, Conversation conversation) {
+    // council plan-critique: a second model reviews multi-step cloud plans before they run. On by default;
+    // flip off to skip the extra review call (e.g. to shave latency) without touching the planning path.
+    private boolean planCritique = true;
+    public void setPlanCritique(boolean on) { this.planCritique = on; }
+
+    public AiPlanner(Registry registry, Memory memory, Lessons lessons, Playbook playbook,
+                     AiRouter router, Conversation conversation) {
         this.registry = registry;
         this.validator = new Validator(registry);
         this.memory = memory;
         this.lessons = lessons;
+        this.playbook = playbook;
         this.router = router;
         this.conversation = conversation;
     }
@@ -95,6 +103,17 @@ public class AiPlanner {
                 List<String> problems = validator.check(steps);
                 if (problems.isEmpty()) {
                     lastPlanUsedCloud = isCloud;
+                    // Council-style plan critique: for a non-trivial CLOUD plan, let a second model review the
+                    // steps before they run, so a wrong-but-valid plan is caught here instead of failing at
+                    // runtime (recoverStep is the after-the-fact safety net; this is the before-the-fact one).
+                    if (planCritique && isCloud && steps.size() >= 3 && !SpeakStream.cancelled()) {
+                        List<Step> revised = critiquePlan(goal, steps, catalog);
+                        if (revised != null) {
+                            System.out.println("  council revised the plan (" + steps.size()
+                                    + " -> " + revised.size() + " steps)");
+                            return revised;
+                        }
+                    }
                     return steps;
                 }
 
@@ -149,6 +168,45 @@ public class AiPlanner {
     }
 
     /**
+     * Council plan-critique: a second model reviews a proposed multi-step plan BEFORE it runs. Returns a
+     * corrected plan (only if it's valid AND actually different), or null to keep the original - which covers
+     * the common case where the reviewer replies OK. One call, sharpest-first; a no-op when offline returns
+     * null (askClouds yields ""), so the original plan stands. Package-private for reuse; the review prompt
+     * forbids adding destructive or out-of-scope steps so critique can't widen the blast radius.
+     */
+    List<Step> critiquePlan(String goal, List<Step> steps, String catalog) {
+        String rendered = renderSteps(steps);
+        String prompt = "You are the REVIEWER on a planning council for a tool-running system.\n"
+                + "Available tools:\n" + catalog + "\n"
+                + "The user's goal: " + goal + "\n"
+                + "A proposed plan (one step per line, format: toolname | key=value):\n" + rendered + "\n\n"
+                + "If this plan correctly, safely and completely achieves the goal, reply with exactly: OK\n"
+                + "Otherwise reply with the CORRECTED plan only - the full step list in the same format, one "
+                + "step per line, no commentary and no numbering.\n"
+                + "Do NOT add destructive or out-of-scope steps the goal did not ask for.\n";
+        String reply = router.askClouds(prompt, CloudPicker.planOrder());
+        if (reply == null || reply.isBlank()) return null;
+        if (reply.strip().equalsIgnoreCase("OK")) return null;
+        List<Step> revised = parse(reply);
+        if (revised.isEmpty()) return null;
+        if (!validator.check(revised).isEmpty()) return null;        // reviewer produced an invalid plan -> ignore
+        if (renderSteps(revised).equals(rendered)) return null;      // no real change -> keep the original
+        return revised;
+    }
+
+    /** render steps back to the "toolname | key=value" line form, for critique prompts and change-detection. */
+    private static String renderSteps(List<Step> steps) {
+        StringBuilder sb = new StringBuilder();
+        for (Step s : steps) {
+            sb.append(s.tool());
+            for (Map.Entry<String, Object> e : s.args().entrySet())
+                sb.append(" | ").append(e.getKey()).append("=").append(e.getValue());
+            sb.append("\n");
+        }
+        return sb.toString();
+    }
+
+    /**
      * ReAct seam for the agentic loop (docs/JARVIS-ROADMAP.md #1): given the goal and EVERYTHING done so
      * far (the observable trace), return the SINGLE next step to make progress, or null if the goal is
      * already fully achieved (DONE). This is what lets Vyom observe a tool result and decide what to do
@@ -161,6 +219,7 @@ public class AiPlanner {
                 + "Available tools:\n" + catalog() + "\n"
                 + memory.forPrompt(goal, 8)
                 + lessons.forPrompt(goal, 6)
+                + playbook.forPrompt(goal, 4)
                 + conversation.contextFor(goal, 20)
                 + "Goal: " + goal + "\n"
                 + ctx.renderTrace() + "\n"
@@ -200,6 +259,7 @@ public class AiPlanner {
                 + "Available tools:\n" + catalog + "\n"
                 + memory.forPrompt(goal, 8)
                 + lessons.forPrompt(goal, 6)
+                + playbook.forPrompt(goal, 4)
                 + conversation.contextFor(goal, 20)  // full 20-turn context when the goal references earlier turns
                 + "Example - goal: save a poem to poem.txt\n"
                 + "fs.write | path=poem.txt | content=Roses are red\\nviolets are blue\n\n"
