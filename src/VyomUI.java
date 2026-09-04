@@ -91,6 +91,11 @@ public class VyomUI extends Application {
     private Label prahariLabel, kavachLabel, netraLabel, vaaniLabel;   // agent HUD chips
     private HBox prahariPill, kavachPill, netraPill, vaaniPill;        // kept, so they can take a warning tint
     private VBox orbColumn;                                            // left-edge agent-orb column
+    private VBox leftRail;                                             // whole left column: IDLE+backends above the agent orbs
+    private HBox leftTopBlock;                                         // the IDLE card + LOCAL/KALI/PHONE buttons cluster
+    // User-draggable right rail width. Orb shrinks as this grows (orbHost.maxWidth is
+    // bound to rootStack.width - railWidth), so the two never overlap.
+    private final javafx.beans.property.DoubleProperty railWidth = new javafx.beans.property.SimpleDoubleProperty(360);
     private AgentOrb[] agentOrbs;                                      // distinct emblems: prahari, kavach, netra, vaani
     private AgentOrb vaaniOrb;                                         // the equalizer emblem, driven by Vyom's voice
     private Circle phaseDot, ollamaDot;
@@ -119,6 +124,10 @@ public class VyomUI extends Application {
     private boolean cmdFocused = false;      // is the command box focused (typing)? - so mic-resume respects typing
     private javafx.beans.value.ChangeListener<Boolean> videoFsListener;   // stage.fullScreenProperty driver (installed once)
     private StackPane detailPanel;           // transient agent-detail / YouTube-picker panel (single; not a media frame)
+    private StackPane helpPanel;             // the HELP overlay (commands + server controls); single, toggle
+    private Label helpFab;                    // floating "?" button, bottom-right of the HUD
+    private Label wakeToggle;                  // wake-word on/off button (persistent mute of "Hey Vyom")
+    private boolean micMuted = false;          // user turned OFF the wake word - survives typing/media changes
     private static final int MAX_FRAMES = 7, MAX_WEBVIEWS = 3;   // total frames; simultaneous WebViews (memory-heavy)
     private Node hudTop, hudRail, hudBottom;   // HUD regions the media must not cover
 
@@ -134,6 +143,10 @@ public class VyomUI extends Application {
 
     // ---- Chromium window switcher: chips that ORBIT + bob around the orb, one per open native web window ----
     private final java.util.Map<javax.swing.JFrame, Node> webChips = new java.util.LinkedHashMap<>();
+    // Tracks Chromium windows opened for Golden Eye URLs; when the LAST closes we call
+    // GoldenEye.shutdown() to stop the npm dev server that ensureUp() started.
+    private final java.util.Set<javax.swing.JFrame> goldenEyeWindows =
+        java.util.Collections.synchronizedSet(new java.util.HashSet<>());
     private final java.util.Map<javax.swing.JFrame, javafx.scene.shape.Polyline> webTethers = new java.util.LinkedHashMap<>();
     private final java.util.Map<javax.swing.JFrame, javafx.scene.shape.Path> webBoltGlow = new java.util.LinkedHashMap<>();
     private final java.util.Map<javax.swing.JFrame, javafx.scene.shape.Path> webBoltCore = new java.util.LinkedHashMap<>();
@@ -197,7 +210,7 @@ public class VyomUI extends Application {
             public void onSpeakEnd(){
                 if (wake != null) { wake.setSpeaking(false); }
                 if (vaaniOrb != null) vaaniOrb.setSpeaking(false);
-                if (wake != null && wake.isRunning() && lastInputVoice
+                if (wake != null && wake.isRunning() && lastInputVoice && !micMuted
                         && voiceOut != null && voiceOut.keepListening()) {
                     Platform.runLater(() -> { wake.follow(); voiceState.setText("LISTENING…"); setVoiceGlow(true); armGlowTimeout(); });
                 }
@@ -235,6 +248,23 @@ public class VyomUI extends Application {
 
         stage.setScene(buildScene());
         stage.setTitle("Vyom");
+        // Fit the window to the visible screen area (excludes the menu bar + Dock), leaving
+        // a safety MARGIN so the title bar + any Dock overlap can never push the bottom
+        // input row off-screen. stage height includes the title bar, and the exact interplay
+        // with the Dock/notch varies, so we deliberately keep clear of the edges.
+        javafx.geometry.Rectangle2D vb = javafx.stage.Screen.getPrimary().getVisualBounds();
+        double MARGIN = 24;                         // keep this much clear on every side
+        double winW = Math.min(1200, vb.getWidth()  - MARGIN * 2);
+        double winH = Math.min(920,  vb.getHeight() - MARGIN * 2);
+        stage.setWidth(winW);
+        stage.setHeight(winH);
+        stage.setMinWidth(720);
+        stage.setMinHeight(560);
+        stage.setMaxWidth(vb.getWidth());
+        stage.setMaxHeight(vb.getHeight());
+        // center within the visible area
+        stage.setX(vb.getMinX() + (vb.getWidth()  - winW) / 2);
+        stage.setY(vb.getMinY() + (vb.getHeight() - winH) / 2);
         stage.show();
 
         // When the HUD loses focus (a browser window comes to the front, or Vyom is backgrounded), collapse the orb
@@ -291,7 +321,8 @@ public class VyomUI extends Application {
 
     private Scene buildScene() {
         StackPane orbHost = new StackPane(orb);
-        orb.widthProperty().bind(orbHost.widthProperty());
+        // orb.width is bound AFTER rootStack exists (see below) so it can track
+        // rootStack.width - railWidth. Height still tracks the container.
         orb.heightProperty().bind(orbHost.heightProperty());
 
         // ---------- TOP BAR: brand + global telemetry ----------
@@ -323,7 +354,7 @@ public class VyomUI extends Application {
         top.setAlignment(Pos.CENTER_LEFT);
         top.setPadding(new Insets(16,20,16,22));
         top.setStyle(cardStyle());
-        top.setEffect(glow(24, 0.25));
+        top.setEffect(bubbleFloat());
         BorderPane.setMargin(top, new Insets(12,12,0,12));
 
         // ---------- PROCESS STATE (under top, right) ----------
@@ -335,7 +366,10 @@ public class VyomUI extends Application {
         VBox procText = new VBox(1, procLabel, procSub);
         HBox proc = new HBox(10, phaseDot, procText);
         proc.setAlignment(Pos.CENTER_LEFT);
-        proc.setPadding(new Insets(12,16,12,16));
+        // shorter vertically (8 top/bottom vs 12) and wider (min 210px) so it reads as
+        // a horizontal pill rather than a squarish box
+        proc.setPadding(new Insets(8,20,8,20));
+        proc.setMinWidth(210);
         proc.setStyle(cardStyle());
 
         // ---------- CHAT card ----------
@@ -353,15 +387,16 @@ public class VyomUI extends Application {
         activity = new VBox(3);
         activity.setPadding(new Insets(10));
         activityScroll = transparentScroll(activity);
-        activityScroll.setMinHeight(150); activityScroll.setMaxHeight(170);
+        activityScroll.setMinHeight(110); activityScroll.setMaxHeight(160);
         VBox activityCard = titledCard("ACTIVITY", activityScroll);
 
         // ---------- BACKENDS: run targets, docked under ACTIVITY (click a chip -> terminal in a frame) ----------
         Label localChip = backendChip("LOCAL");
         kaliChip  = backendChip("KALI");
         phoneChip = backendChip("PHONE");
+        // horizontal row beside the (wider, shorter) IDLE card
         HBox backends = new HBox(8, localChip, kaliChip, phoneChip);
-        backends.setAlignment(Pos.CENTER);
+        backends.setAlignment(Pos.CENTER_LEFT);
         backends.setPadding(new Insets(2, 0, 2, 0));
         // LOCAL is always available; kali/phone light up if configured
         setChip(localChip, true);
@@ -374,10 +409,67 @@ public class VyomUI extends Application {
             bc.setOnMouseClicked(e -> openTerminal(where));
         }
 
-        VBox rail = new VBox(12, proc, chatCard, activityCard, backends);
+        // proc (IDLE) and backends live on the LEFT now (see leftRail below), so the
+        // right rail only carries transcript + activity.
+        VBox rail = new VBox(12, chatCard, activityCard);
         rail.setPadding(new Insets(12));
-        rail.setPrefWidth(360);
         rail.setPickOnBounds(false);
+        // rail width tracks a shared DoubleProperty so the drag-handle can widen it and
+        // the orb shrinks in lock-step (see orbHost.maxWidth binding below).
+        rail.prefWidthProperty().bind(railWidth);
+        rail.minWidthProperty().bind(railWidth);
+        rail.maxWidthProperty().bind(railWidth);
+
+        // ---- drag handle on the LEFT edge of the rail: dragging left widens the rail. ----
+        // Wide hit-box (16px) so the handle is easy to grab on the FIRST try, but the
+        // visible amber bar is only ~3px thick on its right edge - reads thin, hits fat.
+        Region resizeHandle = new Region();
+        resizeHandle.setPrefWidth(16);
+        resizeHandle.setMinWidth(16);
+        resizeHandle.setMaxWidth(16);
+        // Fill vertically or the strip is 0px tall (HBox uses maxHeight to fill; Region
+        // default maxHeight = USE_COMPUTED_SIZE = 0 for a plain Region).
+        resizeHandle.setMaxHeight(Double.MAX_VALUE);
+        resizeHandle.setCursor(Cursor.H_RESIZE);
+        resizeHandle.setPickOnBounds(true);
+        // Gradient paints a thin amber bar at the RIGHT edge (adjacent to transcript) with
+        // a soft wash across the rest - looks like a divider, feels like a grip.
+        String handleIdle = "-fx-background-color: linear-gradient(to right,"
+                          + " rgba(240,144,46,0.04) 0%,"
+                          + " rgba(240,144,46,0.06) 70%,"
+                          + " rgba(240,144,46,0.35) 88%,"
+                          + " rgba(255,178,90,0.60) 100%);";
+        String handleHot  = "-fx-background-color: linear-gradient(to right,"
+                          + " rgba(240,144,46,0.10) 0%,"
+                          + " rgba(240,144,46,0.18) 70%,"
+                          + " rgba(255,178,90,0.75) 88%,"
+                          + " rgba(255,210,140,0.95) 100%);";
+        resizeHandle.setStyle(handleIdle);
+        resizeHandle.setOnMouseEntered(e -> resizeHandle.setStyle(handleHot));
+        resizeHandle.setOnMouseExited (e -> resizeHandle.setStyle(handleIdle));
+        final double[] dragStartX = new double[1];
+        final double[] dragStartW = new double[1];
+        resizeHandle.setOnMousePressed(e -> {
+            // sceneX (logical pixels) - not screenX (physical pixels on Retina, which
+            // makes drag distance mismatch layout and feel jerky).
+            dragStartX[0] = e.getSceneX();
+            dragStartW[0] = railWidth.get();
+            resizeHandle.setStyle(handleHot);   // keep bright while dragging
+            e.consume();
+        });
+        resizeHandle.setOnMouseDragged(e -> {
+            // dragging LEFT (sceneX shrinks) -> delta positive -> rail widens
+            double delta = dragStartX[0] - e.getSceneX();
+            double target = dragStartW[0] + delta;
+            double sceneW = (rootStack != null) ? rootStack.getWidth() : 1040;
+            double maxAllowed = Math.max(280, sceneW - 340);
+            target = Math.max(260, Math.min(maxAllowed, target));
+            railWidth.set(target);
+            e.consume();
+        });
+        resizeHandle.setOnMouseReleased(e -> resizeHandle.setStyle(handleIdle));
+        HBox rightPane = new HBox(0, resizeHandle, rail);
+        rightPane.setPickOnBounds(false);
 
         voiceState = new Label("TAP TO SPEAK");
         voiceState.setStyle("-fx-font-size:12px;-fx-text-fill:"+AMBER+";-fx-font-family:"+MONO+";");
@@ -387,12 +479,41 @@ public class VyomUI extends Application {
         mic.setOnMouseExited(e -> mic.setStyle(micStyle(wake != null && wake.isTap())));
         mic.setOnMouseClicked(e -> { toggleVoice(); mic.setStyle(micStyle(wake != null && wake.isTap())); });
 
+        // WAKE-WORD toggle: turns the "Hey Vyom" listener fully OFF (persists across typing/
+        // media state) so Vyom never activates on hearing its name. Tap SPEAK still works.
+        wakeToggle = new Label();
+        wakeToggle.setCursor(Cursor.HAND);
+        wakeToggle.setOnMouseClicked(e -> setMicMuted(!micMuted));
+        updateWakeToggle();   // paint initial state (wake on)
+
+        // circular "?" help button - lives at the END of the input row (bottom-right of the
+        // controls) so it never overlaps the WAKE button. Amber glass to match the theme.
+        helpFab = new Label("?");
+        helpFab.setAlignment(Pos.CENTER);
+        helpFab.setPrefSize(40, 40); helpFab.setMinSize(40, 40); helpFab.setMaxSize(40, 40);
+        String fabIdle = "-fx-font-size:17px;-fx-font-family:"+MONO+";-fx-font-weight:bold;-fx-text-fill:"+BRIGHT+";"
+            + "-fx-alignment:center;-fx-background-radius:20;-fx-border-radius:20,19;-fx-cursor:hand;"
+            + "-fx-background-color: linear-gradient(to bottom, rgba(130,90,50,0.44) 0%, rgba(90,58,30,0.48) 100%);"
+            + "-fx-border-color: rgba(240,144,46,0.5), rgba(255,232,200,0.16);-fx-border-width:1,1;-fx-border-insets:0,1;";
+        String fabHot = fabIdle.replace("rgba(130,90,50,0.44)", "rgba(180,120,70,0.60)")
+                               .replace("rgba(90,58,30,0.48)",  "rgba(140,90,50,0.62)");
+        helpFab.setStyle(fabIdle);
+        helpFab.setOnMouseEntered(e -> helpFab.setStyle(fabHot));
+        helpFab.setOnMouseExited (e -> helpFab.setStyle(fabIdle));
+        helpFab.setOnMouseClicked(e -> { e.consume(); toggleHelp(); });
+
         TextField cmd = new TextField();
         cmd.setPromptText("type command…");
-        cmd.setMaxWidth(400);
-        cmd.setStyle("-fx-background-color:rgba(240,144,46,0.06);-fx-text-fill:"+INK+";-fx-font-family:"+MONO+";"
-            +"-fx-prompt-text-fill:#7a481a;-fx-background-radius:20;-fx-padding:10 16;"
-            +"-fx-border-color:"+STROKE+";-fx-border-radius:20;");
+        cmd.setMaxWidth(680);
+        cmd.setPrefWidth(680);
+        cmd.setMinWidth(220);   // shrinks on narrow windows so the row's buttons never clip
+        cmd.setStyle("-fx-background-color: linear-gradient(to bottom,"
+            +" rgba(130,90,50,0.22) 0%,"
+            +" rgba(90,58,30,0.26) 100%);"
+            +"-fx-text-fill:"+INK+";-fx-font-family:"+MONO+";"
+            +"-fx-prompt-text-fill:#7a481a;-fx-background-radius:22;-fx-padding:10 16;"
+            +"-fx-border-color: rgba(255,232,200,0.24), rgba(255,220,180,0.12);"
+            +"-fx-border-width:1, 1;-fx-border-insets:0, 1;-fx-border-radius:22, 21;");
         cmd.setOnAction(e -> { String t=cmd.getText().strip(); if(!t.isEmpty()){ lastInputVoice = false; submit(t); cmd.clear(); } });
         cmdBox = cmd;
         // terminal-style history: ↑ walks back through previous commands, ↓ forward (and back to your draft).
@@ -418,23 +539,33 @@ public class VyomUI extends Application {
             cmdFocused = typing;
             // keep the mic paused while typing OR while media is holding it (so ending typing mid-video
             // doesn't re-open the mic and re-muffle playback)
-            if (wake != null) { wake.setPaused(typing || mediaHoldsMic); if (typing) wake.disarm(); }
-            voiceState.setText(typing ? "MIC OFF — TYPING" : "SAY “VYOM” or tap");
+            if (wake != null) { wake.setPaused(typing || mediaHoldsMic || micMuted); if (typing) wake.disarm(); }
+            voiceState.setText(micMuted ? "WAKE WORD OFF" : (typing ? "MIC OFF — TYPING" : "SAY “VYOM” or tap"));
         });
         cmd.textProperty().addListener((o, old, txt) -> {   // every keystroke re-asserts it, not just on focus
             if (wake != null && !txt.isEmpty()) { wake.setPaused(true); wake.disarm(); }
         });
 
-        VBox voice = new VBox(10, voiceState, mic, cmd);
+        // input row: text box, then SPEAK, WAKE toggle, and the "?" help button - laid out
+        // in sequence so nothing overlaps. cmd grows/shrinks; the buttons keep their size.
+        HBox inputRow = new HBox(12, cmd, mic, wakeToggle, helpFab);
+        inputRow.setAlignment(Pos.CENTER);
+        HBox.setHgrow(cmd, Priority.NEVER);
+        VBox voice = new VBox(10, voiceState, inputRow);
         voice.setAlignment(Pos.CENTER);
         voice.setPadding(new Insets(0,0,22,0));
 
         BorderPane hud = new BorderPane();
         hud.setTop(top);
-        hud.setRight(rail);
+        hud.setRight(rightPane);
         hud.setBottom(voice);
         hud.setPickOnBounds(false);
-        hudTop = top; hudRail = rail; hudBottom = voice;   // the image is staged clear of these
+        // Allow the HUD to shrink below its content's natural min height. Without this the
+        // tall left agent column (~600px) forces a large min height, so a short window
+        // overflows and the BOTTOM input row spills off-screen. With min=0 the BorderPane
+        // keeps top+bottom pinned and lets the middle band (orb + agent column) clip first.
+        hud.setMinHeight(0);
+        hudTop = top; hudRail = rightPane; hudBottom = voice;   // the image is staged clear of these
 
         // ---- LEFT: agent-orb column - a DISTINCT animated emblem per agent (radar/shield/eye/equalizer) ----
         String[] agentNames = { "prahari", "kavach", "netra", "vaani" };
@@ -458,14 +589,32 @@ public class VyomUI extends Application {
             cell.setOnMouseClicked(e -> showAgentDetail(agentName, mini));   // opens beside this orb
             orbColumn.getChildren().add(cell);
         }
-        hud.setLeft(orbColumn);
-        BorderPane.setMargin(orbColumn, new Insets(12, 0, 12, 10));
+        // LEFT-side cluster: the IDLE proc card + the 3 backend buttons beside it,
+        // sitting above the agent-orb column. (Moved here from the right rail.)
+        HBox.setHgrow(proc, Priority.NEVER);
+        leftTopBlock = new HBox(10, proc, backends);
+        leftTopBlock.setAlignment(Pos.CENTER_LEFT);
+        leftRail = new VBox(14, leftTopBlock, orbColumn);
+        leftRail.setAlignment(Pos.TOP_LEFT);
+        leftRail.setPickOnBounds(false);
+        leftRail.setMinHeight(0); orbColumn.setMinHeight(0);   // let the agent column clip, not force the window taller
+        // clip the left rail to its own bounds so, on a short window, the lowest agent
+        // orbs get hidden cleanly instead of drawing over the bottom input row.
+        javafx.scene.shape.Rectangle leftClip = new javafx.scene.shape.Rectangle();
+        leftClip.widthProperty().bind(leftRail.widthProperty());
+        leftClip.heightProperty().bind(leftRail.heightProperty());
+        leftRail.setClip(leftClip);
+        hud.setLeft(leftRail);
+        BorderPane.setMargin(leftRail, new Insets(12, 0, 12, 10));
 
-        // narrow-window guard: hide the column if the centered main orb's left extent would reach it
+        // narrow-window guard: the orb is inset by LEFT_RESERVE (176) from the left, so its
+        // absolute left extent = 176 + (w/2 - R). That clears the ~150px column at any normal
+        // size; only hide on an extremely narrow window where even that would collide.
         Runnable orbColumnGuard = () -> {
             double w = orb.getWidth(), h = orb.getHeight();
-            double orbLeftExtent = w / 2 - Math.min(w, h) * 0.306;   // matches Orb.draw(): R = min(w,h)*0.306
-            boolean room = orbLeftExtent > 172;                     // column ~150 + ~22 gap
+            double orbLeftAbs = 176 + (w / 2 - Math.min(w, h) * 0.306);   // R = min(w,h)*0.306, matches Orb.draw()
+            // h is the orb (== window) height; keep the column unless the window is tiny.
+            boolean room = orbLeftAbs > 150 && (h <= 0 || h > 480);
             orbColumn.setVisible(room); orbColumn.setManaged(room);
         };
         orb.widthProperty().addListener((o, a, b) -> orbColumnGuard.run());
@@ -502,9 +651,62 @@ public class VyomUI extends Application {
 
         // glow sits behind the HUD so the controls stay crisp on top of it
         rootStack = new StackPane(orbHost, voiceGlow, hud, fxLayer);
-        rootStack.setBackground(new Background(new BackgroundFill(Color.web(BASE), CornerRadii.EMPTY, Insets.EMPTY)));
-        Scene scene = new Scene(rootStack, 1040, 920);
+        rootStack.setMinHeight(0); rootStack.setMinWidth(0);   // shrink to the window; children clip before the bottom bar
+
+        // Shrink the orb as the rail widens OR the window narrows. Canvas isn't a
+        // Region so it ignores maxWidth - bind its width DIRECTLY. Clamp to 300 so
+        // startup transients (rootStack.width == 0 briefly) don't ever pass a negative
+        // width to the Canvas. orbHost's own pref/min/max are also bound so StackPane
+        // lays it out at the same width and no visual overflow can happen.
+        // Reserve LEFT_RESERVE px on the left for the agent-orb column so the main orb is
+        // centered in the gap BETWEEN the agent column and the transcript rail - it never
+        // overlaps the agents at any rail width (which was hiding them via orbColumnGuard).
+        final double LEFT_RESERVE = 176;
+        javafx.beans.binding.DoubleBinding orbTargetWidth =
+            javafx.beans.binding.Bindings.createDoubleBinding(
+                () -> Math.max(300, rootStack.getWidth() - railWidth.get() - 16 - LEFT_RESERVE),
+                rootStack.widthProperty(), railWidth);
+        StackPane.setAlignment(orbHost, Pos.CENTER_LEFT);
+        StackPane.setMargin(orbHost, new Insets(0, 0, 0, LEFT_RESERVE));   // shift orb right, clear of the column
+        orb.widthProperty().bind(orbTargetWidth);
+        orbHost.prefWidthProperty().bind(orbTargetWidth);
+        orbHost.minWidthProperty().bind(orbTargetWidth);
+        orbHost.maxWidthProperty().bind(orbTargetWidth);
+        // If the user SHRINKS the window past what the current rail width leaves for
+        // the orb, auto-clamp the rail down so nothing overlaps. Runs on every window
+        // resize; only shrinks (never widens) the rail on its own.
+        rootStack.widthProperty().addListener((o, oldW, newW) -> {
+            double sceneW = newW.doubleValue();
+            if (sceneW <= 0) return;
+            double maxRail = Math.max(260, sceneW - 340);
+            if (railWidth.get() > maxRail) railWidth.set(maxRail);
+        });
+        // warm→dark diagonal so translucent HUD glass actually reads as translucent
+        // (a flat fill would let a semi-transparent card look identical to a solid one).
+        LinearGradient rootBg = new LinearGradient(0, 0, 1, 1, true, CycleMethod.NO_CYCLE,
+            new Stop(0.00, Color.web("#140a05")),
+            new Stop(0.55, Color.web("#0a0603")),
+            new Stop(1.00, Color.web("#040201")));
+        rootStack.setBackground(new Background(new BackgroundFill(rootBg, CornerRadii.EMPTY, Insets.EMPTY)));
+
+        // ---- SCALE-TO-FIT: the whole HUD is designed at a fixed reference size and then
+        // FLUID layout (like the Claude app): rootStack fills the whole window and every
+        // region reflows to the available space - the orb grows into the center, the rail
+        // and panels resize, the top/bottom bars stretch. No zoom, no letterbox. Works
+        // identically windowed and fullscreen.
+        javafx.scene.control.MenuBar menuBar = buildMenuBar();
+        VBox sceneRoot = new VBox(menuBar, rootStack);
+        VBox.setVgrow(rootStack, Priority.ALWAYS);   // menuBar is 0-height on macOS (system bar), rootStack fills the rest
+
+        Scene scene = new Scene(sceneRoot, 1200, 860);
         scene.getStylesheets().add(scrollbarCss());   // amber scrollbars that match the HUD
+        // Esc closes the HELP overlay (and any transient detail panel) without touching media frames.
+        scene.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, e -> {
+            if (e.getCode() == javafx.scene.input.KeyCode.ESCAPE) {
+                if (helpPanel != null) { dismissHelp(); e.consume(); }
+                else if (detailPanel != null) { dismissDetail(); e.consume(); }
+            }
+        });
         return scene;
     }
 
@@ -553,7 +755,20 @@ public class VyomUI extends Application {
             ".scroll-bar .thumb:hover { -fx-background-color: rgba(240,144,46,0.75); }" +
             ".scroll-bar .increment-button, .scroll-bar .decrement-button { -fx-background-color: transparent; -fx-padding: 0; }" +
             ".scroll-bar .increment-arrow, .scroll-bar .decrement-arrow { -fx-shape: \" \"; -fx-padding: 0; }" +
-            ".scroll-pane .corner { -fx-background-color: transparent; }";
+            ".scroll-pane .corner { -fx-background-color: transparent; }" +
+            // ---- right-click context menu (Cut/Copy/Paste) themed to match Vyom ----
+            ".context-menu { -fx-background-color: rgba(20,12,6,0.97); -fx-background-radius: 10;" +
+            "  -fx-border-color: rgba(240,144,46,0.5); -fx-border-radius: 10; -fx-padding: 5;" +
+            "  -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.6), 20, 0.1, 0, 5); }" +
+            ".menu-item { -fx-background-radius: 6; -fx-padding: 5 16 5 12; }" +
+            ".menu-item .label { -fx-text-fill: #ffcf8f; -fx-font-family: 'SF Mono','Menlo',monospace; -fx-font-size: 12px; }" +
+            ".menu-item:focused { -fx-background-color: rgba(240,144,46,0.22); -fx-background-radius: 6; }" +
+            ".menu-item:focused .label { -fx-text-fill: #fff2dc; }" +
+            ".menu-item:disabled .label { -fx-text-fill: #6f5228; }" +
+            ".context-menu .separator .line { -fx-border-color: rgba(240,144,46,0.28); -fx-border-insets: 2 0 0 0; }" +
+            // ---- text field caret + selection tint ----
+            ".text-field { -fx-highlight-fill: rgba(240,144,46,0.35); -fx-highlight-text-fill: #fff2dc;" +
+            "  -fx-text-fill: #ffcf8f; }";
         return "data:text/css;base64," +
             java.util.Base64.getEncoder().encodeToString(css.getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
@@ -696,11 +911,67 @@ public class VyomUI extends Application {
         return m.find() ? Long.parseLong(m.group(1)) : 0;
     }
 
+    /** Turn the wake-word listener ON/OFF persistently. When muted, Vyom never activates on
+     *  hearing "Hey Vyom" (tap SPEAK still works). Survives typing/media state changes. */
+    private void setMicMuted(boolean muted){
+        micMuted = muted;
+        if (wake != null){
+            if (muted){ wake.tapDisarm(); wake.disarm(); wake.setPaused(true); }
+            else       { wake.setPaused(cmdFocused || mediaHoldsMic); }
+        }
+        if (orb != null && muted){ orb.setVoiceActive(false); }
+        setVoiceGlow(false);
+        updateWakeToggle();
+        voiceState.setText(muted ? "WAKE WORD OFF" : idlePrompt());
+        log(muted ? "wake word muted — Vyom won't respond to its name" : "wake word active — say “Hey Vyom”");
+    }
+
+    // Vector microphone icons (Material Design paths, 24x24) - drawn as SVGPath so they
+    // take an amber fill instead of a fixed-color emoji. MIC_OFF has the diagonal slash.
+    private static final String MIC_ON =
+        "M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"
+      + "M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z";
+    private static final String MIC_OFF =
+        "M19 11h-1.7c0 .74-.16 1.43-.43 2.05l1.23 1.23c.56-.98.9-2.09.9-3.28z"
+      + "M15 11.16V5c0-1.66-1.34-3-3-3S9 3.34 9 5v.18l6 5.98zM4.27 3L3 4.27l6 6V11c0 1.66 1.33 3 2.99 3 .22 0 .44-.03.65-.08l1.66 1.66c-.71.33-1.5.52-2.31.52-2.76 0-5.3-2.1-5.3-5.1H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c.91-.13 1.77-.45 2.54-.9L19.73 21 21 19.73 4.27 3z";
+
+    private javafx.scene.Node micIconNode(boolean muted){
+        javafx.scene.shape.SVGPath p = new javafx.scene.shape.SVGPath();
+        p.setContent(muted ? MIC_OFF : MIC_ON);
+        p.setFill(Color.web(muted ? "#8a6636" : BRIGHT));   // amber to match the theme
+        p.setScaleX(0.72); p.setScaleY(0.72);
+        return new javafx.scene.Group(p);   // Group reports the scaled bounds for tight layout
+    }
+
+    /** Repaint the wake toggle to reflect micMuted. Amber-themed to match the HUD:
+     *  ON = vivid amber glass; OFF = dimmed/greyed amber (clearly inactive, same family). */
+    private void updateWakeToggle(){
+        if (wakeToggle == null) return;
+        wakeToggle.setGraphic(micIconNode(micMuted));   // vector mic icon, amber-filled
+        wakeToggle.setGraphicTextGap(7);
+        wakeToggle.setText(micMuted ? "WAKE OFF" : "WAKE ON");
+        String txt, border, bg;
+        if (micMuted) {   // OFF: muted amber, dim text
+            txt = "#8a6636";
+            border = "rgba(240,144,46,0.28)";
+            bg = "linear-gradient(to bottom, rgba(60,42,24,0.30) 0%, rgba(40,26,14,0.34) 100%)";
+        } else {          // ON: bright amber glass, matches the SPEAK/mic button
+            txt = BRIGHT;
+            border = "rgba(240,144,46,0.55)";
+            bg = "linear-gradient(to bottom, rgba(130,90,50,0.44) 0%, rgba(90,58,30,0.46) 100%)";
+        }
+        wakeToggle.setStyle("-fx-font-size:12px;-fx-font-family:"+MONO+";-fx-text-fill:"+txt+";"
+            + "-fx-padding:12 18;-fx-background-radius:26;-fx-border-radius:26,25;"
+            + "-fx-border-width:1,1;-fx-border-insets:0,1;-fx-cursor:hand;"
+            + "-fx-background-color:"+bg+";-fx-border-color:"+border+", rgba(255,232,200,0.16);");
+    }
+
     private void toggleVoice(){
         if (wake == null || !wake.isRunning()) {
             log("voice off - ear not running");
             return;
         }
+        if (micMuted) { setMicMuted(false); }   // tapping SPEAK while muted re-enables the wake word
         if (wake.isTap()) {
             wake.tapDisarm();
             orb.setVoiceActive(false); setVoiceGlow(false);
@@ -739,6 +1010,16 @@ public class VyomUI extends Application {
 
     private void submit(String goal, String display){
         if (vyom == null){ addMsg("VYOM","(engine still starting…)"); return; }
+        // "help" / "commands" / "what can you do" -> open the HELP overlay locally (no engine call)
+        if (goal != null) {
+            String h = goal.strip().toLowerCase().replaceAll("[?.!]+$", "");
+            if (h.equals("help") || h.equals("commands") || h.equals("command list")
+                || h.equals("what can you do") || h.equals("show help") || h.equals("menu")) {
+                addMsg("YASH", display == null || display.isBlank() ? goal : display);
+                Platform.runLater(() -> { if (helpPanel == null) showHelp(); });
+                return;
+            }
+        }
         // record for ↑/↓ history (skip a pure repeat of the last one), and reset the cursor to the fresh line
         if (goal != null && !goal.isBlank()
             && (cmdHistory.isEmpty() || !cmdHistory.get(cmdHistory.size() - 1).equals(goal))) cmdHistory.add(goal);
@@ -1189,7 +1470,8 @@ public class VyomUI extends Application {
             StackPane frame = new StackPane(iv);
             frame.setPadding(new Insets(pad));
             frame.setPrefSize(fw, fh); frame.setMaxSize(fw, fh); frame.setMinSize(fw, fh);
-            frame.setStyle("-fx-background-color:rgba(10,6,3,0.78);-fx-background-radius:14;"
+            frame.setStyle("-fx-background-color: linear-gradient(to bottom, rgba(30,18,10,0.82) 0%, rgba(10,6,3,0.78) 55%, rgba(4,2,1,0.85) 100%);"
+                         + "-fx-background-radius:14;"
                          + "-fx-border-color:"+AMBER+";-fx-border-width:1.5;-fx-border-radius:14;");
             frame.setEffect(glow(34, 0.5));
             double lx = frameCX - fw / 2 - cascade, ly = frameCY - fh / 2 + cascade;
@@ -1296,9 +1578,7 @@ public class VyomUI extends Application {
 
         // ---- playback controls (burnt-orange). Each consumes its own clicks; the VIDEO frame itself has
         //      NO click-to-dismiss (unlike photos) - a video is dismissed via the ✕ button or next command. ----
-        String btn = "-fx-background-color:rgba(10,6,3,0.72);-fx-text-fill:"+BRIGHT+";-fx-font-size:12px;"
-                   + "-fx-background-radius:18;-fx-border-color:"+AMBER+";-fx-border-width:1;-fx-border-radius:18;"
-                   + "-fx-cursor:hand;-fx-padding:3 9 3 9;";
+        String btn = glassBtn(AMBER);
         Button back = new Button("⏪ 10");  back.setStyle(btn);
         Button pp   = new Button("⏸");      pp.setStyle(btn);
         Button fwd  = new Button("10 ⏩");  fwd.setStyle(btn);
@@ -1333,7 +1613,8 @@ public class VyomUI extends Application {
         VBox bar = new VBox(4, seek, row);
         bar.setMaxWidth(Double.MAX_VALUE);
         bar.setPadding(new Insets(6, 30, 8, 12));   // extra right pad so ⛶ clears the bottom-right resize grip
-        bar.setStyle("-fx-background-color:rgba(8,4,2,0.62);-fx-background-radius:0 0 12 12;");
+        bar.setStyle("-fx-background-color: linear-gradient(to bottom, rgba(20,12,6,0.55) 0%, rgba(4,2,1,0.75) 100%);"
+                   + "-fx-background-radius:0 0 12 12;");
         bar.setOnMousePressed(e -> e.consume());   // consume so bar clicks never reach the frame's double-click
         bar.setOnMouseClicked(e -> e.consume());
 
@@ -1354,7 +1635,8 @@ public class VyomUI extends Application {
         StackPane.setMargin(close, new Insets(6, 6, 0, 0));
         frame.setPadding(new Insets(pad));
         frame.setPrefSize(fw, fh); frame.setMaxSize(fw, fh); frame.setMinSize(fw, fh);
-        frame.setStyle("-fx-background-color:rgba(10,6,3,0.85);-fx-background-radius:14;"
+        frame.setStyle("-fx-background-color: linear-gradient(to bottom, rgba(30,18,10,0.88) 0%, rgba(10,6,3,0.85) 55%, rgba(4,2,1,0.92) 100%);"
+                     + "-fx-background-radius:14;"
                      + "-fx-border-color:"+AMBER+";-fx-border-width:1.5;-fx-border-radius:14;");
         // NO blur Effect on a media/WebView frame: a DropShadow re-rasterises the whole live
         // content every repaint (major lag). The amber border gives definition instead.
@@ -1490,15 +1772,14 @@ public class VyomUI extends Application {
         double emitX = W / 2 + tx + orbR * 0.8, emitY = H / 2;
         if (first) animateOrb(tx, scale);
 
-        String btn = "-fx-background-color:rgba(10,6,3,0.72);-fx-text-fill:"+BRIGHT+";-fx-font-size:12px;"
-                   + "-fx-background-radius:18;-fx-border-color:"+AMBER+";-fx-border-width:1;-fx-border-radius:18;"
-                   + "-fx-cursor:hand;-fx-padding:3 9 3 9;";
+        String btn = glassBtn(AMBER);
         Button full  = new Button("⛶");         full.setStyle(btn);  full.setOnAction(e -> toggleFullscreen(mf));
         Button openb = new Button("⧉ browser"); openb.setStyle(btn); openb.setOnAction(e -> openBrowser(watchUrl));
         HBox row = new HBox(8, full, openb); row.setAlignment(Pos.CENTER_LEFT);
         VBox bar = new VBox(row);
         bar.setPadding(new Insets(6, 30, 8, 12));   // extra right pad so buttons clear the resize grip
-        bar.setStyle("-fx-background-color:rgba(8,4,2,0.62);-fx-background-radius:0 0 12 12;");
+        bar.setStyle("-fx-background-color: linear-gradient(to bottom, rgba(20,12,6,0.55) 0%, rgba(4,2,1,0.75) 100%);"
+                   + "-fx-background-radius:0 0 12 12;");
         bar.setOnMousePressed(e -> e.consume()); bar.setOnMouseClicked(e -> e.consume());
         BorderPane overlay = new BorderPane(); overlay.setPickOnBounds(false); overlay.setBottom(bar);
 
@@ -1510,7 +1791,8 @@ public class VyomUI extends Application {
         StackPane.setMargin(close, new Insets(6, 6, 0, 0));
         frame.setPadding(new Insets(pad));
         frame.setPrefSize(fw, fh); frame.setMaxSize(fw, fh); frame.setMinSize(fw, fh);
-        frame.setStyle("-fx-background-color:rgba(10,6,3,0.85);-fx-background-radius:14;"
+        frame.setStyle("-fx-background-color: linear-gradient(to bottom, rgba(30,18,10,0.88) 0%, rgba(10,6,3,0.85) 55%, rgba(4,2,1,0.92) 100%);"
+                     + "-fx-background-radius:14;"
                      + "-fx-border-color:"+AMBER+";-fx-border-width:1.5;-fx-border-radius:14;");
         // NO blur Effect on a media/WebView frame: a DropShadow re-rasterises the whole live
         // content every repaint (major lag). The amber border gives definition instead.
@@ -1574,9 +1856,7 @@ public class VyomUI extends Application {
         double emitX = W / 2 + tx + orbR * 0.8, emitY = H / 2;
         if (first) animateOrb(tx, scale);
 
-        String btn = "-fx-background-color:rgba(10,6,3,0.72);-fx-text-fill:"+BRIGHT+";-fx-font-size:12px;"
-                   + "-fx-background-radius:18;-fx-border-color:"+AMBER+";-fx-border-width:1;-fx-border-radius:18;"
-                   + "-fx-cursor:hand;-fx-padding:3 9 3 9;";
+        String btn = glassBtn(AMBER);
         Button full  = new Button("⛶");         full.setStyle(btn);  full.setOnAction(e -> toggleFullscreen(mf));
         Button openb = new Button("⧉ browser"); openb.setStyle(btn); openb.setOnAction(e -> openBrowser(fileUrl));
         HBox row = new HBox(8, full, openb); row.setAlignment(Pos.CENTER_LEFT);
@@ -1599,7 +1879,8 @@ public class VyomUI extends Application {
         }
         VBox bar = new VBox(row);
         bar.setPadding(new Insets(6, 30, 8, 12));
-        bar.setStyle("-fx-background-color:rgba(8,4,2,0.62);-fx-background-radius:0 0 12 12;");
+        bar.setStyle("-fx-background-color: linear-gradient(to bottom, rgba(20,12,6,0.55) 0%, rgba(4,2,1,0.75) 100%);"
+                   + "-fx-background-radius:0 0 12 12;");
         bar.setOnMousePressed(e -> e.consume()); bar.setOnMouseClicked(e -> e.consume());
         BorderPane overlay = new BorderPane(); overlay.setPickOnBounds(false); overlay.setBottom(bar);
 
@@ -1611,7 +1892,8 @@ public class VyomUI extends Application {
         StackPane.setMargin(close, new Insets(6, 6, 0, 0));
         frame.setPadding(new Insets(pad));
         frame.setPrefSize(fw, fh); frame.setMaxSize(fw, fh); frame.setMinSize(fw, fh);
-        frame.setStyle("-fx-background-color:rgba(10,6,3,0.85);-fx-background-radius:14;"
+        frame.setStyle("-fx-background-color: linear-gradient(to bottom, rgba(30,18,10,0.88) 0%, rgba(10,6,3,0.85) 55%, rgba(4,2,1,0.92) 100%);"
+                     + "-fx-background-radius:14;"
                      + "-fx-border-color:"+AMBER+";-fx-border-width:1.5;-fx-border-radius:14;");
         // NO blur Effect on a media/WebView frame: a DropShadow re-rasterises the whole live
         // content every repaint (major lag). The amber border gives definition instead.
@@ -1716,15 +1998,14 @@ public class VyomUI extends Application {
         warn.setMaxWidth(Double.MAX_VALUE); warn.setAlignment(Pos.CENTER);
         warn.setOnMousePressed(e -> e.consume());
 
-        String btn = "-fx-background-color:rgba(10,6,3,0.72);-fx-text-fill:"+BRIGHT+";-fx-font-size:12px;"
-                   + "-fx-background-radius:18;-fx-border-color:"+RED+";-fx-border-width:1;-fx-border-radius:18;"
-                   + "-fx-cursor:hand;-fx-padding:3 9 3 9;";
+        String btn = glassBtn(RED);
         Button full  = new Button("⛶");        full.setStyle(btn); full.setOnAction(e -> toggleFullscreen(mf));
         Button reload= new Button("↻");        reload.setStyle(btn); reload.setOnAction(e -> { if (safeHtml[0] != null) eng.loadContent(safeHtml[0]); });
         HBox brow = new HBox(8, full, reload); brow.setAlignment(Pos.CENTER_LEFT);
         VBox bar = new VBox(brow);
         bar.setPadding(new Insets(6, 30, 8, 12));
-        bar.setStyle("-fx-background-color:rgba(8,4,2,0.62);-fx-background-radius:0 0 12 12;");
+        bar.setStyle("-fx-background-color: linear-gradient(to bottom, rgba(20,12,6,0.55) 0%, rgba(4,2,1,0.75) 100%);"
+                   + "-fx-background-radius:0 0 12 12;");
         bar.setOnMousePressed(e -> e.consume()); bar.setOnMouseClicked(e -> e.consume());
         BorderPane overlay = new BorderPane(); overlay.setPickOnBounds(false);
         overlay.setTop(warn); overlay.setBottom(bar);
@@ -1845,7 +2126,8 @@ public class VyomUI extends Application {
             try {
                 final org.cef.browser.CefBrowser browser = Chromium.get().newBrowser(target);
                 final java.awt.Component ui = browser.getUIComponent();
-                javax.swing.SwingUtilities.invokeLater(() -> buildNativeWebWindow(host, browser, ui, stageBox));
+                final boolean isGoldenEye = GoldenEye.isUrl(target);
+                javax.swing.SwingUtilities.invokeLater(() -> buildNativeWebWindow(host, browser, ui, stageBox, isGoldenEye));
                 Platform.runLater(dropToast);
             } catch (Throwable t) {
                 Platform.runLater(() -> { dropToast.run(); addMsg("VYOM", "Couldn't create the browser: " + t.getMessage()); });
@@ -1860,7 +2142,7 @@ public class VyomUI extends Application {
     /** Build the borderless native Chromium window (Swing/AWT), styled like a Vyom frame, hosting the
      *  heavyweight CEF browser component. Draggable by its bar; back/fwd/reload/close live in the bar.
      *  Must run on the Swing EDT (the CEF UI component is an AWT heavyweight). */
-    private void buildNativeWebWindow(String host, org.cef.browser.CefBrowser browser, java.awt.Component ui, double[] stageBox){
+    private void buildNativeWebWindow(String host, org.cef.browser.CefBrowser browser, java.awt.Component ui, double[] stageBox, boolean isGoldenEye){
         final java.awt.Color BG     = new java.awt.Color(10, 6, 3);
         final java.awt.Color BARBG  = new java.awt.Color(14, 9, 5);
         final java.awt.Color AMBERC = new java.awt.Color(224, 138, 42);
@@ -2086,8 +2368,18 @@ public class VyomUI extends Application {
 
         // add a switcher chip in the HUD for this window (name + ✕); remove it when the window closes.
         Platform.runLater(() -> addWebChip(host, win, browser));
+        if (isGoldenEye) goldenEyeWindows.add(win);
         win.addWindowListener(new java.awt.event.WindowAdapter(){
-            public void windowClosed(java.awt.event.WindowEvent e){ Platform.runLater(() -> removeWebChip(win)); }
+            public void windowClosed(java.awt.event.WindowEvent e){
+                Platform.runLater(() -> removeWebChip(win));
+                if (isGoldenEye) {
+                    goldenEyeWindows.remove(win);
+                    // last Golden Eye window closed -> stop the npm dev server we started.
+                    // Run off the AWT event thread so a slow SIGTERM never freezes the UI.
+                    if (goldenEyeWindows.isEmpty())
+                        new Thread(GoldenEye::shutdown, "GoldenEye-stop").start();
+                }
+            }
         });
     }
 
@@ -2107,7 +2399,7 @@ public class VyomUI extends Application {
     private void hideHud(){
         if (hudHidden) return; hudHidden = true;
         AGENTS_ACTIVE = false;   // stop the 4 agent render loops outright
-        for (Node nd : new Node[]{ hudTop, hudRail, hudBottom, orbColumn }){
+        for (Node nd : new Node[]{ hudTop, hudRail, hudBottom, orbColumn, leftTopBlock }){
             if (nd == null) continue;
             javafx.animation.FadeTransition ft = new javafx.animation.FadeTransition(Duration.millis(170), nd);
             ft.setToValue(0);
@@ -2124,6 +2416,7 @@ public class VyomUI extends Application {
         // 1) HUD chrome takes EXACTLY 4.0s: three overlapping 1.6s fades staggered 1.2s apart, last done at 4.0s.
         revealNode(hudTop,    0,    1600);   // top first
         revealNode(hudRail,   1200, 1600);   // then the right panels
+        revealNode(leftTopBlock, 1200, 1600); // and the left IDLE + backends in phase with the rail
         revealNode(hudBottom, 2400, 1600);   // then the input row -> done at 4.0s
         // 2) then the ORB blooms back from the star over 3.0s (4.0s -> 7.0s)
         javafx.animation.PauseTransition orbP = new javafx.animation.PauseTransition(Duration.millis(4000));
@@ -2420,8 +2713,15 @@ public class VyomUI extends Application {
                 //  - left: right edge of the agent rail (chips never sit on the agents)
                 //  - top: below the status bar;  bottom: above the input/backends cluster
                 double leftBound = 14;
-                if (orbColumn != null && orbColumn.isVisible() && orbColumn.isManaged())
-                    leftBound = orbColumn.getBoundsInParent().getMaxX() + 16;
+                // leftRail contains the IDLE + backends block AND the agent-orb column,
+                // so its right edge is the true "no-overlap" line for staging chips.
+                // Convert via scene coords - leftRail is nested inside the BorderPane so
+                // getBoundsInParent() would be relative to leftRail's parent, not scene.
+                if (leftRail != null && leftRail.isVisible() && leftRail.isManaged()) {
+                    javafx.geometry.Bounds sb = leftRail.localToScene(leftRail.getBoundsInLocal());
+                    javafx.geometry.Point2D p = fxLayer.sceneToLocal(sb.getMaxX(), 0);
+                    leftBound = p.getX() + 16;
+                }
                 double yTop = 84, yBot = H - 120;
                 try { if (hudTop    != null) yTop = hudTop.getBoundsInParent().getMaxY() + 20; } catch (Exception ignore) {}
                 try { if (hudBottom != null) yBot = hudBottom.getBoundsInParent().getMinY() - 20; } catch (Exception ignore) {}
@@ -2765,7 +3065,7 @@ public class VyomUI extends Application {
     private void resumeMicAfterMedia(){
         if (!mediaHoldsMic) return;
         mediaHoldsMic = false;
-        if (wake != null && wake.isRunning() && !cmdFocused) wake.setPaused(false);
+        if (wake != null && wake.isRunning() && !cmdFocused && !micMuted) wake.setPaused(false);
     }
 
     // mic ref-count: pause the mic when the FIRST audio frame opens, resume only when the LAST one closes.
@@ -2797,6 +3097,215 @@ public class VyomUI extends Application {
     private void dismissDetail(){
         if (detailPanel == null) return;
         StackPane p = detailPanel; detailPanel = null; burst(p);
+    }
+
+    // ============================ HELP overlay (commands + server controls) ============================
+
+    /** Native macOS menu bar: a Help menu + a Servers menu, projected into the system bar. */
+    private javafx.scene.control.MenuBar buildMenuBar(){
+        javafx.scene.control.MenuBar bar = new javafx.scene.control.MenuBar();
+        bar.setUseSystemMenuBar(true);   // macOS: render up in the system menu bar, not in the window
+
+        // ----- Help menu -----
+        javafx.scene.control.Menu help = new javafx.scene.control.Menu("Help");
+        javafx.scene.control.MenuItem commands = new javafx.scene.control.MenuItem("Vyom Commands & Help");
+        commands.setAccelerator(javafx.scene.input.KeyCombination.keyCombination("Shortcut+/"));
+        commands.setOnAction(e -> Platform.runLater(() -> { if (helpPanel == null) showHelp(); }));
+        javafx.scene.control.MenuItem closeHelp = new javafx.scene.control.MenuItem("Close Help Panel");
+        closeHelp.setOnAction(e -> Platform.runLater(this::dismissHelp));
+        javafx.scene.control.MenuItem muteWake = new javafx.scene.control.MenuItem("Toggle Wake Word (Hey Vyom)");
+        muteWake.setAccelerator(javafx.scene.input.KeyCombination.keyCombination("Shortcut+M"));
+        muteWake.setOnAction(e -> Platform.runLater(() -> setMicMuted(!micMuted)));
+        help.getItems().addAll(commands, muteWake, new javafx.scene.control.SeparatorMenuItem(), closeHelp);
+
+        // ----- Servers menu (start/stop, off-thread so the UI never blocks) -----
+        javafx.scene.control.Menu servers = new javafx.scene.control.Menu("Servers");
+        servers.getItems().addAll(
+            serverMenuItem("Start Ollama",       () -> ollama.ensureUp()),
+            serverMenuItem("Stop Ollama",        () -> ollama.shutdown()),
+            new javafx.scene.control.SeparatorMenuItem(),
+            serverMenuItem("Start Golden Eye",   GoldenEye::ensureUp),
+            serverMenuItem("Stop Golden Eye",    GoldenEye::shutdown),
+            new javafx.scene.control.SeparatorMenuItem(),
+            serverMenuItem("Restart Ollama",     () -> { ollama.shutdown(); ollama.ensureUp(); }),
+            serverMenuItem("Restart Golden Eye", () -> { GoldenEye.shutdown(); GoldenEye.ensureUp(); }));
+
+        bar.getMenus().addAll(help, servers);
+        return bar;
+    }
+
+    /** A menu item whose action runs on a background thread (start/stop can block for seconds). */
+    private javafx.scene.control.MenuItem serverMenuItem(String label, Runnable action){
+        javafx.scene.control.MenuItem mi = new javafx.scene.control.MenuItem(label);
+        mi.setOnAction(e -> {
+            log(label + "…");
+            new Thread(() -> { try { action.run(); } catch (Exception ignored) {}
+                Platform.runLater(() -> log(label + " done")); }, "srv-menu").start();
+        });
+        return mi;
+    }
+
+    private void toggleHelp(){ if (helpPanel != null) dismissHelp(); else showHelp(); }
+    private void dismissHelp(){ if (helpPanel == null) return; StackPane p = helpPanel; helpPanel = null; burst(p); }
+
+    /** The HELP overlay: a scrollable panel listing every key command + Start/Stop controls
+     *  for the background servers (Ollama, Golden Eye). Opens centered in the stage. */
+    private void showHelp(){
+        if (fxLayer == null || fxLayer.getWidth() <= 0) return;
+        dismissDetail();
+        if (helpPanel != null) { dismissHelp(); return; }
+
+        Label title = new Label("VYOM · HELP");
+        title.setStyle("-fx-font-size:14px;-fx-font-family:"+MONO+";-fx-text-fill:"+BRIGHT+";-fx-font-weight:bold;");
+        Label sub = mono("commands & servers · click ✕ or press Esc to close", 9, DIM);
+        Label close = mono("✕", 14, BRIGHT);
+        close.setCursor(Cursor.HAND); close.setOnMouseClicked(e -> { e.consume(); dismissHelp(); });
+        HBox head = new HBox(10, new VBox(1, title, sub), spacer(), close);
+        head.setAlignment(Pos.CENTER_LEFT);
+
+        VBox body = new VBox(14);
+        body.getChildren().add(helpCommandsSection());
+        body.getChildren().add(helpServersSection());
+
+        ScrollPane sp = new ScrollPane(body);
+        sp.setFitToWidth(true);
+        sp.setStyle("-fx-background:transparent;-fx-background-color:transparent;");
+        sp.setPannable(true);
+        sp.setPrefViewportHeight(420);
+        sp.setMaxHeight(460);
+
+        VBox content = new VBox(12, head, sp);
+        content.setAlignment(Pos.TOP_LEFT);
+
+        double pad = 18, w = 560;
+        StackPane frame = new StackPane(content);
+        StackPane.setAlignment(content, Pos.TOP_LEFT);
+        frame.setPadding(new Insets(pad));
+        frame.setMaxWidth(w + 2 * pad); frame.setPrefWidth(w + 2 * pad);
+        frame.setStyle("-fx-background-color:rgba(12,7,3,0.96);-fx-background-radius:16;"
+                     + "-fx-border-color:"+AMBER+";-fx-border-width:1.5;-fx-border-radius:16;");
+        frame.setEffect(glow(34, 0.5));
+        frame.setOpacity(0); frame.setScaleX(0.06); frame.setScaleY(0.06);
+        frame.setOnMouseClicked(javafx.scene.input.MouseEvent::consume);   // clicks inside stay open
+        double[] st = stageBounds();
+        frame.setLayoutX((st[0] + st[1]) / 2); frame.setLayoutY((st[2] + st[3]) / 2);   // temp
+        fxLayer.getChildren().add(frame);
+        helpPanel = frame;
+
+        Platform.runLater(() -> {
+            if (helpPanel != frame) return;
+            double[] s = stageBounds();
+            double fw = frame.getWidth(), fh = frame.getHeight();
+            double lx = Math.max(s[0], (s[0] + s[1]) / 2 - fw / 2);
+            double ly = Math.max(s[2], (s[2] + s[3]) / 2 - fh / 2);
+            frame.setLayoutX(lx); frame.setLayoutY(ly);
+            Timeline expand = new Timeline(new KeyFrame(Duration.millis(220),
+                new KeyValue(frame.scaleXProperty(), 1, Interpolator.EASE_BOTH),
+                new KeyValue(frame.scaleYProperty(), 1, Interpolator.EASE_BOTH),
+                new KeyValue(frame.opacityProperty(), 1, Interpolator.EASE_BOTH)));
+            expand.play();
+        });
+    }
+
+    /** COMMANDS section: curated groups of the key voice/text commands Vyom understands. */
+    private Node helpCommandsSection(){
+        VBox box = new VBox(6);
+        box.getChildren().add(helpSectionTitle("COMMANDS  (say “Hey Vyom …” or type)"));
+        String[][] groups = {
+            { "Web & cockpit",
+                "golden eye  /  gods eye  — open the Golden Gods Eye cockpit",
+                "web <url>  /  open <url>  — open a page in the Chromium engine",
+                "sandbox <url>  — view a suspicious page safely (scripts off)",
+                "check this link <url>  — scan a link for phishing/malware" },
+            { "Media",
+                "play <file/video>  — play a local or YouTube video in a frame",
+                "show <image/photo>  — display an image; “wallpaper”, “selfie”…",
+                "latest videos of <name>  — pull recent YouTube uploads" },
+            { "Info",
+                "what time  /  what's the date  — clock & calendar",
+                "read my screen  — OCR + describe what's on screen" },
+            { "Security (Kali)",
+                "crack <target>  — handshake/hash crack (evil-twin, wordlist…)",
+                "lab portal  — spin up the captive-portal lab" },
+            { "System",
+                "help  /  commands  — open this panel",
+                "LOCAL · KALI · PHONE chips — open a terminal on that machine" },
+        };
+        for (String[] g : groups){
+            box.getChildren().add(helpSubhead(g[0]));
+            for (int i = 1; i < g.length; i++) box.getChildren().add(helpLine(g[i]));
+        }
+        return box;
+    }
+
+    /** SERVERS section: live status + Start/Stop for each background server. */
+    private Node helpServersSection(){
+        VBox box = new VBox(8);
+        box.getChildren().add(helpSectionTitle("SERVERS  (start / stop)"));
+        box.getChildren().add(serverRow("Ollama  (local LLM)",
+            () -> ollama.isUp(),
+            () -> ollama.ensureUp(),
+            () -> ollama.shutdown()));
+        box.getChildren().add(serverRow("Golden Eye  (npm dev server)",
+            GoldenEye::isRunning,
+            GoldenEye::ensureUp,
+            GoldenEye::shutdown));
+        box.getChildren().add(helpLine("Chromium engine: " + (Chromium.get().ready() ? "ready" : "loads on first web.open (~150MB)")));
+        box.getChildren().add(helpLine("Voice (Whisper · Kokoro · Vaani): tied to the app; quit Vyom to stop."));
+        return box;
+    }
+
+    /** One server row: [dot] name … status  [▶ start] [■ stop]. Actions run off-thread. */
+    private HBox serverRow(String name, java.util.function.BooleanSupplier up,
+                           Runnable start, Runnable stop){
+        Circle sdot = new Circle(4);
+        Label nlbl = mono(name, 11, INK);
+        Label status = mono("…", 9, DIM);
+        Label startBtn = mono("▶ start", 10, OKGRN);
+        Label stopBtn  = mono("■ stop", 10, OFFRED);
+        startBtn.setCursor(Cursor.HAND); stopBtn.setCursor(Cursor.HAND);
+        String btnBase = "-fx-font-family:"+MONO+";-fx-font-size:10px;-fx-padding:3 9;-fx-background-radius:9;-fx-border-radius:9;-fx-cursor:hand;";
+        startBtn.setStyle(btnBase+"-fx-text-fill:"+OKGRN+";-fx-border-color:rgba(87,227,137,0.5);");
+        stopBtn.setStyle(btnBase+"-fx-text-fill:"+OFFRED+";-fx-border-color:rgba(224,96,58,0.5);");
+
+        Runnable refresh = () -> new Thread(() -> {
+            boolean isUp = false; try { isUp = up.getAsBoolean(); } catch (Exception ignored) {}
+            final boolean u = isUp;
+            Platform.runLater(() -> {
+                sdot.setFill(Color.web(u ? OKGRN : OFFRED)); sdot.setEffect(glow(8, 0.7));
+                status.setText(u ? "running" : "stopped");
+                status.setTextFill(Color.web(u ? OKGRN : DIM));
+            });
+        }, "srv-refresh").start();
+        refresh.run();
+
+        startBtn.setOnMouseClicked(e -> { e.consume(); status.setText("starting…"); status.setTextFill(Color.web(BRIGHT));
+            new Thread(() -> { try { start.run(); } catch (Exception ignored) {} refresh.run(); }, "srv-start").start(); });
+        stopBtn.setOnMouseClicked(e -> { e.consume(); status.setText("stopping…"); status.setTextFill(Color.web(BRIGHT));
+            new Thread(() -> { try { stop.run(); } catch (Exception ignored) {} refresh.run(); }, "srv-stop").start(); });
+
+        HBox row = new HBox(10, sdot, nlbl, spacer(), status, startBtn, stopBtn);
+        row.setAlignment(Pos.CENTER_LEFT);
+        row.setPadding(new Insets(6, 10, 6, 10));
+        row.setStyle(cardStyle());
+        return row;
+    }
+
+    private Label helpSectionTitle(String t){
+        Label l = new Label(t);
+        l.setStyle("-fx-font-size:11px;-fx-font-family:"+MONO+";-fx-text-fill:"+AMBER+";-fx-font-weight:bold;-fx-padding:4 0 2 0;");
+        return l;
+    }
+    private Label helpSubhead(String t){
+        Label l = new Label(t);
+        l.setStyle("-fx-font-size:10px;-fx-font-family:"+MONO+";-fx-text-fill:"+BRIGHT+";-fx-padding:4 0 0 0;");
+        return l;
+    }
+    private Label helpLine(String t){
+        Label l = new Label("  " + t);
+        l.setWrapText(true); l.setMaxWidth(520);
+        l.setStyle("-fx-font-size:10px;-fx-font-family:"+MONO+";-fx-text-fill:"+INK+";");
+        return l;
     }
 
     // ---------- live console frame: run a shell command inside Vyom (stream output + type input) ----------
@@ -3438,9 +3947,48 @@ public class VyomUI extends Application {
     }
     private boolean hasEnv(String k){ String v = Env.get(k); return v!=null && !v.isBlank(); }
 
+    /** Frosted-bubble fill (macOS Control-Center style): a soft milky warm interior with
+     *  only a whisper of top-to-bottom variance - no sharp specular band. Reads as
+     *  diffuse light through a puffy translucent bubble, not a flat glass pane. Alphas
+     *  kept low (~0.22-0.28) so the background actually shows through. */
+    private String glassFill(){
+        return "linear-gradient(to bottom,"
+             + " rgba(130,90,50,0.22) 0%,"       // warm milky top
+             + " rgba(95,62,32,0.24) 55%,"       // body
+             + " rgba(62,40,20,0.28) 100%)";     // slightly deeper base
+    }
+    /** Soft dual rim - no hard amber outer, just two warm-white hairlines. Reads as a
+     *  frosted bubble edge catching ambient light. */
+    private String glassBorder(int radius){
+        int inner = Math.max(radius - 1, 0);
+        return "-fx-border-color: rgba(255,232,200,0.22), rgba(255,220,180,0.12);"
+             + "-fx-border-width:1, 1;-fx-border-insets:0, 1;"
+             + "-fx-border-radius:"+radius+", "+inner+";";
+    }
+    /** Soft floating drop-shadow so bubble cards read as raised over the background. */
+    private DropShadow bubbleFloat(){
+        DropShadow d = new DropShadow();
+        d.setColor(Color.web(AMBER, 0.16));
+        d.setRadius(24); d.setOffsetY(5); d.setSpread(0.02);
+        return d;
+    }
     private String cardStyle(){
-        return "-fx-background-color:"+GLASS+";-fx-background-radius:16;"
-             + "-fx-border-color:"+STROKE+";-fx-border-radius:16;";
+        return "-fx-background-color:"+glassFill()+";-fx-background-radius:20;" + glassBorder(20);
+    }
+    /** Reusable glass button chrome (used by every media/browser/sandbox control bar).
+     *  Pass the ring color so alert variants (RED) stay distinguishable. */
+    private String glassBtn(String borderColor){
+        // Frosted-bubble button: soft milky warm body, warm-white dual rim.
+        // borderColor tints the outer ring so AMBER vs RED sandbox variants stay
+        // distinguishable at a glance.
+        return "-fx-background-color: linear-gradient(to bottom,"
+             + " rgba(130,90,50,0.28) 0%,"
+             + " rgba(85,55,28,0.32) 100%);"
+             + "-fx-text-fill:"+BRIGHT+";-fx-font-size:12px;"
+             + "-fx-background-radius:18;"
+             + "-fx-border-color:"+borderColor+", rgba(255,232,200,0.22);"
+             + "-fx-border-width:1, 1;-fx-border-insets:0, 1;-fx-border-radius:18, 17;"
+             + "-fx-cursor:hand;-fx-padding:3 9 3 9;";
     }
     private VBox titledCard(String title, Node content){
         Label t = mono(title, 9, DIM);
@@ -3448,7 +3996,7 @@ public class VyomUI extends Application {
         VBox box = new VBox(6, t, content);
         box.setPadding(new Insets(12));
         box.setStyle(cardStyle());
-        box.setEffect(glow(22,0.18));
+        box.setEffect(bubbleFloat());       // soft raised-bubble shadow
         return box;
     }
     private ScrollPane transparentScroll(Node content){
@@ -3471,14 +4019,28 @@ public class VyomUI extends Application {
         return h;
     }
     // shared chip styles: normal (burnt-orange) and a subtle warning tint for agent chips.
-    private String okPill(){ return "-fx-background-color:rgba(240,144,46,0.06);-fx-background-radius:11;-fx-border-color:"+STROKE+";-fx-border-radius:11;"; }
-    private String warnPill(){ return "-fx-background-color:rgba(224,96,58,0.10);-fx-background-radius:11;-fx-border-color:rgba(224,96,58,0.55);-fx-border-radius:11;"; }
+    private String okPill(){
+        return "-fx-background-color: linear-gradient(to bottom,"
+             + " rgba(130,90,50,0.20) 0%,"
+             + " rgba(95,62,32,0.22) 100%);"
+             + "-fx-background-radius:14;" + glassBorder(14);
+    }
+    private String warnPill(){
+        return "-fx-background-color: linear-gradient(to bottom,"
+             + " rgba(150,80,60,0.22) 0%,"
+             + " rgba(110,55,40,0.24) 100%);"
+             + "-fx-background-radius:14;"
+             + "-fx-border-color: rgba(255,180,150,0.28), rgba(255,220,200,0.14);"
+             + "-fx-border-width:1, 1;-fx-border-insets:0, 1;-fx-border-radius:14, 13;";
+    }
     private HBox chip(Node dot, Node label){
         HBox h = new HBox(6, dot, label);
         h.setAlignment(Pos.CENTER);
         h.setPadding(new Insets(4,10,4,8));
-        h.setStyle("-fx-background-color:rgba(240,144,46,0.06);-fx-background-radius:11;"
-                 +"-fx-border-color:"+STROKE+";-fx-border-radius:11;");
+        h.setStyle("-fx-background-color: linear-gradient(to bottom,"
+                 + " rgba(130,90,50,0.20) 0%,"
+                 + " rgba(95,62,32,0.22) 100%);"
+                 + "-fx-background-radius:14;" + glassBorder(14));
         return h;
     }
     private Label backendChip(String name){
@@ -3488,9 +4050,18 @@ public class VyomUI extends Application {
     }
     private void setChip(Node n, boolean on){
         Label l = (Label) n;
-        l.setStyle("-fx-font-size:10px;-fx-font-family:"+MONO+";-fx-padding:5 12;-fx-background-radius:12;-fx-border-radius:12;"
-            + (on ? "-fx-text-fill:"+BRIGHT+";-fx-background-color:rgba(240,144,46,0.12);-fx-border-color:"+STROKE+";"
-                  : "-fx-text-fill:#5c4526;-fx-background-color:transparent;-fx-border-color:rgba(240,144,46,0.12);"));
+        String base = "-fx-font-size:10px;-fx-font-family:"+MONO+";-fx-padding:5 12;-fx-background-radius:14;";
+        if (on) {
+            l.setStyle(base + "-fx-text-fill:"+BRIGHT+";"
+                + "-fx-background-color: linear-gradient(to bottom,"
+                + " rgba(150,105,60,0.26) 0%,"
+                + " rgba(115,75,40,0.28) 100%);"
+                + "-fx-border-color: rgba(255,232,200,0.28), rgba(255,220,180,0.14);"
+                + "-fx-border-width:1, 1;-fx-border-insets:0, 1;-fx-border-radius:14, 13;");
+        } else {
+            l.setStyle(base + "-fx-text-fill:#5c4526;-fx-background-color:transparent;"
+                + "-fx-border-color:rgba(240,144,46,0.12);-fx-border-radius:14;");
+        }
     }
     private Circle dot(String color){
         Circle c = new Circle(4, Color.web(color));
@@ -3504,9 +4075,13 @@ public class VyomUI extends Application {
         return d;
     }
     private String micStyle(boolean active){
-        String border = active ? BRIGHT : "rgba(240,144,46,0.5)";
-        String bg = active ? "rgba(240,144,46,0.18)" : "rgba(240,144,46,0.04)";
-        return "-fx-border-color:"+border+";-fx-border-radius:26;-fx-background-radius:26;-fx-background-color:"+bg+";"
+        String outer = active ? "rgba(255,178,90,0.65)" : "rgba(255,232,200,0.28)";
+        String bg = active
+            ? "linear-gradient(to bottom, rgba(180,120,70,0.38) 0%, rgba(140,90,50,0.40) 100%)"   // pressed - warmer/brighter bubble
+            : "linear-gradient(to bottom, rgba(130,90,50,0.22) 0%, rgba(90,58,30,0.24) 100%)";    // resting - cool milky bubble
+        return "-fx-border-color:"+outer+", rgba(255,232,200,0.16);"
+             + "-fx-border-width:1, 1;-fx-border-insets:0, 1;-fx-border-radius:26, 25;"
+             + "-fx-background-radius:26;-fx-background-color:"+bg+";"
              + "-fx-text-fill:"+(active?BRIGHT:AMBER)+";-fx-padding:12 30;-fx-font-size:13px;-fx-font-family:"+MONO+";-fx-cursor:hand;";
     }
     private void fadeIn(Node n){
