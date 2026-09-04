@@ -68,6 +68,10 @@ public class CloudModel {
         return new CloudModel(name, "MISTRAL_API_KEY",
             "https://api.mistral.ai/v1/chat/completions", id, false);
     }
+    public static CloudModel nvidiaOf(String name, String id) {   // NVIDIA NIM: OpenAI-compatible, forever-free
+        return new CloudModel(name, "NVIDIA_API_KEY",
+            "https://integrate.api.nvidia.com/v1/chat/completions", id, false);
+    }
 
     public static CloudModel groq() {
         return new CloudModel("groq", "GROQ_API_KEY",

@@ -116,7 +116,21 @@ public class VyomCore {
                 // OpenRouter (OPENROUTER_API_KEY): remaining strong :free models.
                 .addCloud(CloudModel.orOf("or-inkling-small", "thinkingmachines/inkling-small:free"))
                 .addCloud(CloudModel.orOf("or-laguna", "poolside/laguna-s-2.1:free"))
-                .addCloud(CloudModel.orOf("or-nemotron-nano", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"));
+                .addCloud(CloudModel.orOf("or-nemotron-nano", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"))
+                // ===== NVIDIA NIM (NVIDIA_API_KEY): forever-free, OpenAI-compatible. PRUNED to the models
+                // that actually answer on this free account - 47 of the 58 catalog entries return 404
+                // (listed but not served free) or time out, so only these verified-working ones are wired. =====
+                .addCloud(CloudModel.nvidiaOf("nv-gemma-4-31b-nim", "google/gemma-4-31b-it"))
+                .addCloud(CloudModel.nvidiaOf("nv-llama-3.2-11b-vision", "meta/llama-3.2-11b-vision-instruct"))
+                .addCloud(CloudModel.nvidiaOf("nv-muse-glimmer-30b", "meta/muse-glimmer-30b"))
+                .addCloud(CloudModel.nvidiaOf("nv-minimax-m3-nim", "minimaxai/minimax-m3"))
+                .addCloud(CloudModel.nvidiaOf("nv-mistral-nemotron", "mistralai/mistral-nemotron"))
+                .addCloud(CloudModel.nvidiaOf("nv-nemotron-super-120b", "nvidia/nemotron-3-super-120b-a12b"))
+                .addCloud(CloudModel.nvidiaOf("nv-nemotron-ultra-550b", "nvidia/nemotron-3-ultra-550b-a55b"))
+                .addCloud(CloudModel.nvidiaOf("nv-nemotron-lightning-30b", "nvidia/nemotron-3.5-lightning-30b-a3b"))
+                .addCloud(CloudModel.nvidiaOf("nv-gpt-oss-20b", "openai/gpt-oss-20b"))
+                .addCloud(CloudModel.nvidiaOf("nv-nemotron-nano-omni-30b", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"))
+                .addCloud(CloudModel.nvidiaOf("nv-laguna-xs-2.1", "poolside/laguna-xs-2.1"));
 
         // Prahari: background health watchdog. Advises the router only; safe defaults until its
         // first check, and the answer path (incl. local/14B) works even if it never runs.
