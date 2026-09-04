@@ -90,11 +90,19 @@ public final class GoldenEye {
         synchronized (SPAWN_LOCK) {
             if (anyPortUp() < 0 && (devProc == null || !devProc.isAlive())) {
                 try {
-                    devProc = new ProcessBuilder(npmBin(), "run", "dev")
+                    ProcessBuilder pb = new ProcessBuilder(npmBin(), "run", "dev")
                             .directory(dir.toFile())
                             .redirectErrorStream(true)
-                            .redirectOutput(LOG.toFile())
-                            .start();
+                            .redirectOutput(LOG.toFile());
+                    // When Vyom.app is launched via Finder/`open`, macOS gives it a minimal
+                    // PATH without Homebrew, so npm's own `#!/usr/bin/env node` shebang fails
+                    // with "env: node: No such file or directory". Prepend the brew/local bin
+                    // dirs so node (and any tool the dev script needs) is findable.
+                    java.util.Map<String, String> env = pb.environment();
+                    String path = env.getOrDefault("PATH", "");
+                    env.put("PATH", "/opt/homebrew/bin:/usr/local/bin:/opt/homebrew/sbin"
+                            + (path.isEmpty() ? "" : ":" + path));
+                    devProc = pb.start();
                 } catch (Exception ignored) {
                     devProc = null;
                     return false;
