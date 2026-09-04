@@ -158,7 +158,7 @@ public class VyomUI extends Application {
         StackPane node; final String kind;   // "photo" | "video" | "youtube"
         MediaPlayer player; WebView web;
         double ar = 16.0 / 9.0, cascade = 0;
-        boolean userPlaced = false, dragging = false, silent = false;   // silent: WebView with no audio (report) -> no mic ref-count
+        boolean userPlaced = false, dragging = false, silent = false, minimized = false;   // silent: WebView with no audio (report) -> no mic ref-count
         Region strip, grip; javafx.scene.Node controls; Button close;
         javafx.animation.PauseTransition idle;
         javafx.event.EventHandler<javafx.scene.input.MouseEvent> fsMove;
@@ -1587,9 +1587,11 @@ public class VyomUI extends Application {
             if (mp.getStatus() == MediaPlayer.Status.PLAYING) { mp.pause(); pp.setText("▶"); }
             else { mp.play(); pp.setText("⏸"); }
         });
+        Button minb = new Button("—");      minb.setStyle(btn);   // minimize to a corner player
         back.setOnAction(e -> seekRelative(mp, -10));
         fwd.setOnAction(e -> seekRelative(mp, +10));
         full.setOnAction(e -> toggleFullscreen(mf));
+        minb.setOnAction(e -> toggleMinimize(mf));
 
         Label time = new Label("0:00 / 0:00");
         time.setStyle("-fx-text-fill:"+INK+";-fx-font-family:"+MONO+";-fx-font-size:11px;");
@@ -1608,7 +1610,7 @@ public class VyomUI extends Application {
         seek.setOnMouseClicked(e -> { mp.seek(Duration.seconds(seek.getValue())); e.consume(); });   // click track -> seek
 
         Region spacer = new Region(); HBox.setHgrow(spacer, Priority.ALWAYS);
-        HBox row = new HBox(8, back, pp, fwd, spacer, time, full);
+        HBox row = new HBox(8, back, pp, fwd, spacer, time, minb, full);
         row.setAlignment(Pos.CENTER_LEFT);
         VBox bar = new VBox(4, seek, row);
         bar.setMaxWidth(Double.MAX_VALUE);
@@ -1773,9 +1775,10 @@ public class VyomUI extends Application {
         if (first) animateOrb(tx, scale);
 
         String btn = glassBtn(AMBER);
+        Button minb  = new Button("—");         minb.setStyle(btn);  minb.setOnAction(e -> toggleMinimize(mf));
         Button full  = new Button("⛶");         full.setStyle(btn);  full.setOnAction(e -> toggleFullscreen(mf));
         Button openb = new Button("⧉ browser"); openb.setStyle(btn); openb.setOnAction(e -> openBrowser(watchUrl));
-        HBox row = new HBox(8, full, openb); row.setAlignment(Pos.CENTER_LEFT);
+        HBox row = new HBox(8, minb, full, openb); row.setAlignment(Pos.CENTER_LEFT);
         VBox bar = new VBox(row);
         bar.setPadding(new Insets(6, 30, 8, 12));   // extra right pad so buttons clear the resize grip
         bar.setStyle("-fx-background-color: linear-gradient(to bottom, rgba(20,12,6,0.55) 0%, rgba(4,2,1,0.75) 100%);"
@@ -2975,6 +2978,30 @@ public class VyomUI extends Application {
         if (stage == null || mf == null) return;
         if (stage.isFullScreen()) stage.setFullScreen(false);      // exit whatever is fullscreen
         else { pendingFsFrame = mf; stage.setFullScreen(true); }    // -> global listener runs enterFsLayout(mf)
+    }
+
+    /** Minimize a media frame to a small player parked in the bottom-left (keeps playing);
+     *  click the frame or the minimize button again to restore. No-op in fullscreen. */
+    private void toggleMinimize(MediaFrame mf){
+        if (mf == null || mf.node == null) return;
+        if (stage != null && stage.isFullScreen()) { stage.setFullScreen(false); }
+        mf.minimized = !mf.minimized;
+        if (mf.minimized) {
+            double cw = 300, ch = cw / (mf.ar <= 0 ? 16.0/9.0 : mf.ar), pad = FRAME_PAD;
+            double fw = cw + 2 * pad, fh = ch + 2 * pad;
+            fitMediaTo(mf, cw, ch);
+            mf.node.setPrefSize(fw, fh); mf.node.setMaxSize(fw, fh); mf.node.setMinSize(fw, fh);
+            mf.node.setTranslateX(0); mf.node.setTranslateY(0);
+            double[] s = stageBounds();
+            mf.node.setLayoutX(Math.max(8, s[0] + 8));            // bottom-left, clear of the agent column edge
+            mf.node.setLayoutY(Math.max(8, s[3] - fh - 6));
+            mf.userPlaced = true;                                  // don't let auto-layout move it
+            mf.node.toFront();
+            if (frames.size() == 1) { orb.setTranslateX(0); animateOrb(0, 1); }   // give the orb the space back
+        } else {
+            mf.userPlaced = false;
+            positionFrame(mf);
+        }
     }
 
     private void enterFsLayout(MediaFrame mf){
