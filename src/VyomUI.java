@@ -326,6 +326,11 @@ public class VyomUI extends Application {
         // orb.width is bound AFTER rootStack exists (see below) so it can track
         // rootStack.width - railWidth. Height still tracks the container.
         orb.heightProperty().bind(orbHost.heightProperty());
+        // Canvas spans the full width (incl. the agent column), so bias the DRAWN orb
+        // right by ~half the agent column to center it in the open area, and shrink it a
+        // touch. Draw-space (not node transform), so media open/close never disturbs it.
+        orb.setCenterBiasX(90);
+        orb.setSizeScale(0.82);
 
         // ---------- TOP BAR: brand + global telemetry ----------
         Label brand = new Label("व्योम");
@@ -614,7 +619,8 @@ public class VyomUI extends Application {
         // (left edge at x=0), so its ring left extent = w/2 - R. Column is ~150px + gap.
         Runnable orbColumnGuard = () -> {
             double w = orb.getWidth(), h = orb.getHeight();
-            double orbLeftExtent = w / 2 - Math.min(w, h) * 0.306;
+            // drawn core = w/2 + biasX; ring radius = min(w,h)*0.28*sizeScale (matches Orb.draw)
+            double orbLeftExtent = (w / 2 + orb.centerBiasX()) - Math.min(w, h) * 0.28 * orb.sizeScale();
             boolean room = orbLeftExtent > 150 && (h <= 0 || h > 480);
             orbColumn.setVisible(room); orbColumn.setManaged(room);
         };
@@ -3681,8 +3687,10 @@ public class VyomUI extends Application {
     private double[] orbCoreFx(){
         try {
             if (orb != null && orb.getScene() != null && orb.getWidth() > 0) {
-                javafx.geometry.Bounds b = orb.localToScene(orb.getBoundsInLocal());
-                javafx.geometry.Point2D c = fxLayer.sceneToLocal((b.getMinX()+b.getMaxX())/2, (b.getMinY()+b.getMaxY())/2);
+                // the drawn core is at canvas-local (w/2 + biasX, h/2), NOT the bounds center
+                javafx.geometry.Point2D coreScene =
+                    orb.localToScene(orb.getWidth()/2 + orb.centerBiasX(), orb.getHeight()/2);
+                javafx.geometry.Point2D c = fxLayer.sceneToLocal(coreScene);
                 return new double[]{ c.getX(), c.getY() };
             }
         } catch (Exception ignore) {}

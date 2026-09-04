@@ -24,6 +24,14 @@ public class Orb extends Canvas {
     // behavior controller (separate file) drives all status animation
     private final OrbBehavior behavior = new OrbBehavior();
     public OrbBehavior behavior(){ return behavior; }
+    // Draw-space horizontal bias (px) and overall size scale. Bias shifts the drawn orb
+    // right so it centers in the open area (canvas spans the full width incl. the agent
+    // column); sizeScale shrinks it. Both are independent of the node's translate/scale.
+    private double biasX = 0, sizeScale = 1.0;
+    public void setCenterBiasX(double px){ this.biasX = px; }
+    public double centerBiasX(){ return biasX; }
+    public void setSizeScale(double s){ this.sizeScale = Math.max(0.1, s); }
+    public double sizeScale(){ return sizeScale; }
     public void setVoiceLevel(double v){ this.voiceLevel = Math.max(0,Math.min(1,v)); }
     public void setVoiceActive(boolean a){ this.voiceActive = a; if(!a) this.voiceLevel=0; }
     /** live tint: an RGB multiplier on the fire palette (mutated in place; reference stays final). */
@@ -259,8 +267,8 @@ public class Orb extends Canvas {
 
     private void draw(){
         double w=getWidth(), h=getHeight(); if (w<=0||h<=0) return;
-        double cx=w/2, cy=h/2;
-        double R=Math.min(w,h)*0.28;
+        double cx=w/2 + biasX, cy=h/2;
+        double R=Math.min(w,h)*0.28*sizeScale;
         g.clearRect(0,0,w,h);
 
         // COLLAPSED (browsing/unfocused): skip the whole pipeline, draw the cheap star -> near-zero GPU.
