@@ -2441,7 +2441,8 @@ public class VyomUI extends Application {
      *  discs fill, the emblems resolve in behind the sparks and the particles fade, so each agent "materialises". */
     private void agentParticleBirth(){
         if (fxLayer == null || orbColumn == null || agentOrbs == null) return;
-        double coreX = fxLayer.getWidth() / 2, coreY = fxLayer.getHeight() / 2;
+        double[] core0 = orbCoreFx();
+        double coreX = core0[0], coreY = core0[1];
         int G = agentOrbs.length;
         // each agent's centre + the radius of the disc its particles fill (in fxLayer coordinates)
         double[][] tgt = new double[G][2]; double[] arad = new double[G];
@@ -2541,7 +2542,7 @@ public class VyomUI extends Application {
         chip.setOnMouseReleased(e -> {
             chip.getProperties().put("dragging", Boolean.FALSE);
             double centerX = chip.getLayoutX() + chip.getLayoutBounds().getWidth() / 2;
-            double coreX = fxLayer.getWidth() / 2;
+            double coreX = orbCoreFx()[0];
             double orbR  = Math.min(fxLayer.getWidth(), fxLayer.getHeight()) * 0.306;
             if (moved[0] && centerX > coreX + orbR * 0.55) {
                 // DROPPED ON THE ORB'S RIGHT -> close this window: string snaps back to the core, icon bursts into
@@ -2633,7 +2634,8 @@ public class VyomUI extends Application {
     private void dissolveWebChip(Node chip, javafx.scene.shape.Polyline tether){
         if (fxLayer == null) return;
         double W = fxLayer.getWidth(), H = fxLayer.getHeight();
-        final double coreX = W / 2, coreY = H / 2;
+        double[] core = orbCoreFx();
+        final double coreX = core[0], coreY = core[1];
         final double cxC = chip.getLayoutX() + chip.getLayoutBounds().getWidth() / 2;
         final double cyC = chip.getLayoutY() + chip.getLayoutBounds().getHeight() / 2;
         chip.setVisible(false);   // the chip "becomes" the particles below
@@ -2725,7 +2727,8 @@ public class VyomUI extends Application {
                 double yTop = 84, yBot = H - 120;
                 try { if (hudTop    != null) yTop = hudTop.getBoundsInParent().getMaxY() + 20; } catch (Exception ignore) {}
                 try { if (hudBottom != null) yBot = hudBottom.getBoundsInParent().getMinY() - 20; } catch (Exception ignore) {}
-                double coreX = cx, coreY = H / 2;                            // the orb's bright core = tether anchor
+                double[] core = orbCoreFx();
+                double coreX = core[0], coreY = core[1];                     // the orb's REAL bright core = tether anchor
                 int n = webChips.size(), i = 0;
                 for (java.util.Map.Entry<javax.swing.JFrame, Node> en : webChips.entrySet()){
                     Node chip = en.getValue();
@@ -3529,6 +3532,21 @@ public class VyomUI extends Application {
      * lives in that open area) but never the HUD panels. Returns [contentW, contentH, cx, cy, pad].
      */
     /** [stageL, stageR, stageT, stageB] - the open area between the HUD panels, clamped to the window. */
+    /** The orb's actual bright-core center in fxLayer coordinates. The orb is inset from
+     *  the left (LEFT_RESERVE) and shifted between the agent column and the rail, so it is
+     *  NOT at W/2 - compute it from the orb Canvas's real scene bounds (also picks up any
+     *  animateOrb translate). Falls back to the fxLayer center if the orb isn't laid out. */
+    private double[] orbCoreFx(){
+        try {
+            if (orb != null && orb.getScene() != null && orb.getWidth() > 0) {
+                javafx.geometry.Bounds b = orb.localToScene(orb.getBoundsInLocal());
+                javafx.geometry.Point2D c = fxLayer.sceneToLocal((b.getMinX()+b.getMaxX())/2, (b.getMinY()+b.getMaxY())/2);
+                return new double[]{ c.getX(), c.getY() };
+            }
+        } catch (Exception ignore) {}
+        return new double[]{ fxLayer.getWidth()/2, fxLayer.getHeight()/2 };
+    }
+
     private double[] stageBounds(){
         double W = fxLayer.getWidth(), H = fxLayer.getHeight();
         double gap = 18;
