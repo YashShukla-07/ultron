@@ -48,6 +48,27 @@ public class CloudModel {
             "https://api.anthropic.com/v1/messages", "claude-sonnet-5", false, true);
     }
 
+    // ---- generic FREE-model helpers: wire many models on ONE provider key without a factory each.
+    //      (name, modelId) -> a CloudModel on that provider's OpenAI/Gemini-shaped endpoint. All the extra
+    //      free models below the hand-written factories go through these. A wrong/absent id is caught by
+    //      probe() (returns -2) and benched by Prahari, so a stale id is dead weight, never a crash. ----
+    public static CloudModel geminiOf(String name, String id) {
+        return new CloudModel(name, "GEMINI_API_KEY",
+            "https://generativelanguage.googleapis.com/v1beta/models/" + id + ":generateContent", id, true);
+    }
+    public static CloudModel groqOf(String name, String id) {
+        return new CloudModel(name, "GROQ_API_KEY",
+            "https://api.groq.com/openai/v1/chat/completions", id, false);
+    }
+    public static CloudModel orOf(String name, String id) {
+        return new CloudModel(name, "OPENROUTER_API_KEY",
+            "https://openrouter.ai/api/v1/chat/completions", id, false);
+    }
+    public static CloudModel mistralOf(String name, String id) {
+        return new CloudModel(name, "MISTRAL_API_KEY",
+            "https://api.mistral.ai/v1/chat/completions", id, false);
+    }
+
     public static CloudModel groq() {
         return new CloudModel("groq", "GROQ_API_KEY",
             "https://api.groq.com/openai/v1/chat/completions", "openai/gpt-oss-120b", false);
@@ -89,6 +110,46 @@ public class CloudModel {
         return new CloudModel("or-qwen", "OPENROUTER_API_KEY",
             "https://openrouter.ai/api/v1/chat/completions", "z-ai/glm-5.2:free", false);
     }
+    // --- extra FREE models found live (Sept 2026), reusing the existing Groq/OpenRouter keys. All are
+    //     free-tier and rate-limited; the 429 cooldown benches any that throttle, so they only deepen the
+    //     bench and never block. IDs pulled from the providers' live model lists (valid at wiring time). ---
+    public static CloudModel groqQwen36() {     // Groq free key - Qwen3.6 27B (fast general, sibling of 3.8)
+        return new CloudModel("groq-qwen36", "GROQ_API_KEY",
+            "https://api.groq.com/openai/v1/chat/completions", "qwen/qwen3.6-27b", false);
+    }
+    public static CloudModel orLightning() {    // OpenRouter free - NVIDIA Nemotron 3.5 Lightning (1M ctx, fast)
+        return new CloudModel("or-lightning", "OPENROUTER_API_KEY",
+            "https://openrouter.ai/api/v1/chat/completions", "nvidia/nemotron-3.5-lightning:free", false);
+    }
+    public static CloudModel orMinimax27() {    // OpenRouter free - MiniMax M2.7 (196k)
+        return new CloudModel("or-minimax27", "OPENROUTER_API_KEY",
+            "https://openrouter.ai/api/v1/chat/completions", "minimax/minimax-m2.7:free", false);
+    }
+    public static CloudModel orGemmaFlash() {   // OpenRouter free - Gemma 4 26B A4B (MoE, faster than 31B)
+        return new CloudModel("or-gemma-flash", "OPENROUTER_API_KEY",
+            "https://openrouter.ai/api/v1/chat/completions", "google/gemma-4-26b-a4b-it:free", false);
+    }
+    public static CloudModel orNorthCode() {    // OpenRouter free - Cohere North Mini Code (code specialist)
+        return new CloudModel("or-north-code", "OPENROUTER_API_KEY",
+            "https://openrouter.ai/api/v1/chat/completions", "cohere/north-mini-code:free", false);
+    }
+    public static CloudModel orInkling() {      // OpenRouter free - Thinking Machines Inkling (1M ctx)
+        return new CloudModel("or-inkling", "OPENROUTER_API_KEY",
+            "https://openrouter.ai/api/v1/chat/completions", "thinkingmachines/inkling:free", false);
+    }
+    public static CloudModel orLing() {         // OpenRouter free - Ling 3.0 Flash (very fast)
+        return new CloudModel("or-ling", "OPENROUTER_API_KEY",
+            "https://openrouter.ai/api/v1/chat/completions", "inclusionai/ling-3.0-flash-fin:free", false);
+    }
+    public static CloudModel orAuto() {         // OpenRouter free - meta router that auto-picks a free model
+        return new CloudModel("or-auto", "OPENROUTER_API_KEY",
+            "https://openrouter.ai/api/v1/chat/completions", "openrouter/free", false);
+    }
+    public static CloudModel orLfm() {          // OpenRouter free - Liquid LFM 2.5 (tiny, instant)
+        return new CloudModel("or-lfm", "OPENROUTER_API_KEY",
+            "https://openrouter.ai/api/v1/chat/completions", "liquid/lfm-2.5-2.6b:free", false);
+    }
+
     public static CloudModel gemini() {
         return new CloudModel("gemini", "GEMINI_API_KEY",
             "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent",

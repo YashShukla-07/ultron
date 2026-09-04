@@ -71,7 +71,52 @@ public class VyomCore {
                 .addCloud(CloudModel.orQwen())
                 .addCloud(CloudModel.openrouterSuper())
                 .addCloud(CloudModel.openrouterUltra())
-                .addCloud(CloudModel.openrouterGemma());
+                .addCloud(CloudModel.openrouterGemma())
+                // Extra FREE models found live (Sept 2026) - reuse the same Groq/OpenRouter keys, so they
+                // light up automatically for whichever keys are set and deepen the council + fallback bench.
+                .addCloud(CloudModel.groqQwen36())
+                .addCloud(CloudModel.orLightning())
+                .addCloud(CloudModel.orMinimax27())
+                .addCloud(CloudModel.orGemmaFlash())
+                .addCloud(CloudModel.orNorthCode())
+                .addCloud(CloudModel.orInkling())
+                .addCloud(CloudModel.orLing())
+                .addCloud(CloudModel.orAuto())
+                .addCloud(CloudModel.orLfm())
+                // ===== Broad FREE roster (verified live Sept 2026) - ALL on the same four keys, no new
+                // signups. Each lights up only if its provider key is set; a wrong/absent id is benched by
+                // Prahari's probe, so the roster degrades gracefully to whatever keys you actually have. =====
+                // Google (GEMINI_API_KEY): the free Gemini/Gemma family - flash tiers + a real pro reasoner.
+                .addCloud(CloudModel.geminiOf("gemini-3.8", "gemini-3.8-flash"))
+                .addCloud(CloudModel.geminiOf("gemini-3.7", "gemini-3.7-flash"))
+                .addCloud(CloudModel.geminiOf("gemini-3.5", "gemini-3.5-flash"))
+                .addCloud(CloudModel.geminiOf("gemini-3.5-lite", "gemini-3.5-flash-lite"))
+                .addCloud(CloudModel.geminiOf("gemini-3.1-lite", "gemini-3.1-flash-lite"))
+                .addCloud(CloudModel.geminiOf("gemini-3-flash", "gemini-3-flash-preview"))
+                .addCloud(CloudModel.geminiOf("gemini-2.5", "gemini-2.5-flash"))
+                .addCloud(CloudModel.geminiOf("gemini-2.5-lite", "gemini-2.5-flash-lite"))
+                .addCloud(CloudModel.geminiOf("gemini-2.5-pro", "gemini-2.5-pro"))
+                .addCloud(CloudModel.geminiOf("gemini-3.1-pro", "gemini-3.1-pro-preview"))
+                .addCloud(CloudModel.geminiOf("gemini-flash", "gemini-flash-latest"))
+                .addCloud(CloudModel.geminiOf("gemma4", "gemma-4-31b-it"))
+                .addCloud(CloudModel.geminiOf("gemma4-flash", "gemma-4-26b-a4b-it"))
+                // Mistral (MISTRAL_API_KEY): medium, magistral (reasoning), ministral tiers, codestral (code).
+                .addCloud(CloudModel.mistralOf("mistral-medium", "mistral-medium-latest"))
+                .addCloud(CloudModel.mistralOf("mistral-medium-3.5", "mistral-medium-3.5"))
+                .addCloud(CloudModel.mistralOf("magistral", "magistral-medium-latest"))
+                .addCloud(CloudModel.mistralOf("magistral-small", "magistral-small-latest"))
+                .addCloud(CloudModel.mistralOf("ministral-14b", "ministral-14b-latest"))
+                .addCloud(CloudModel.mistralOf("ministral-8b", "ministral-8b-latest"))
+                .addCloud(CloudModel.mistralOf("ministral-3b", "ministral-3b-latest"))
+                .addCloud(CloudModel.mistralOf("codestral", "codestral-latest"))
+                // Groq (GROQ_API_KEY): the agentic Compound systems (built-in tools) + Allam (Arabic expert).
+                .addCloud(CloudModel.groqOf("groq-compound", "groq/compound"))
+                .addCloud(CloudModel.groqOf("groq-compound-mini", "groq/compound-mini"))
+                .addCloud(CloudModel.groqOf("groq-allam", "allam-2-7b"))
+                // OpenRouter (OPENROUTER_API_KEY): remaining strong :free models.
+                .addCloud(CloudModel.orOf("or-inkling-small", "thinkingmachines/inkling-small:free"))
+                .addCloud(CloudModel.orOf("or-laguna", "poolside/laguna-s-2.1:free"))
+                .addCloud(CloudModel.orOf("or-nemotron-nano", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"));
 
         // Prahari: background health watchdog. Advises the router only; safe defaults until its
         // first check, and the answer path (incl. local/14B) works even if it never runs.

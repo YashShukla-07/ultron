@@ -20,10 +20,14 @@ import java.util.List;
  */
 public class Council {
 
-    /** distinct seats: different lead models per role so the answer is checked by different reasoners. */
-    private static final List<String> PROPOSE_ORDER  = List.of("groq", "gemini", "mistral", "or-deepseek");
-    private static final List<String> CRITIQUE_ORDER = List.of("or-deepseek", "gemini-pro", "groq", "or-super", "mistral");
-    // the chair uses the sharpest-first planning order (Claude leads when keyed).
+    // Distinct seats by DESIGN: each role leads with a different model family, so the debate is a real
+    // cross-check instead of one family marking its own work. The chair (CloudPicker.planOrder) leads with
+    // Groq's gpt-oss-120b, so the proposer leads with MiniMax-M3 and the critic with GLM-5.2 / Nemotron -
+    // three different families in the three seats. Each is just a preference order; askClouds falls through
+    // to whatever key is actually available, so the seats degrade gracefully on a thinner keyset.
+    private static final List<String> PROPOSE_ORDER  = List.of("or-deepseek", "gemini-2.5-pro", "or-minimax27", "mistral-medium", "or-gemma-flash");
+    private static final List<String> CRITIQUE_ORDER = List.of("or-qwen", "magistral", "or-super", "gemini-3.1-pro", "or-lightning");
+    // the chair uses the sharpest-first planning order (Claude leads when keyed, else gpt-oss-120b).
 
     private static final int MAX_INSIGHTS = 20;
 
