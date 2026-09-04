@@ -6,39 +6,144 @@ import java.nio.file.Paths;
 
 /**
  * Golden Eye — the Golden Gods Eye cockpit (Desktop/golden_gods_eye).
- * Opens at http://127.0.0.1:4000. If nothing is listening, starts {@code npm run dev} once.
+ *
+ * <p>Auto lifecycle:
+ * <ul>
+ *   <li>{@link #ensureUp()} — starts {@code npm run dev} if nothing is serving, then
+ *       BLOCKS polling a set of common dev-server ports until one accepts a connection
+ *       (Vite defaults to 5173, but the project may be pinned to 4000/3000/etc; whichever
+ *       binds first is used). Returns true on success. Blocks up to {@link #BOOT_TIMEOUT_MS}.</li>
+ *   <li>{@link #url()} — the URL that {@link #ensureUp()} actually resolved to
+ *       (http://127.0.0.1:&lt;detected-port&gt;). Never call before {@link #ensureUp()}.</li>
+ *   <li>{@link #shutdown()} — kills the dev server IFF we started it (pre-existing user
+ *       processes are left alone). Wired as a JVM shutdown hook too so nothing leaks on
+ *       an abrupt Vyom exit.</li>
+ * </ul>
  */
 public final class GoldenEye {
 
-    public static final String URL = "http://127.0.0.1:4000";
+    /** Nominal URL used by FastRouter etc. Real URL after startup is via {@link #url()}. */
+    public static final String URL = "http://127.0.0.1:5173";
 
-    private static volatile boolean started;
+    /**
+     * Candidate ports Vite / Next / whatever might bind to. First one to accept a
+     * connection wins. 5173 first because that's Vite's default and matches what the
+     * user's golden_gods_eye actually serves out of the box.
+     */
+    private static final int[] CANDIDATE_PORTS = { 5173, 4000, 4173, 3000, 5174, 8080 };
+
+    /** How long ensureUp() will wait for a dev server to accept connections. */
+    private static final long BOOT_TIMEOUT_MS = 20_000;
+
+    /** Log file for npm run dev output - was DISCARDed before, hiding all failures. */
+    public static final Path LOG = Paths.get(System.getProperty("java.io.tmpdir"), "vyom-golden-eye.log");
+
+    private static final Object SPAWN_LOCK = new Object();
+
+    /** The npm process WE spawned. Null if we didn't start it (already up, or spawn failed). */
+    private static volatile Process devProc;
+
+    /** Port the currently-serving dev server bound to; -1 until ensureUp() succeeds. */
+    private static volatile int activePort = -1;
+
+    static {
+        // Kill our npm even if Vyom exits abruptly (Cmd-Q, kill, crash).
+        Runtime.getRuntime().addShutdownHook(new Thread(GoldenEye::shutdown, "GoldenEye-shutdown"));
+    }
 
     private GoldenEye() {}
 
+    /** True if the URL looks like it points to a Golden Eye dev server on any known port. */
     public static boolean isUrl(String url) {
         if (url == null) return false;
         String u = url.toLowerCase();
-        return u.contains("127.0.0.1:4000") || u.contains("localhost:4000")
-                || u.contains("127.0.0.1:4173") || u.contains("localhost:4173");
+        for (int p : CANDIDATE_PORTS) {
+            if (u.contains("127.0.0.1:" + p) || u.contains("localhost:" + p)) return true;
+        }
+        return false;
     }
 
-    /** Best-effort: if port 4000 is down, spawn the cockpit in the background. Never blocks long. */
-    public static void ensureUp() {
-        if (portUp(4000)) return;
-        if (started) return;
+    /** The URL ensureUp() resolved to. Only valid AFTER ensureUp() returns true. */
+    public static String url() {
+        int p = activePort;
+        return p > 0 ? "http://127.0.0.1:" + p : URL;
+    }
+
+    /** Quick non-blocking-ish check (a few short TCP probes): is a dev server serving now? */
+    public static boolean isRunning() { return anyPortUp() > 0; }
+
+    /** Did WE start the current dev server (vs. the user having it up already)? */
+    public static boolean startedByUs() { Process p = devProc; return p != null && p.isAlive(); }
+
+    /**
+     * Ensure the cockpit is serving. Blocks the calling thread until any candidate port
+     * responds or the timeout hits. Returns true on success. Do NOT call from FX/AWT.
+     */
+    public static boolean ensureUp() {
+        int p = anyPortUp();
+        if (p > 0) { activePort = p; return true; }
+
         Path dir = root();
-        if (dir == null || !Files.isDirectory(dir)) return;
-        started = true;
-        try {
-            new ProcessBuilder(npmBin(), "run", "dev")
-                    .directory(dir.toFile())
-                    .redirectErrorStream(true)
-                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                    .start();
-        } catch (Exception ignored) {
-            started = false;
+        if (dir == null || !Files.isDirectory(dir)) return false;
+
+        // Serialise spawns: two near-simultaneous calls must not launch two npms.
+        synchronized (SPAWN_LOCK) {
+            if (anyPortUp() < 0 && (devProc == null || !devProc.isAlive())) {
+                try {
+                    devProc = new ProcessBuilder(npmBin(), "run", "dev")
+                            .directory(dir.toFile())
+                            .redirectErrorStream(true)
+                            .redirectOutput(LOG.toFile())
+                            .start();
+                } catch (Exception ignored) {
+                    devProc = null;
+                    return false;
+                }
+            }
         }
+
+        // Poll every 250ms until ANY candidate port responds or timeout.
+        long deadline = System.currentTimeMillis() + BOOT_TIMEOUT_MS;
+        while (System.currentTimeMillis() < deadline) {
+            int up = anyPortUp();
+            if (up > 0) { activePort = up; return true; }
+            try { Thread.sleep(250); }
+            catch (InterruptedException ie) { Thread.currentThread().interrupt(); return false; }
+        }
+        int up = anyPortUp();
+        if (up > 0) { activePort = up; return true; }
+        return false;
+    }
+
+    /**
+     * Kill the dev server IFF we started it. No-op if someone else's dev server is up
+     * (we only touch a process we spawned). Kills descendants too - npm intercepts SIGTERM
+     * and doesn't always propagate to its vite/next child.
+     */
+    public static void shutdown() {
+        Process p;
+        synchronized (SPAWN_LOCK) {
+            p = devProc;
+            devProc = null;
+            activePort = -1;
+        }
+        if (p == null) return;
+        try { p.descendants().forEach(ph -> { try { ph.destroy(); } catch (Exception ignored) {} }); }
+        catch (Exception ignored) {}
+        try { p.destroy(); } catch (Exception ignored) {}
+        try {
+            if (!p.waitFor(1500, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                try { p.descendants().forEach(ph -> { try { ph.destroyForcibly(); } catch (Exception ignored) {} }); }
+                catch (Exception ignored) {}
+                try { p.destroyForcibly(); } catch (Exception ignored) {}
+            }
+        } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+    }
+
+    /** First candidate port that accepts a TCP connect, or -1 if none. */
+    private static int anyPortUp() {
+        for (int p : CANDIDATE_PORTS) if (portUp(p)) return p;
+        return -1;
     }
 
     private static String npmBin() {

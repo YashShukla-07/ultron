@@ -20,6 +20,22 @@ public class WebOpenTool implements Tool {
         String raw = u.toString().strip();
         if (raw.isEmpty()) return ToolResult.fail("empty url");
 
+        // Golden Eye special-case FIRST: block until the dev server is actually up, then
+        // build the marker with the RESOLVED URL (port might be 5173, 4000, etc - GoldenEye
+        // auto-detects whichever port the dev server ends up binding to).
+        String first = raw.split("[\\s,]+")[0].strip();
+        boolean isGolden = GoldenEye.isUrl(first) || GoldenEye.isUrl(raw);
+        if (isGolden) {
+            if (!GoldenEye.ensureUp()) {
+                return ToolResult.fail(
+                    "Golden Eye dev server didn't come up. Check " + GoldenEye.LOG
+                    + " for npm errors, or start it manually: "
+                    + "cd ~/Desktop/golden_gods_eye && npm run dev");
+            }
+            // Rewrite the request to use the port the server actually bound to.
+            raw = GoldenEye.url();
+        }
+
         // Accept several URLs in one go (space- or comma-separated) -> one Chromium window each.
         StringBuilder out = new StringBuilder();
         int n = 0;
@@ -31,8 +47,6 @@ public class WebOpenTool implements Tool {
             n++;
         }
         if (n == 0) return ToolResult.fail("no usable url");
-        String first = raw.split("[\\s,]+")[0].strip();
-        if (GoldenEye.isUrl(first) || GoldenEye.isUrl(raw)) GoldenEye.ensureUp();
         return ToolResult.ok(out.toString().stripTrailing());
     }
 }
