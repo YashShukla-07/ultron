@@ -1463,7 +1463,7 @@ public class VyomUI extends Application {
             double cascade = cascadeFor();
             double scale = 0.60, tx = -W * 0.30;
             double orbR  = Math.min(W, H) * 0.34 * scale;
-            double emitX = W / 2 + tx + orbR * 0.8, emitY = H / 2;
+            double[] ec = orbCoreFx(); double emitX = ec[0], emitY = ec[1];
             if (first) animateOrb(tx, scale);            // shift the orb aside only for the first frame
 
             ImageView iv = new ImageView(img);
@@ -1575,7 +1575,7 @@ public class VyomUI extends Application {
         double cascade = cascadeFor();
         double scale = 0.60, tx = -W * 0.30;
         double orbR = Math.min(W, H) * 0.34 * scale;
-        double emitX = W / 2 + tx + orbR * 0.8, emitY = H / 2;
+        double[] ec = orbCoreFx(); double emitX = ec[0], emitY = ec[1];
         if (first) animateOrb(tx, scale);
 
         // ---- playback controls (burnt-orange). Each consumes its own clicks; the VIDEO frame itself has
@@ -1774,7 +1774,7 @@ public class VyomUI extends Application {
         double cascade = cascadeFor();
         double scale = 0.60, tx = -W * 0.30;
         double orbR = Math.min(W, H) * 0.34 * scale;
-        double emitX = W / 2 + tx + orbR * 0.8, emitY = H / 2;
+        double[] ec = orbCoreFx(); double emitX = ec[0], emitY = ec[1];
         if (first) animateOrb(tx, scale);
 
         String btn = glassBtn(AMBER);
@@ -1862,7 +1862,7 @@ public class VyomUI extends Application {
         double cascade = cascadeFor();
         double scale = 0.60, tx = -W * 0.30;
         double orbR = Math.min(W, H) * 0.34 * scale;
-        double emitX = W / 2 + tx + orbR * 0.8, emitY = H / 2;
+        double[] ec = orbCoreFx(); double emitX = ec[0], emitY = ec[1];
         if (first) animateOrb(tx, scale);
 
         String btn = glassBtn(AMBER);
@@ -1997,7 +1997,7 @@ public class VyomUI extends Application {
         double cascade = cascadeFor();
         double scale = 0.60, tx = -W * 0.30;
         double orbR = Math.min(W, H) * 0.34 * scale;
-        double emitX = W / 2 + tx + orbR * 0.8, emitY = H / 2;
+        double[] ec = orbCoreFx(); double emitX = ec[0], emitY = ec[1];
         if (first) animateOrb(tx, scale);
 
         // top warning banner
@@ -3658,9 +3658,14 @@ public class VyomUI extends Application {
     }
 
     /** animate the orb node (Canvas) - shift and scale, eased. */
+    /** Orb transition when media opens/closes. The horizontal shift is DISABLED (always
+     *  re-centers to 0): the old tx=-W*0.30 was tuned for the old centered-orb layout and,
+     *  with the current fluid layout, threw the orb half off-screen and got stranded there
+     *  after fullscreen/minimize. The orb now stays put; video simply opens over it. Only
+     *  the gentle scale is kept. */
     private void animateOrb(double tx, double scale){
         TranslateTransition tt = new TranslateTransition(Duration.millis(520), orb);
-        tt.setToX(tx); tt.setInterpolator(Interpolator.EASE_BOTH); tt.play();
+        tt.setToX(0); tt.setInterpolator(Interpolator.EASE_BOTH); tt.play();   // never shift horizontally
         ScaleTransition sc = new ScaleTransition(Duration.millis(520), orb);
         sc.setToX(scale); sc.setToY(scale); sc.setInterpolator(Interpolator.EASE_BOTH); sc.play();
     }
@@ -3744,7 +3749,7 @@ public class VyomUI extends Application {
         mf.node.setTranslateX(0); mf.node.setTranslateY(0);
         mf.node.setLayoutX(Math.max(0, Math.min(cx - fw / 2 - mf.cascade, Math.max(0, W - fw))));
         mf.node.setLayoutY(Math.max(0, Math.min(cy - fh / 2 + mf.cascade, Math.max(0, H - fh))));
-        if (frames.size() == 1) orb.setTranslateX(-W * 0.30);
+        orb.setTranslateX(0);   // never shift the orb off-center (see animateOrb)
     }
 
     /** keep a user-placed frame at its size/spot, clamped into the window. */
