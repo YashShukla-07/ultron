@@ -575,6 +575,14 @@ public class VoiceOutput {
 
     public void stop() { cutPlayback(true); }
 
+    /** Kill the TTS sidecar daemons (Kokoro + Qwen). Called explicitly on app quit before
+     *  Chromium's Runtime.halt() skips the JVM shutdown hooks. Idempotent. */
+    public void shutdownDaemons() {
+        try { killKokoro(); } catch (Throwable ignore) {}
+        try { killKokoroPre(); } catch (Throwable ignore) {}
+        try { killQwen(); } catch (Throwable ignore) {}
+    }
+
     private void cutPlayback(boolean userAbort) {
         cancel = true;
         parked = false;

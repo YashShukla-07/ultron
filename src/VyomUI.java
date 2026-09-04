@@ -4260,7 +4260,19 @@ public class VyomUI extends Application {
     private Region spacer(){ Region r=new Region(); HBox.setHgrow(r, Priority.ALWAYS); return r; }
 
     @Override
-    public void stop(){ if (wake != null) wake.stop(); ollama.shutdown(); Chromium.get().shutdown(); }
+    public void stop(){
+        // Run ALL child-process cleanup EXPLICITLY here, because Chromium.shutdown() may call
+        // Runtime.halt(0) (to dodge JCEF's crashing dispose hook) which skips every JVM
+        // shutdown hook - so the daemons + Golden Eye would otherwise leak whenever a web
+        // window was opened this session. Each kill is idempotent.
+        try { if (wake != null) wake.stop(); } catch (Throwable ignore) {}
+        try { ollama.shutdown(); } catch (Throwable ignore) {}
+        try { GoldenEye.shutdown(); } catch (Throwable ignore) {}
+        try { if (voiceOut != null) voiceOut.shutdownDaemons(); } catch (Throwable ignore) {}
+        try { stt.shutdown(); } catch (Throwable ignore) {}
+        try { VaaniAec.I.kill(); } catch (Throwable ignore) {}
+        Chromium.get().shutdown();   // may Runtime.halt(0) here if CEF started; cleanup already ran
+    }
 
     public static void main(String[] args){ launch(args); }
 }

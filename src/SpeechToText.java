@@ -92,6 +92,10 @@ public class SpeechToText {
         if (ear != null) Runtime.getRuntime().addShutdownHook(new Thread(ear::kill));
     }
 
+    /** Kill the VaaniDaemon (whisper/silero ear). Called explicitly on app quit before
+     *  Chromium's Runtime.halt() skips the JVM shutdown hooks. Idempotent. */
+    public void shutdown() { try { if (ear != null) ear.kill(); } catch (Throwable ignore) {} }
+
     /** pick the whisper binary: env override, else the copy bundled in the app, else PATH/Homebrew. */
     private static String resolveBin() {
         String env = System.getenv("WHISPER_BIN");
