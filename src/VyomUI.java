@@ -609,14 +609,13 @@ public class VyomUI extends Application {
         hud.setLeft(leftRail);
         BorderPane.setMargin(leftRail, new Insets(12, 0, 12, 10));
 
-        // narrow-window guard: the orb is inset by LEFT_RESERVE (176) from the left, so its
-        // absolute left extent = 176 + (w/2 - R). That clears the ~150px column at any normal
-        // size; only hide on an extremely narrow window where even that would collide.
+        // narrow-window guard: hide the agent column only if the orb's SOLID rings (radius
+        // R = min(w,h)*0.306) would actually reach it. The orb is centered in orbTargetWidth
+        // (left edge at x=0), so its ring left extent = w/2 - R. Column is ~150px + gap.
         Runnable orbColumnGuard = () -> {
             double w = orb.getWidth(), h = orb.getHeight();
-            double orbLeftAbs = 176 + (w / 2 - Math.min(w, h) * 0.306);   // R = min(w,h)*0.306, matches Orb.draw()
-            // h is the orb (== window) height; keep the column unless the window is tiny.
-            boolean room = orbLeftAbs > 150 && (h <= 0 || h > 480);
+            double orbLeftExtent = w / 2 - Math.min(w, h) * 0.306;
+            boolean room = orbLeftExtent > 150 && (h <= 0 || h > 480);
             orbColumn.setVisible(room); orbColumn.setManaged(room);
         };
         orb.widthProperty().addListener((o, a, b) -> orbColumnGuard.run());
@@ -660,16 +659,15 @@ public class VyomUI extends Application {
         // startup transients (rootStack.width == 0 briefly) don't ever pass a negative
         // width to the Canvas. orbHost's own pref/min/max are also bound so StackPane
         // lays it out at the same width and no visual overflow can happen.
-        // Reserve LEFT_RESERVE px on the left for the agent-orb column so the main orb is
-        // centered in the gap BETWEEN the agent column and the transcript rail - it never
-        // overlaps the agents at any rail width (which was hiding them via orbColumnGuard).
-        final double LEFT_RESERVE = 176;
+        // The orb host spans from the left edge to just before the rail (no left inset).
+        // A left inset would clip the orb's glow/particles at the Canvas edge and leave a
+        // hard vertical "partition" mid-screen. The orb centers itself in this width; its
+        // solid rings clear the agent column, and only its faint outer glow overlaps it.
         javafx.beans.binding.DoubleBinding orbTargetWidth =
             javafx.beans.binding.Bindings.createDoubleBinding(
-                () -> Math.max(300, rootStack.getWidth() - railWidth.get() - 16 - LEFT_RESERVE),
+                () -> Math.max(300, rootStack.getWidth() - railWidth.get() - 16),
                 rootStack.widthProperty(), railWidth);
         StackPane.setAlignment(orbHost, Pos.CENTER_LEFT);
-        StackPane.setMargin(orbHost, new Insets(0, 0, 0, LEFT_RESERVE));   // shift orb right, clear of the column
         orb.widthProperty().bind(orbTargetWidth);
         orbHost.prefWidthProperty().bind(orbTargetWidth);
         orbHost.minWidthProperty().bind(orbTargetWidth);
