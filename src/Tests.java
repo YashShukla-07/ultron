@@ -228,6 +228,10 @@ public class Tests {
             String id = a.identity();
             check("atma: identity carries core essence (name + maker)", id.contains("Vyom") && id.contains("Yash"));
             check("atma: identity carries his values", id.contains("Honesty above comfort"));
+        check("atma: identity states his relationship - Yash's assistant",
+            id.contains("assistant") && id.contains("Yash") && id.contains("serve"));
+        check("atma: a relationship question counts as a self-question",
+            Atma.isSelfQuestion("what's your relationship with me") && Atma.isSelfQuestion("are you my assistant"));
             check("atma: essence is one honest line", a.essence().contains("Vyom") && a.essence().contains("on his side"));
             int before = a.narrative().size();
             a.note("I steadied him through a long build and kept my head.");
