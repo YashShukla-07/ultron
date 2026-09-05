@@ -127,6 +127,9 @@ public class AskTool implements Tool {
         // web-grounded synthesis step (the "question" there is a data blob, not a researchable question).
         if (ahamkara != null && !grounded) ahamkara.noteAnswer(question.toString(), answer);
         if (pratibha != null && !grounded) pratibha.learn(question.toString(), answer);   // settle it as a reflex if confident + stable
+        // EVERY answer feeds the field pool - a simple lookup AND a web-grounded synthesis alike - so what you
+        // ask and what Vyom searches both grow his knowledge. Knowledge.learn gates it (durable + confident only).
+        if (knowledge != null) knowledge.learn(question.toString(), answer);
         return ToolResult.ok(answer.strip());
     }
 

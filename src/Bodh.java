@@ -135,15 +135,10 @@ public class Bodh {
         return verdict;
     }
 
-    /** feedback loop: file Bodh's own conclusion into the raw Knowledge pool so Manthan re-refines it. */
+    /** feedback loop: file Bodh's own conclusion into the Knowledge pool (via the shared, gated learn) so
+     *  Manthan re-refines it. Confidence + volatility + field routing all live in {@link Knowledge#learn}. */
     private void learn(String question, String verdict) {
-        if (knowledge == null) return;
-        String fact = essence(verdict);
-        if (fact.length() < 40) return;                              // skip thin answers
-        String low = fact.toLowerCase();
-        if (low.contains("not sure") || low.contains("couldn't find") || low.contains("i don't know")
-                || low.contains("i cannot") || low.contains("unable to")) return;   // don't store non-answers
-        knowledge.add(Knowledge.fieldFor(question), fact);
+        if (knowledge != null) knowledge.learn(question, verdict);
     }
 
     /** ask a cloud order, swallowing any failure to null - for the background (parallel proposer) branch. */

@@ -28,7 +28,13 @@ public class Knowledge {
         "science", "technology", "finance", "health", "history",
         "geography", "culture", "current_events", "general");
 
-    private static final int MAX_PER_FIELD = 300;
+    private static final int MAX_PER_FIELD = 5000;   // accumulate deeply - Gyan grinds continuously into these
+
+    /** live/volatile cues: facts that go stale fast (prices, scores, weather) are NOT stored as durable knowledge. */
+    private static final List<String> VOLATILE = List.of(
+        "price", "stock", "score", "weather", "forecast", "exchange rate", "standings", "ranking",
+        "leaderboard", "trending", "right now", "at the moment", "today", "who won", "current",
+        "latest", "this week", "breaking news", "how much is");
 
     private final Path dir;
     private final Map<String, Deque<String>> byField = new LinkedHashMap<>();
@@ -102,6 +108,30 @@ public class Knowledge {
         }
         while (d.size() > MAX_PER_FIELD) d.removeFirst();
         save(field);
+    }
+
+    /**
+     * Learn from a real answer: file its essence into the right field so EVERY question Vyom answers (and
+     * every web lookup that produced it) grows his knowledge. Guarded so the pool stays true: only HIGH-
+     * confidence answers (no hedges, via {@link Ahamkara#assess}), only durable facts (volatile things like
+     * prices/scores/weather are skipped - they'd go stale), and nothing thin. Field is chosen by {@link #fieldFor}.
+     */
+    public synchronized void learn(String question, String answer) {
+        if (question == null || answer == null) return;
+        if (Words.hasAny(question.toLowerCase(), VOLATILE)) return;          // live fact -> don't store as durable
+        if (Ahamkara.assess(answer) != Ahamkara.Confidence.HIGH) return;     // only confident, non-hedged facts
+        String fact = essence(answer);
+        if (fact.length() < 40) return;                                      // skip thin/one-word answers
+        add(fieldFor(question), fact);
+    }
+
+    /** the durable essence of an answer: its first sentence(s), whitespace-collapsed and length-capped. */
+    static String essence(String answer) {
+        String a = answer.strip().replaceAll("\\s+", " ");
+        int dot = a.indexOf(". ");
+        if (dot > 40 && dot < 220) a = a.substring(0, dot + 1);
+        if (a.length() > 240) a = a.substring(0, 240) + " …";
+        return a;
     }
 
     /** total facts across all fields. */

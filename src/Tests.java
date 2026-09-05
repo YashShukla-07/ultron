@@ -132,6 +132,16 @@ public class Tests {
             kb.replaceField("science", java.util.List.of("Earth orbits the Sun.", "Earth orbits the Sun.", "The Moon orbits Earth."));
             check("knowledge: replaceField dedups + replaces", kb.snapshot("science").size() == 2);
             check("knowledge: replaceField persists", new Knowledge(dir).snapshot("science").size() == 2);
+            // learn(): every confident, durable answer files into its field; volatile + hedged are skipped
+            java.nio.file.Path d2 = java.nio.file.Files.createTempDirectory("vyom-kb2");
+            Knowledge kb2 = new Knowledge(d2);
+            kb2.learn("what is the capital of France", "Paris is the capital of France, in western Europe.");
+            check("knowledge: learn files a durable answer into its field",
+                kb2.snapshot("geography").stream().anyMatch(s -> s.contains("Paris")));
+            kb2.learn("what's the price of Bitcoin right now", "Bitcoin is around forty thousand dollars.");
+            check("knowledge: learn skips volatile (price) facts", kb2.size() == 1);
+            kb2.learn("how do black holes form", "I'm not sure, I couldn't find a clear answer.");
+            check("knowledge: learn skips hedged/low-confidence answers", kb2.size() == 1);
         } catch (Exception e) { check("knowledge: no exception (" + e + ")", false); }
     }
     private static void gyan_parsesFacts() {
@@ -141,6 +151,14 @@ public class Tests {
         check("gyan: bullets+numbering parsed, short fragment dropped", f.size() == 3 && f.get(0).equals("The Sun is a star."));
         check("gyan: firstUrl extracts the top link", Gyan.firstUrl("Result\nhttps://example.com/a snippet").equals("https://example.com/a"));
         check("gyan: firstUrl none -> empty", Gyan.firstUrl("no links at all here").isEmpty());
+        // deeper crawl: several distinct URLs, and the self-expanding frontier (RELATED subtopics)
+        List<String> urls = Gyan.allUrls("a https://x.com/1 b https://y.com/2 c https://x.com/1 d https://z.com/3", 2);
+        check("gyan: allUrls takes first N distinct", urls.size() == 2 && urls.get(0).equals("https://x.com/1") && urls.get(1).equals("https://y.com/2"));
+        check("gyan: parseFacts stops before RELATED line",
+            Gyan.parseFacts("The Sun is a star in our sky.\nMars is the fourth planet.\nRELATED: comets; asteroids").size() == 2);
+        List<String> rel = Gyan.parseRelated("some fact here.\nRELATED: black holes; neutron stars; supernova remnants");
+        check("gyan: parseRelated pulls subtopics for the frontier",
+            rel.size() == 3 && rel.get(0).equals("black holes") && rel.get(2).equals("supernova remnants"));
     }
     // ---- Ahamkara (metacognition/self-model): confidence grading + learning-from-ignorance gap loop ----
     private static void ahamkara_assessesAndLearnsGaps() {
