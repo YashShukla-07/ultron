@@ -32,6 +32,7 @@ public class Tests {
         manthan_parsesConsolidation();
         chetana_globalWorkspace();
         prerna_rewardAndDrive();
+        smriti_episodicTimeline();
         words_boundaryMatch();
         vivek_classifiesLevels();
         bodh_gatingAndDistill();
@@ -49,6 +50,27 @@ public class Tests {
 
         System.out.println("\n" + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
+    }
+
+    // ---- Smriti (episodic memory): a time-indexed autobiography, recalled by recency or relevance ----
+    private static void smriti_episodicTimeline() {
+        try {
+            java.nio.file.Path d = java.nio.file.Files.createTempDirectory("vyom-smriti");
+            Smriti s = new Smriti(d);
+            long day = 24L * 3600 * 1000;
+            long now = System.currentTimeMillis();
+            s.record(now - 7 * day, "Yash was debugging the authentication flow, frustrated");
+            s.record(now - 2 * day, "Yash asked about optimizing a slow SQL query");
+            s.record(now, "Yash asked about the capital of Japan");
+            check("smriti: records episodes to the timeline", s.size() == 3);
+            check("smriti: recent returns newest last with a date",
+                s.recent(1).get(0).contains("capital of Japan") && s.recent(1).get(0).matches("^\\d{4}-\\d{2}-\\d{2}.*"));
+            List<String> r = s.recall("authentication login flow", 3);
+            check("smriti: recall finds the relevant episode", !r.isEmpty() && r.get(0).contains("authentication"));
+            check("smriti: recall ignores unrelated episodes", r.stream().noneMatch(x -> x.contains("capital of Japan")));
+            check("smriti: no overlap -> empty recall", s.recall("quantum chromodynamics zebra", 3).isEmpty());
+            check("smriti: persists + reloads", new Smriti(d).size() == 3);
+        } catch (Exception e) { check("smriti: no exception (" + e + ")", false); }
     }
 
     // ---- Prerna (reward / drive): outcomes reinforce, and his hunger to improve responds ----
