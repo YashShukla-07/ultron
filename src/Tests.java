@@ -33,6 +33,7 @@ public class Tests {
         chetana_globalWorkspace();
         prerna_rewardAndDrive();
         smriti_episodicTimeline();
+        kalpana_foresight();
         words_boundaryMatch();
         vivek_classifiesLevels();
         bodh_gatingAndDistill();
@@ -50,6 +51,18 @@ public class Tests {
 
         System.out.println("\n" + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
+    }
+
+    // ---- Kalpana (imagination): foresee an action's consequence before doing it ----
+    private static void kalpana_foresight() {
+        check("kalpana: destructive action -> GRAVE", Kalpana.foresee("delete all the log files").risk == Kalpana.Risk.GRAVE);
+        check("kalpana: sending outward -> GRAVE", Kalpana.foresee("send the email to the team").risk == Kalpana.Risk.GRAVE);
+        check("kalpana: recoverable change -> CAUTION", Kalpana.foresee("edit the config file").risk == Kalpana.Risk.CAUTION);
+        check("kalpana: read-only -> SAFE", Kalpana.foresee("list the files in the folder").risk == Kalpana.Risk.SAFE);
+        check("kalpana: grave actions are worth simulating", Kalpana.worthSimulating("rm -rf build") && !Kalpana.worthSimulating("read the file"));
+        check("kalpana: rehearse prompt asks for outcome + risks",
+            Kalpana.rehearsePrompt("clean up", "delete old files").contains("LIKELY OUTCOME")
+            && Kalpana.rehearsePrompt("clean up", "delete old files").contains("RISKS"));
     }
 
     // ---- Smriti (episodic memory): a time-indexed autobiography, recalled by recency or relevance ----

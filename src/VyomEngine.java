@@ -64,6 +64,9 @@ public class VyomEngine {
     private void announce(String tool){
         String label = narrate(tool);
         status(label);
+        // Kalpana (imagination): look before leaping - foresee a grave/irreversible action and surface it first.
+        Kalpana.Foresight fs = Kalpana.foresee(tool);
+        if (fs.risk == Kalpana.Risk.GRAVE) status("foreseeing - " + fs.note);
         if (listener != null) listener.onStep(tool, label);
     }
     /** Close the step announced above, so the work block can tick it done or failed. */

@@ -29,6 +29,7 @@ public class Buddhi {
     public final Pratibha pratibha;     // प्रतिभा - intuition/System-1 reflex: instant recall of settled answers
     public final Prerna prerna;         // प्रेरणा - reward/drive: outcomes reinforce, and his hunger to improve
     public final Smriti smriti;         // स्मृति - episodic memory: a time-indexed autobiography of what happened
+    public final Kalpana kalpana;       // कल्पना - imagination: foresee an action's outcome/risk before doing it
     public final Gyan gyan;             // background gatherer (fills Knowledge; prioritises Ahamkara's gaps, driven by Prerna)
     public final Manthan manthan;       // background refiner (churns Knowledge, consolidates Memory)
 
@@ -44,6 +45,7 @@ public class Buddhi {
         this.pratibha  = new Pratibha();
         this.prerna    = new Prerna();
         this.smriti    = new Smriti();
+        this.kalpana   = new Kalpana(router);
         this.manthan   = new Manthan(memory, habits, router, playbook, bodh, knowledge, atma);   // Manthan matures Atma over time
         this.gyan      = new Gyan(registry, router, knowledge, ahamkara, prerna);   // gaps + Prerna's drive steer how hard Gyan grinds
     }
