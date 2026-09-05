@@ -42,6 +42,9 @@ public class Buddhi {
     /** Vivek: classify a request into its cognition tier (SIMPLE→Bodh, MEDIUM→Uuch Bodh, HARD→Param Bodh). */
     public Vivek.Level tier(String goal) { return Vivek.classify(goal); }
 
+    /** Manas: read how the user feels, so the reply's tone can adapt (neutral/frustrated/urgent/…). */
+    public Manas.Mood feel(String message) { return Manas.read(message); }
+
     /** start the mind's background daemons (gatherer + refiner). Idempotent. */
     public void start() { manthan.start(); gyan.start(); }
 

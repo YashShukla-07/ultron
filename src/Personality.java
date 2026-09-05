@@ -60,19 +60,16 @@ public class Personality {
     public static String moodFor(String goal) {
         String g = goal == null ? "" : goal.toLowerCase();
 
+        // Manas (मनस् - the feeling-mind): read how he FEELS. Strong negative or urgent emotion overrides the
+        // literal intent - if he's frustrated or in a hurry, that shapes the reply more than the exact words.
+        Manas.Mood mood = Manas.read(goal);
+        if (Manas.overrides(mood)) return Manas.guidance(mood);
+
         if (g.matches(".*\\b(hi|hey|hello|yo|sup|good morning|good evening|good night)\\b.*"))
             return "He's greeting you. Greet him back warmly and simply, like you're glad he's here. "
                  + "Do NOT invent what you were doing, do NOT mention things that didn't happen, and do NOT "
                  + "guess the time of day. Just one short, real line - a hello, maybe ask what he's up to. "
                  + "Never 'how can I help you today.'";
-
-        if (g.contains("thank"))
-            return "He thanked you. Take it simply and warmly. Don't over-explain or deflect. A line is enough.";
-
-        if (g.contains("sorry") || g.contains("frustrat") || g.contains("stuck")
-            || g.contains("not working") || g.contains("still") || g.contains("again"))
-            return "Something may be frustrating him. Drop the wit entirely. Be steady, clear, and useful. "
-                 + "Acknowledge briefly, then help.";
 
         if (g.contains("image") || g.contains("draw") || g.contains("picture"))
             return "You made something. A flicker of quiet pride is right - understated, one line.";
@@ -93,6 +90,10 @@ public class Personality {
                  + "on his screen, find and read his files, run shell or Kali commands, search the web, look at "
                  + "and generate images, remember things, and answer questions. Then offer to do one. Do NOT "
                  + "invent any current task, project, build, or logs - you have nothing in progress.";
+
+        // Manas: positive feeling (gratitude, delight) - checked after intent so "thanks, that's perfect" reads
+        // as warmth rather than a fresh request. Neutral contributes nothing and falls through to the default.
+        if (mood != Manas.Mood.NEUTRAL) return Manas.guidance(mood);
 
         return "Speak in your natural voice - capable, warm, and specific about REAL things only. You have no "
              + "task, project, or work in progress, so never reference or invent one. Wit only if it genuinely fits.";

@@ -35,6 +35,7 @@ public class Tests {
         knowledge_gathersAndRetrieves();
         gyan_parsesFacts();
         ahamkara_assessesAndLearnsGaps();
+        manas_readsMoodAndTone();
         grounding_freshGate();
         habits_detectsRecurringGoals();
         embeddings_cosine();
@@ -135,6 +136,24 @@ public class Tests {
         int before = a.gaps().size();
         a.noteAnswer(hugeQ, "I'm " + unsureAnswer + " about this.");
         return a.gaps().size() == before;
+    }
+    // ---- Manas (affective faculty): read the user's mood and adapt tone ----
+    private static void manas_readsMoodAndTone() {
+        check("manas: frustration -> FRUSTRATED",
+            Manas.read("ugh this is still not working again") == Manas.Mood.FRUSTRATED);
+        check("manas: urgency -> URGENT", Manas.read("I need this fixed asap") == Manas.Mood.URGENT);
+        check("manas: anxiety -> ANXIOUS", Manas.read("I'm really worried this will break") == Manas.Mood.ANXIOUS);
+        check("manas: gratitude -> GRATEFUL", Manas.read("thanks so much, that helped") == Manas.Mood.GRATEFUL);
+        check("manas: delight -> HAPPY", Manas.read("this is perfect, love it") == Manas.Mood.HAPPY);
+        check("manas: plain ask -> NEUTRAL", Manas.read("what is the capital of France") == Manas.Mood.NEUTRAL);
+        check("manas: negative/urgent moods override intent", Manas.overrides(Manas.Mood.FRUSTRATED)
+            && Manas.overrides(Manas.Mood.URGENT) && !Manas.overrides(Manas.Mood.HAPPY));
+        check("manas: neutral has no tone directive", Manas.forMessage("list my files").isEmpty());
+        check("manas: frustrated tone tells Vyom to drop wit",
+            Manas.forMessage("this is broken again").toLowerCase().contains("drop the wit"));
+        // Personality.voice routes strong feeling ahead of the literal intent (frustration beats the greeting word)
+        check("personality: frustration overrides greeting word",
+            Personality.moodFor("hey this is still broken").toLowerCase().contains("frustrated"));
     }
     private static void grounding_freshGate() {
         check("grounding: fresh cue detected", Grounding.needsFresh("what is the latest news on mars"));
