@@ -226,6 +226,20 @@ public class VyomEngine {
             return "no steps produced";
         }
 
+        // Kalpana (imagination): before a consequential multi-step plan runs, rehearse it in his head - predict
+        // the outcome and what could go wrong - so a flaw is caught before reality, not after. Only for a plan
+        // that actually contains a GRAVE step (checked over tool+args, so a dangerous shell command is caught too).
+        if (!lastFastPath && plan.size() >= 2 && !SpeakStream.cancelled()) {
+            boolean grave = plan.stream().anyMatch(s -> Kalpana.foresee(s.tool() + " " + s.args()).risk == Kalpana.Risk.GRAVE);
+            if (grave) {
+                StringBuilder pt = new StringBuilder();
+                for (Step s : plan) pt.append("- ").append(s.tool()).append(' ').append(s.args()).append('\n');
+                String foresight = core.mastak.buddhi.kalpana.simulate(goal, pt.toString());
+                if (foresight != null && !foresight.isBlank())
+                    status("imagined it through - " + foresight.split("\\r?\\n")[0].strip());
+            }
+        }
+
         String runId = "run-" + System.currentTimeMillis();
         Journal journal = new Journal(runId);
         journal.savePlan(plan);
