@@ -64,12 +64,13 @@ public class Bodh {
     public String deliberate(String question, String flow) { return paramBodh(question, flow); }
 
     /**
-     * BODH - MEDIUM cognition (a light debate). One proposer drafts, the chair finalises, both grounded in
-     * Gyan's knowledge (+ fresh web when the question needs it). Two model calls: still cross-checked (the
-     * chair is a different, sharper model than the proposer) and grounded, but quick. Returns null on the
-     * usual no-op conditions so the caller falls back to a single-model answer.
+     * UUCH BODH (उच्च - "higher") - MEDIUM cognition (a light debate). One proposer drafts, the chair
+     * finalises, both grounded in Gyan's knowledge (+ fresh web when the question needs it). Two model calls:
+     * still cross-checked (the chair is a different, sharper model than the proposer) and grounded, but quick.
+     * The middle of the three cognition tiers: Bodh (basic, one model) < Uuch Bodh (higher) < Param Bodh
+     * (supreme). Returns null on the usual no-op conditions so the caller falls back to a single-model answer.
      */
-    public String bodh(String question, String flow) {
+    public String uuchBodh(String question, String flow) {
         String[] g = begin(question, flow);
         if (g == null) return null;
         String grounding = g[0], ctx = g[1];

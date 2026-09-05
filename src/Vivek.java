@@ -4,9 +4,10 @@ import java.util.List;
  * Vivek (विवेक - "discernment") - the triage layer that sits BETWEEN the user and Bodh. Before any answer is
  * attempted, Vivek looks at the request and decides how much thinking it deserves: SIMPLE, MEDIUM, or HARD.
  * That one judgment drives the routing:
- *   - SIMPLE  -> the fast single-model path (greetings, trivia, quick lookups). No debate.
- *   - MEDIUM  -> a LIGHT Bodh (proposer -> chair, grounded in knowledge) - cross-checked but quick.
- *   - HARD    -> the FULL Bodh (proposer -> critic -> chair, grounded in knowledge + fresh web facts).
+ * The three cognition tiers, ascending: BODH (basic) < UUCH BODH (उच्च, higher) < PARAM BODH (परम, supreme).
+ *   - SIMPLE  -> BODH: the fast single-model path (greetings, trivia, quick lookups). No debate.
+ *   - MEDIUM  -> UUCH BODH: a light debate (proposer -> chair), grounded - cross-checked but quick.
+ *   - HARD    -> PARAM BODH: the deep debate (2 proposers -> critic -> chair), grounded + fresh web facts.
  *
  * Keeping the level decision here (not inside Bodh) means the "how hard is this" logic lives in one place and
  * scales the effort to the task - so ordinary questions stay snappy while genuinely hard ones get the full
