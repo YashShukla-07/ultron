@@ -173,7 +173,7 @@ public class VyomCore {
         registry.register(new ReadTool(access));
         registry.register(new ListTool(access));
         registry.register(new ShellTool(backends));
-        registry.register(new AskTool(router, conversation, buddhi.bodh, buddhi.knowledge, registry, buddhi.ahamkara, buddhi.pratibha, buddhi.atma, buddhi.smriti));   // reflex + knowledge + web + soul + episodic memory
+        registry.register(new AskTool(router, conversation, registry, buddhi));   // the mind answers: reflex + knowledge + web + soul + episodic memory
         registry.register(new FindTool(access));
         registry.register(new PhotoShowTool(access));   // preview an existing photo in the HUD frame (stage 1)
         registry.register(new VideoShowTool(access));    // play an existing local video in the HUD frame (stage 2)

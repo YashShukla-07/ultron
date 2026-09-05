@@ -100,6 +100,9 @@ public class VyomEngine {
     /** compact health summary for the HUD, e.g. "clouds 3/4 · ollama up". */
     public String healthSummary(){ return core.prahari.summary(); }
 
+    /** one-line read of the whole mind's live state (focus · drive · self-model · memories), for the HUD/detail. */
+    public String mindSummary(){ return core.mastak.buddhi.mindSummary(); }
+
     /** Netra (vision agent) status for the HUD, e.g. "netra gemini" / "netra no vision". */
     public String netraSummary(){ return core.mastak.netra.summary(); }
     public boolean netraOk(){ return core.mastak.netra.ok(); }
@@ -178,7 +181,7 @@ public class VyomEngine {
         // Prerna (reward): this new message is Yash's reaction to the PREVIOUS answer. Reward that answer by
         // its confidence (read from the shared workspace) and by this message's feeling (gratitude = a win).
         Chetana.Focus prev = core.mastak.buddhi.chetana.now();
-        if (prev != null && prev.confidence != null) core.mastak.buddhi.prerna.record(prev.goal, prev.confidence);
+        if (prev != null && prev.confidence != null) core.mastak.buddhi.prerna.record(prev.goal, prev.confidence, prev.salience);
         core.mastak.buddhi.prerna.feedback(Manas.read(goal));
         // Prerna -> Atma: real gratitude is evidence he was genuinely useful; over time that folds into his soul.
         if (Manas.read(goal) == Manas.Mood.GRATEFUL || Manas.read(goal) == Manas.Mood.HAPPY)

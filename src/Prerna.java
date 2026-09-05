@@ -31,16 +31,27 @@ public class Prerna {
     private volatile double momentum = 0.0;     // -1..1 : how well he feels he's been serving lately
     private final Deque<String> wins = new ArrayDeque<>();   // goals that earned real gratitude
     private volatile String pending = null;     // the goal awaiting Yash's reaction (last answered)
+    private java.util.function.Consumer<String> log = s -> {};
+
+    /** route a notice (e.g. a win) to a sink such as the HUD activity feed. */
+    public void setLog(java.util.function.Consumer<String> l) { if (l != null) this.log = l; }
 
     public Prerna() { this(Paths.get(AppDirs.workspace(), "prerna")); }
 
     /** test seam: back the drive with an explicit directory so unit tests never touch the real one. */
     Prerna(Path dir) { this.dir = dir; load(); }
 
-    /** after Vyom answers: a small reward for a confident answer, and remember this goal is awaiting a reaction. */
-    public synchronized void record(String goal, Ahamkara.Confidence confidence) {
-        if (confidence == Ahamkara.Confidence.HIGH) reward(0.10);
-        else if (confidence == Ahamkara.Confidence.LOW) reward(-0.05);   // he had to hedge - mild
+    public void record(String goal, Ahamkara.Confidence confidence) { record(goal, confidence, 0.5); }
+
+    /**
+     * After Vyom answers: a small reward for a confident answer (a penalty for a hedge), SCALED by how much the
+     * moment mattered ({@code salience}, from the Chetana workspace via Dhyaan) - landing a high-stakes answer
+     * counts for more than a throwaway one. Remembers this goal is awaiting Yash's reaction.
+     */
+    public synchronized void record(String goal, Ahamkara.Confidence confidence, double salience) {
+        double weight = 0.5 + Math.max(0, Math.min(1, salience));   // 0.5..1.5
+        if (confidence == Ahamkara.Confidence.HIGH) reward(0.10 * weight);
+        else if (confidence == Ahamkara.Confidence.LOW) reward(-0.05 * weight);
         if (goal != null && !goal.isBlank()) pending = goal.strip();
     }
 
@@ -51,7 +62,10 @@ public class Prerna {
     public synchronized void feedback(Manas.Mood mood) {
         if (mood == Manas.Mood.GRATEFUL || mood == Manas.Mood.HAPPY) {
             reward(0.40);
-            if (pending != null) { wins.remove(pending); wins.addLast(pending); while (wins.size() > MAX_WINS) wins.removeFirst(); }
+            if (pending != null) {
+                wins.remove(pending); wins.addLast(pending); while (wins.size() > MAX_WINS) wins.removeFirst();
+                log.accept("prerna: that landed well for Yash - a win (" + summary() + ")");
+            }
         } else if (mood == Manas.Mood.FRUSTRATED || mood == Manas.Mood.SAD) {
             reward(-0.25);
         }

@@ -63,10 +63,17 @@ public class Buddhi {
     public void stop() {
         try { manthan.stop(); } catch (Throwable ignore) {}
         try { gyan.stop(); }   catch (Throwable ignore) {}
+        try { chetana.clear(); } catch (Throwable ignore) {}   // let the working awareness go when the mind rests
     }
 
-    /** route the mind's background notices (consolidation, gathering) to one log sink (e.g. the HUD). */
-    public void setLog(Consumer<String> log) { manthan.setLog(log); gyan.setLog(log); }
+    /** route the mind's background notices (consolidation, gathering, wins) to one log sink (e.g. the HUD). */
+    public void setLog(Consumer<String> log) { manthan.setLog(log); gyan.setLog(log); prerna.setLog(log); }
+
+    /** one-line read of the whole mind's live state, for the HUD / status. */
+    public String mindSummary() {
+        return chetana.summary() + "  ·  " + prerna.summary() + "  ·  " + ahamkara.selfSummary()
+             + (smriti.size() > 0 ? "  ·  " + smriti.size() + " memories" : "");
+    }
 
     /** the user is active on this turn: defer the mind's background work. */
     public void touch() {

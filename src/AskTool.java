@@ -13,24 +13,24 @@ public class AskTool implements Tool {
     private final Atma atma;                   // soul/identity: grounds answers about who Vyom is (may be null)
     private final Smriti smriti;               // episodic memory: grounds answers about what has happened before (may be null)
 
-    public AskTool(AiRouter router) { this(router, null, null, null, null, null, null, null, null); }
-    public AskTool(AiRouter router, Conversation conversation) { this(router, conversation, null, null, null, null, null, null, null); }
-    public AskTool(AiRouter router, Conversation conversation, Bodh bodh) { this(router, conversation, bodh, null, null, null, null, null, null); }
-    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge) { this(router, conversation, bodh, knowledge, null, null, null, null, null); }
-    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge, Registry registry) { this(router, conversation, bodh, knowledge, registry, null, null, null, null); }
-    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge, Registry registry, Ahamkara ahamkara) { this(router, conversation, bodh, knowledge, registry, ahamkara, null, null, null); }
-    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge, Registry registry, Ahamkara ahamkara, Pratibha pratibha) { this(router, conversation, bodh, knowledge, registry, ahamkara, pratibha, null, null); }
-    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge, Registry registry, Ahamkara ahamkara, Pratibha pratibha, Atma atma) { this(router, conversation, bodh, knowledge, registry, ahamkara, pratibha, atma, null); }
-    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge, Registry registry, Ahamkara ahamkara, Pratibha pratibha, Atma atma, Smriti smriti) {
+    public AskTool(AiRouter router) { this(router, null, null, null); }
+
+    /**
+     * The real constructor: the two externals it needs (recent {@code conversation} and the tool {@code registry}
+     * for web grounding) plus {@link Buddhi} - the mind - which AskTool reads its faculties from (bodh, knowledge,
+     * ahamkara, pratibha, atma, smriti). Passing the whole mind (instead of a long list of organs) means a new
+     * faculty wires in for free. All fields stay null-safe, so a bare {@code AskTool(router)} still works for tests.
+     */
+    public AskTool(AiRouter router, Conversation conversation, Registry registry, Buddhi buddhi) {
         this.ai = new Ai(router);
         this.conversation = conversation;
-        this.bodh = bodh;
-        this.knowledge = knowledge;
         this.registry = registry;
-        this.ahamkara = ahamkara;
-        this.pratibha = pratibha;
-        this.atma = atma;
-        this.smriti = smriti;
+        this.bodh      = buddhi == null ? null : buddhi.bodh;
+        this.knowledge = buddhi == null ? null : buddhi.knowledge;
+        this.ahamkara  = buddhi == null ? null : buddhi.ahamkara;
+        this.pratibha  = buddhi == null ? null : buddhi.pratibha;
+        this.atma      = buddhi == null ? null : buddhi.atma;
+        this.smriti    = buddhi == null ? null : buddhi.smriti;
     }
 
     public String name() { return "ask"; }
