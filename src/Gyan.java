@@ -30,10 +30,19 @@ public class Gyan {
     // citizen in the two ways that matter: it never runs while the user is active, and it's a no-op offline. ----
     private static final long CHECK_INTERVAL_MS = 15_000;        // wake often to consider a pass
     private static final long IDLE_MS           = 25_000;        // brief idle is enough - then start grinding
-    private static final long MIN_GAP_MS        = 15_000;        // short gap between passes - keep going
+    private static final long MIN_GAP_MS        = 15_000;        // fast cadence when passes are succeeding
+    private static final long MAX_GAP_MS        = 5 * 60_000L;   // backoff cap when rate-limited (429) - self-throttle
     private static final int  MAX_INTERESTS     = 60;
     private static final int  MAX_FRONTIER      = 400;           // self-expanding topic queue (the "crawl outward")
     private static final int  PAGES_PER_TOPIC   = 3;             // read several top results per topic, not just one
+
+    /** the local Ollama model to distil with - NO API limit, so grinding runs unbounded when Ollama is up. */
+    private static final String DEFAULT_LOCAL = "qwen2.5:7b";
+    /** cloud fallback for distilling, spanning ALL providers - rotated per pass so none is hammered; the router
+     *  skips any in 429 cooldown, so load naturally spreads across whatever is currently healthy. */
+    private static final List<String> DISTILL_ORDER = List.of(
+        "groq", "gemini-3.5", "mistral-medium", "nv-gpt-oss-20b", "or-nemotron-nano",
+        "cf-mistral-small", "hf-glm53", "gemini-2.5", "magistral", "ministral-8b");
 
     /** broad seed topics per field, so Gyan widens Vyom's knowledge even when the user hasn't asked much. */
     private static final Map<String, List<String>> SEEDS = Map.of(
@@ -54,6 +63,9 @@ public class Gyan {
     private final Deque<String> interests = new ArrayDeque<>();   // topics seeded from what the user actually asks
     private final Deque<String> frontier  = new ArrayDeque<>();   // subtopics Gyan discovered while reading - crawl outward
     private int seedField = 0, seedIdx = 0;                       // round-robin cursor over the seed topics
+    private int distillCursor = 0;                                // rotates the cloud distil order across providers
+    private int failStreak = 0;                                  // consecutive unproductive passes -> back off
+    private volatile long currentGapMs = MIN_GAP_MS;             // adaptive gap between passes (grows on 429s)
 
     private volatile long lastActivity = System.currentTimeMillis();
     private volatile long lastPass     = System.currentTimeMillis();
@@ -114,7 +126,7 @@ public class Gyan {
     private boolean dueForPass() {
         long now = System.currentTimeMillis();
         if (now - lastActivity < IDLE_MS) return false;                     // user is active - stay out of the way
-        if (now - lastPass < MIN_GAP_MS) return false;                      // not long enough since the last pass
+        if (now - lastPass < currentGapMs) return false;                    // adaptive gap (grows under 429s, resets on success)
         if (SpeakStream.cancelled()) return false;                          // mid barge-in - leave it alone
         if (!router.online() || router.clouds().isEmpty()) return false;    // offline - no-op
         return registry.get("web.search") != null;                         // need the search tool to gather
@@ -157,16 +169,51 @@ public class Gyan {
         }
         if (SpeakStream.cancelled()) return;
 
-        String reply = router.askClouds(distillPrompt(topic, raw), List.of("mistral-small", "gemini", "groq"));
+        String reply = distill(distillPrompt(topic, raw));
         List<String> facts = parseFacts(reply);
         String field = Knowledge.fieldFor(topic);
         for (String f : facts) knowledge.add(field, f);
         // Crawl outward: queue the related subtopics the model surfaced, so Gyan keeps expanding on its own -
         // gathering begets more gathering, spreading across each field indefinitely.
         enqueueFrontier(parseRelated(reply));
+        adjustPace(!facts.isEmpty());   // rate-limit self-throttle: slow down on empty passes, speed up on wins
         if (!facts.isEmpty())
             log.accept("gyan: learned " + facts.size() + " fact(s) about \"" + shorten(topic) + "\" [" + field + "]"
                      + (frontier.isEmpty() ? "" : " · frontier " + frontier.size()));
+    }
+
+    /**
+     * Distil the gathered text into facts while dodging rate limits: rotate the call across ALL cloud providers
+     * (the router skips any in 429 cooldown, so load spreads over whatever is healthy), and only if EVERY cloud
+     * is exhausted fall back to the local Ollama model - the LAST resort, so grinding never stalls completely.
+     */
+    private String distill(String prompt) {
+        String cloud = router.askClouds(prompt, nextDistillOrder());
+        if (cloud != null && !cloud.isBlank()) return cloud;
+        return tryLocalDistill(prompt);   // last option: no API limit, keeps a fully rate-limited Gyan alive
+    }
+
+    /** the cloud distil order for this pass, rotated one provider forward so no single provider leads twice. */
+    private synchronized List<String> nextDistillOrder() {
+        List<String> out = new ArrayList<>();
+        int n = DISTILL_ORDER.size();
+        for (int i = 0; i < n; i++) out.add(DISTILL_ORDER.get((distillCursor + i) % n));
+        distillCursor = (distillCursor + 1) % n;
+        return out;
+    }
+
+    /** local Ollama distil - best-effort, fast-fails to "" if Ollama isn't running (so we just move on). */
+    private String tryLocalDistill(String prompt) {
+        List<String> locals = router.models();
+        String model = !locals.isEmpty() ? locals.get(0) : DEFAULT_LOCAL;
+        try { return router.askModel(model, prompt); } catch (Exception e) { return ""; }
+    }
+
+    /** adaptive pacing: a productive pass resets to the fast cadence; an empty one (rate-limited / nothing found)
+     *  doubles the gap up to the cap, so Gyan automatically eases off the APIs instead of hammering into 429s. */
+    private void adjustPace(boolean productive) {
+        if (productive) { failStreak = 0; currentGapMs = MIN_GAP_MS; }
+        else { failStreak = Math.min(failStreak + 1, 6); currentGapMs = Math.min(MIN_GAP_MS << failStreak, MAX_GAP_MS); }
     }
 
     /** first N distinct http(s) URLs in a blob of search results. Pure + static so it's unit-testable. */
