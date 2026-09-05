@@ -2,6 +2,7 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * Bodh (बोध - "cognition / understanding") - Vyom's multi-model deliberation chamber, and the LIVE half of
@@ -78,7 +79,7 @@ public class Bodh {
         String proposal = router.askClouds(proposePrompt(question, ctx, grounding), PROPOSE_ORDER);
         if (proposal == null || proposal.isBlank() || SpeakStream.cancelled()) return null;
 
-        String verdict = router.askClouds(judgePrompt(question, proposal, "", grounding), CloudPicker.planOrder());
+        String verdict = router.askCloudsStream(judgePrompt(question, proposal, "", grounding), CloudPicker.planOrder(), SpeakStream.current());
         return record(question, "PROPOSAL:\n" + proposal.strip(),
                       (verdict == null || verdict.isBlank()) ? proposal : verdict);
     }
@@ -94,9 +95,15 @@ public class Bodh {
         if (g == null) return null;
         String grounding = g[0], ctx = g[1];
 
-        String propA = router.askClouds(proposePrompt(question, ctx, grounding), PROPOSE_ORDER);
+        // The two proposers are INDEPENDENT (different model families, same prompt), so run them concurrently
+        // instead of one-after-another: proposer B races on a background thread while proposer A runs here, so
+        // Param Bodh pays one proposer's latency, not two. The critic and chair below still run in sequence -
+        // they genuinely depend on what came before.
+        String pp = proposePrompt(question, ctx, grounding);
+        CompletableFuture<String> fB = CompletableFuture.supplyAsync(() -> safeAsk(pp, PROPOSE_ALT_ORDER));
+        String propA = router.askClouds(pp, PROPOSE_ORDER);
+        String propB = join(fB);
         if (propA == null || propA.isBlank() || SpeakStream.cancelled()) return null;
-        String propB = router.askClouds(proposePrompt(question, ctx, grounding), PROPOSE_ALT_ORDER);
         String combined = "Proposal A:\n" + propA.strip()
                 + (propB == null || propB.isBlank() ? "" : "\n\nProposal B:\n" + propB.strip());
         if (SpeakStream.cancelled()) return null;
@@ -104,7 +111,7 @@ public class Bodh {
         String critique = router.askClouds(critiquePrompt(question, combined, grounding), CRITIQUE_ORDER);
         if (SpeakStream.cancelled()) return null;
 
-        String verdict = router.askClouds(judgePrompt(question, combined, critique, grounding), CloudPicker.planOrder());
+        String verdict = router.askCloudsStream(judgePrompt(question, combined, critique, grounding), CloudPicker.planOrder(), SpeakStream.current());
         String transcript = combined + (critique == null || critique.isBlank() ? "" : "\n\nCRITIQUE:\n" + critique.strip());
         return record(question, transcript, (verdict == null || verdict.isBlank()) ? propA : verdict);
     }
@@ -137,6 +144,16 @@ public class Bodh {
         if (low.contains("not sure") || low.contains("couldn't find") || low.contains("i don't know")
                 || low.contains("i cannot") || low.contains("unable to")) return;   // don't store non-answers
         knowledge.add(Knowledge.fieldFor(question), fact);
+    }
+
+    /** ask a cloud order, swallowing any failure to null - for the background (parallel proposer) branch. */
+    private String safeAsk(String prompt, List<String> order) {
+        try { return router.askClouds(prompt, order); } catch (Exception e) { return null; }
+    }
+
+    /** wait for a background proposer, returning null on any failure so the debate proceeds on the other one. */
+    private static String join(CompletableFuture<String> f) {
+        try { return f.get(); } catch (Exception e) { return null; }
     }
 
     private synchronized void enqueue(String insight) {

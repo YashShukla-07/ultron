@@ -99,6 +99,32 @@ public class AiRouter {
     }
 
     /**
+     * Like {@link #askClouds}, but STREAMS the answer to {@code onPartial} as it is generated (accumulated
+     * text, so the sink can render it live) - for the user-facing seat (Bodh's chair) so a debated answer
+     * appears token-by-token instead of landing whole after a silent pause. An OpenAI-compatible model streams;
+     * one that can't (Gemini/Claude) falls back to a normal whole-answer call, so it always degrades cleanly.
+     * A null sink just delegates to {@link #askClouds}. Returns the full answer (same contract as askClouds).
+     */
+    public String askCloudsStream(String prompt, List<String> order, java.util.function.Consumer<String> onPartial) {
+        if (onPartial == null) return askClouds(prompt, order);
+        for (String wantName : order) {
+            for (CloudModel c : clouds) {
+                if (!c.name.equals(wantName)) continue;
+                if (!c.available()) continue;
+                long t0 = System.nanoTime();
+                String reply = c.supportsOpenAiStream() ? c.askStream(prompt, onPartial) : c.ask(prompt);
+                reportOutcome(c.name, reply, (System.nanoTime() - t0) / 1_000_000);
+                if (reply != null && !reply.isBlank()) {
+                    lastCloudWinner = c.name;
+                    System.out.println("  (chair " + (c.supportsOpenAiStream() ? "streamed" : "answered") + " by cloud: " + c.name + ")");
+                    return reply;
+                }
+            }
+        }
+        return "";
+    }
+
+    /**
      * Race the keyed cloud models from `order` in PARALLEL - fire them all at once
      * and return the first valid (non-blank) reply, then stop waiting on the rest.
      * Cuts latency to the fastest responder instead of trying them one by one.
