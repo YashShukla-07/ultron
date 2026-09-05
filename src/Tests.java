@@ -38,6 +38,7 @@ public class Tests {
         ahamkara_assessesAndLearnsGaps();
         manas_readsMoodAndTone();
         atma_soulAndIdentity();
+        manthan_maturesSoul();
         pratibha_reflexRecall();
         grounding_freshGate();
         habits_detectsRecurringGoals();
@@ -233,6 +234,26 @@ public class Tests {
             check("atma: note extends the self-narrative", a.narrative().size() == before + 1);
             check("atma: soul persists + reloads", new Atma(dir).identity().contains("steadied him"));
         } catch (Exception e) { check("atma: no exception (" + e + ")", false); }
+    }
+
+    // ---- Manthan matures Atma: a TRUE self-reflection once knowledge has genuinely grown ----
+    private static void manthan_maturesSoul() {
+        try {
+            java.nio.file.Path kd = java.nio.file.Files.createTempDirectory("vyom-kb-soul");
+            java.nio.file.Path ad = java.nio.file.Files.createTempDirectory("vyom-atma-soul");
+            Knowledge kb = new Knowledge(kd);
+            for (int i = 0; i < 12; i++) kb.add("science", "Science fact number " + i + " that Vyom has learned.");
+            for (int i = 0; i < 6; i++)  kb.add("health", "Health fact number " + i + " that Vyom has learned.");
+            Atma a = new Atma(ad);
+            Manthan m = new Manthan(null, null, null, null, null, kb, a);
+            int before = a.narrative().size();
+            m.reflectSoul();   // 18 facts >= REFLECT_DELTA -> one true reflection added
+            check("manthan: matures the soul once knowledge has grown", a.narrative().size() == before + 1);
+            check("manthan: the reflection is TRUE (real count + deepest field)",
+                a.narrative().get(a.narrative().size() - 1).contains("18") && a.narrative().get(a.narrative().size() - 1).contains("science"));
+            m.reflectSoul();   // no new growth -> no idle self-flattery
+            check("manthan: does not pad the soul without real growth", a.narrative().size() == before + 1);
+        } catch (Exception e) { check("manthan-soul: no exception (" + e + ")", false); }
     }
 
     // ---- Pratibha (intuition / System-1 reflex): instant recall of settled, confident, stable answers ----

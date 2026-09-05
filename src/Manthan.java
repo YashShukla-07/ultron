@@ -30,9 +30,12 @@ public class Manthan {
     private final Playbook playbook;   // where resolved-debate insights land (may be null)
     private final Bodh bodh;     // source of resolved-debate insights (may be null)
     private final Knowledge knowledge; // Gyan's raw per-field pool, which Manthan churns into refined knowledge (may be null)
+    private final Atma atma;           // his soul - matured over time with TRUE reflections on how he's grown (may be null)
 
     private static final int KNOW_MIN_REFINE = 6;   // don't churn a field until it has a few raw facts
     private int knowFieldCursor = 0;                // round-robin so every field gets refined over time
+    private static final int REFLECT_DELTA = 15;    // only mature the soul after this much genuine new knowledge
+    private int lastReflectSize = 0;                // knowledge size at his last self-reflection
 
     private volatile long lastActivity = System.currentTimeMillis();
     private volatile long lastPass     = System.currentTimeMillis();   // don't churn the instant the app opens
@@ -42,17 +45,22 @@ public class Manthan {
     private Consumer<String> log = s -> {};
 
     public Manthan(Memory memory, Habits habits, AiRouter router) {
-        this(memory, habits, router, null, null, null);
+        this(memory, habits, router, null, null, null, null);
     }
 
-    /** full form: also fold Bodh insights into the Playbook AND churn Gyan's raw Knowledge into refined knowledge. */
     public Manthan(Memory memory, Habits habits, AiRouter router, Playbook playbook, Bodh bodh, Knowledge knowledge) {
+        this(memory, habits, router, playbook, bodh, knowledge, null);
+    }
+
+    /** full form: fold Bodh insights into the Playbook, churn Gyan's raw Knowledge, AND mature Vyom's soul (Atma). */
+    public Manthan(Memory memory, Habits habits, AiRouter router, Playbook playbook, Bodh bodh, Knowledge knowledge, Atma atma) {
         this.memory = memory;
         this.habits = habits;
         this.router = router;
         this.playbook = playbook;
         this.bodh = bodh;
         this.knowledge = knowledge;
+        this.atma = atma;
     }
 
     /** route Manthan's notices to a log sink (e.g. the HUD activity feed). */
@@ -147,9 +155,40 @@ public class Manthan {
         // dots). One field per pass (round-robin), so it stays cheap and every field is refined over time.
         if (knowledge != null) refineKnowledge();
 
+        // (5) mature his SOUL: once he's genuinely grown, add one TRUE reflection to his self-narrative (Atma).
+        // Runs before the memory short-circuit below, since it depends on knowledge growth, not memory changes.
+        reflectSoul();
+
         if (sameSet(facts, working)) return;     // nothing changed -> don't rewrite (or back up) for nothing
         memory.replaceAll(working);
         log.accept("manthan: consolidated memory (" + facts.size() + " -> " + working.size() + " facts)");
+    }
+
+    /**
+     * Mature Vyom's sense of self over time - the ONLY honest way: a reflection derived from what has really
+     * happened, never an invented event. When his knowledge has genuinely grown (by {@link #REFLECT_DELTA}
+     * since the last reflection), he notes one true line about how he's grown and where he's deepest, so his
+     * soul ({@link Atma}) visibly matures alongside what he actually knows. Paced, so the narrative stays meaningful.
+     */
+    void reflectSoul() {
+        if (atma == null || knowledge == null) return;
+        int total = knowledge.size();
+        if (total - lastReflectSize < REFLECT_DELTA) return;   // wait for real growth - no idle self-flattery
+        lastReflectSize = total;
+        String top = dominantField();
+        if (top == null) return;
+        atma.note("I keep growing - I now hold " + total + " things I've learned, deepest in " + top + " lately.");
+        log.accept("manthan: matured Vyom's sense of self (" + total + " facts, deepest " + top + ")");
+    }
+
+    /** the field Vyom knows most about right now (for a truthful self-reflection), or null if he knows nothing. */
+    private String dominantField() {
+        String best = null; int bestN = 0;
+        for (String f : Knowledge.FIELDS) {
+            int n = knowledge.snapshot(f).size();
+            if (n > bestN) { bestN = n; best = f; }
+        }
+        return bestN > 0 ? best : null;
     }
 
     /** is any field's raw pool big enough to be worth a churn? */

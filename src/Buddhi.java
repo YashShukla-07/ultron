@@ -39,7 +39,7 @@ public class Buddhi {
         this.atma      = new Atma();
         this.ahamkara  = new Ahamkara();
         this.pratibha  = new Pratibha();
-        this.manthan   = new Manthan(memory, habits, router, playbook, bodh, knowledge);
+        this.manthan   = new Manthan(memory, habits, router, playbook, bodh, knowledge, atma);   // Manthan matures Atma over time
         this.gyan      = new Gyan(registry, router, knowledge, ahamkara);   // Gyan researches the gaps Ahamkara files
     }
 
