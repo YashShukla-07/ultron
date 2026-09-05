@@ -16,7 +16,7 @@ public class AiPlanner {
     private boolean lastPlanUsedCloud = false;
     public boolean lastPlanUsedCloud() { return lastPlanUsedCloud; }
 
-    // council plan-critique: a second model reviews multi-step cloud plans before they run. On by default;
+    // bodh plan-critique: a second model reviews multi-step cloud plans before they run. On by default;
     // flip off to skip the extra review call (e.g. to shave latency) without touching the planning path.
     private boolean planCritique = true;
     public void setPlanCritique(boolean on) { this.planCritique = on; }
@@ -103,13 +103,13 @@ public class AiPlanner {
                 List<String> problems = validator.check(steps);
                 if (problems.isEmpty()) {
                     lastPlanUsedCloud = isCloud;
-                    // Council-style plan critique: for a non-trivial CLOUD plan, let a second model review the
+                    // Bodh-style plan critique: for a non-trivial CLOUD plan, let a second model review the
                     // steps before they run, so a wrong-but-valid plan is caught here instead of failing at
                     // runtime (recoverStep is the after-the-fact safety net; this is the before-the-fact one).
                     if (planCritique && isCloud && steps.size() >= 3 && !SpeakStream.cancelled()) {
                         List<Step> revised = critiquePlan(goal, steps, catalog);
                         if (revised != null) {
-                            System.out.println("  council revised the plan (" + steps.size()
+                            System.out.println("  bodh revised the plan (" + steps.size()
                                     + " -> " + revised.size() + " steps)");
                             return revised;
                         }
@@ -168,7 +168,7 @@ public class AiPlanner {
     }
 
     /**
-     * Council plan-critique: a second model reviews a proposed multi-step plan BEFORE it runs. Returns a
+     * Bodh plan-critique: a second model reviews a proposed multi-step plan BEFORE it runs. Returns a
      * corrected plan (only if it's valid AND actually different), or null to keep the original - which covers
      * the common case where the reviewer replies OK. One call, sharpest-first; a no-op when offline returns
      * null (askClouds yields ""), so the original plan stands. Package-private for reuse; the review prompt
@@ -176,7 +176,7 @@ public class AiPlanner {
      */
     List<Step> critiquePlan(String goal, List<Step> steps, String catalog) {
         String rendered = renderSteps(steps);
-        String prompt = "You are the REVIEWER on a planning council for a tool-running system.\n"
+        String prompt = "You are the REVIEWER on a planning bodh for a tool-running system.\n"
                 + "Available tools:\n" + catalog + "\n"
                 + "The user's goal: " + goal + "\n"
                 + "A proposed plan (one step per line, format: toolname | key=value):\n" + rendered + "\n\n"

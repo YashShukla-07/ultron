@@ -27,7 +27,7 @@ public class VyomCore {
     public final Prahari prahari;   // background health watchdog; advises the router
     public final Netra netra;       // vision agent; owns the vision model pool + fallback + status
     public final Manthan manthan;   // background self-consolidation: churns long-term memory while idle
-    public final Council council;   // multi-model deliberation chamber for hard questions
+    public final Bodh bodh;   // multi-model deliberation chamber for hard questions
     public final Knowledge knowledge; // growing per-field world-knowledge base (JARVIS "knows a lot")
     public final Gyan gyan;         // background web knowledge-gatherer that fills Knowledge while idle
     public final Gate gate;
@@ -76,7 +76,7 @@ public class VyomCore {
                 .addCloud(CloudModel.openrouterUltra())
                 .addCloud(CloudModel.openrouterGemma())
                 // Extra FREE models found live (Sept 2026) - reuse the same Groq/OpenRouter keys, so they
-                // light up automatically for whichever keys are set and deepen the council + fallback bench.
+                // light up automatically for whichever keys are set and deepen the bodh + fallback bench.
                 .addCloud(CloudModel.groqQwen36())
                 .addCloud(CloudModel.orLightning())
                 .addCloud(CloudModel.orMinimax27())
@@ -163,20 +163,21 @@ public class VyomCore {
         router.setHealth(prahari);
         prahari.start();
 
-        // Council: multi-model deliberation over the router (proposer -> critic -> chair). Built here so the
-        // AskTool can convene it for hard questions and Manthan can fold its resolved debates into the Playbook.
-        council = new Council(router);
-
         conversation = new Conversation();   // rolling short-term memory (last 20 turns)
 
         registry = new Registry();
+
+        // Bodh: multi-model deliberation over the router (proposer -> critic -> chair). Built after the
+        // registry so it has a direct line to web.search (the internet) and to Gyan's Knowledge - it grounds
+        // every debate in what Vyom knows + fresh web facts, and files its answers back for Manthan to refine.
+        bodh = new Bodh(router, knowledge, registry);
         registry.register(new ClockTool());
         registry.register(new WriteTool(access));
         registry.register(new EditTool(access));   // surgical file edit (patch part of a file, not overwrite)
         registry.register(new ReadTool(access));
         registry.register(new ListTool(access));
         registry.register(new ShellTool(backends));
-        registry.register(new AskTool(router, conversation, council, knowledge));   // answers understand the flow; hard ones go to the council; all draw on gathered knowledge
+        registry.register(new AskTool(router, conversation, bodh, knowledge));   // answers understand the flow; hard ones go to the bodh; all draw on gathered knowledge
         registry.register(new FindTool(access));
         registry.register(new PhotoShowTool(access));   // preview an existing photo in the HUD frame (stage 1)
         registry.register(new VideoShowTool(access));    // play an existing local video in the HUD frame (stage 2)
@@ -210,7 +211,7 @@ public class VyomCore {
 
         // Manthan: background self-consolidation. It churns long-term memory (merge/prune/de-dupe) while
         // the user is idle. Safe when offline (no-op) and never blocks a turn; started here like Prahari.
-        manthan = new Manthan(memory, habits, router, playbook, council, knowledge);
+        manthan = new Manthan(memory, habits, router, playbook, bodh, knowledge);
         manthan.start();
 
         // Gyan: background web knowledge-gatherer. While idle + online it researches topics (what the user

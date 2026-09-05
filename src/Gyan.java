@@ -11,7 +11,7 @@ import java.util.function.Consumer;
  * seed topic to widen breadth), web-searches it, has a cloud model DISTIL the results into a few durable
  * factual points, and files them into the per-field {@link Knowledge} base. Over time Vyom accumulates a
  * growing, organised body of world knowledge he can answer from - the "gather knowledge like a human and
- * get smarter" organ. This is Section B of the JARVIS idea; Section A is the reactive council/answer path
+ * get smarter" organ. This is Section B of the JARVIS idea; Section A is the reactive bodh/answer path
  * that READS what Gyan stores (via {@link Knowledge#forPrompt}).
  *
  * Follows the Prahari/Manthan daemon contract: a low-priority daemon thread on a slow interval, safe
@@ -27,9 +27,9 @@ import java.util.function.Consumer;
 public class Gyan {
 
     // ---- tuning (deterministic scheduling; the pass itself is one search + one cheap distil call) ----
-    private static final long CHECK_INTERVAL_MS = 90_000;        // how often the daemon wakes to consider a pass
-    private static final long IDLE_MS           = 120_000;       // user must be idle this long before a pass
-    private static final long MIN_GAP_MS        = 5 * 60_000L;   // min time between gather passes (be a good citizen)
+    private static final long CHECK_INTERVAL_MS = 60_000;        // how often the daemon wakes to consider a pass
+    private static final long IDLE_MS           = 90_000;        // user must be idle this long before a pass
+    private static final long MIN_GAP_MS        = 3 * 60_000L;   // min time between gather passes (hungry, but still a good citizen)
     private static final int  MAX_INTERESTS     = 30;
 
     /** broad seed topics per field, so Gyan widens Vyom's knowledge even when the user hasn't asked much. */
@@ -129,13 +129,37 @@ public class Gyan {
         if (res == null || !res.ok() || res.output() == null || res.output().isBlank()) return;
         if (SpeakStream.cancelled()) return;
 
-        String reply = router.askClouds(distillPrompt(topic, res.output()), List.of("mistral-small", "gemini", "groq"));
+        // STRONGER gathering: don't stop at search snippets - read the top page too, so Manthan has richer
+        // RAW material to churn. Best-effort and capped; a failed/absent fetch just falls back to snippets.
+        String raw = res.output();
+        String url = firstUrl(raw);
+        Tool fetch = registry.get("web.fetch");
+        if (!url.isBlank() && fetch != null) {
+            try {
+                ToolResult page = fetch.run(Map.of("url", url, "about", topic));
+                if (page != null && page.ok() && page.output() != null && !page.output().isBlank()) {
+                    String pt = page.output().strip();
+                    if (pt.length() > 2500) pt = pt.substring(0, 2500) + " …";
+                    raw = raw + "\n\nPAGE CONTENT:\n" + pt;
+                }
+            } catch (Exception ignored) {}
+        }
+        if (SpeakStream.cancelled()) return;
+
+        String reply = router.askClouds(distillPrompt(topic, raw), List.of("mistral-small", "gemini", "groq"));
         List<String> facts = parseFacts(reply);
         if (facts.isEmpty()) return;
 
         String field = Knowledge.fieldFor(topic);
         for (String f : facts) knowledge.add(field, f);
         log.accept("gyan: learned " + facts.size() + " fact(s) about \"" + shorten(topic) + "\" [" + field + "]");
+    }
+
+    /** first http(s) URL in a blob of search results, or "" if none. Pure + static so it's unit-testable. */
+    static String firstUrl(String s) {
+        if (s == null) return "";
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("https?://[^\\s)\\]}\"']+").matcher(s);
+        return m.find() ? m.group() : "";
     }
 
     /** a topic to research: prefer a fresh user interest, else round-robin the seed topics for breadth. */

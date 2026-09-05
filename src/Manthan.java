@@ -28,7 +28,7 @@ public class Manthan {
     private final Habits habits;
     private final AiRouter router;
     private final Playbook playbook;   // where resolved-debate insights land (may be null)
-    private final Council council;     // source of resolved-debate insights (may be null)
+    private final Bodh bodh;     // source of resolved-debate insights (may be null)
     private final Knowledge knowledge; // Gyan's raw per-field pool, which Manthan churns into refined knowledge (may be null)
 
     private static final int KNOW_MIN_REFINE = 6;   // don't churn a field until it has a few raw facts
@@ -45,13 +45,13 @@ public class Manthan {
         this(memory, habits, router, null, null, null);
     }
 
-    /** full form: also fold Council insights into the Playbook AND churn Gyan's raw Knowledge into refined knowledge. */
-    public Manthan(Memory memory, Habits habits, AiRouter router, Playbook playbook, Council council, Knowledge knowledge) {
+    /** full form: also fold Bodh insights into the Playbook AND churn Gyan's raw Knowledge into refined knowledge. */
+    public Manthan(Memory memory, Habits habits, AiRouter router, Playbook playbook, Bodh bodh, Knowledge knowledge) {
         this.memory = memory;
         this.habits = habits;
         this.router = router;
         this.playbook = playbook;
-        this.council = council;
+        this.bodh = bodh;
         this.knowledge = knowledge;
     }
 
@@ -101,7 +101,7 @@ public class Manthan {
         if (SpeakStream.cancelled()) return false;                  // mid barge-in - leave it alone
         if (!router.online() || router.clouds().isEmpty()) return false;   // offline - no-op
         if (memory.snapshot().size() >= MIN_FACTS) return true;
-        if (council != null && playbook != null && council.hasInsights()) return true;  // debates to fold in
+        if (bodh != null && playbook != null && bodh.hasInsights()) return true;  // debates to fold in
         if (knowledge != null && anyFieldRefinable()) return true;                      // raw Gyan pool to churn
         return habits != null && !habits.detect(3, 2).isEmpty();    // or there's a fresh habit worth folding in
     }
@@ -131,14 +131,14 @@ public class Manthan {
             }
         }
 
-        // (3) fold the Council's resolved debates into the Playbook: a hard-won verdict becomes a reusable
+        // (3) fold the Bodh's resolved debates into the Playbook: a hard-won verdict becomes a reusable
         // approach note, so a similar future goal draws on it and Vyom is permanently a little smarter. This
         // is independent of the memory rewrite below - a quiet-memory pass can still consolidate debates.
-        if (council != null && playbook != null) {
-            List<String> drained = council.drainInsights();
+        if (bodh != null && playbook != null) {
+            List<String> drained = bodh.drainInsights();
             if (!drained.isEmpty()) {
                 for (String insight : drained) playbook.record(insight);
-                log.accept("manthan: folded " + drained.size() + " council insight(s) into the playbook");
+                log.accept("manthan: folded " + drained.size() + " bodh insight(s) into the playbook");
             }
         }
 

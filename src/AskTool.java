@@ -5,16 +5,16 @@ public class AskTool implements Tool {
 
     private final Ai ai;
     private final Conversation conversation;   // recent dialogue, for continuity (may be null)
-    private final Council council;             // multi-model deliberation for hard questions (may be null)
+    private final Bodh bodh;             // multi-model deliberation for hard questions (may be null)
     private final Knowledge knowledge;         // Vyom's gathered world-knowledge base, for grounding (may be null)
 
     public AskTool(AiRouter router) { this(router, null, null, null); }
     public AskTool(AiRouter router, Conversation conversation) { this(router, conversation, null, null); }
-    public AskTool(AiRouter router, Conversation conversation, Council council) { this(router, conversation, council, null); }
-    public AskTool(AiRouter router, Conversation conversation, Council council, Knowledge knowledge) {
+    public AskTool(AiRouter router, Conversation conversation, Bodh bodh) { this(router, conversation, bodh, null); }
+    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge) {
         this.ai = new Ai(router);
         this.conversation = conversation;
-        this.council = council;
+        this.bodh = bodh;
         this.knowledge = knowledge;
     }
 
@@ -48,12 +48,12 @@ public class AskTool implements Tool {
         // data over its memory for time-sensitive facts.
         boolean grounded = looksGrounded(question.toString());
 
-        // Council: for a genuinely hard, open-reasoning question (NOT a web-grounded synthesis step, which
-        // must answer strictly from the fetched data), convene the multi-model council - proposer, critic,
+        // Bodh: for a genuinely hard, open-reasoning question (NOT a web-grounded synthesis step, which
+        // must answer strictly from the fetched data), convene the multi-model bodh - proposer, critic,
         // chair. Returns null when offline/un-keyed/cancelled, in which case we fall through to the normal
         // single-model path. The final verdict is pushed to the live stream so TTS/HUD still speak it.
-        if (council != null && !grounded && Council.worthDebating(question.toString()) && !SpeakStream.cancelled()) {
-            String verdict = council.deliberate(question.toString(), flow);
+        if (bodh != null && !grounded && Bodh.worthDebating(question.toString()) && !SpeakStream.cancelled()) {
+            String verdict = bodh.deliberate(question.toString(), flow);
             if (verdict != null && !verdict.isBlank() && !SpeakStream.cancelled()) {
                 var sink = SpeakStream.current();
                 if (sink != null) sink.accept(verdict.strip());

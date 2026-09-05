@@ -30,7 +30,7 @@ public class Tests {
         planCache_learnsFromOutcomes();
         playbook_recordsAndRetrieves();
         manthan_parsesConsolidation();
-        council_gatingAndDistill();
+        bodh_gatingAndDistill();
         knowledge_gathersAndRetrieves();
         gyan_parsesFacts();
         habits_detectsRecurringGoals();
@@ -41,26 +41,30 @@ public class Tests {
         if (failed > 0) System.exit(1);
     }
 
-    // ---- Council (multi-model deliberation): gating, insight distillation, prompt assembly ----
-    private static void council_gatingAndDistill() {
-        check("council: convenes on a hard analytical question",
-            Council.worthDebating("compare the pros and cons of microservices versus a monolith in depth"));
-        check("council: skips a greeting", !Council.worthDebating("hey there Vyom"));
-        check("council: skips a quick factual lookup", !Council.worthDebating("what time is it"));
-        check("council: skips too-short input", !Council.worthDebating("why"));
+    // ---- Bodh (multi-model deliberation): gating, insight distillation, prompt assembly ----
+    private static void bodh_gatingAndDistill() {
+        check("bodh: convenes on a hard analytical question",
+            Bodh.worthDebating("compare the pros and cons of microservices versus a monolith in depth"));
+        check("bodh: convenes on a medium question too",
+            Bodh.worthDebating("what are the main benefits of drinking green tea"));
+        check("bodh: skips a greeting", !Bodh.worthDebating("hey there Vyom"));
+        check("bodh: skips a quick factual lookup", !Bodh.worthDebating("what time is it"));
+        check("bodh: skips too-short input", !Bodh.worthDebating("why"));
 
-        String insight = Council.distillInsight("Should I use Postgres or MongoDB for a ledger?",
+        String insight = Bodh.distillInsight("Should I use Postgres or MongoDB for a ledger?",
             "Use Postgres. It gives ACID transactions a financial ledger needs. Mongo trades that for scale.");
-        check("council: insight names the question",
-            insight.startsWith("Council settled '") && insight.contains("ledger"));
-        check("council: insight keeps only the first sentence",
+        check("bodh: insight names the question",
+            insight.startsWith("Bodh settled '") && insight.contains("ledger"));
+        check("bodh: insight keeps only the first sentence",
             insight.contains("Use Postgres.") && !insight.contains("Mongo trades"));
 
-        check("council: prompts embed proposal + critique",
-            Council.proposePrompt("Q1", "").contains("Q1")
-            && Council.critiquePrompt("Q1", "PROP").contains("PROP")
-            && Council.judgePrompt("Q1", "PROP", "CRIT").contains("PROP")
-            && Council.judgePrompt("Q1", "PROP", "CRIT").contains("CRIT"));
+        check("bodh: prompts embed grounding + proposal + critique",
+            Bodh.proposePrompt("Q1", "", "KNOW").contains("Q1")
+            && Bodh.proposePrompt("Q1", "", "KNOW").contains("KNOW")
+            && Bodh.critiquePrompt("Q1", "PROP", "KNOW").contains("PROP")
+            && Bodh.judgePrompt("Q1", "PROP", "CRIT", "KNOW").contains("PROP")
+            && Bodh.judgePrompt("Q1", "PROP", "CRIT", "KNOW").contains("CRIT")
+            && Bodh.judgePrompt("Q1", "PROP", "CRIT", "KNOW").contains("KNOW"));
     }
 
     // ---- Knowledge (per-field world-knowledge base) + Gyan (background gatherer) ----
@@ -91,6 +95,8 @@ public class Tests {
         check("gyan: null -> empty", Gyan.parseFacts(null).isEmpty());
         List<String> f = Gyan.parseFacts("- The Sun is a star.\n2) Mars is the fourth planet.\nok\n- Jupiter is the largest planet.");
         check("gyan: bullets+numbering parsed, short fragment dropped", f.size() == 3 && f.get(0).equals("The Sun is a star."));
+        check("gyan: firstUrl extracts the top link", Gyan.firstUrl("Result\nhttps://example.com/a snippet").equals("https://example.com/a"));
+        check("gyan: firstUrl none -> empty", Gyan.firstUrl("no links at all here").isEmpty());
     }
 
     // ---- AiPlanner.parse ----
