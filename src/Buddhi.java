@@ -1,0 +1,65 @@
+import java.util.function.Consumer;
+
+/**
+ * Buddhi (बुद्धि - "intellect / the thinking mind") - the single subsystem that houses ALL of Vyom's
+ * cognition. Everything that discerns, reasons, gathers, and refines lives inside here, as one mind:
+ *
+ *   - Vivek    (विवेक · discernment)   - triages a request into its cognition tier (static; reached via {@link #tier})
+ *   - Bodh / Uuch Bodh / Param Bodh    - the three cognition tiers (the live debate), in {@link #bodh}
+ *   - Gyan     (ज्ञान · knowledge)      - the background web gatherer that collects raw facts
+ *   - Manthan  (मंथन · churning)        - the background refiner that turns raw facts into connected knowledge
+ *   - Knowledge                        - the per-field world-knowledge base the mind reasons from
+ *
+ * The GUARDIANS live OUTSIDE Buddhi and are wired separately in {@link VyomCore}: Prahari (health), Netra
+ * (vision), Kavach (security), Vaani (voice). They sense, protect, and speak - they do not think - so they
+ * are deliberately not part of the mind.
+ *
+ * Buddhi owns construction and the daemon lifecycle of its organs: one {@link #start()} spins up the
+ * background gatherer + refiner, {@link #stop()} tears them down, {@link #touch} marks the user active, and
+ * {@link #setLog} routes the mind's background notices to one sink. VyomCore builds one Buddhi and reads the
+ * organs (or calls the lifecycle helpers) off it.
+ */
+public class Buddhi {
+
+    public final Knowledge knowledge;   // world-knowledge base (per field)
+    public final Bodh bodh;             // the three cognition tiers: bodh / uuchBodh / paramBodh
+    public final Gyan gyan;             // background gatherer (fills Knowledge)
+    public final Manthan manthan;       // background refiner (churns Knowledge, consolidates Memory)
+
+    /**
+     * Build the mind. Bodh and Gyan only USE the registry (web.search) at runtime, so an as-yet-empty
+     * registry reference is fine here - the tools it will hold are looked up when a debate or a gather runs.
+     */
+    public Buddhi(AiRouter router, Registry registry, Memory memory, Habits habits, Playbook playbook) {
+        this.knowledge = new Knowledge();
+        this.bodh      = new Bodh(router, knowledge, registry);
+        this.manthan   = new Manthan(memory, habits, router, playbook, bodh, knowledge);
+        this.gyan      = new Gyan(registry, router, knowledge);
+    }
+
+    /** Vivek: classify a request into its cognition tier (SIMPLE→Bodh, MEDIUM→Uuch Bodh, HARD→Param Bodh). */
+    public Vivek.Level tier(String goal) { return Vivek.classify(goal); }
+
+    /** start the mind's background daemons (gatherer + refiner). Idempotent. */
+    public void start() { manthan.start(); gyan.start(); }
+
+    /** stop the background daemons cleanly (on app close). Idempotent + swallow-safe. */
+    public void stop() {
+        try { manthan.stop(); } catch (Throwable ignore) {}
+        try { gyan.stop(); }   catch (Throwable ignore) {}
+    }
+
+    /** route the mind's background notices (consolidation, gathering) to one log sink (e.g. the HUD). */
+    public void setLog(Consumer<String> log) { manthan.setLog(log); gyan.setLog(log); }
+
+    /** the user is active on this turn: defer the mind's background work. */
+    public void touch() {
+        manthan.touch();
+        gyan.touch();
+    }
+
+    /** seed Gyan's research with a real user goal (kept separate from touch so callers can gate it). */
+    public void noteGoal(String goal) {
+        if (goal != null) gyan.noteGoal(goal);
+    }
+}

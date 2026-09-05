@@ -46,8 +46,7 @@ public class VyomEngine {
      * thread that dies with the process; the child-process daemons are torn down by VyomUI.stop() directly.
      */
     public void shutdown() {
-        try { core.manthan.stop(); } catch (Throwable ignore) {}
-        try { core.gyan.stop(); } catch (Throwable ignore) {}
+        try { core.buddhi.stop(); } catch (Throwable ignore) {}
     }
 
     /** Barge-in: keep LLM memory aligned with what actually played. */
@@ -84,8 +83,7 @@ public class VyomEngine {
         planCache    = core.planCache;
 
         core.prahari.setLog(this::status);   // watchdog state changes -> HUD activity feed (fail loud)
-        core.manthan.setLog(this::status);   // background memory consolidation -> HUD activity feed
-        core.gyan.setLog(this::status);      // background knowledge gathering -> HUD activity feed
+        core.buddhi.setLog(this::status);    // the mind's background work (gather + refine) -> HUD activity feed
         Kavach.I.setLog(this::status);       // security shield: blocked requests -> HUD activity feed
 
         // JARVIS self-correct: when a step fails at runtime, let the planner propose ONE alternative.
@@ -146,8 +144,7 @@ public class VyomEngine {
     public synchronized String run(String goal) {
         goal = goal == null ? "" : goal.strip();
         if (goal.isEmpty()) return "";
-        core.manthan.touch();   // user is active - defer any background memory consolidation
-        core.gyan.touch();      // user is active - defer background knowledge gathering
+        core.buddhi.touch();    // user is active - defer the mind's background work (gather + refine)
 
         // built-in commands (mirrors Main.java)
         if (goal.equals("memory")) {
@@ -176,7 +173,7 @@ public class VyomEngine {
         // ---- normal goal: plan then run (mirrors Main.java) ----
         activeGoal = goal;   // for the self-correct recovery hook
         core.habits.record(goal);   // temporal learning: log real goals so recurring ones become habits
-        core.gyan.noteGoal(goal);   // seed Gyan's research with what the user actually asks about
+        core.buddhi.noteGoal(goal);   // seed the mind's research with what the user actually asks about
         phase("thinking");
 
         String winnerBefore = core.router.lastCloudWinner();   // to detect if a cloud answered this turn

@@ -26,10 +26,7 @@ public class VyomCore {
     public final AiRouter router;
     public final Prahari prahari;   // background health watchdog; advises the router
     public final Netra netra;       // vision agent; owns the vision model pool + fallback + status
-    public final Manthan manthan;   // background self-consolidation: churns long-term memory while idle
-    public final Bodh bodh;   // multi-model deliberation chamber for hard questions
-    public final Knowledge knowledge; // growing per-field world-knowledge base (JARVIS "knows a lot")
-    public final Gyan gyan;         // background web knowledge-gatherer that fills Knowledge while idle
+    public final Buddhi buddhi;     // बुद्धि - the thinking mind: Vivek + Bodh tiers + Gyan + Manthan + Knowledge
     public final Gate gate;
 
     /**
@@ -43,7 +40,6 @@ public class VyomCore {
         lessons  = new Lessons();
         playbook = new Playbook();
         habits   = new Habits();
-        knowledge = new Knowledge();   // world-knowledge base Gyan fills and the answer path reads
         backends = new Backends();
         backends.add(new LocalBackend());
         backends.add(new DockerBackend("docker"));
@@ -167,17 +163,17 @@ public class VyomCore {
 
         registry = new Registry();
 
-        // Bodh: multi-model deliberation over the router (proposer -> critic -> chair). Built after the
-        // registry so it has a direct line to web.search (the internet) and to Gyan's Knowledge - it grounds
-        // every debate in what Vyom knows + fresh web facts, and files its answers back for Manthan to refine.
-        bodh = new Bodh(router, knowledge, registry);
+        // Buddhi (बुद्धि - the thinking mind): builds and owns all cognition - Vivek (discernment), the three
+        // Bodh tiers, Gyan (gathering) and Manthan (refining) around the per-field Knowledge base. Built after
+        // the registry object exists so Bodh/Gyan can reach web.search at runtime; its daemons start below.
+        buddhi = new Buddhi(router, registry, memory, habits, playbook);
         registry.register(new ClockTool());
         registry.register(new WriteTool(access));
         registry.register(new EditTool(access));   // surgical file edit (patch part of a file, not overwrite)
         registry.register(new ReadTool(access));
         registry.register(new ListTool(access));
         registry.register(new ShellTool(backends));
-        registry.register(new AskTool(router, conversation, bodh, knowledge, registry));   // every answer (fast or debated) draws on refined knowledge + live web
+        registry.register(new AskTool(router, conversation, buddhi.bodh, buddhi.knowledge, registry));   // every answer (fast or debated) draws on refined knowledge + live web
         registry.register(new FindTool(access));
         registry.register(new PhotoShowTool(access));   // preview an existing photo in the HUD frame (stage 1)
         registry.register(new VideoShowTool(access));    // play an existing local video in the HUD frame (stage 2)
@@ -209,16 +205,9 @@ public class VyomCore {
         planner   = new AiPlanner(registry, memory, lessons, playbook, router, conversation);
         planCache = new PlanCache();
 
-        // Manthan: background self-consolidation. It churns long-term memory (merge/prune/de-dupe) while
-        // the user is idle. Safe when offline (no-op) and never blocks a turn; started here like Prahari.
-        manthan = new Manthan(memory, habits, router, playbook, bodh, knowledge);
-        manthan.start();
-
-        // Gyan: background web knowledge-gatherer. While idle + online it researches topics (what the user
-        // asks about, plus broad seeds), distils the results into durable facts, and files them into the
-        // per-field Knowledge base the answer path reads back. Safe when offline (no-op); never blocks a turn.
-        gyan = new Gyan(registry, router, knowledge);
-        gyan.start();
+        // Start the mind's background daemons (Gyan gathering + Manthan refining). Safe when offline (no-op)
+        // and never block a turn; started here like the Prahari guardian.
+        buddhi.start();
 
         // Sub-agent delegation - registered last because it needs the planner (which is built above).
         registry.register(new DelegateTool(planner, registry, gate));
