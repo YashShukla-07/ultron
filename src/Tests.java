@@ -35,6 +35,7 @@ public class Tests {
         smriti_episodicTimeline();
         kalpana_foresight();
         dhyaan_salience();
+        karna_prosody();
         words_boundaryMatch();
         vivek_classifiesLevels();
         bodh_gatingAndDistill();
@@ -52,6 +53,19 @@ public class Tests {
 
         System.out.println("\n" + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
+    }
+
+    // ---- Karna (hearing / prosody): tone from the voice, blended with the words ----
+    private static void karna_prosody() {
+        check("karna: loud + fast + jumpy -> STRESSED", Karna.read(0.8, 0.7, 0.75, 0.1) == Karna.Tone.STRESSED);
+        check("karna: quiet + slow + halting -> TIRED", Karna.read(0.25, 0.2, 0.3, 0.6) == Karna.Tone.TIRED);
+        check("karna: low + even -> CALM", Karna.read(0.4, 0.2, 0.5, 0.2) == Karna.Tone.CALM);
+        check("karna: stressed tone reads as anxious feeling", Karna.toMood(Karna.Tone.STRESSED) == Manas.Mood.ANXIOUS);
+        // blend: explicit words win, but a flat text lets the heard tone through
+        check("karna: explicit words win over tone",
+            Karna.blend(Manas.Mood.GRATEFUL, Karna.Tone.STRESSED) == Manas.Mood.GRATEFUL);
+        check("karna: flat words let the voice be heard",
+            Karna.blend(Manas.Mood.NEUTRAL, Karna.Tone.TIRED) == Manas.Mood.SAD);
     }
 
     // ---- Dhyaan (attention / salience): how much a moment matters and is worth remembering ----
