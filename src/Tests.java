@@ -34,6 +34,7 @@ public class Tests {
         bodh_gatingAndDistill();
         knowledge_gathersAndRetrieves();
         gyan_parsesFacts();
+        ahamkara_assessesAndLearnsGaps();
         grounding_freshGate();
         habits_detectsRecurringGoals();
         embeddings_cosine();
@@ -104,6 +105,36 @@ public class Tests {
         check("gyan: bullets+numbering parsed, short fragment dropped", f.size() == 3 && f.get(0).equals("The Sun is a star."));
         check("gyan: firstUrl extracts the top link", Gyan.firstUrl("Result\nhttps://example.com/a snippet").equals("https://example.com/a"));
         check("gyan: firstUrl none -> empty", Gyan.firstUrl("no links at all here").isEmpty());
+    }
+    // ---- Ahamkara (metacognition/self-model): confidence grading + learning-from-ignorance gap loop ----
+    private static void ahamkara_assessesAndLearnsGaps() {
+        check("ahamkara: unsure wording -> LOW",
+            Ahamkara.assess("I'm not sure, I couldn't find a definitive answer.") == Ahamkara.Confidence.LOW);
+        check("ahamkara: soft hedge -> MEDIUM",
+            Ahamkara.assess("It's probably around ten kilometres, I think.") == Ahamkara.Confidence.MEDIUM);
+        check("ahamkara: plain declarative -> HIGH",
+            Ahamkara.assess("Paris is the capital of France.") == Ahamkara.Confidence.HIGH);
+        check("ahamkara: blank -> LOW", Ahamkara.assess("") == Ahamkara.Confidence.LOW);
+        try {
+            java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("vyom-aham");
+            Ahamkara a = new Ahamkara(dir);
+            a.noteAnswer("how does a tokamak achieve plasma confinement", "I'm not sure, I couldn't find that.");
+            a.noteAnswer("what is 2 plus 2", "It is 4.");   // confident -> no gap
+            check("ahamkara: low-confidence question becomes a gap", a.hasGaps() && a.gaps().size() == 1);
+            check("ahamkara: gap holds the unsure question", a.gaps().get(0).contains("tokamak"));
+            check("ahamkara: confident answer files no gap", !a.gaps().get(0).contains("2 plus 2"));
+            check("ahamkara: takeGap drains it", a.takeGap().contains("tokamak") && !a.hasGaps());
+            check("ahamkara: giant grounded blob is not a gap",
+                sameGapCount(dir, "x".repeat(400), "not sure"));
+            check("ahamkara: calibration persists + reloads", new Ahamkara(dir).selfSummary().contains("sure 1 · hedged"));
+        } catch (Exception e) { check("ahamkara: no exception (" + e + ")", false); }
+    }
+    /** helper: noting a giant (grounded-blob-sized) question must NOT create a gap even when unsure. */
+    private static boolean sameGapCount(java.nio.file.Path dir, String hugeQ, String unsureAnswer) {
+        Ahamkara a = new Ahamkara(dir);
+        int before = a.gaps().size();
+        a.noteAnswer(hugeQ, "I'm " + unsureAnswer + " about this.");
+        return a.gaps().size() == before;
     }
     private static void grounding_freshGate() {
         check("grounding: fresh cue detected", Grounding.needsFresh("what is the latest news on mars"));

@@ -46,6 +46,7 @@ public class Gyan {
     private final Registry registry;
     private final AiRouter router;
     private final Knowledge knowledge;
+    private final Ahamkara ahamkara;   // metacognition: its gaps (things Vyom was unsure of) are researched first (may be null)
 
     private final Deque<String> interests = new ArrayDeque<>();   // topics seeded from what the user actually asks
     private int seedField = 0, seedIdx = 0;                       // round-robin cursor over the seed topics
@@ -56,10 +57,12 @@ public class Gyan {
     private Thread thread;
     private Consumer<String> log = s -> {};
 
-    public Gyan(Registry registry, AiRouter router, Knowledge knowledge) {
+    public Gyan(Registry registry, AiRouter router, Knowledge knowledge) { this(registry, router, knowledge, null); }
+    public Gyan(Registry registry, AiRouter router, Knowledge knowledge, Ahamkara ahamkara) {
         this.registry = registry;
         this.router = router;
         this.knowledge = knowledge;
+        this.ahamkara = ahamkara;
     }
 
     public void setLog(Consumer<String> log) { if (log != null) this.log = log; }
@@ -162,8 +165,17 @@ public class Gyan {
         return m.find() ? m.group() : "";
     }
 
-    /** a topic to research: prefer a fresh user interest, else round-robin the seed topics for breadth. */
+    /**
+     * A topic to research, in priority order: FIRST a gap Ahamkara filed (something Vyom answered but was
+     * unsure of - learn that before anything else), THEN a fresh user interest (deepen what they care about),
+     * ELSE round-robin the seed topics for breadth. The gap-first order is the self-directed learning loop:
+     * Vyom's own uncertainty steers what he studies next.
+     */
     private synchronized String nextTopic() {
+        if (ahamkara != null && ahamkara.hasGaps()) {
+            String gap = ahamkara.takeGap();
+            if (gap != null) return gap;
+        }
         if (!interests.isEmpty() && (System.currentTimeMillis() % 2 == 0 || allSeedsSeen())) {
             String t = interests.pollFirst();       // consume it so we don't re-research the same interest forever
             if (t != null) return t;

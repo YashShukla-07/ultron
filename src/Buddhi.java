@@ -23,7 +23,8 @@ public class Buddhi {
 
     public final Knowledge knowledge;   // world-knowledge base (per field)
     public final Bodh bodh;             // the three cognition tiers: bodh / uuchBodh / paramBodh
-    public final Gyan gyan;             // background gatherer (fills Knowledge)
+    public final Ahamkara ahamkara;     // अहंकार - metacognition/self-model: grades confidence, files gaps to learn
+    public final Gyan gyan;             // background gatherer (fills Knowledge; prioritises Ahamkara's gaps)
     public final Manthan manthan;       // background refiner (churns Knowledge, consolidates Memory)
 
     /**
@@ -33,8 +34,9 @@ public class Buddhi {
     public Buddhi(AiRouter router, Registry registry, Memory memory, Habits habits, Playbook playbook) {
         this.knowledge = new Knowledge();
         this.bodh      = new Bodh(router, knowledge, registry);
+        this.ahamkara  = new Ahamkara();
         this.manthan   = new Manthan(memory, habits, router, playbook, bodh, knowledge);
-        this.gyan      = new Gyan(registry, router, knowledge);
+        this.gyan      = new Gyan(registry, router, knowledge, ahamkara);   // Gyan researches the gaps Ahamkara files
     }
 
     /** Vivek: classify a request into its cognition tier (SIMPLE→Bodh, MEDIUM→Uuch Bodh, HARD→Param Bodh). */

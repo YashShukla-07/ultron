@@ -8,17 +8,20 @@ public class AskTool implements Tool {
     private final Bodh bodh;             // multi-model deliberation for hard questions (may be null)
     private final Knowledge knowledge;         // Vyom's gathered world-knowledge base, for grounding (may be null)
     private final Registry registry;           // for web.search - grounds even the fast answer (may be null)
+    private final Ahamkara ahamkara;           // metacognition: grades each answer's confidence, files gaps to learn (may be null)
 
-    public AskTool(AiRouter router) { this(router, null, null, null, null); }
-    public AskTool(AiRouter router, Conversation conversation) { this(router, conversation, null, null, null); }
-    public AskTool(AiRouter router, Conversation conversation, Bodh bodh) { this(router, conversation, bodh, null, null); }
-    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge) { this(router, conversation, bodh, knowledge, null); }
-    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge, Registry registry) {
+    public AskTool(AiRouter router) { this(router, null, null, null, null, null); }
+    public AskTool(AiRouter router, Conversation conversation) { this(router, conversation, null, null, null, null); }
+    public AskTool(AiRouter router, Conversation conversation, Bodh bodh) { this(router, conversation, bodh, null, null, null); }
+    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge) { this(router, conversation, bodh, knowledge, null, null); }
+    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge, Registry registry) { this(router, conversation, bodh, knowledge, registry, null); }
+    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge, Registry registry, Ahamkara ahamkara) {
         this.ai = new Ai(router);
         this.conversation = conversation;
         this.bodh = bodh;
         this.knowledge = knowledge;
         this.registry = registry;
+        this.ahamkara = ahamkara;
     }
 
     public String name() { return "ask"; }
@@ -63,6 +66,7 @@ public class AskTool implements Tool {
             if (verdict != null && !verdict.isBlank() && !SpeakStream.cancelled()) {
                 var sink = SpeakStream.current();
                 if (sink != null) sink.accept(verdict.strip());
+                if (ahamkara != null) ahamkara.noteAnswer(question.toString(), verdict);   // self-assess even the debated answer
                 return ToolResult.ok(verdict.strip());
             }
         }
@@ -101,6 +105,10 @@ public class AskTool implements Tool {
             return ToolResult.ok(answer.strip());
         }
         if (answer == null || answer.isBlank()) return ToolResult.fail("no answer");
+        // Ahamkara watches Vyom's own answer: grade the confidence, and if he hedged/was unsure, file this
+        // question as a gap for Gyan to research - so he learns exactly where he was weak. Skipped for a
+        // web-grounded synthesis step (the "question" there is a data blob, not a researchable question).
+        if (ahamkara != null && !grounded) ahamkara.noteAnswer(question.toString(), answer);
         return ToolResult.ok(answer.strip());
     }
 
