@@ -23,12 +23,13 @@ public class Manas {
 
     private static final List<String> URGENT = List.of(
         "asap", "urgent", "emergency", "right away", "immediately", "hurry", "quick quick",
-        "no time", "!!!", "need it now", "right now");
+        "no time", "!!!", "need it now", "in five minutes", "in 5 minutes", "before the demo");
 
     private static final List<String> FRUSTRATED = List.of(
-        "frustrat", "annoy", "stuck", "not working", "doesn't work", "does not work", "won't work",
-        "still not", "still broken", "again", "broken", "ugh", "wtf", "come on", "seriously",
-        "useless", "stupid", "for the love", "sick of", "fed up", "why isn't", "why doesn't");
+        "frustrat", "annoying", "annoyed", "annoy me", "stuck", "not working", "doesn't work",
+        "does not work", "won't work", "still not", "still broken", "keeps breaking", "keep breaking",
+        "not again", "yet again", "again and again", "broken", "ugh", "wtf", "come on", "seriously",
+        "useless", "stupid", "for the love", "sick of", "fed up", "why isn't", "why doesn't", "keeps failing");
 
     private static final List<String> ANXIOUS = List.of(
         "worried", "worry", "nervous", "anxious", "scared", "afraid", "stressed", "stressing",
@@ -50,9 +51,16 @@ public class Manas {
      * urgency, then the negative feelings (frustration, anxiety, sadness), then the positive ones (gratitude,
      * happiness); anything else is NEUTRAL. Deterministic, so it's fully unit-testable.
      */
+    /** translation requests mention feeling-words as their OBJECT ("how do you say thank you in Japanese") -
+     *  that's not the user's mood, so don't read one from them. */
+    private static final List<String> TRANSLATE_CTX = List.of(
+        "how do you say", "how do i say", "translate", "in spanish", "in japanese", "in french",
+        "in german", "in hindi", "in italian", "what's the word for", "word for");
+
     public static Mood read(String message) {
         if (message == null) return Mood.NEUTRAL;
         String m = message.toLowerCase();
+        if (Words.hasAny(m, TRANSLATE_CTX)) return Mood.NEUTRAL;   // the feeling-word is being translated, not felt
         if (Words.hasAny(m, URGENT)) return Mood.URGENT;
         if (Words.hasAny(m, FRUSTRATED)) return Mood.FRUSTRATED;
         if (Words.hasAny(m, ANXIOUS)) return Mood.ANXIOUS;

@@ -29,7 +29,8 @@ public class Vivek {
     private static final List<String> MEDIUM_WORDS = List.of(
         "why", "how does", "how do", "how is", "how are", "how can", "explain", "should i",
         "which is better", "what causes", "what happens if", "what does", "what would happen",
-        "summarize", "summarise", "recommend", "pros or cons", "benefits of", "downside");
+        "summarize", "summarise", "recommend", "pros or cons", "benefits of", "downside", "downsides",
+        "drawbacks", "advantages of");
 
     /** meta / self / social -> the fast path (never debate "what can you do"). */
     private static final List<String> META_WORDS = List.of(
@@ -43,7 +44,8 @@ public class Vivek {
         "how tall", "how far", "how long is", "what year", "when did", "when was", "when is",
         "where is", "where are", "who painted", "who wrote", "who invented", "who discovered",
         "who created", "who founded", "who directed", "who composed", "who won", "square root of",
-        "define", "spell", "translate", "what time", "distance between", "boiling point", "atomic number");
+        "define", "spell", "translate", "how do you say", "how do i say", "word for", "what time",
+        "distance between", "boiling point", "atomic number");
 
     /** debugging / performance intent - genuinely hard when it's about code. */
     private static final List<String> DEBUG_WORDS = List.of(
@@ -83,25 +85,42 @@ public class Vivek {
         boolean codey = Words.hasAny(g, CODE_TOKENS);
         boolean hardSignal = Words.hasAny(g, HARD_WORDS) || (codey && Words.hasAny(g, DEBUG_WORDS));
 
-        // (gap 6) Strong negative/urgent feeling on a short vent -> answer FAST and warm, don't send venting to
-        // a multi-model debate. A genuinely hard ask (has a hard signal) still gets the effort it needs.
-        if (Manas.overrides(Manas.read(goal)) && words <= 12 && !hardSignal) return Level.SIMPLE;
+        // Any real feeling on a short message -> answer FAST and warm (a vent, an urgent ask, a thank-you), not
+        // a multi-model debate. A genuinely hard ask (hard signal) still gets the effort it needs.
+        if (Manas.read(goal) != Manas.Mood.NEUTRAL && words <= 12 && !hardSignal) return Level.SIMPLE;
 
         if (words < 4) return Level.SIMPLE;                              // too short to be worth a debate
         if (Words.hasAny(g, META_WORDS)) return Level.SIMPLE;           // (gap 3) don't debate "what can you do"
 
         boolean follow = isFollowUp(g, words);
+        boolean mediumCue = Words.hasAny(g, MEDIUM_WORDS);
+
+        // A current-fact lookup ("price of X now", "latest version", "weather today") is answered by grounding
+        // the fetched fact in ONE step - no debate. Guarded so an analytical "why/how" fresh ask stays MEDIUM.
+        if (Grounding.needsFresh(g) && !hardSignal && !mediumCue) return Level.SIMPLE;
 
         if (codey && Words.hasAny(g, DEBUG_WORDS)) return Level.HARD;    // (gap 5) code debugging is hard...
-        if (Words.hasAny(g, HARD_WORDS)) return follow ? Level.MEDIUM : Level.HARD;   // (gap 4) vague follow-ups don't escalate
-        if (Words.hasAny(g, MEDIUM_WORDS)) return Level.MEDIUM;          // ...code explain / soft reasoning is medium
+        // (gap 4/7) a context-dependent follow-up doesn't escalate: with a hard cue it caps at MEDIUM, and a
+        // plain "do the same for France" with no analytical cue drops to SIMPLE.
+        if (follow && !hardSignal && !mediumCue) return Level.SIMPLE;
+        if (Words.hasAny(g, HARD_WORDS)) return follow ? Level.MEDIUM : Level.HARD;
+        // (gap 9) a soft cue is MEDIUM - unless the ask is long / multi-part (several clauses), which is HARD.
+        if (mediumCue) return (words >= 18 || commas(g) >= 2) ? Level.HARD : Level.MEDIUM;
 
         FastRouter.Complexity c = FastRouter.complexity(goal);
         if (codey || c == FastRouter.Complexity.CODE) return Level.HARD;   // writing/implementing code from scratch
-        if (Words.hasAny(g, LOOKUP_WORDS)) return Level.SIMPLE;         // (gap 3) atomic fact -> instant
+        // (gap 3/8) atomic fact -> instant, but NOT a "how many ... if ..." reasoning/word problem.
+        if (Words.hasAny(g, LOOKUP_WORDS) && !Words.hasAny(g, List.of("if ", "assuming", "suppose", "given that")))
+            return Level.SIMPLE;
         if (c == FastRouter.Complexity.COMPLEX) return Level.HARD;
         if (c == FastRouter.Complexity.NORMAL && words >= 5) return Level.MEDIUM;
         return Level.SIMPLE;
+    }
+
+    private static int commas(String g) {
+        int n = 0;
+        for (int i = 0; i < g.length(); i++) if (g.charAt(i) == ',') n++;
+        return n;
     }
 
     /** a context-dependent follow-up: a leading connector, or pronoun-referenced with little standalone content. */

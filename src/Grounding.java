@@ -24,7 +24,7 @@ public class Grounding {
         "latest", "current", "currently", "recent", "recently", "nowadays", "these days",
         "right now", "just now", "as of now", "at the moment", "up to date", "up-to-date",
         "today's", "this week", "this month", "this year", "so far this",
-        "2025", "2026", "2027", "news", "breaking", "headline", "trending",
+        "2025", "2026", "2027", "news", "breaking news", "headline", "trending",
         "price", "stock price", "share price", "exchange rate", "how much is", "cost of",
         "score", "standings", "ranking", "rankings", "leaderboard", "weather", "forecast",
         "who won", "who is winning", "who is the current", "release date", "just released", "latest version");
