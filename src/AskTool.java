@@ -78,6 +78,11 @@ public class AskTool implements Tool {
         // PARAM BODH (supreme, the deep debate). SIMPLE stays on the fast path; MEDIUM -> uuchBodh; HARD ->
         // paramBodh. Skipped for a web-grounded synthesis step (must answer strictly from the fetched data).
         Vivek.Level level = grounded ? Vivek.Level.SIMPLE : Vivek.classify(question.toString());
+
+        // Chetana (global workspace): make this the shared "now" - the goal, how it feels, how hard it is - so
+        // every faculty acts with awareness of the whole turn, not just its own narrow input.
+        Chetana.I.attend(question.toString(), Manas.read(question.toString()), level);
+
         if (bodh != null && level != Vivek.Level.SIMPLE && !SpeakStream.cancelled()) {
             String verdict = (level == Vivek.Level.HARD)
                     ? bodh.paramBodh(question.toString(), flow)
@@ -88,6 +93,7 @@ public class AskTool implements Tool {
                 if (ahamkara != null) ahamkara.noteAnswer(question.toString(), verdict);   // self-assess even the debated answer
                 if (pratibha != null) pratibha.learn(question.toString(), verdict);        // remember a confident, stable answer as a reflex
                 noticeCharacter(question.toString(), verdict);                             // catch a value lived out in this answer
+                Chetana.I.reachedConfidence(Ahamkara.assess(verdict));                     // close the loop: how sure the mind ended up
                 return ToolResult.ok(verdict.strip());
             }
         }
@@ -141,6 +147,7 @@ public class AskTool implements Tool {
         // ask and what Vyom searches both grow his knowledge. Knowledge.learn gates it (durable + confident only).
         if (knowledge != null) knowledge.learn(question.toString(), answer);
         noticeCharacter(question.toString(), answer);   // catch a value lived out in this answer (honesty / steadiness)
+        Chetana.I.reachedConfidence(Ahamkara.assess(answer));   // close the loop into the shared workspace
         return ToolResult.ok(answer.strip());
     }
 

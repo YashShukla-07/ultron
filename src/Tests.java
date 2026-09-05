@@ -30,6 +30,7 @@ public class Tests {
         planCache_learnsFromOutcomes();
         playbook_recordsAndRetrieves();
         manthan_parsesConsolidation();
+        chetana_globalWorkspace();
         words_boundaryMatch();
         vivek_classifiesLevels();
         bodh_gatingAndDistill();
@@ -47,6 +48,22 @@ public class Tests {
 
         System.out.println("\n" + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
+    }
+
+    // ---- Chetana (global workspace): the shared "now" every faculty reads and writes ----
+    private static void chetana_globalWorkspace() {
+        Chetana c = new Chetana();
+        c.clear();
+        check("chetana: idle before attending", c.now() == null);
+        Chetana.Focus f = c.attend("compare X and Y", Manas.Mood.NEUTRAL, Vivek.Level.HARD);
+        check("chetana: attend sets the shared now", c.now() == f && c.now().goal.equals("compare X and Y"));
+        check("chetana: now carries mood + level", c.now().level == Vivek.Level.HARD && c.now().mood == Manas.Mood.NEUTRAL);
+        c.reachedConfidence(Ahamkara.Confidence.HIGH);
+        c.weigh(0.8);
+        check("chetana: faculties enrich the same focus", c.now().confidence == Ahamkara.Confidence.HIGH && c.now().salience == 0.8);
+        for (int i = 0; i < 60; i++) c.attend("g" + i, Manas.Mood.NEUTRAL, Vivek.Level.SIMPLE);
+        check("chetana: stream of consciousness is bounded", c.streamSize() == 50);
+        check("chetana: recent returns the newest foci", c.recent(3).get(2).goal.equals("g59"));
     }
 
     // ---- Words (boundary-aware keyword matching): the root-cause fix for substring misfires ----

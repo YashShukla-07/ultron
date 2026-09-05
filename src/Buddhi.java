@@ -21,6 +21,7 @@ import java.util.function.Consumer;
  */
 public class Buddhi {
 
+    public final Chetana chetana = Chetana.I;   // चेतना - the global workspace: the shared "now" every faculty reads/writes
     public final Knowledge knowledge;   // world-knowledge base (per field)
     public final Bodh bodh;             // the three cognition tiers: bodh / uuchBodh / paramBodh
     public final Atma atma;             // आत्मा - the soul/identity: who Vyom is, his values, his self-narrative
