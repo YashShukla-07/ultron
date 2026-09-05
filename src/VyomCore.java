@@ -130,7 +130,29 @@ public class VyomCore {
                 .addCloud(CloudModel.nvidiaOf("nv-nemotron-lightning-30b", "nvidia/nemotron-3.5-lightning-30b-a3b"))
                 .addCloud(CloudModel.nvidiaOf("nv-gpt-oss-20b", "openai/gpt-oss-20b"))
                 .addCloud(CloudModel.nvidiaOf("nv-nemotron-nano-omni-30b", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"))
-                .addCloud(CloudModel.nvidiaOf("nv-laguna-xs-2.1", "poolside/laguna-xs-2.1"));
+                .addCloud(CloudModel.nvidiaOf("nv-laguna-xs-2.1", "poolside/laguna-xs-2.1"))
+                // ===== HuggingFace Inference router (HF_API_KEY): PROBED to the free-servable set (many
+                // catalog models 402 payment-required). Adds top OPEN experts: DeepSeek-R1 (reasoning/
+                // science), Qwen-Coder 32B/480B + Kimi-Code (code), Lunaris (creative), GLM-5.3/Kimi-K3. =====
+                .addCloud(CloudModel.hfOf("hf-glm53", "zai-org/GLM-5.3"))
+                .addCloud(CloudModel.hfOf("hf-deepseek-r1", "deepseek-ai/DeepSeek-R1"))
+                .addCloud(CloudModel.hfOf("hf-deepseek-v4-pro", "deepseek-ai/DeepSeek-V4-Pro"))
+                .addCloud(CloudModel.hfOf("hf-kimi-k3", "moonshotai/Kimi-K3"))
+                .addCloud(CloudModel.hfOf("hf-qwen-max", "Qwen/Qwen3.8-2.4T-A95B"))
+                .addCloud(CloudModel.hfOf("hf-llama4", "meta-llama/Llama-4-Maverick-17B-128E-Instruct-FP8"))
+                .addCloud(CloudModel.hfOf("hf-phi4", "microsoft/phi-4"))
+                .addCloud(CloudModel.hfOf("hf-qwen-coder", "Qwen/Qwen2.5-Coder-32B-Instruct"))
+                .addCloud(CloudModel.hfOf("hf-qwen3-coder", "Qwen/Qwen3-Coder-480B-A35B-Instruct"))
+                .addCloud(CloudModel.hfOf("hf-kimi-code", "moonshotai/Kimi-K2.7-Code"))
+                .addCloud(CloudModel.hfOf("hf-lunaris", "Sao10K/L3-8B-Lunaris-v1"))
+                // ===== Cloudflare Workers AI (CF_API_KEY + CF_ACCOUNT_ID): free 10k neurons/day. QwQ (math),
+                // R1-distill (reasoning), Qwen-Coder (code), Nemotron/Llama-4/Mistral-Small (general). =====
+                .addCloud(CloudModel.cfOf("cf-qwq", "@cf/qwen/qwq-32b"))
+                .addCloud(CloudModel.cfOf("cf-r1-distill", "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b"))
+                .addCloud(CloudModel.cfOf("cf-qwen-coder", "@cf/qwen/qwen2.5-coder-32b-instruct"))
+                .addCloud(CloudModel.cfOf("cf-nemotron", "@cf/nvidia/nemotron-3-120b-a12b"))
+                .addCloud(CloudModel.cfOf("cf-llama4-scout", "@cf/meta/llama-4-scout-17b-16e-instruct"))
+                .addCloud(CloudModel.cfOf("cf-mistral-small", "@cf/mistralai/mistral-small-3.1-24b-instruct"));
 
         // Prahari: background health watchdog. Advises the router only; safe defaults until its
         // first check, and the answer path (incl. local/14B) works even if it never runs.

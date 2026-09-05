@@ -19,11 +19,22 @@ public class CloudPicker {
         "translate", "translation", "in arabic", "in hindi", "in spanish", "in french",
         "in german", "in japanese", "in chinese", "how do you say");
 
-    // finance cues -> Ling (finance-tuned) leads. Palmyra-Med/Fin/Creative were NVIDIA "experts" but 404
-    // on the free account (not served), so medical/creative buckets were dropped - no working specialist.
+    // finance cues -> Ling (finance-tuned) leads. Palmyra-Med/Fin were NVIDIA "experts" but 404 on the free
+    // account; the working domain experts are Ling (finance) + the strong open reasoners (science/math).
     private static final List<String> FIN_WORDS = List.of(
         "valuation", "portfolio", "balance sheet", "financial statement", "earnings report",
         "cash flow", "p/e ratio", "discounted cash flow", "10-k");
+
+    // science cues -> the strongest OPEN reasoners (DeepSeek-R1, QwQ) - no free science fine-tune exists,
+    // so the deepest general reasoner is the honest "science expert".
+    private static final List<String> SCI_WORDS = List.of(
+        "physics", "chemistry", "chemical", "biology", "astronomy", "quantum", "molecule",
+        "genetics", "thermodynamics", "scientific", "hypothesis", "photosynthesis", "relativity");
+
+    // creative-writing cues -> Lunaris (a creative/roleplay fine-tune that IS free-servable), rich generalists next.
+    private static final List<String> CREATIVE_WORDS = List.of(
+        "write a poem", "write a story", "short story", "screenplay", "write a haiku",
+        "creative writing", "compose a", "write a song");
 
     private static final List<String> IMAGE_WORDS = List.of(
         "image", "picture", "draw", "generate image", "create image", "photo of");
@@ -48,10 +59,10 @@ public class CloudPicker {
         // Claude first when keyed (else skipped). Without Claude, groq (gpt-oss-120b) chairs, then the
         // strongest free reasoners - GLM-5.2, MiniMax-M3, Nemotron - and the new free models deepen the
         // fallback bench so a run always finds a sharp model even when several are rate-limited.
-        return List.of("claude-opus", "claude-sonnet", "groq", "or-qwen", "or-deepseek", "or-super",
-                       "gemini-2.5-pro", "nv-nemotron-ultra-550b", "gemini-3.1-pro", "magistral",
-                       "nv-nemotron-super-120b", "gemini", "mistral-medium", "mistral", "or-ultra", "gemini-3.8",
-                       "groq-qwen36", "or-lightning", "or-minimax27", "or-gemma-flash", "gemini-pro", "mistral-small");
+        return List.of("claude-opus", "claude-sonnet", "groq", "or-qwen", "hf-glm53", "or-deepseek",
+                       "hf-deepseek-r1", "or-super", "gemini-2.5-pro", "nv-nemotron-ultra-550b", "hf-kimi-k3",
+                       "gemini-3.1-pro", "magistral", "nv-nemotron-super-120b", "gemini", "mistral-medium",
+                       "mistral", "or-ultra", "gemini-3.8", "groq-qwen36", "or-lightning", "gemini-pro", "mistral-small");
     }
 
     public static List<String> order(String goal) {
@@ -73,6 +84,14 @@ public class CloudPicker {
         if (FIN_WORDS.stream().anyMatch(g::contains))
             return List.of("or-ling", "gemini-2.5-pro", "or-deepseek", "mistral-medium", "groq");
 
+        // science -> the deepest OPEN reasoners (DeepSeek-R1, QwQ), then top general reasoners
+        if (SCI_WORDS.stream().anyMatch(g::contains))
+            return List.of("hf-deepseek-r1", "cf-qwq", "gemini-2.5-pro", "or-deepseek", "hf-glm53", "groq");
+
+        // creative writing -> Lunaris (creative fine-tune), then rich generalists
+        if (CREATIVE_WORDS.stream().anyMatch(g::contains))
+            return List.of("hf-lunaris", "gemini", "mistral-medium", "or-qwen", "groq");
+
         // chat -> a fast, lively voice for personality
         if (CHAT_WORDS.stream().anyMatch(w -> g.equals(w) || g.startsWith(w + " ") || g.contains(" " + w)))
             return List.of("groq", "gemini-flash", "mistral", "gemini-3.5-lite", "groq-instant");
@@ -81,22 +100,22 @@ public class CloudPicker {
         if (g.contains("list") || g.contains("give me the") || g.matches(".*\\b\\d{2,}\\b.*"))
             return List.of("groq", "or-qwen", "gemini-2.5", "mistral-medium", "gemini-pro");
 
-        // math -> dedicated reasoners lead (Magistral, Gemini 2.5 Pro, MiniMax, Nemotron), groq for speed
+        // math -> dedicated reasoners lead (Magistral, QwQ math-specialist, DeepSeek-R1, Nemotron), groq for speed
         if (MATH_WORDS.stream().anyMatch(g::contains))
-            return List.of("magistral", "or-deepseek", "gemini-2.5-pro", "nv-nemotron-ultra-550b",
-                           "or-nemotron-nano", "nv-nemotron-nano-omni-30b", "groq");
+            return List.of("magistral", "cf-qwq", "hf-deepseek-r1", "or-deepseek", "gemini-2.5-pro",
+                           "nv-nemotron-ultra-550b", "or-nemotron-nano", "groq");
 
-        // hard reasoning -> reasoning specialists first, then the deep free reasoners (incl. NVIDIA giants)
+        // hard reasoning -> reasoning specialists first (DeepSeek-R1/V4-Pro, Nemotron giants), then depth
         if (HARD_WORDS.stream().anyMatch(g::contains))
-            return List.of("or-deepseek", "nv-nemotron-ultra-550b", "magistral", "gemini-2.5-pro",
-                           "nv-nemotron-super-120b", "or-qwen", "nv-minimax-m3-nim", "or-super",
-                           "gemini-3.1-pro", "or-ultra", "groq");
+            return List.of("or-deepseek", "hf-deepseek-r1", "nv-nemotron-ultra-550b", "hf-deepseek-v4-pro",
+                           "magistral", "gemini-2.5-pro", "nv-nemotron-super-120b", "or-qwen", "hf-glm53",
+                           "cf-qwq", "or-super", "gemini-3.1-pro", "or-ultra", "groq");
 
-        // code -> groq's gpt-oss-120b is strong + fast; the code SPECIALISTS (Codestral, North-Code,
-        // Laguna) ride in the same race so an expert answer can win when it returns first.
+        // code -> groq's gpt-oss-120b is strong + fast; the code SPECIALISTS (Qwen-Coder 480B/32B, Kimi-Code,
+        // Codestral, North-Code, Laguna) ride in the same race so an expert answer can win when it returns first.
         if (CODE_WORDS.stream().anyMatch(g::contains))
-            return List.of("groq", "codestral", "or-north-code", "or-laguna", "nv-laguna-xs-2.1",
-                           "or-deepseek", "mistral-medium");
+            return List.of("groq", "hf-qwen-coder", "codestral", "hf-qwen3-coder", "cf-qwen-coder",
+                           "hf-kimi-code", "or-north-code", "or-laguna", "nv-laguna-xs-2.1", "or-deepseek");
 
         // default: fastest strong all-rounder first, with the remaining keyed free models as deep fallbacks.
         return List.of("groq", "gemini-3.8", "mistral-small", "gemini-2.5-lite", "or-lightning",

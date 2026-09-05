@@ -200,6 +200,9 @@ public class Tests {
         check("picker: code races the code specialist", CloudPicker.order("refactor this function").contains("codestral"));
         check("picker: translate leads with a multilingual model", CloudPicker.order("translate this to arabic").get(0).equals("gemini"));
         check("picker: finance leads with the finance-tuned model", CloudPicker.order("do a discounted cash flow valuation").get(0).equals("or-ling"));
+        check("picker: science leads with the open reasoner", CloudPicker.order("explain quantum physics").get(0).equals("hf-deepseek-r1"));
+        check("picker: creative leads with the creative model", CloudPicker.order("write a poem about the sea").get(0).equals("hf-lunaris"));
+        check("picker: reasoning tags are stripped", CloudModel.stripThink("<think>hmm let me think</think>The answer is 42").equals("The answer is 42"));
     }
 
     // ---- WebSearchTool: URL decoding + HTML parsing (the brittle bits that break on layout drift) ----

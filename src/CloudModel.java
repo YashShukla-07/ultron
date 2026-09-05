@@ -72,6 +72,16 @@ public class CloudModel {
         return new CloudModel(name, "NVIDIA_API_KEY",
             "https://integrate.api.nvidia.com/v1/chat/completions", id, false);
     }
+    public static CloudModel hfOf(String name, String id) {       // HuggingFace Inference router (OpenAI-compatible)
+        return new CloudModel(name, "HF_API_KEY",
+            "https://router.huggingface.co/v1/chat/completions", id, false);
+    }
+    public static CloudModel cfOf(String name, String id) {       // Cloudflare Workers AI (account id in the URL)
+        String acc = Env.get("CF_ACCOUNT_ID");
+        return new CloudModel(name, "CF_API_KEY",
+            "https://api.cloudflare.com/client/v4/accounts/" + (acc == null ? "" : acc) + "/ai/v1/chat/completions",
+            id, false);
+    }
 
     public static CloudModel groq() {
         return new CloudModel("groq", "GROQ_API_KEY",
@@ -381,8 +391,16 @@ public class CloudModel {
             if (choices == null || choices.isEmpty()) return "";
             JsonObject msg = choices.get(0).getAsJsonObject().getAsJsonObject("message");
             if (msg == null || !msg.has("content") || msg.get("content").isJsonNull()) return "";
-            return msg.get("content").getAsString();
+            return stripThink(msg.get("content").getAsString());
         } catch (Exception e) { return ""; }
+    }
+
+    /** Reasoning models (DeepSeek-R1, QwQ, ...) prepend a &lt;think&gt;...&lt;/think&gt; trace before the real
+     *  answer. Drop everything up to the last closing tag so the user only sees the answer, not the scratchpad. */
+    static String stripThink(String c) {
+        if (c == null) return "";
+        int te = c.lastIndexOf("</think>");
+        return te >= 0 ? c.substring(te + 8).stripLeading() : c;
     }
     /** Pull the text out of a Gemini-shape response, concatenating all text parts. */
     private String extractGemini(String json) {
