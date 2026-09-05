@@ -80,8 +80,11 @@ public class AskTool implements Tool {
         Vivek.Level level = grounded ? Vivek.Level.SIMPLE : Vivek.classify(question.toString());
 
         // Chetana (global workspace): make this the shared "now" - the goal, how it feels, how hard it is - so
-        // every faculty acts with awareness of the whole turn, not just its own narrow input.
-        Chetana.I.attend(question.toString(), Manas.read(question.toString()), level);
+        // every faculty acts with awareness of the whole turn, not just its own narrow input. Dhyaan weighs how
+        // much it matters, into the same shared focus.
+        Manas.Mood turnMood = Manas.read(question.toString());
+        Chetana.I.attend(question.toString(), turnMood, level);
+        Chetana.I.weigh(Dhyaan.salience(question.toString(), turnMood, level));
 
         if (bodh != null && level != Vivek.Level.SIMPLE && !SpeakStream.cancelled()) {
             String verdict = (level == Vivek.Level.HARD)

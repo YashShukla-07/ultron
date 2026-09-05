@@ -34,6 +34,7 @@ public class Tests {
         prerna_rewardAndDrive();
         smriti_episodicTimeline();
         kalpana_foresight();
+        dhyaan_salience();
         words_boundaryMatch();
         vivek_classifiesLevels();
         bodh_gatingAndDistill();
@@ -51,6 +52,19 @@ public class Tests {
 
         System.out.println("\n" + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
+    }
+
+    // ---- Dhyaan (attention / salience): how much a moment matters and is worth remembering ----
+    private static void dhyaan_salience() {
+        double trivial = Dhyaan.salience("what's the time", Manas.Mood.NEUTRAL, Vivek.Level.SIMPLE);
+        double stressedHard = Dhyaan.salience("why is production still down, this is urgent", Manas.Mood.URGENT, Vivek.Level.HARD);
+        double emphasised = Dhyaan.salience("important - remember this API key rotation date", Manas.Mood.NEUTRAL, Vivek.Level.SIMPLE);
+        check("dhyaan: trivial moment is low salience", trivial < 0.5);
+        check("dhyaan: stressed + hard moment is high salience", stressedHard > 0.7);
+        check("dhyaan: explicit emphasis lifts salience", emphasised > trivial);
+        check("dhyaan: salience stays within 0..1", stressedHard <= 1.0 && trivial >= 0.0);
+        check("dhyaan: only salient moments are worth keeping",
+            Dhyaan.worthKeeping(stressedHard) && !Dhyaan.worthKeeping(trivial));
     }
 
     // ---- Kalpana (imagination): foresee an action's consequence before doing it ----

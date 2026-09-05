@@ -180,10 +180,10 @@ public class VyomEngine {
         Chetana.Focus prev = core.mastak.buddhi.chetana.now();
         if (prev != null && prev.confidence != null) core.mastak.buddhi.prerna.record(prev.goal, prev.confidence);
         core.mastak.buddhi.prerna.feedback(Manas.read(goal));
-        // Smriti (episodic memory): record NOTABLE moments to his timeline - an emotionally-charged or genuinely
-        // hard turn - so his lived history forms, without logging every trivial "hi".
+        // Smriti (episodic memory): Dhyaan decides what's worth keeping - a salient (emotional / hard / emphasised)
+        // turn burns into the timeline; idle small talk washes over. So what Vyom remembers is what mattered.
         Manas.Mood mood = Manas.read(goal);
-        if (goal.strip().length() >= 12 && (mood != Manas.Mood.NEUTRAL || Vivek.classify(goal) == Vivek.Level.HARD))
+        if (goal.strip().length() >= 12 && Dhyaan.worthKeeping(Dhyaan.salience(goal, mood, Vivek.classify(goal))))
             core.mastak.buddhi.smriti.remember("Yash asked: " + goal.strip()
                 + (mood != Manas.Mood.NEUTRAL ? " (" + mood.toString().toLowerCase() + ")" : ""));
         core.mastak.noteGoal(goal);   // seed the mind's research with what the user actually asks about
