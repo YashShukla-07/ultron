@@ -48,12 +48,14 @@ public class AskTool implements Tool {
         // data over its memory for time-sensitive facts.
         boolean grounded = looksGrounded(question.toString());
 
-        // Bodh: for a genuinely hard, open-reasoning question (NOT a web-grounded synthesis step, which
-        // must answer strictly from the fetched data), convene the multi-model bodh - proposer, critic,
-        // chair. Returns null when offline/un-keyed/cancelled, in which case we fall through to the normal
-        // single-model path. The final verdict is pushed to the live stream so TTS/HUD still speak it.
-        if (bodh != null && !grounded && Bodh.worthDebating(question.toString()) && !SpeakStream.cancelled()) {
-            String verdict = bodh.deliberate(question.toString(), flow);
+        // Vivek (discernment layer): decide how hard this is BEFORE answering, then route to the right
+        // chamber - SIMPLE takes the fast single-model path below; MEDIUM -> Bodh (light debate); HARD ->
+        // Param Bodh (the deep debate). Skipped for a web-grounded synthesis step (must answer from fetched data).
+        Vivek.Level level = grounded ? Vivek.Level.SIMPLE : Vivek.classify(question.toString());
+        if (bodh != null && level != Vivek.Level.SIMPLE && !SpeakStream.cancelled()) {
+            String verdict = (level == Vivek.Level.HARD)
+                    ? bodh.paramBodh(question.toString(), flow)
+                    : bodh.bodh(question.toString(), flow);
             if (verdict != null && !verdict.isBlank() && !SpeakStream.cancelled()) {
                 var sink = SpeakStream.current();
                 if (sink != null) sink.accept(verdict.strip());

@@ -29,16 +29,12 @@ public class Bodh {
     // cross-check instead of one family marking its own work. The chair (CloudPicker.planOrder) leads with
     // Groq's gpt-oss-120b, so the proposer leads with MiniMax-M3 and the critic with GLM-5.2 / Nemotron.
     private static final List<String> PROPOSE_ORDER  = List.of("or-deepseek", "gemini-2.5-pro", "or-minimax27", "mistral-medium", "or-gemma-flash");
+    // a SECOND, deliberately different proposer lineup - Param Bodh gets two diverse first answers to weigh.
+    private static final List<String> PROPOSE_ALT_ORDER = List.of("hf-glm53", "or-super", "gemini-3.8", "hf-kimi-k3", "groq");
     private static final List<String> CRITIQUE_ORDER = List.of("or-qwen", "magistral", "or-super", "gemini-3.1-pro", "or-lightning");
     // the chair uses the sharpest-first planning order (Claude leads when keyed, else gpt-oss-120b).
 
     private static final int MAX_INSIGHTS = 20;
-
-    /** words that mark a question worth a full debate even when it's short. */
-    private static final List<String> DEBATE_WORDS = List.of(
-        "compare", "versus", " vs ", "pros and cons", "trade-off", "tradeoff", "trade off",
-        "why ", "how does", "how do", "explain", "analyse", "analyze", "evaluate",
-        "difference between", "should i", "which is better", "in depth", "reason");
 
     /** signals that a question needs FRESH/precise facts -> pull live web results into the debate. */
     private static final List<String> FRESH_WORDS = List.of(
@@ -59,23 +55,6 @@ public class Bodh {
         this.registry = registry;
     }
 
-    /**
-     * Is this question worth convening the bodh? Now fires for MEDIUM questions too (not just hard) so more
-     * answers get the precise, cross-checked treatment - only genuinely trivial/simple ones (greetings, tiny
-     * factual lookups) still take the fast single-model path. Pure + static so it is unit-testable.
-     */
-    static boolean worthDebating(String goal) {
-        if (goal == null) return false;
-        String g = goal.toLowerCase().strip();
-        if (g.isEmpty()) return false;
-        int words = g.split("\\s+").length;
-        if (words < 4) return false;                                   // too short to be a real deliberation
-        FastRouter.Complexity c = FastRouter.complexity(goal);
-        if (c == FastRouter.Complexity.COMPLEX || c == FastRouter.Complexity.CODE) return true;  // hard
-        if (DEBATE_WORDS.stream().anyMatch(g::contains)) return true;                            // analytical
-        return c == FastRouter.Complexity.NORMAL && words >= 5;                                  // medium
-    }
-
     public synchronized boolean hasInsights() { return !insights.isEmpty(); }
 
     public synchronized List<String> drainInsights() {
@@ -86,34 +65,68 @@ public class Bodh {
 
     public String lastTranscript() { return lastTranscript; }
 
+    /** back-compat: the full (Param Bodh) debate. */
+    public String deliberate(String question, String flow) { return paramBodh(question, flow); }
+
     /**
-     * Convene the bodh on a question. Returns the synthesised final answer, or null to signal "no verdict -
-     * use the normal path" (offline, un-keyed, cancelled mid-debate, or the proposer produced nothing).
+     * BODH - MEDIUM cognition (a light debate). One proposer drafts, the chair finalises, both grounded in
+     * Gyan's knowledge (+ fresh web when the question needs it). Two model calls: still cross-checked (the
+     * chair is a different, sharper model than the proposer) and grounded, but quick. Returns null on the
+     * usual no-op conditions so the caller falls back to a single-model answer.
      */
-    public String deliberate(String question, String flow) {
+    public String bodh(String question, String flow) {
+        String[] g = begin(question, flow);
+        if (g == null) return null;
+        String grounding = g[0], ctx = g[1];
+
+        String proposal = router.askClouds(proposePrompt(question, ctx, grounding), PROPOSE_ORDER);
+        if (proposal == null || proposal.isBlank() || SpeakStream.cancelled()) return null;
+
+        String verdict = router.askClouds(judgePrompt(question, proposal, "", grounding), CloudPicker.planOrder());
+        return record(question, "PROPOSAL:\n" + proposal.strip(),
+                      (verdict == null || verdict.isBlank()) ? proposal : verdict);
+    }
+
+    /**
+     * PARAM BODH (परम - "supreme") - HARD cognition (the deep debate). TWO proposers from DIFFERENT model
+     * families draft independently, a critic weighs BOTH and finds the flaws, and the chair synthesises the
+     * best final answer - all grounded in Gyan's knowledge + live web facts. More minds, more scrutiny: this
+     * is the full churn reserved for genuinely hard questions. Four model calls; HARD-only, so it stays rare.
+     */
+    public String paramBodh(String question, String flow) {
+        String[] g = begin(question, flow);
+        if (g == null) return null;
+        String grounding = g[0], ctx = g[1];
+
+        String propA = router.askClouds(proposePrompt(question, ctx, grounding), PROPOSE_ORDER);
+        if (propA == null || propA.isBlank() || SpeakStream.cancelled()) return null;
+        String propB = router.askClouds(proposePrompt(question, ctx, grounding), PROPOSE_ALT_ORDER);
+        String combined = "Proposal A:\n" + propA.strip()
+                + (propB == null || propB.isBlank() ? "" : "\n\nProposal B:\n" + propB.strip());
+        if (SpeakStream.cancelled()) return null;
+
+        String critique = router.askClouds(critiquePrompt(question, combined, grounding), CRITIQUE_ORDER);
+        if (SpeakStream.cancelled()) return null;
+
+        String verdict = router.askClouds(judgePrompt(question, combined, critique, grounding), CloudPicker.planOrder());
+        String transcript = combined + (critique == null || critique.isBlank() ? "" : "\n\nCRITIQUE:\n" + critique.strip());
+        return record(question, transcript, (verdict == null || verdict.isBlank()) ? propA : verdict);
+    }
+
+    /** shared setup: guard the no-op conditions and build the grounding. Returns {grounding, ctx} or null. */
+    private String[] begin(String question, String flow) {
         if (question == null || question.isBlank()) return null;
         if (router == null || router.clouds().isEmpty() || !router.online()) return null;   // no-op offline
         if (SpeakStream.cancelled()) return null;
         String ctx = flow == null ? "" : flow;
-
-        // Grounding: what Vyom already knows (Gyan) + fresh web facts when the question needs precision.
         String grounding = (knowledge != null ? knowledge.forPrompt(question, 6) : "") + maybeWeb(question);
+        return new String[]{grounding, ctx};
+    }
 
-        // Seat 1 - proposer: a first strong answer with brief reasoning, grounded in the knowledge above.
-        String proposal = router.askClouds(proposePrompt(question, ctx, grounding), PROPOSE_ORDER);
-        if (proposal == null || proposal.isBlank() || SpeakStream.cancelled()) return null;
-
-        // Seat 2 - critic: a DIFFERENT model attacks the proposal (may be empty -> chair just polishes).
-        String critique = router.askClouds(critiquePrompt(question, proposal, grounding), CRITIQUE_ORDER);
-        if (SpeakStream.cancelled()) return null;
-
-        // Seat 3 - chair: the sharpest model delivers the final answer in Vyom's voice, folding in the critique.
-        lastTranscript = "PROPOSAL:\n" + proposal.strip()
-                + (critique == null || critique.isBlank() ? "" : "\n\nCRITIQUE:\n" + critique.strip());
-        String verdict = router.askClouds(judgePrompt(question, proposal, critique, grounding), CloudPicker.planOrder());
-        if (verdict == null || verdict.isBlank()) verdict = proposal;   // best effort: fall back to the proposal
+    /** shared wrap-up: record the transcript, feed both learning loops (Playbook + Knowledge), return the verdict. */
+    private String record(String question, String transcript, String verdict) {
         verdict = verdict.strip();
-
+        lastTranscript = transcript;
         enqueue(distillInsight(question, verdict));   // -> Manthan -> Playbook (reusable approach)
         learn(question, verdict);                     // -> Knowledge raw pool -> Manthan re-refines (durable fact)
         return verdict;

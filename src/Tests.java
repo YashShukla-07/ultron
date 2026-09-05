@@ -30,6 +30,7 @@ public class Tests {
         planCache_learnsFromOutcomes();
         playbook_recordsAndRetrieves();
         manthan_parsesConsolidation();
+        vivek_classifiesLevels();
         bodh_gatingAndDistill();
         knowledge_gathersAndRetrieves();
         gyan_parsesFacts();
@@ -41,16 +42,21 @@ public class Tests {
         if (failed > 0) System.exit(1);
     }
 
-    // ---- Bodh (multi-model deliberation): gating, insight distillation, prompt assembly ----
-    private static void bodh_gatingAndDistill() {
-        check("bodh: convenes on a hard analytical question",
-            Bodh.worthDebating("compare the pros and cons of microservices versus a monolith in depth"));
-        check("bodh: convenes on a medium question too",
-            Bodh.worthDebating("what are the main benefits of drinking green tea"));
-        check("bodh: skips a greeting", !Bodh.worthDebating("hey there Vyom"));
-        check("bodh: skips a quick factual lookup", !Bodh.worthDebating("what time is it"));
-        check("bodh: skips too-short input", !Bodh.worthDebating("why"));
+    // ---- Vivek (discernment layer): classify a request as SIMPLE / MEDIUM / HARD ----
+    private static void vivek_classifiesLevels() {
+        check("vivek: hard analytical -> HARD",
+            Vivek.classify("compare the pros and cons of microservices versus a monolith in depth") == Vivek.Level.HARD);
+        check("vivek: substantive question -> MEDIUM",
+            Vivek.classify("what are the main benefits of drinking green tea") == Vivek.Level.MEDIUM);
+        check("vivek: soft reasoning cue -> MEDIUM",
+            Vivek.classify("why is the sky blue during the day") == Vivek.Level.MEDIUM);
+        check("vivek: greeting -> SIMPLE", Vivek.classify("hey there Vyom") == Vivek.Level.SIMPLE);
+        check("vivek: quick factual lookup -> SIMPLE", Vivek.classify("what time is it") == Vivek.Level.SIMPLE);
+        check("vivek: too short -> SIMPLE", Vivek.classify("why") == Vivek.Level.SIMPLE);
+    }
 
+    // ---- Bodh (multi-model deliberation): insight distillation, prompt assembly ----
+    private static void bodh_gatingAndDistill() {
         String insight = Bodh.distillInsight("Should I use Postgres or MongoDB for a ledger?",
             "Use Postgres. It gives ACID transactions a financial ledger needs. Mongo trades that for scale.");
         check("bodh: insight names the question",
