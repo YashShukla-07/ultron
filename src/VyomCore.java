@@ -24,9 +24,8 @@ public class VyomCore {
     public final PlanCache planCache;
     public final Backends backends;
     public final AiRouter router;
-    public final Prahari prahari;   // background health watchdog; advises the router
-    public final Netra netra;       // vision agent; owns the vision model pool + fallback + status
-    public final Buddhi buddhi;     // बुद्धि - the thinking mind: Vivek + Bodh tiers + Gyan + Manthan + Knowledge
+    public final Prahari prahari;   // background health watchdog; advises the router (body-wide sentinel, outside the head)
+    public final Mastak mastak;     // मस्तक - the head: Kavach (skull) around Buddhi (mind) + Netra (eyes) + Vaani (voice)
     public final Gate gate;
 
     /**
@@ -166,7 +165,8 @@ public class VyomCore {
         // Buddhi (बुद्धि - the thinking mind): builds and owns all cognition - Vivek (discernment), the three
         // Bodh tiers, Gyan (gathering) and Manthan (refining) around the per-field Knowledge base. Built after
         // the registry object exists so Bodh/Gyan can reach web.search at runtime; its daemons start below.
-        buddhi = new Buddhi(router, registry, memory, habits, playbook);
+        // It is seated inside the head (Mastak), assembled once Netra is built too.
+        Buddhi buddhi = new Buddhi(router, registry, memory, habits, playbook);
         registry.register(new ClockTool());
         registry.register(new WriteTool(access));
         registry.register(new EditTool(access));   // surgical file edit (patch part of a file, not overwrite)
@@ -189,8 +189,11 @@ public class VyomCore {
         registry.register(new WebFetchTool());
         registry.register(new ImageTool());
         VisionTool vision = new VisionTool(access);
-        netra = new Netra(vision, prahari);   // Netra owns vision; VisionTool is its executor
+        Netra netra = new Netra(vision, prahari);   // Netra owns vision; VisionTool is its executor
         vision.setNetra(netra);
+        // The head: skull (Kavach) around the mind (Buddhi), plus the eyes (Netra). Voice (Vaani) is attached
+        // later from the GUI voice layer. Prahari stays outside - it guards the whole body, not just the head.
+        mastak = new Mastak(buddhi, netra);
         registry.register(vision);            // still registered as image.look (planner/Gate unchanged)
         registry.register(new ScreenReadTool(vision, backends));   // capture screen -> reuse the vision pipeline
 

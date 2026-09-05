@@ -46,7 +46,7 @@ public class VyomEngine {
      * thread that dies with the process; the child-process daemons are torn down by VyomUI.stop() directly.
      */
     public void shutdown() {
-        try { core.buddhi.stop(); } catch (Throwable ignore) {}
+        try { core.mastak.stop(); } catch (Throwable ignore) {}
     }
 
     /** Barge-in: keep LLM memory aligned with what actually played. */
@@ -83,8 +83,7 @@ public class VyomEngine {
         planCache    = core.planCache;
 
         core.prahari.setLog(this::status);   // watchdog state changes -> HUD activity feed (fail loud)
-        core.buddhi.setLog(this::status);    // the mind's background work (gather + refine) -> HUD activity feed
-        Kavach.I.setLog(this::status);       // security shield: blocked requests -> HUD activity feed
+        core.mastak.setLog(this::status);    // the head: mind's gather/refine work + Kavach shield notices -> HUD feed
 
         // JARVIS self-correct: when a step fails at runtime, let the planner propose ONE alternative.
         engine.setRecovery((failed, error, resultsSoFar, idx) ->
@@ -99,8 +98,8 @@ public class VyomEngine {
     public String healthSummary(){ return core.prahari.summary(); }
 
     /** Netra (vision agent) status for the HUD, e.g. "netra gemini" / "netra no vision". */
-    public String netraSummary(){ return core.netra.summary(); }
-    public boolean netraOk(){ return core.netra.ok(); }
+    public String netraSummary(){ return core.mastak.netra.summary(); }
+    public boolean netraOk(){ return core.mastak.netra.ok(); }
 
     /** Start Kali headless without waiting for SSH (HUD chip). */
     public void wakeKali() {
@@ -117,14 +116,14 @@ public class VyomEngine {
     /** Prahari instance, so the voice front-end (which owns the STT/TTS executors) can wire Vaani. */
     public Prahari prahari(){ return core.prahari; }
     public boolean prahariOk(){ return core.prahari.ok(); }
-    public Netra netra(){ return core.netra; }   // for the detail view's read-only accessors
+    public Netra netra(){ return core.mastak.netra; }   // for the detail view's read-only accessors
 
-    // Vaani (voice agent) lives with the STT/TTS executors in the GUI; set here for the HUD.
-    private Vaani vaani;
-    public void setVaani(Vaani v){ this.vaani = v; if (v != null) v.setLog(this::status); }
-    public String vaaniSummary(){ return vaani != null ? vaani.summary() : "vaani …"; }
-    public boolean vaaniOk(){ return vaani == null || vaani.ok(); }
-    public Vaani vaani(){ return vaani; }   // for the detail view's read-only accessors
+    // Vaani (voice agent) lives with the STT/TTS executors in the GUI; it belongs to the head (Mastak),
+    // just attached late once those executors exist. Set here also wires its log to the HUD.
+    public void setVaani(Vaani v){ core.mastak.setVaani(v); if (v != null) v.setLog(this::status); }
+    public String vaaniSummary(){ Vaani v = core.mastak.vaani(); return v != null ? v.summary() : "vaani …"; }
+    public boolean vaaniOk(){ Vaani v = core.mastak.vaani(); return v == null || v.ok(); }
+    public Vaani vaani(){ return core.mastak.vaani(); }   // for the detail view's read-only accessors
 
     public int toolCount(){ return registry.all().size(); }
 
@@ -144,7 +143,7 @@ public class VyomEngine {
     public synchronized String run(String goal) {
         goal = goal == null ? "" : goal.strip();
         if (goal.isEmpty()) return "";
-        core.buddhi.touch();    // user is active - defer the mind's background work (gather + refine)
+        core.mastak.touch();    // user is active - defer the mind's background work (gather + refine)
 
         // built-in commands (mirrors Main.java)
         if (goal.equals("memory")) {
@@ -173,7 +172,7 @@ public class VyomEngine {
         // ---- normal goal: plan then run (mirrors Main.java) ----
         activeGoal = goal;   // for the self-correct recovery hook
         core.habits.record(goal);   // temporal learning: log real goals so recurring ones become habits
-        core.buddhi.noteGoal(goal);   // seed the mind's research with what the user actually asks about
+        core.mastak.noteGoal(goal);   // seed the mind's research with what the user actually asks about
         phase("thinking");
 
         String winnerBefore = core.router.lastCloudWinner();   // to detect if a cloud answered this turn
