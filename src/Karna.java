@@ -45,4 +45,59 @@ public class Karna {
         if (textMood != Manas.Mood.NEUTRAL) return textMood;
         return toMood(heard);
     }
+
+    // ---- live hearing: the voice layer sets the last-heard tone; the answer path blends it in while fresh ----
+
+    private static final long FRESH_MS = 15_000;   // a heard tone only colours the turn that immediately follows it
+    private static volatile Tone lastTone = Tone.NEUTRAL;
+    private static volatile long  lastAt  = 0L;
+
+    /** the voice layer reports the tone it just heard (from {@link #readPcm}). */
+    public static void heard(Tone t) { if (t != null) { lastTone = t; lastAt = System.currentTimeMillis(); } }
+
+    /** the tone heard in the last spoken utterance, if recent; NEUTRAL for text turns or once it's gone stale. */
+    public static Tone recent() { return (System.currentTimeMillis() - lastAt < FRESH_MS) ? lastTone : Tone.NEUTRAL; }
+
+    /**
+     * Read tone straight from 16 kHz / 16-bit signed little-endian mono PCM: loudness (RMS energy), how much it
+     * moves (energy variability), how much is silence (pauses), and a rough syllable rate (voiced onsets/sec).
+     * Pure + static, so it's unit-testable on synthetic PCM without a microphone.
+     */
+    public static Tone readPcm(byte[] pcm) {
+        if (pcm == null || pcm.length < 1280) return Tone.NEUTRAL;   // < ~40ms of audio
+        int frame = 320;                                             // 20 ms at 16 kHz
+        int frames = (pcm.length / 2) / frame;
+        if (frames < 2) return Tone.NEUTRAL;
+        double[] rms = new double[frames];
+        double mean = 0;
+        for (int f = 0; f < frames; f++) {
+            double sum = 0;
+            for (int i = 0; i < frame; i++) {
+                int idx = (f * frame + i) * 2;
+                short s = (short) ((pcm[idx] & 0xff) | (pcm[idx + 1] << 8));
+                sum += (double) s * s;
+            }
+            rms[f] = Math.sqrt(sum / frame);
+            mean += rms[f];
+        }
+        mean /= frames;
+        double var = 0; for (double r : rms) var += (r - mean) * (r - mean); var /= frames;
+        double sd = Math.sqrt(var);
+        double silThresh = Math.max(150.0, mean * 0.35);
+        int silent = 0, onsets = 0; boolean prevVoiced = false;
+        for (double r : rms) {
+            boolean voiced = r > silThresh;
+            if (!voiced) silent++;
+            if (voiced && !prevVoiced) onsets++;   // a silence->voice transition ~ a syllable onset
+            prevVoiced = voiced;
+        }
+        double durationSec = (pcm.length / 2.0) / 16000.0;
+        double energy      = clamp01(mean / 3000.0);
+        double variability = clamp01(mean > 1 ? sd / mean : 0);
+        double pauseRatio  = clamp01((double) silent / frames);
+        double rate        = clamp01((onsets / Math.max(0.5, durationSec)) / 5.0);
+        return read(energy, variability, rate, pauseRatio);
+    }
+
+    private static double clamp01(double v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
 }

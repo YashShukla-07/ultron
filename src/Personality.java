@@ -61,8 +61,9 @@ public class Personality {
         String g = goal == null ? "" : goal.toLowerCase();
 
         // Manas (मनस् - the feeling-mind): read how he FEELS. Strong negative or urgent emotion overrides the
-        // literal intent - if he's frustrated or in a hurry, that shapes the reply more than the exact words.
-        Manas.Mood mood = Manas.read(goal);
+        // literal intent. Karna blends in what was HEARD in the voice - so flat words spoken in a tired or
+        // stressed tone still land as feeling (no-op on text turns, where the heard tone is NEUTRAL).
+        Manas.Mood mood = Karna.blend(Manas.read(goal), Karna.recent());
         if (Manas.overrides(mood)) return Manas.guidance(mood);
 
         if (g.matches(".*\\b(hi|hey|hello|yo|sup|good morning|good evening|good night)\\b.*"))

@@ -66,6 +66,17 @@ public class Tests {
             Karna.blend(Manas.Mood.GRATEFUL, Karna.Tone.STRESSED) == Manas.Mood.GRATEFUL);
         check("karna: flat words let the voice be heard",
             Karna.blend(Manas.Mood.NEUTRAL, Karna.Tone.TIRED) == Manas.Mood.SAD);
+        // reading tone from real PCM (16kHz/16-bit LE mono), on synthetic audio
+        check("karna: silence reads as tired", Karna.readPcm(new byte[16000]) == Karna.Tone.TIRED);
+        check("karna: too-short audio -> neutral", Karna.readPcm(new byte[100]) == Karna.Tone.NEUTRAL);
+        check("karna: null pcm -> neutral", Karna.readPcm(null) == Karna.Tone.NEUTRAL);
+        byte[] soft = new byte[16000]; short amp = 400;                     // quiet, steady voice
+        for (int i = 0; i < soft.length; i += 2) { soft[i] = (byte)(amp & 0xff); soft[i+1] = (byte)(amp >> 8); }
+        check("karna: quiet steady voice reads as calm", Karna.readPcm(soft) == Karna.Tone.CALM);
+        // the live-hearing holder: fresh tone colours the next turn, and blends only when words are flat
+        Karna.heard(Karna.Tone.TIRED);
+        check("karna: a freshly-heard tone is available", Karna.recent() == Karna.Tone.TIRED);
+        check("karna: heard tone blends into a flat-text mood", Karna.blend(Manas.read("it's fine"), Karna.recent()) == Manas.Mood.SAD);
     }
 
     // ---- Dhyaan (attention / salience): how much a moment matters and is worth remembering ----

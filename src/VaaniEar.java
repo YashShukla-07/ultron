@@ -230,6 +230,7 @@ public class VaaniEar implements Wake {
 
     private void handle(byte[] pcm, boolean bargeIn, boolean partial) {
         if (pcm.length < 16000 * 2 * MIN_MS / 1000) return;
+        Karna.heard(Karna.readPcm(pcm));   // hear HOW it was said (prosody -> tone), so Manas can feel it, not just read words
         if (!bargeIn && System.currentTimeMillis() < cooldownUntil) return;
         if (!armed && !bargeIn && !sessionHot() && !WakeSpot.likely(pcm)) return;
         Path wav;

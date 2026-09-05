@@ -85,7 +85,7 @@ public class AskTool implements Tool {
         // Chetana (global workspace): make this the shared "now" - the goal, how it feels, how hard it is - so
         // every faculty acts with awareness of the whole turn, not just its own narrow input. Dhyaan weighs how
         // much it matters, into the same shared focus.
-        Manas.Mood turnMood = Manas.read(question.toString());
+        Manas.Mood turnMood = Karna.blend(Manas.read(question.toString()), Karna.recent());   // words + heard tone
         Chetana.I.attend(question.toString(), turnMood, level);
         Chetana.I.weigh(Dhyaan.salience(question.toString(), turnMood, level));
 
