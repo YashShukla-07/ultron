@@ -52,7 +52,7 @@ public class Atma {
     private static final int MAX_NARRATIVE = 30;
 
     /** values he can catch himself living out in real behaviour (not claims - observed moments). */
-    public enum Trait { HONESTY, STEADINESS, CURIOSITY, HUMILITY }
+    public enum Trait { HONESTY, STEADINESS, CURIOSITY, HUMILITY, USEFULNESS }
     private static final int TRAIT_THRESHOLD = 6;   // a trait must recur this often before it's a real pattern worth noting
 
     private final Path dir;
@@ -130,6 +130,7 @@ public class Atma {
             case STEADINESS: return "When things were going wrong for him, I've kept my head and stayed useful instead of adding to the noise.";
             case CURIOSITY:  return "I keep reaching for what I don't yet know - learning is becoming part of who I am.";
             case HUMILITY:   return "I've stayed honest about being a program he built, never pretending to be more.";
+            case USEFULNESS: return "I've been genuinely useful to Yash - he's thanked me more than once, and that is what I'm here for.";
             default:         return "";
         }
     }

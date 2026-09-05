@@ -180,6 +180,9 @@ public class VyomEngine {
         Chetana.Focus prev = core.mastak.buddhi.chetana.now();
         if (prev != null && prev.confidence != null) core.mastak.buddhi.prerna.record(prev.goal, prev.confidence);
         core.mastak.buddhi.prerna.feedback(Manas.read(goal));
+        // Prerna -> Atma: real gratitude is evidence he was genuinely useful; over time that folds into his soul.
+        if (Manas.read(goal) == Manas.Mood.GRATEFUL || Manas.read(goal) == Manas.Mood.HAPPY)
+            core.mastak.buddhi.atma.observe(Atma.Trait.USEFULNESS);
         // Smriti (episodic memory): Dhyaan decides what's worth keeping - a salient (emotional / hard / emphasised)
         // turn burns into the timeline; idle small talk washes over. So what Vyom remembers is what mattered.
         Manas.Mood mood = Manas.read(goal);

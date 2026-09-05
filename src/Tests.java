@@ -111,6 +111,10 @@ public class Tests {
             check("smriti: recall ignores unrelated episodes", r.stream().noneMatch(x -> x.contains("capital of Japan")));
             check("smriti: no overlap -> empty recall", s.recall("quantum chromodynamics zebra", 3).isEmpty());
             check("smriti: persists + reloads", new Smriti(d).size() == 3);
+            // wiring: episodic questions route to Smriti; plain questions don't
+            check("smriti: episodic question is detected", AskTool.isEpisodic("what did we do last week")
+                && AskTool.isEpisodic("remember when I was debugging that"));
+            check("smriti: a plain question is not episodic", !AskTool.isEpisodic("what is the capital of France"));
         } catch (Exception e) { check("smriti: no exception (" + e + ")", false); }
     }
 

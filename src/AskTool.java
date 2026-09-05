@@ -11,15 +11,17 @@ public class AskTool implements Tool {
     private final Ahamkara ahamkara;           // metacognition: grades each answer's confidence, files gaps to learn (may be null)
     private final Pratibha pratibha;           // intuition/reflex: instant recall of settled answers, no model call (may be null)
     private final Atma atma;                   // soul/identity: grounds answers about who Vyom is (may be null)
+    private final Smriti smriti;               // episodic memory: grounds answers about what has happened before (may be null)
 
-    public AskTool(AiRouter router) { this(router, null, null, null, null, null, null, null); }
-    public AskTool(AiRouter router, Conversation conversation) { this(router, conversation, null, null, null, null, null, null); }
-    public AskTool(AiRouter router, Conversation conversation, Bodh bodh) { this(router, conversation, bodh, null, null, null, null, null); }
-    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge) { this(router, conversation, bodh, knowledge, null, null, null, null); }
-    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge, Registry registry) { this(router, conversation, bodh, knowledge, registry, null, null, null); }
-    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge, Registry registry, Ahamkara ahamkara) { this(router, conversation, bodh, knowledge, registry, ahamkara, null, null); }
-    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge, Registry registry, Ahamkara ahamkara, Pratibha pratibha) { this(router, conversation, bodh, knowledge, registry, ahamkara, pratibha, null); }
-    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge, Registry registry, Ahamkara ahamkara, Pratibha pratibha, Atma atma) {
+    public AskTool(AiRouter router) { this(router, null, null, null, null, null, null, null, null); }
+    public AskTool(AiRouter router, Conversation conversation) { this(router, conversation, null, null, null, null, null, null, null); }
+    public AskTool(AiRouter router, Conversation conversation, Bodh bodh) { this(router, conversation, bodh, null, null, null, null, null, null); }
+    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge) { this(router, conversation, bodh, knowledge, null, null, null, null, null); }
+    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge, Registry registry) { this(router, conversation, bodh, knowledge, registry, null, null, null, null); }
+    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge, Registry registry, Ahamkara ahamkara) { this(router, conversation, bodh, knowledge, registry, ahamkara, null, null, null); }
+    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge, Registry registry, Ahamkara ahamkara, Pratibha pratibha) { this(router, conversation, bodh, knowledge, registry, ahamkara, pratibha, null, null); }
+    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge, Registry registry, Ahamkara ahamkara, Pratibha pratibha, Atma atma) { this(router, conversation, bodh, knowledge, registry, ahamkara, pratibha, atma, null); }
+    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge, Registry registry, Ahamkara ahamkara, Pratibha pratibha, Atma atma, Smriti smriti) {
         this.ai = new Ai(router);
         this.conversation = conversation;
         this.bodh = bodh;
@@ -28,6 +30,7 @@ public class AskTool implements Tool {
         this.ahamkara = ahamkara;
         this.pratibha = pratibha;
         this.atma = atma;
+        this.smriti = smriti;
     }
 
     public String name() { return "ask"; }
@@ -132,6 +135,15 @@ public class AskTool implements Tool {
         if (!grounded && atma != null && Atma.isSelfQuestion(question.toString()))
             task = atma.identity() + "\n" + task;
 
+        // Smriti (episodic memory): when he's asked about the PAST - what they did, when, "last time", "remember
+        // when" - ground the answer in his real timeline, so his lived history actually gets used, not just stored.
+        if (!grounded && smriti != null && isEpisodic(question.toString())) {
+            List<String> episodes = smriti.recall(question.toString(), 5);
+            if (!episodes.isEmpty())
+                task = "Here is what actually happened before (your own memory of it; use it to answer, don't invent beyond it):\n- "
+                     + String.join("\n- ", episodes) + "\n\n" + task;
+        }
+
         // speak as Vyom: warm, capable, honest, occasionally witty
         String prompt = Personality.voice(question.toString(), task);
         String answer = ai.ask(prompt, question.toString(), SpeakStream.current());
@@ -175,5 +187,16 @@ public class AskTool implements Tool {
             || q.contains("DIRECT ANSWER:") || q.contains("URL:") || q.contains("SEARCH RESULTS:")
             || q.contains("http://") || q.contains("https://")
             || q.length() > 600;   // a big substituted ${n} data blob
+    }
+
+    /** true when a question is about the shared PAST - so his episodic memory (Smriti) should ground the answer. */
+    static boolean isEpisodic(String q) {
+        if (q == null) return false;
+        String g = q.toLowerCase();
+        return Words.hasAny(g, java.util.List.of(
+            "last time", "earlier", "yesterday", "last week", "last month", "the other day",
+            "remember when", "do you remember", "we discussed", "we talked about", "you told me",
+            "i told you", "what did we", "what were we", "when did i", "when did we",
+            "recall when", "previously", "back then"));
     }
 }
