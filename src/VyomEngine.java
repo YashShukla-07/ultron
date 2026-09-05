@@ -172,6 +172,11 @@ public class VyomEngine {
         // ---- normal goal: plan then run (mirrors Main.java) ----
         activeGoal = goal;   // for the self-correct recovery hook
         core.habits.record(goal);   // temporal learning: log real goals so recurring ones become habits
+        // Prerna (reward): this new message is Yash's reaction to the PREVIOUS answer. Reward that answer by
+        // its confidence (read from the shared workspace) and by this message's feeling (gratitude = a win).
+        Chetana.Focus prev = core.mastak.buddhi.chetana.now();
+        if (prev != null && prev.confidence != null) core.mastak.buddhi.prerna.record(prev.goal, prev.confidence);
+        core.mastak.buddhi.prerna.feedback(Manas.read(goal));
         core.mastak.noteGoal(goal);   // seed the mind's research with what the user actually asks about
         phase("thinking");
 

@@ -31,6 +31,7 @@ public class Tests {
         playbook_recordsAndRetrieves();
         manthan_parsesConsolidation();
         chetana_globalWorkspace();
+        prerna_rewardAndDrive();
         words_boundaryMatch();
         vivek_classifiesLevels();
         bodh_gatingAndDistill();
@@ -48,6 +49,25 @@ public class Tests {
 
         System.out.println("\n" + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
+    }
+
+    // ---- Prerna (reward / drive): outcomes reinforce, and his hunger to improve responds ----
+    private static void prerna_rewardAndDrive() {
+        try {
+            java.nio.file.Path d = java.nio.file.Files.createTempDirectory("vyom-prerna");
+            Prerna p = new Prerna(d);
+            double baseDrive = p.drive();
+            p.record("help with taxes", Ahamkara.Confidence.HIGH);
+            check("prerna: a confident answer lifts momentum", p.momentum() > 0);
+            p.feedback(Manas.Mood.GRATEFUL);   // Yash thanked him -> big reward + a win on that goal
+            check("prerna: gratitude is a strong reward", p.momentum() > 0.3);
+            check("prerna: the thanked goal becomes a win", p.wins().contains("help with taxes"));
+            check("prerna: doing well lowers his drive to grind", p.drive() < baseDrive);
+            for (int i = 0; i < 6; i++) p.feedback(Manas.Mood.FRUSTRATED);   // a rough patch
+            check("prerna: frustration drops momentum negative", p.momentum() < 0);
+            check("prerna: not landing raises his drive", p.drive() > 0.5);
+            check("prerna: momentum persists + reloads", Math.abs(new Prerna(d).momentum() - p.momentum()) < 1e-9);
+        } catch (Exception e) { check("prerna: no exception (" + e + ")", false); }
     }
 
     // ---- Chetana (global workspace): the shared "now" every faculty reads and writes ----

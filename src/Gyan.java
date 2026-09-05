@@ -59,6 +59,7 @@ public class Gyan {
     private final AiRouter router;
     private final Knowledge knowledge;
     private final Ahamkara ahamkara;   // metacognition: its gaps (things Vyom was unsure of) are researched first (may be null)
+    private final Prerna prerna;       // drive: when Vyom isn't landing well, he grinds harder to improve (may be null)
 
     private final Deque<String> interests = new ArrayDeque<>();   // topics seeded from what the user actually asks
     private final Deque<String> frontier  = new ArrayDeque<>();   // subtopics Gyan discovered while reading - crawl outward
@@ -73,12 +74,14 @@ public class Gyan {
     private Thread thread;
     private Consumer<String> log = s -> {};
 
-    public Gyan(Registry registry, AiRouter router, Knowledge knowledge) { this(registry, router, knowledge, null); }
-    public Gyan(Registry registry, AiRouter router, Knowledge knowledge, Ahamkara ahamkara) {
+    public Gyan(Registry registry, AiRouter router, Knowledge knowledge) { this(registry, router, knowledge, null, null); }
+    public Gyan(Registry registry, AiRouter router, Knowledge knowledge, Ahamkara ahamkara) { this(registry, router, knowledge, ahamkara, null); }
+    public Gyan(Registry registry, AiRouter router, Knowledge knowledge, Ahamkara ahamkara, Prerna prerna) {
         this.registry = registry;
         this.router = router;
         this.knowledge = knowledge;
         this.ahamkara = ahamkara;
+        this.prerna = prerna;
     }
 
     public void setLog(Consumer<String> log) { if (log != null) this.log = log; }
@@ -126,7 +129,10 @@ public class Gyan {
     private boolean dueForPass() {
         long now = System.currentTimeMillis();
         if (now - lastActivity < IDLE_MS) return false;                     // user is active - stay out of the way
-        if (now - lastPass < currentGapMs) return false;                    // adaptive gap (grows under 429s, resets on success)
+        // adaptive gap (grows under 429s, resets on success), further shortened by Prerna's drive: when Vyom
+        // hasn't been landing well, drive is high and he grinds harder to improve; on a roll, he eases off.
+        long gap = prerna == null ? currentGapMs : (long) (currentGapMs * (1.3 - 0.6 * prerna.drive()));
+        if (now - lastPass < gap) return false;
         if (SpeakStream.cancelled()) return false;                          // mid barge-in - leave it alone
         if (!router.online() || router.clouds().isEmpty()) return false;    // offline - no-op
         return registry.get("web.search") != null;                         // need the search tool to gather

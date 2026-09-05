@@ -27,7 +27,8 @@ public class Buddhi {
     public final Atma atma;             // आत्मा - the soul/identity: who Vyom is, his values, his self-narrative
     public final Ahamkara ahamkara;     // अहंकार - metacognition/ego: grades confidence, files gaps to learn
     public final Pratibha pratibha;     // प्रतिभा - intuition/System-1 reflex: instant recall of settled answers
-    public final Gyan gyan;             // background gatherer (fills Knowledge; prioritises Ahamkara's gaps)
+    public final Prerna prerna;         // प्रेरणा - reward/drive: outcomes reinforce, and his hunger to improve
+    public final Gyan gyan;             // background gatherer (fills Knowledge; prioritises Ahamkara's gaps, driven by Prerna)
     public final Manthan manthan;       // background refiner (churns Knowledge, consolidates Memory)
 
     /**
@@ -40,8 +41,9 @@ public class Buddhi {
         this.atma      = new Atma();
         this.ahamkara  = new Ahamkara();
         this.pratibha  = new Pratibha();
+        this.prerna    = new Prerna();
         this.manthan   = new Manthan(memory, habits, router, playbook, bodh, knowledge, atma);   // Manthan matures Atma over time
-        this.gyan      = new Gyan(registry, router, knowledge, ahamkara);   // Gyan researches the gaps Ahamkara files
+        this.gyan      = new Gyan(registry, router, knowledge, ahamkara, prerna);   // gaps + Prerna's drive steer how hard Gyan grinds
     }
 
     /** Vivek: classify a request into its cognition tier (SIMPLE→Bodh, MEDIUM→Uuch Bodh, HARD→Param Bodh). */
