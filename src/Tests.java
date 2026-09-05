@@ -31,6 +31,8 @@ public class Tests {
         playbook_recordsAndRetrieves();
         manthan_parsesConsolidation();
         council_gatingAndDistill();
+        knowledge_gathersAndRetrieves();
+        gyan_parsesFacts();
         habits_detectsRecurringGoals();
         embeddings_cosine();
         appdirs_atomicWrite();
@@ -59,6 +61,32 @@ public class Tests {
             && Council.critiquePrompt("Q1", "PROP").contains("PROP")
             && Council.judgePrompt("Q1", "PROP", "CRIT").contains("PROP")
             && Council.judgePrompt("Q1", "PROP", "CRIT").contains("CRIT"));
+    }
+
+    // ---- Knowledge (per-field world-knowledge base) + Gyan (background gatherer) ----
+    private static void knowledge_gathersAndRetrieves() {
+        try {
+            java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("vyom-kb");
+            Knowledge kb = new Knowledge(dir);
+            kb.add("science", "Water boils at 100 degrees Celsius at sea level.");
+            kb.add("science", "Water boils at 100 degrees Celsius at sea level.");   // duplicate
+            kb.add("finance", "Inflation reduces the purchasing power of money.");
+            check("knowledge: global dedup keeps one", kb.size() == 2);
+            check("knowledge: fieldFor science", Knowledge.fieldFor("recent physics breakthroughs").equals("science"));
+            check("knowledge: fieldFor finance", Knowledge.fieldFor("stock market valuation").equals("finance"));
+            check("knowledge: fieldFor default", Knowledge.fieldFor("some idle small talk").equals("general"));
+            String p = kb.forPrompt("why does water boil at sea level", 4);
+            check("knowledge: retrieves the relevant fact only", p.contains("boils") && !p.contains("Inflation"));
+            check("knowledge: no overlap -> empty", kb.forPrompt("qwerty zxcvb plugh", 4).isEmpty());
+            // persistence: a fresh store over the same dir reloads what was saved
+            check("knowledge: persists + reloads", new Knowledge(dir).size() == 2);
+        } catch (Exception e) { check("knowledge: no exception (" + e + ")", false); }
+    }
+    private static void gyan_parsesFacts() {
+        check("gyan: NONE -> empty", Gyan.parseFacts("NONE").isEmpty());
+        check("gyan: null -> empty", Gyan.parseFacts(null).isEmpty());
+        List<String> f = Gyan.parseFacts("- The Sun is a star.\n2) Mars is the fourth planet.\nok\n- Jupiter is the largest planet.");
+        check("gyan: bullets+numbering parsed, short fragment dropped", f.size() == 3 && f.get(0).equals("The Sun is a star."));
     }
 
     // ---- AiPlanner.parse ----

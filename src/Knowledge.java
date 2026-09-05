@@ -1,0 +1,147 @@
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Knowledge - Vyom's growing world-knowledge base, organised by FIELD (the "empty per-field model" made
+ * real: a knowledge file per field that {@link Gyan} fills from the web and the answer path reads back).
+ * This is the JARVIS "knows a lot" organ: separate from user {@link Memory} (facts about YOU) and from
+ * {@link Lessons}/{@link Playbook} (how to act) - this is durable facts ABOUT THE WORLD that Vyom has
+ * gathered and distilled, injected into answers so he can reply from accumulated knowledge, grounded.
+ *
+ * Storage is one plain-text file per field under workspace/knowledge/<field>.txt (one fact per line),
+ * deduped and capped, persisted atomically. Retrieval ({@link #forPrompt}) ranks across ALL fields by
+ * relevance to the question, exactly like Memory - so the store scales as it grows. Deterministic and
+ * instant to read/write; the model work (gathering + distilling) lives in Gyan, never here.
+ */
+public class Knowledge {
+
+    /** the fields Vyom organises knowledge into. general is the catch-all for anything unclassified. */
+    public static final List<String> FIELDS = List.of(
+        "science", "technology", "finance", "health", "history",
+        "geography", "culture", "current_events", "general");
+
+    private static final int MAX_PER_FIELD = 300;
+
+    private final Path dir;
+    private final Map<String, Deque<String>> byField = new LinkedHashMap<>();
+
+    public Knowledge() { this(Paths.get(AppDirs.workspace(), "knowledge")); }
+
+    /** test seam: back the store with an explicit directory so unit tests never touch the real one. */
+    Knowledge(Path dir) {
+        this.dir = dir;
+        for (String f : FIELDS) byField.put(f, new ArrayDeque<>());
+        load();
+    }
+
+    /** the field a topic/fact belongs to, by keyword. Pure + static so it's unit-testable and reusable. */
+    static String fieldFor(String topic) {
+        if (topic == null) return "general";
+        String t = topic.toLowerCase();
+        if (containsAny(t, "physics", "chemistry", "chemical", "biology", "astronomy", "quantum",
+                "molecule", "scientific", "science", "theorem", "genetics", "evolution", "космос", "space")) return "science";
+        if (containsAny(t, "computer", "software", "programming", "algorithm", "internet", "robot",
+                "gadget", "chip", "technology", " ai ", "artificial intelligence", "machine learning")) return "technology";
+        if (containsAny(t, "stock", "market", "economy", "economic", "invest", "finance", "financial",
+                "currency", "crypto", "bank", "trade", "inflation", "gdp")) return "finance";
+        if (containsAny(t, "health", "medical", "medicine", "disease", "nutrition", "fitness", "brain",
+                "symptom", "vaccine", "body", "mental health", "diet")) return "health";
+        if (containsAny(t, "history", "ancient", "empire", "century", "historical", "dynasty",
+                "revolution", "war", "civilization", "medieval")) return "history";
+        if (containsAny(t, "country", "city", "mountain", "river", "ocean", "capital", "continent",
+                "geography", "population", "climate", "border")) return "geography";
+        if (containsAny(t, "art", "music", "film", "movie", "literature", "religion", "philosophy",
+                "language", "culture", "tradition", "mythology")) return "culture";
+        if (containsAny(t, "news", "latest", "today", "current", "recent", "election", "2026", "this year",
+                "breaking")) return "current_events";
+        return "general";
+    }
+
+    private static boolean containsAny(String hay, String... needles) {
+        for (String n : needles) if (hay.contains(n)) return true;
+        return false;
+    }
+
+    /** store a distilled fact under a field (deduped across ALL fields, most-recent-wins, capped). */
+    public synchronized void add(String field, String fact) {
+        if (fact == null) return;
+        String f = FIELDS.contains(field) ? field : "general";
+        String v = fact.strip().replaceAll("\\s+", " ");
+        if (v.length() > 240) v = v.substring(0, 240) + " …";
+        if (v.isEmpty() || v.equalsIgnoreCase("NONE")) return;
+        for (Deque<String> d : byField.values()) d.remove(v);   // global dedup: never store the same fact twice
+        Deque<String> store = byField.get(f);
+        store.addLast(v);
+        while (store.size() > MAX_PER_FIELD) store.removeFirst();
+        save(f);
+    }
+
+    /** total facts across all fields. */
+    public synchronized int size() {
+        int n = 0;
+        for (Deque<String> d : byField.values()) n += d.size();
+        return n;
+    }
+
+    /** immutable snapshot of one field's facts (for Gyan / tests). */
+    public synchronized List<String> snapshot(String field) {
+        return new ArrayList<>(byField.getOrDefault(field, new ArrayDeque<>()));
+    }
+
+    /**
+     * Retrieval: the top-k gathered facts most RELEVANT to the question (by word overlap), across every
+     * field - so a science question surfaces science facts without the caller naming a field. Returns "" when
+     * nothing is stored or nothing overlaps (never pad the prompt with unrelated knowledge). Mirrors
+     * Memory/Playbook so the answer path injects it the same way.
+     */
+    public synchronized String forPrompt(String goal, int k) {
+        List<String> all = new ArrayList<>();
+        for (Deque<String> d : byField.values()) all.addAll(d);
+        if (all.isEmpty() || goal == null || goal.isBlank()) return "";
+        java.util.Set<String> q = Relevance.tokens(goal);
+        all.sort((a, b) -> Integer.compare(Relevance.score(b, q), Relevance.score(a, q)));
+        List<String> picked = new ArrayList<>();
+        for (String fact : all) {
+            if (Relevance.score(fact, q) == 0 || picked.size() >= k) break;   // only what actually overlaps
+            picked.add(fact);
+        }
+        if (picked.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder("\nRelevant knowledge Vyom has gathered (use it if it helps; it may be incomplete):\n");
+        for (String p : picked) sb.append("- ").append(p).append("\n");
+        return sb.toString();
+    }
+
+    private void load() {
+        if (!Files.exists(dir)) return;
+        for (String f : FIELDS) {
+            Path file = dir.resolve(f + ".txt");
+            if (!Files.exists(file)) continue;
+            try {
+                for (String line : Files.readAllLines(file))
+                    if (!line.isBlank()) byField.get(f).addLast(line.strip());
+                while (byField.get(f).size() > MAX_PER_FIELD) byField.get(f).removeFirst();
+            } catch (IOException e) {
+                System.out.println("  knowledge load failed (" + f + "): " + e.getMessage());
+            }
+        }
+    }
+
+    private void save(String field) {
+        try {
+            Files.createDirectories(dir);
+            Deque<String> d = byField.get(field);
+            AppDirs.writeAtomic(dir.resolve(field + ".txt"),
+                    String.join("\n", d) + (d.isEmpty() ? "" : "\n"));
+        } catch (IOException e) {
+            System.out.println("  knowledge save failed (" + field + "): " + e.getMessage());
+        }
+    }
+}

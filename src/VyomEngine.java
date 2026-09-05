@@ -47,6 +47,7 @@ public class VyomEngine {
      */
     public void shutdown() {
         try { core.manthan.stop(); } catch (Throwable ignore) {}
+        try { core.gyan.stop(); } catch (Throwable ignore) {}
     }
 
     /** Barge-in: keep LLM memory aligned with what actually played. */
@@ -84,6 +85,7 @@ public class VyomEngine {
 
         core.prahari.setLog(this::status);   // watchdog state changes -> HUD activity feed (fail loud)
         core.manthan.setLog(this::status);   // background memory consolidation -> HUD activity feed
+        core.gyan.setLog(this::status);      // background knowledge gathering -> HUD activity feed
         Kavach.I.setLog(this::status);       // security shield: blocked requests -> HUD activity feed
 
         // JARVIS self-correct: when a step fails at runtime, let the planner propose ONE alternative.
@@ -145,6 +147,7 @@ public class VyomEngine {
         goal = goal == null ? "" : goal.strip();
         if (goal.isEmpty()) return "";
         core.manthan.touch();   // user is active - defer any background memory consolidation
+        core.gyan.touch();      // user is active - defer background knowledge gathering
 
         // built-in commands (mirrors Main.java)
         if (goal.equals("memory")) {
@@ -173,6 +176,7 @@ public class VyomEngine {
         // ---- normal goal: plan then run (mirrors Main.java) ----
         activeGoal = goal;   // for the self-correct recovery hook
         core.habits.record(goal);   // temporal learning: log real goals so recurring ones become habits
+        core.gyan.noteGoal(goal);   // seed Gyan's research with what the user actually asks about
         phase("thinking");
 
         String winnerBefore = core.router.lastCloudWinner();   // to detect if a cloud answered this turn

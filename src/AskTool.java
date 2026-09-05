@@ -6,13 +6,16 @@ public class AskTool implements Tool {
     private final Ai ai;
     private final Conversation conversation;   // recent dialogue, for continuity (may be null)
     private final Council council;             // multi-model deliberation for hard questions (may be null)
+    private final Knowledge knowledge;         // Vyom's gathered world-knowledge base, for grounding (may be null)
 
-    public AskTool(AiRouter router) { this(router, null, null); }
-    public AskTool(AiRouter router, Conversation conversation) { this(router, conversation, null); }
-    public AskTool(AiRouter router, Conversation conversation, Council council) {
+    public AskTool(AiRouter router) { this(router, null, null, null); }
+    public AskTool(AiRouter router, Conversation conversation) { this(router, conversation, null, null); }
+    public AskTool(AiRouter router, Conversation conversation, Council council) { this(router, conversation, council, null); }
+    public AskTool(AiRouter router, Conversation conversation, Council council, Knowledge knowledge) {
         this.ai = new Ai(router);
         this.conversation = conversation;
         this.council = council;
+        this.knowledge = knowledge;
     }
 
     public String name() { return "ask"; }
@@ -74,7 +77,9 @@ public class AskTool implements Tool {
               + "contain what was asked, say plainly that you couldn't find it and offer to look again - never "
               + "guess, never fall back to a remembered value, and never dump the raw results."
               + flow + "\n\n" + question
-            : "Answer the following clearly and concisely, in your own voice:" + flow
+            : "Answer the following clearly and concisely, in your own voice:"
+              + (knowledge != null ? knowledge.forPrompt(question.toString(), 6) : "")   // JARVIS: draw on gathered knowledge
+              + flow
               + "\n\nQuestion: " + question;
 
         // speak as Vyom: warm, capable, honest, occasionally witty
