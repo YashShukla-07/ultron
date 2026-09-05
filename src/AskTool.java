@@ -9,19 +9,22 @@ public class AskTool implements Tool {
     private final Knowledge knowledge;         // Vyom's gathered world-knowledge base, for grounding (may be null)
     private final Registry registry;           // for web.search - grounds even the fast answer (may be null)
     private final Ahamkara ahamkara;           // metacognition: grades each answer's confidence, files gaps to learn (may be null)
+    private final Pratibha pratibha;           // intuition/reflex: instant recall of settled answers, no model call (may be null)
 
-    public AskTool(AiRouter router) { this(router, null, null, null, null, null); }
-    public AskTool(AiRouter router, Conversation conversation) { this(router, conversation, null, null, null, null); }
-    public AskTool(AiRouter router, Conversation conversation, Bodh bodh) { this(router, conversation, bodh, null, null, null); }
-    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge) { this(router, conversation, bodh, knowledge, null, null); }
-    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge, Registry registry) { this(router, conversation, bodh, knowledge, registry, null); }
-    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge, Registry registry, Ahamkara ahamkara) {
+    public AskTool(AiRouter router) { this(router, null, null, null, null, null, null); }
+    public AskTool(AiRouter router, Conversation conversation) { this(router, conversation, null, null, null, null, null); }
+    public AskTool(AiRouter router, Conversation conversation, Bodh bodh) { this(router, conversation, bodh, null, null, null, null); }
+    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge) { this(router, conversation, bodh, knowledge, null, null, null); }
+    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge, Registry registry) { this(router, conversation, bodh, knowledge, registry, null, null); }
+    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge, Registry registry, Ahamkara ahamkara) { this(router, conversation, bodh, knowledge, registry, ahamkara, null); }
+    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge, Registry registry, Ahamkara ahamkara, Pratibha pratibha) {
         this.ai = new Ai(router);
         this.conversation = conversation;
         this.bodh = bodh;
         this.knowledge = knowledge;
         this.registry = registry;
         this.ahamkara = ahamkara;
+        this.pratibha = pratibha;
     }
 
     public String name() { return "ask"; }
@@ -37,6 +40,19 @@ public class AskTool implements Tool {
     public ToolResult run(Map<String, Object> args) {
         Object question = args.get("question");
         if (question == null) return ToolResult.fail("missing arg: question");
+
+        // Pratibha (प्रतिभा - intuition): the reflex, before any thinking. If Vyom has already settled this exact
+        // question with full confidence, answer instantly from memory - no model call, no debate. Cautious by
+        // design (stable, high-confidence, self-contained questions only), so the fast lane never fires a stale
+        // fact; anything time-sensitive or unfamiliar falls straight through to the real answer path below.
+        if (pratibha != null && !SpeakStream.cancelled()) {
+            String reflex = pratibha.recall(question.toString());
+            if (reflex != null && !reflex.isBlank()) {
+                var sink = SpeakStream.current();
+                if (sink != null) sink.accept(reflex);
+                return ToolResult.ok(reflex);
+            }
+        }
 
         // recent dialogue so answers always understand the flow ("it", "that", "the last one"):
         // the FULL rolling memory of the last 20 turns, so Vyom keeps continuity across the chat.
@@ -67,6 +83,7 @@ public class AskTool implements Tool {
                 var sink = SpeakStream.current();
                 if (sink != null) sink.accept(verdict.strip());
                 if (ahamkara != null) ahamkara.noteAnswer(question.toString(), verdict);   // self-assess even the debated answer
+                if (pratibha != null) pratibha.learn(question.toString(), verdict);        // remember a confident, stable answer as a reflex
                 return ToolResult.ok(verdict.strip());
             }
         }
@@ -109,6 +126,7 @@ public class AskTool implements Tool {
         // question as a gap for Gyan to research - so he learns exactly where he was weak. Skipped for a
         // web-grounded synthesis step (the "question" there is a data blob, not a researchable question).
         if (ahamkara != null && !grounded) ahamkara.noteAnswer(question.toString(), answer);
+        if (pratibha != null && !grounded) pratibha.learn(question.toString(), answer);   // settle it as a reflex if confident + stable
         return ToolResult.ok(answer.strip());
     }
 

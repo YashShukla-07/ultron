@@ -1,0 +1,137 @@
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * Pratibha (प्रतिभा - "spontaneous insight", the flash of instant knowing) - Vyom's intuition / System-1
+ * reflex. Most of what a person is asked, they don't reason out fresh every time - they just KNOW it, instantly,
+ * because they've settled it before. Pratibha is that fast lane: when a question is one Vyom has already
+ * answered with full confidence, it returns the remembered answer with NO model call at all - so the familiar
+ * feels instant, and the deliberating brain (Buddhi) is saved for what's actually new.
+ *
+ * The reflex is deliberately CAUTIOUS - a wrong instant answer is worse than a slightly slower right one - so
+ * it only ever remembers an answer that is:
+ *   - HIGH confidence (graded by {@link Ahamkara}, so it never parrots a hedge),
+ *   - STABLE, not time-sensitive ({@link Grounding#needsFresh} questions are never cached - "latest", "today",
+ *     prices, scores always go live), and
+ *   - self-contained and short (a real reflex fact, not a long context-bound essay).
+ * Entries also expire ({@link #TTL_MS}) so nothing cached goes stale forever. Deterministic, model-free, and
+ * persisted atomically under workspace/pratibha - recalling never costs a turn.
+ */
+public class Pratibha {
+
+    private static final int  MAX_ENTRIES = 200;
+    private static final long TTL_MS = 30L * 24 * 60 * 60 * 1000;   // a cached reflex answer is fresh for ~30 days
+    private static final int  MIN_WORDS = 3, MAX_WORDS = 20;        // real questions, not fragments or huge blobs
+    private static final int  MAX_ANSWER = 500;                     // a reflex is a crisp answer, not an essay
+
+    private final Path dir;
+    // access-order LRU: most-recently-used last, eldest evicted first.
+    private final LinkedHashMap<String, Entry> mem = new LinkedHashMap<>(16, 0.75f, true);
+
+    private static final class Entry {
+        long ts; final String answer;
+        Entry(long ts, String answer) { this.ts = ts; this.answer = answer; }
+    }
+
+    public Pratibha() { this(Paths.get(AppDirs.workspace(), "pratibha")); }
+
+    /** test seam: back the reflex store with an explicit directory so unit tests never touch the real one. */
+    Pratibha(Path dir) {
+        this.dir = dir;
+        load();
+    }
+
+    /**
+     * The reflex: the remembered answer for this question, or null to think it through normally. Null whenever
+     * the question is time-sensitive, too short/long to be a clean reflex, unseen, or the cached answer has
+     * expired. Instant and model-free.
+     */
+    public synchronized String recall(String question) {
+        if (!cacheable(question)) return null;
+        String key = normalize(question);
+        Entry e = mem.get(key);
+        if (e == null) return null;
+        if (System.currentTimeMillis() - e.ts > TTL_MS) { mem.remove(key); save(); return null; }
+        e.ts = System.currentTimeMillis();   // touch: keep a still-useful reflex from expiring
+        return e.answer;
+    }
+
+    /**
+     * Remember an answer as a reflex - but only if it's worth trusting instantly: HIGH confidence (via
+     * {@link Ahamkara#assess}, so hedged answers are never cached), stable (not a fresh/time-sensitive
+     * question), and a short self-contained question+answer. Self-gating, so callers just hand it every answer.
+     */
+    public synchronized void learn(String question, String answer) {
+        if (!cacheable(question) || answer == null) return;
+        String a = answer.strip().replaceAll("\\s+", " ");
+        if (a.isEmpty() || a.length() > MAX_ANSWER) return;
+        if (Ahamkara.assess(a) != Ahamkara.Confidence.HIGH) return;   // never cache a hedge or a non-answer
+        String key = normalize(question);
+        if (key.isEmpty()) return;
+        mem.put(key, new Entry(System.currentTimeMillis(), a));
+        while (mem.size() > MAX_ENTRIES) mem.remove(mem.keySet().iterator().next());   // evict eldest
+        save();
+    }
+
+    public synchronized int size() { return mem.size(); }
+
+    /** a question is cacheable when it's self-contained, a sensible length, and NOT time-sensitive. */
+    private static boolean cacheable(String question) {
+        if (question == null || question.isBlank()) return false;
+        if (Grounding.needsFresh(question)) return false;             // "latest/today/price" -> always answer live
+        String key = normalize(question);
+        if (key.isEmpty()) return false;
+        int wc = key.split(" ").length;
+        return wc >= MIN_WORDS && wc <= MAX_WORDS;
+    }
+
+    /**
+     * Normalise a question to a reflex key: lowercase, drop a leading address/politeness prefix, keep only
+     * letters+digits, collapse spaces. So "Vyom, what's the capital of France?" and "what is the capital of
+     * france" map to the same reflex. Pure + static for testing.
+     */
+    static String normalize(String q) {
+        if (q == null) return "";
+        String s = q.toLowerCase().strip();
+        s = s.replaceFirst("^(hey |hi |ok |okay |so |well |please |pls |vyom[,: ]+|can you |could you |would you |tell me |do you know )+", "");
+        s = s.replaceAll("[^a-z0-9 ]", " ").replaceAll("\\s+", " ").strip();
+        return s;
+    }
+
+    // ---- persistence (one line per entry: ts \t key \t answer; answer already whitespace-flattened) ----
+
+    private void load() {
+        try {
+            Path f = dir.resolve("reflex.txt");
+            if (!Files.exists(f)) return;
+            long now = System.currentTimeMillis();
+            for (String line : Files.readAllLines(f)) {
+                String[] p = line.split("\t", 3);
+                if (p.length != 3) continue;
+                long ts;
+                try { ts = Long.parseLong(p[0].strip()); } catch (NumberFormatException e) { continue; }
+                if (now - ts > TTL_MS) continue;                 // drop expired on load
+                if (!p[1].isBlank() && !p[2].isBlank()) mem.put(p[1].strip(), new Entry(ts, p[2].strip()));
+            }
+            while (mem.size() > MAX_ENTRIES) mem.remove(mem.keySet().iterator().next());
+        } catch (IOException e) {
+            System.out.println("  pratibha load failed: " + e.getMessage());
+        }
+    }
+
+    private void save() {
+        try {
+            Files.createDirectories(dir);
+            StringBuilder sb = new StringBuilder();
+            for (Map.Entry<String, Entry> en : mem.entrySet())
+                sb.append(en.getValue().ts).append('\t').append(en.getKey()).append('\t').append(en.getValue().answer).append('\n');
+            AppDirs.writeAtomic(dir.resolve("reflex.txt"), sb.toString());
+        } catch (IOException e) {
+            System.out.println("  pratibha save failed: " + e.getMessage());
+        }
+    }
+}

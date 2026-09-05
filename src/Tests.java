@@ -36,6 +36,7 @@ public class Tests {
         gyan_parsesFacts();
         ahamkara_assessesAndLearnsGaps();
         manas_readsMoodAndTone();
+        pratibha_reflexRecall();
         grounding_freshGate();
         habits_detectsRecurringGoals();
         embeddings_cosine();
@@ -154,6 +155,30 @@ public class Tests {
         // Personality.voice routes strong feeling ahead of the literal intent (frustration beats the greeting word)
         check("personality: frustration overrides greeting word",
             Personality.moodFor("hey this is still broken").toLowerCase().contains("frustrated"));
+    }
+    // ---- Pratibha (intuition / System-1 reflex): instant recall of settled, confident, stable answers ----
+    private static void pratibha_reflexRecall() {
+        check("pratibha: normalize drops prefix + punctuation",
+            Pratibha.normalize("Vyom, what's the Capital of France?").equals("what s the capital of france"));
+        try {
+            java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("vyom-prat");
+            Pratibha p = new Pratibha(dir);
+            p.learn("what is the capital of France", "Paris is the capital of France.");
+            check("pratibha: recalls a settled answer instantly",
+                "Paris is the capital of France.".equals(p.recall("what is the capital of France")));
+            check("pratibha: recall is case/punctuation-insensitive",
+                p.recall("What IS the capital of France???") != null);
+            check("pratibha: unseen question -> null (think it through)", p.recall("what is the capital of Japan") == null);
+            // hedged answers are never cached (would parrot uncertainty)
+            p.learn("who will win the next election", "I'm not sure, hard to say.");
+            check("pratibha: never caches a hedge", p.recall("who will win the next election") == null);
+            // time-sensitive questions are never cached (would go stale)
+            p.learn("what is the latest news today", "Some current headline of the day here.");
+            check("pratibha: never caches a fresh/time-sensitive question", p.recall("what is the latest news today") == null);
+            check("pratibha: only the stable fact was stored", p.size() == 1);
+            check("pratibha: persists + reloads", "Paris is the capital of France.".equals(
+                new Pratibha(dir).recall("what is the capital of France")));
+        } catch (Exception e) { check("pratibha: no exception (" + e + ")", false); }
     }
     private static void grounding_freshGate() {
         check("grounding: fresh cue detected", Grounding.needsFresh("what is the latest news on mars"));
