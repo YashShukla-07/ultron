@@ -29,6 +29,10 @@ public class Manthan {
     private final AiRouter router;
     private final Playbook playbook;   // where resolved-debate insights land (may be null)
     private final Council council;     // source of resolved-debate insights (may be null)
+    private final Knowledge knowledge; // Gyan's raw per-field pool, which Manthan churns into refined knowledge (may be null)
+
+    private static final int KNOW_MIN_REFINE = 6;   // don't churn a field until it has a few raw facts
+    private int knowFieldCursor = 0;                // round-robin so every field gets refined over time
 
     private volatile long lastActivity = System.currentTimeMillis();
     private volatile long lastPass     = System.currentTimeMillis();   // don't churn the instant the app opens
@@ -38,16 +42,17 @@ public class Manthan {
     private Consumer<String> log = s -> {};
 
     public Manthan(Memory memory, Habits habits, AiRouter router) {
-        this(memory, habits, router, null, null);
+        this(memory, habits, router, null, null, null);
     }
 
-    /** full form: also fold the Council's resolved-debate insights into the Playbook during a pass. */
-    public Manthan(Memory memory, Habits habits, AiRouter router, Playbook playbook, Council council) {
+    /** full form: also fold Council insights into the Playbook AND churn Gyan's raw Knowledge into refined knowledge. */
+    public Manthan(Memory memory, Habits habits, AiRouter router, Playbook playbook, Council council, Knowledge knowledge) {
         this.memory = memory;
         this.habits = habits;
         this.router = router;
         this.playbook = playbook;
         this.council = council;
+        this.knowledge = knowledge;
     }
 
     /** route Manthan's notices to a log sink (e.g. the HUD activity feed). */
@@ -97,6 +102,7 @@ public class Manthan {
         if (!router.online() || router.clouds().isEmpty()) return false;   // offline - no-op
         if (memory.snapshot().size() >= MIN_FACTS) return true;
         if (council != null && playbook != null && council.hasInsights()) return true;  // debates to fold in
+        if (knowledge != null && anyFieldRefinable()) return true;                      // raw Gyan pool to churn
         return habits != null && !habits.detect(3, 2).isEmpty();    // or there's a fresh habit worth folding in
     }
 
@@ -136,9 +142,61 @@ public class Manthan {
             }
         }
 
+        // (4) churn Gyan's RAW knowledge pool into refined, connected knowledge - the mythological heart of
+        // this daemon: gyan gathers raw, manthan does the churning (merge, drop contradictions, connect the
+        // dots). One field per pass (round-robin), so it stays cheap and every field is refined over time.
+        if (knowledge != null) refineKnowledge();
+
         if (sameSet(facts, working)) return;     // nothing changed -> don't rewrite (or back up) for nothing
         memory.replaceAll(working);
         log.accept("manthan: consolidated memory (" + facts.size() + " -> " + working.size() + " facts)");
+    }
+
+    /** is any field's raw pool big enough to be worth a churn? */
+    private boolean anyFieldRefinable() {
+        for (String f : Knowledge.FIELDS)
+            if (knowledge.snapshot(f).size() >= KNOW_MIN_REFINE) return true;
+        return false;
+    }
+
+    /**
+     * Churn ONE field of Gyan's raw knowledge into refined knowledge: the model merges duplicates, drops
+     * contradicted/trivial facts, and CONNECTS related raw facts into clearer combined statements. Round-robin
+     * over the fields so each is refined in turn. A field is only rewritten when the refinement actually
+     * changed it, and never with an empty/garbage result (parseReply returns null -> skip), so the pool is
+     * never wiped by a bad pass.
+     */
+    void refineKnowledge() {
+        List<String> fields = Knowledge.FIELDS;
+        for (int i = 0; i < fields.size(); i++) {
+            String field = fields.get((knowFieldCursor + i) % fields.size());
+            List<String> raw = knowledge.snapshot(field);
+            if (raw.size() < KNOW_MIN_REFINE) continue;
+            knowFieldCursor = (knowFieldCursor + i + 1) % fields.size();   // next pass starts at the following field
+            List<String> refined = parseReply(router.askClouds(refinePrompt(field, raw),
+                    List.of("mistral-small", "gemini", "groq")));
+            if (refined != null && !sameSet(raw, refined)) {
+                knowledge.replaceField(field, refined);
+                log.accept("manthan: refined " + field + " knowledge (" + raw.size() + " -> " + refined.size() + ")");
+            }
+            return;   // one field per pass keeps it cheap
+        }
+    }
+
+    private static String refinePrompt(String field, List<String> raw) {
+        StringBuilder sb = new StringBuilder(
+            "You are refining an AI assistant's RAW gathered knowledge about the field: " + field + ".\n"
+            + "Below are raw factual notes it collected from the web. Churn them into refined knowledge:\n"
+            + "- Merge duplicates and near-duplicates into one clear statement.\n"
+            + "- Drop anything trivial, contradicted by another note, or that you are not confident is factual.\n"
+            + "- CONNECT related notes: where several point at the same idea, combine them into one richer, "
+            + "clearer fact (synthesise - don't just copy).\n"
+            + "- Keep only durable, general-knowledge facts, each standing on its own, one per line.\n"
+            + "Return the refined facts, ONE per line, no numbering and no commentary. If the notes are already "
+            + "clean and need no change, reply with exactly: NONE\n\nRAW NOTES:\n");
+        int i = 1;
+        for (String r : raw) sb.append(i++).append(". ").append(r).append("\n");
+        return sb.toString();
     }
 
     private static String prompt(List<String> facts) {

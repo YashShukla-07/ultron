@@ -77,7 +77,10 @@ public class AskTool implements Tool {
               + "contain what was asked, say plainly that you couldn't find it and offer to look again - never "
               + "guess, never fall back to a remembered value, and never dump the raw results."
               + flow + "\n\n" + question
-            : "Answer the following clearly and concisely, in your own voice:"
+            : "First understand precisely what the user really wants - the intent behind the words, not just "
+              + "the literal phrasing. Then give a direct, complete, well-organised answer in your own voice: "
+              + "lead with the answer, add the key supporting detail, cut filler, and be honest about anything "
+              + "you are unsure of. Draw on the gathered knowledge below when it helps."
               + (knowledge != null ? knowledge.forPrompt(question.toString(), 6) : "")   // JARVIS: draw on gathered knowledge
               + flow
               + "\n\nQuestion: " + question;

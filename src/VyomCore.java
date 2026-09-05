@@ -210,7 +210,7 @@ public class VyomCore {
 
         // Manthan: background self-consolidation. It churns long-term memory (merge/prune/de-dupe) while
         // the user is idle. Safe when offline (no-op) and never blocks a turn; started here like Prahari.
-        manthan = new Manthan(memory, habits, router, playbook, council);
+        manthan = new Manthan(memory, habits, router, playbook, council, knowledge);
         manthan.start();
 
         // Gyan: background web knowledge-gatherer. While idle + online it researches topics (what the user

@@ -80,6 +80,10 @@ public class Tests {
             check("knowledge: no overlap -> empty", kb.forPrompt("qwerty zxcvb plugh", 4).isEmpty());
             // persistence: a fresh store over the same dir reloads what was saved
             check("knowledge: persists + reloads", new Knowledge(dir).size() == 2);
+            // replaceField: how Manthan writes back a refined field (dedups, persists)
+            kb.replaceField("science", java.util.List.of("Earth orbits the Sun.", "Earth orbits the Sun.", "The Moon orbits Earth."));
+            check("knowledge: replaceField dedups + replaces", kb.snapshot("science").size() == 2);
+            check("knowledge: replaceField persists", new Knowledge(dir).snapshot("science").size() == 2);
         } catch (Exception e) { check("knowledge: no exception (" + e + ")", false); }
     }
     private static void gyan_parsesFacts() {

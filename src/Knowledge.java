@@ -84,6 +84,26 @@ public class Knowledge {
         save(f);
     }
 
+    /**
+     * Replace one field's knowledge wholesale - this is how {@link Manthan} writes back a REFINED field after
+     * churning Gyan's raw pool (merge/dedupe/connect-the-dots). Blank/NONE lines are dropped; the field is
+     * capped and persisted. A no-op for an unknown field or null list, so a bad churn can't corrupt the store.
+     */
+    public synchronized void replaceField(String field, List<String> facts) {
+        if (!FIELDS.contains(field) || facts == null) return;
+        Deque<String> d = byField.get(field);
+        d.clear();
+        for (String f : facts) {
+            if (f == null) continue;
+            String v = f.strip().replaceAll("\\s+", " ");
+            if (v.length() > 240) v = v.substring(0, 240) + " …";
+            if (v.isEmpty() || v.equalsIgnoreCase("NONE") || d.contains(v)) continue;
+            d.addLast(v);
+        }
+        while (d.size() > MAX_PER_FIELD) d.removeFirst();
+        save(field);
+    }
+
     /** total facts across all fields. */
     public synchronized int size() {
         int n = 0;
