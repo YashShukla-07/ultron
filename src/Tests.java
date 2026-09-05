@@ -233,6 +233,18 @@ public class Tests {
             a.note("I steadied him through a long build and kept my head.");
             check("atma: note extends the self-narrative", a.narrative().size() == before + 1);
             check("atma: soul persists + reloads", new Atma(dir).identity().contains("steadied him"));
+            // character in action: a trait folds into the soul only once it's a real recurring pattern
+            java.nio.file.Path cd = java.nio.file.Files.createTempDirectory("vyom-atma-char");
+            Atma c = new Atma(cd);
+            int n0 = c.narrative().size();
+            for (int i = 0; i < 5; i++) c.observe(Atma.Trait.HONESTY);
+            check("atma: a one-off trait does NOT flatter the soul", c.narrative().size() == n0);
+            c.observe(Atma.Trait.HONESTY);   // 6th -> a genuine pattern
+            check("atma: a real pattern of honesty is noticed", c.narrative().size() == n0 + 1
+                && c.narrative().get(c.narrative().size() - 1).contains("not sure"));
+            c.observe(Atma.Trait.HONESTY);   // 7th -> already noted, no duplicate
+            check("atma: the noticed trait isn't repeated", c.narrative().size() == n0 + 1);
+            check("atma: trait counts persist + reload", new Atma(cd).narrative().size() == n0 + 1);
         } catch (Exception e) { check("atma: no exception (" + e + ")", false); }
     }
 

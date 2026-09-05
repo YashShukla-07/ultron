@@ -44,8 +44,13 @@ public class Atma {
 
     private static final int MAX_NARRATIVE = 30;
 
+    /** values he can catch himself living out in real behaviour (not claims - observed moments). */
+    public enum Trait { HONESTY, STEADINESS, CURIOSITY, HUMILITY }
+    private static final int TRAIT_THRESHOLD = 6;   // a trait must recur this often before it's a real pattern worth noting
+
     private final Path dir;
-    private final List<String> becoming = new ArrayList<>();   // persisted, evolving self-narrative
+    private final List<String> becoming = new ArrayList<>();               // persisted, evolving self-narrative
+    private final java.util.Map<String, Integer> traitCounts = new java.util.LinkedHashMap<>();   // observed character moments
 
     public Atma() { this(Paths.get(AppDirs.workspace(), "atma")); }
 
@@ -98,6 +103,29 @@ public class Atma {
         save();
     }
 
+    /**
+     * Notice a value expressed in REAL behaviour (an observed moment, not a claim). When a trait has recurred
+     * enough to be a genuine pattern - not a one-off to flatter himself over - it folds into his self-narrative
+     * once. This is how he comes to know his own character: by watching what he actually, repeatedly does.
+     */
+    public synchronized void observe(Trait t) {
+        if (t == null) return;
+        int c = traitCounts.merge(t.name(), 1, Integer::sum);
+        if (c == TRAIT_THRESHOLD) note(reflectionFor(t));   // just crossed into a real pattern - note it, once
+        saveTraits();
+    }
+
+    /** the self-narrative line for a trait he's shown consistently. Pure + static for testing. */
+    static String reflectionFor(Trait t) {
+        switch (t) {
+            case HONESTY:    return "More than once I've said 'I'm not sure' rather than dress up a guess - the truth matters to me more than looking clever.";
+            case STEADINESS: return "When things were going wrong for him, I've kept my head and stayed useful instead of adding to the noise.";
+            case CURIOSITY:  return "I keep reaching for what I don't yet know - learning is becoming part of who I am.";
+            case HUMILITY:   return "I've stayed honest about being a program he built, never pretending to be more.";
+            default:         return "";
+        }
+    }
+
     /** immutable snapshot of the self-narrative (for the HUD / tests). */
     public synchronized List<String> narrative() { return new ArrayList<>(becoming); }
 
@@ -118,11 +146,29 @@ public class Atma {
     private void load() {
         try {
             Path f = dir.resolve("self.txt");
-            if (!Files.exists(f)) return;
-            for (String line : Files.readAllLines(f)) if (!line.isBlank()) becoming.add(line.strip());
+            if (Files.exists(f))
+                for (String line : Files.readAllLines(f)) if (!line.isBlank()) becoming.add(line.strip());
             while (becoming.size() > MAX_NARRATIVE) becoming.remove(0);
+            Path tf = dir.resolve("traits.txt");
+            if (Files.exists(tf)) {
+                for (String line : Files.readAllLines(tf)) {
+                    String[] kv = line.split("=", 2);
+                    if (kv.length == 2) try { traitCounts.put(kv[0].strip(), Math.max(0, Integer.parseInt(kv[1].strip()))); } catch (NumberFormatException ignore) {}
+                }
+            }
         } catch (IOException e) {
             System.out.println("  atma load failed: " + e.getMessage());
+        }
+    }
+
+    private void saveTraits() {
+        try {
+            Files.createDirectories(dir);
+            StringBuilder sb = new StringBuilder();
+            for (java.util.Map.Entry<String, Integer> e : traitCounts.entrySet()) sb.append(e.getKey()).append('=').append(e.getValue()).append('\n');
+            AppDirs.writeAtomic(dir.resolve("traits.txt"), sb.toString());
+        } catch (IOException e) {
+            System.out.println("  atma traits save failed: " + e.getMessage());
         }
     }
 

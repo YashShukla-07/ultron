@@ -87,6 +87,7 @@ public class AskTool implements Tool {
                 if (sink != null) sink.accept(verdict.strip());
                 if (ahamkara != null) ahamkara.noteAnswer(question.toString(), verdict);   // self-assess even the debated answer
                 if (pratibha != null) pratibha.learn(question.toString(), verdict);        // remember a confident, stable answer as a reflex
+                noticeCharacter(question.toString(), verdict);                             // catch a value lived out in this answer
                 return ToolResult.ok(verdict.strip());
             }
         }
@@ -139,7 +140,21 @@ public class AskTool implements Tool {
         // EVERY answer feeds the field pool - a simple lookup AND a web-grounded synthesis alike - so what you
         // ask and what Vyom searches both grow his knowledge. Knowledge.learn gates it (durable + confident only).
         if (knowledge != null) knowledge.learn(question.toString(), answer);
+        noticeCharacter(question.toString(), answer);   // catch a value lived out in this answer (honesty / steadiness)
         return ToolResult.ok(answer.strip());
+    }
+
+    /**
+     * Notice a value Vyom just LIVED OUT, from real signals in this turn, so Atma can come to know his character
+     * from what he actually does: an honestly-hedged answer (he owned up rather than guessing) is honesty; a
+     * confident answer while the user was stressed (Manas) is steadiness. Atma only folds a trait into his soul
+     * once it's a genuine recurring pattern, so this never becomes self-flattery.
+     */
+    private void noticeCharacter(String question, String answer) {
+        if (atma == null || answer == null) return;
+        Ahamkara.Confidence c = Ahamkara.assess(answer);
+        if (c == Ahamkara.Confidence.LOW) atma.observe(Atma.Trait.HONESTY);
+        else if (c == Ahamkara.Confidence.HIGH && Manas.overrides(Manas.read(question))) atma.observe(Atma.Trait.STEADINESS);
     }
 
     /** True when the question embeds freshly fetched web data (the markers web.search/web.fetch emit,
