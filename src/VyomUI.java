@@ -88,8 +88,9 @@ public class VyomUI extends Application {
 
     // HUD nodes
     private Label procLabel, procSub, voiceState, toolLabel, routeLabel, cpuLabel, ramLabel;
-    private Label prahariLabel, kavachLabel, netraLabel, vaaniLabel;   // agent HUD chips
-    private HBox prahariPill, kavachPill, netraPill, vaaniPill;        // kept, so they can take a warning tint
+    private Label prahariLabel, kavachLabel, netraLabel, vaaniLabel, buddhiLabel;   // agent HUD chips
+    private HBox prahariPill, kavachPill, netraPill, vaaniPill, buddhiPill;         // kept, so they can take a warning tint
+    private javafx.scene.control.Tooltip mindTip;                                  // full mind readout on hover of the mind chip
     private VBox orbColumn;                                            // left-edge agent-orb column
     private VBox leftRail;                                             // whole left column: IDLE+backends above the agent orbs
     private HBox leftTopBlock;                                         // the IDLE card + LOCAL/KALI/PHONE buttons cluster
@@ -349,12 +350,16 @@ public class VyomUI extends Application {
         kavachLabel  = mono("kavach …", 10, DIM);    // agent #2: Kavach security shield
         netraLabel   = mono("netra …", 10, DIM);     // agent #3: Netra vision agent
         vaaniLabel   = mono("vaani …", 10, DIM);      // agent #4: Vaani voice agent
+        buddhiLabel  = mono("mind …", 10, DIM);       // agent #5: Buddhi the mind (Chetana/Prerna/Ahamkara/Smriti)
         prahariPill  = pill(prahariLabel);
         kavachPill   = pill(kavachLabel);
         netraPill    = pill(netraLabel);
         vaaniPill    = pill(vaaniLabel);
+        buddhiPill   = pill(buddhiLabel);
+        mindTip = new javafx.scene.control.Tooltip("the mind");
+        javafx.scene.control.Tooltip.install(buddhiPill, mindTip);
         HBox telem = new HBox(8, ollamaChip, pill(cpuLabel), pill(ramLabel), pill(routeLabel),
-                              pill(toolLabel), prahariPill, kavachPill, netraPill, vaaniPill);
+                              pill(toolLabel), prahariPill, kavachPill, netraPill, vaaniPill, buddhiPill);
         telem.setAlignment(Pos.CENTER_RIGHT);
 
         HBox top = new HBox(10, brand, brandSub, spacer(), telem);
@@ -824,6 +829,12 @@ public class VyomUI extends Application {
                         vaaniLabel.setText(vyom.vaaniSummary());
                         vaaniLabel.setTextFill(Color.web(vaaniWarn ? OFFRED : DIM));
                         vaaniPill.setStyle(vaaniWarn ? warnPill() : okPill());
+                    }
+                    if (buddhiLabel != null && vyom != null) {
+                        buddhiLabel.setText(vyom.mindChip());       // compact live state on the chip
+                        buddhiLabel.setTextFill(Color.web(DIM));
+                        buddhiPill.setStyle(okPill());
+                        if (mindTip != null) mindTip.setText(vyom.mindSummary());   // full read on hover
                     }
                     // agent emblems go OFFRED in agreement with their chips (order: prahari, kavach, netra, vaani)
                     if (agentOrbs != null) {

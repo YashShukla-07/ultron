@@ -71,7 +71,10 @@ public class Buddhi {
 
     /** one-line read of the whole mind's live state, for the HUD / status. */
     public String mindSummary() {
-        return chetana.summary() + "  ·  " + prerna.summary() + "  ·  " + ahamkara.selfSummary()
+        int mulling = chetana.streamSize();
+        return chetana.summary()
+             + (mulling > 1 ? " (mulling " + mulling + ")" : "")   // depth of the stream of consciousness
+             + "  ·  " + prerna.summary() + "  ·  " + ahamkara.selfSummary()
              + (smriti.size() > 0 ? "  ·  " + smriti.size() + " memories" : "");
     }
 

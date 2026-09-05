@@ -103,6 +103,13 @@ public class VyomEngine {
     /** one-line read of the whole mind's live state (focus · drive · self-model · memories), for the HUD/detail. */
     public String mindSummary(){ return core.mastak.buddhi.mindSummary(); }
 
+    /** compact mind state for the HUD chip, e.g. "mind hard · drive 0.4". */
+    public String mindChip(){
+        Chetana.Focus f = core.mastak.buddhi.chetana.now();
+        return "mind " + (f == null ? "idle" : f.level.toString().toLowerCase())
+             + " · drive " + String.format("%.1f", core.mastak.buddhi.prerna.drive());
+    }
+
     /** Netra (vision agent) status for the HUD, e.g. "netra gemini" / "netra no vision". */
     public String netraSummary(){ return core.mastak.netra.summary(); }
     public boolean netraOk(){ return core.mastak.netra.ok(); }
