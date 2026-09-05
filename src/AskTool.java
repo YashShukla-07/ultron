@@ -7,15 +7,18 @@ public class AskTool implements Tool {
     private final Conversation conversation;   // recent dialogue, for continuity (may be null)
     private final Bodh bodh;             // multi-model deliberation for hard questions (may be null)
     private final Knowledge knowledge;         // Vyom's gathered world-knowledge base, for grounding (may be null)
+    private final Registry registry;           // for web.search - grounds even the fast answer (may be null)
 
-    public AskTool(AiRouter router) { this(router, null, null, null); }
-    public AskTool(AiRouter router, Conversation conversation) { this(router, conversation, null, null); }
-    public AskTool(AiRouter router, Conversation conversation, Bodh bodh) { this(router, conversation, bodh, null); }
-    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge) {
+    public AskTool(AiRouter router) { this(router, null, null, null, null); }
+    public AskTool(AiRouter router, Conversation conversation) { this(router, conversation, null, null, null); }
+    public AskTool(AiRouter router, Conversation conversation, Bodh bodh) { this(router, conversation, bodh, null, null); }
+    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge) { this(router, conversation, bodh, knowledge, null); }
+    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge, Registry registry) {
         this.ai = new Ai(router);
         this.conversation = conversation;
         this.bodh = bodh;
         this.knowledge = knowledge;
+        this.registry = registry;
     }
 
     public String name() { return "ask"; }
@@ -83,7 +86,8 @@ public class AskTool implements Tool {
               + "the literal phrasing. Then give a direct, complete, well-organised answer in your own voice: "
               + "lead with the answer, add the key supporting detail, cut filler, and be honest about anything "
               + "you are unsure of. Draw on the gathered knowledge below when it helps."
-              + (knowledge != null ? knowledge.forPrompt(question.toString(), 6) : "")   // JARVIS: draw on gathered knowledge
+              + (knowledge != null ? knowledge.forPrompt(question.toString(), 6) : "")   // refined knowledge (Gyan/Manthan)
+              + Grounding.web(registry, question.toString())                              // + live web when the question needs it
               + flow
               + "\n\nQuestion: " + question;
 

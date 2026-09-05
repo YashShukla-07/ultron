@@ -177,7 +177,7 @@ public class VyomCore {
         registry.register(new ReadTool(access));
         registry.register(new ListTool(access));
         registry.register(new ShellTool(backends));
-        registry.register(new AskTool(router, conversation, bodh, knowledge));   // answers understand the flow; hard ones go to the bodh; all draw on gathered knowledge
+        registry.register(new AskTool(router, conversation, bodh, knowledge, registry));   // every answer (fast or debated) draws on refined knowledge + live web
         registry.register(new FindTool(access));
         registry.register(new PhotoShowTool(access));   // preview an existing photo in the HUD frame (stage 1)
         registry.register(new VideoShowTool(access));    // play an existing local video in the HUD frame (stage 2)

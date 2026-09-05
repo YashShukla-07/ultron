@@ -34,6 +34,7 @@ public class Tests {
         bodh_gatingAndDistill();
         knowledge_gathersAndRetrieves();
         gyan_parsesFacts();
+        grounding_freshGate();
         habits_detectsRecurringGoals();
         embeddings_cosine();
         appdirs_atomicWrite();
@@ -103,6 +104,11 @@ public class Tests {
         check("gyan: bullets+numbering parsed, short fragment dropped", f.size() == 3 && f.get(0).equals("The Sun is a star."));
         check("gyan: firstUrl extracts the top link", Gyan.firstUrl("Result\nhttps://example.com/a snippet").equals("https://example.com/a"));
         check("gyan: firstUrl none -> empty", Gyan.firstUrl("no links at all here").isEmpty());
+    }
+    private static void grounding_freshGate() {
+        check("grounding: fresh cue detected", Grounding.needsFresh("what is the latest news on mars"));
+        check("grounding: no fresh cue", !Grounding.needsFresh("what is recursion in programming"));
+        check("grounding: null registry -> empty block", Grounding.web(null, "latest news").isEmpty());
     }
 
     // ---- AiPlanner.parse ----
