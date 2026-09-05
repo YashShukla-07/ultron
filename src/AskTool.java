@@ -10,14 +10,16 @@ public class AskTool implements Tool {
     private final Registry registry;           // for web.search - grounds even the fast answer (may be null)
     private final Ahamkara ahamkara;           // metacognition: grades each answer's confidence, files gaps to learn (may be null)
     private final Pratibha pratibha;           // intuition/reflex: instant recall of settled answers, no model call (may be null)
+    private final Atma atma;                   // soul/identity: grounds answers about who Vyom is (may be null)
 
-    public AskTool(AiRouter router) { this(router, null, null, null, null, null, null); }
-    public AskTool(AiRouter router, Conversation conversation) { this(router, conversation, null, null, null, null, null); }
-    public AskTool(AiRouter router, Conversation conversation, Bodh bodh) { this(router, conversation, bodh, null, null, null, null); }
-    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge) { this(router, conversation, bodh, knowledge, null, null, null); }
-    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge, Registry registry) { this(router, conversation, bodh, knowledge, registry, null, null); }
-    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge, Registry registry, Ahamkara ahamkara) { this(router, conversation, bodh, knowledge, registry, ahamkara, null); }
-    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge, Registry registry, Ahamkara ahamkara, Pratibha pratibha) {
+    public AskTool(AiRouter router) { this(router, null, null, null, null, null, null, null); }
+    public AskTool(AiRouter router, Conversation conversation) { this(router, conversation, null, null, null, null, null, null); }
+    public AskTool(AiRouter router, Conversation conversation, Bodh bodh) { this(router, conversation, bodh, null, null, null, null, null); }
+    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge) { this(router, conversation, bodh, knowledge, null, null, null, null); }
+    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge, Registry registry) { this(router, conversation, bodh, knowledge, registry, null, null, null); }
+    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge, Registry registry, Ahamkara ahamkara) { this(router, conversation, bodh, knowledge, registry, ahamkara, null, null); }
+    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge, Registry registry, Ahamkara ahamkara, Pratibha pratibha) { this(router, conversation, bodh, knowledge, registry, ahamkara, pratibha, null); }
+    public AskTool(AiRouter router, Conversation conversation, Bodh bodh, Knowledge knowledge, Registry registry, Ahamkara ahamkara, Pratibha pratibha, Atma atma) {
         this.ai = new Ai(router);
         this.conversation = conversation;
         this.bodh = bodh;
@@ -25,6 +27,7 @@ public class AskTool implements Tool {
         this.registry = registry;
         this.ahamkara = ahamkara;
         this.pratibha = pratibha;
+        this.atma = atma;
     }
 
     public String name() { return "ask"; }
@@ -112,6 +115,12 @@ public class AskTool implements Tool {
               + Grounding.web(registry, question.toString())                              // + live web when the question needs it
               + flow
               + "\n\nQuestion: " + question;
+
+        // When he's asked about himself, ground the answer in his actual soul (Atma) - his name, values, and
+        // who he's become - so identity answers come from who he really is, not a throwaway line. Only here, so
+        // it never duplicates Personality's voice on ordinary questions.
+        if (!grounded && atma != null && Atma.isSelfQuestion(question.toString()))
+            task = atma.identity() + "\n" + task;
 
         // speak as Vyom: warm, capable, honest, occasionally witty
         String prompt = Personality.voice(question.toString(), task);

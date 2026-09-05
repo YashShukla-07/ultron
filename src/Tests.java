@@ -37,6 +37,7 @@ public class Tests {
         gyan_parsesFacts();
         ahamkara_assessesAndLearnsGaps();
         manas_readsMoodAndTone();
+        atma_soulAndIdentity();
         pratibha_reflexRecall();
         grounding_freshGate();
         habits_detectsRecurringGoals();
@@ -214,6 +215,26 @@ public class Tests {
         check("personality: frustration overrides greeting word",
             Personality.moodFor("hey this is still broken").toLowerCase().contains("frustrated"));
     }
+    // ---- Atma (the soul / identity): who Vyom is - core essence + values + evolving self-narrative ----
+    private static void atma_soulAndIdentity() {
+        check("atma: self-question detected", Atma.isSelfQuestion("so who are you really"));
+        check("atma: value-question detected", Atma.isSelfQuestion("what do you value most"));
+        check("atma: ordinary question is NOT a self-question", !Atma.isSelfQuestion("what is the capital of France"));
+        try {
+            java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("vyom-atma");
+            Atma a = new Atma(dir);
+            check("atma: seeds an honest self-narrative on first run", !a.narrative().isEmpty());
+            String id = a.identity();
+            check("atma: identity carries core essence (name + maker)", id.contains("Vyom") && id.contains("Yash"));
+            check("atma: identity carries his values", id.contains("Honesty above comfort"));
+            check("atma: essence is one honest line", a.essence().contains("Vyom") && a.essence().contains("on his side"));
+            int before = a.narrative().size();
+            a.note("I steadied him through a long build and kept my head.");
+            check("atma: note extends the self-narrative", a.narrative().size() == before + 1);
+            check("atma: soul persists + reloads", new Atma(dir).identity().contains("steadied him"));
+        } catch (Exception e) { check("atma: no exception (" + e + ")", false); }
+    }
+
     // ---- Pratibha (intuition / System-1 reflex): instant recall of settled, confident, stable answers ----
     private static void pratibha_reflexRecall() {
         check("pratibha: normalize drops prefix + punctuation",

@@ -23,7 +23,8 @@ public class Buddhi {
 
     public final Knowledge knowledge;   // world-knowledge base (per field)
     public final Bodh bodh;             // the three cognition tiers: bodh / uuchBodh / paramBodh
-    public final Ahamkara ahamkara;     // अहंकार - metacognition/self-model: grades confidence, files gaps to learn
+    public final Atma atma;             // आत्मा - the soul/identity: who Vyom is, his values, his self-narrative
+    public final Ahamkara ahamkara;     // अहंकार - metacognition/ego: grades confidence, files gaps to learn
     public final Pratibha pratibha;     // प्रतिभा - intuition/System-1 reflex: instant recall of settled answers
     public final Gyan gyan;             // background gatherer (fills Knowledge; prioritises Ahamkara's gaps)
     public final Manthan manthan;       // background refiner (churns Knowledge, consolidates Memory)
@@ -35,6 +36,7 @@ public class Buddhi {
     public Buddhi(AiRouter router, Registry registry, Memory memory, Habits habits, Playbook playbook) {
         this.knowledge = new Knowledge();
         this.bodh      = new Bodh(router, knowledge, registry);
+        this.atma      = new Atma();
         this.ahamkara  = new Ahamkara();
         this.pratibha  = new Pratibha();
         this.manthan   = new Manthan(memory, habits, router, playbook, bodh, knowledge);
