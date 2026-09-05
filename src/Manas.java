@@ -53,12 +53,12 @@ public class Manas {
     public static Mood read(String message) {
         if (message == null) return Mood.NEUTRAL;
         String m = message.toLowerCase();
-        if (containsAny(m, URGENT)) return Mood.URGENT;
-        if (containsAny(m, FRUSTRATED)) return Mood.FRUSTRATED;
-        if (containsAny(m, ANXIOUS)) return Mood.ANXIOUS;
-        if (containsAny(m, SAD)) return Mood.SAD;
-        if (containsAny(m, GRATEFUL)) return Mood.GRATEFUL;
-        if (containsAny(m, HAPPY)) return Mood.HAPPY;
+        if (Words.hasAny(m, URGENT)) return Mood.URGENT;
+        if (Words.hasAny(m, FRUSTRATED)) return Mood.FRUSTRATED;
+        if (Words.hasAny(m, ANXIOUS)) return Mood.ANXIOUS;
+        if (Words.hasAny(m, SAD)) return Mood.SAD;
+        if (Words.hasAny(m, GRATEFUL)) return Mood.GRATEFUL;
+        if (Words.hasAny(m, HAPPY)) return Mood.HAPPY;
         return Mood.NEUTRAL;
     }
 
@@ -95,9 +95,4 @@ public class Manas {
 
     /** convenience: the tone directive for a message in one call ("" when neutral). */
     public static String forMessage(String message) { return guidance(read(message)); }
-
-    private static boolean containsAny(String hay, List<String> needles) {
-        for (String n : needles) if (hay.contains(n)) return true;
-        return false;
-    }
 }

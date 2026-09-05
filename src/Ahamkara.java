@@ -68,8 +68,8 @@ public class Ahamkara {
         if (answer == null) return Confidence.LOW;
         String a = answer.strip().toLowerCase();
         if (a.length() < 3) return Confidence.LOW;
-        for (String u : UNSURE) if (a.contains(u)) return Confidence.LOW;
-        for (String h : HEDGE)  if (a.contains(h)) return Confidence.MEDIUM;
+        if (Words.hasAny(a, UNSURE)) return Confidence.LOW;
+        if (Words.hasAny(a, HEDGE))  return Confidence.MEDIUM;
         return Confidence.HIGH;
     }
 

@@ -21,33 +21,93 @@ public class Vivek {
     /** deep-analysis cues -> HARD (worth the full three-seat debate + live web grounding). */
     private static final List<String> HARD_WORDS = List.of(
         "compare", "versus", " vs ", "pros and cons", "trade-off", "tradeoff", "trade off",
-        "analyse", "analyze", "evaluate", "in depth", "prove", "difference between",
-        "design a", "architecture", "optimize", "optimise", "step by step");
+        "analyse", "analyze", "evaluate", "in depth", "in-depth", "prove", "difference between",
+        "design a", "design the", "architecture", "architect", "optimize", "optimise", "optimizing",
+        "step by step", "walk me through", "strategy for", "best approach", "justify");
 
     /** softer reasoning cues -> at least MEDIUM (a light debate, cross-checked but quick). */
     private static final List<String> MEDIUM_WORDS = List.of(
-        "why ", "how does", "how do", "explain", "should i", "which is better",
-        "what causes", "what happens if", "summarize", "summarise", "recommend");
+        "why", "how does", "how do", "how is", "how are", "how can", "explain", "should i",
+        "which is better", "what causes", "what happens if", "what does", "what would happen",
+        "summarize", "summarise", "recommend", "pros or cons", "benefits of", "downside");
+
+    /** meta / self / social -> the fast path (never debate "what can you do"). */
+    private static final List<String> META_WORDS = List.of(
+        "what can you do", "what can you actually do", "what all can you do", "what else can you do",
+        "who are you", "what are you", "how are you", "your name", "what do you do",
+        "how can you help", "what are you capable", "capable of");
+
+    /** atomic factual lookups -> instant SIMPLE, even at 5+ words ("capital of Japan", "who painted ..."). */
+    private static final List<String> LOOKUP_WORDS = List.of(
+        "capital of", "population of", "currency of", "how many", "how much is", "how old",
+        "how tall", "how far", "how long is", "what year", "when did", "when was", "when is",
+        "where is", "where are", "who painted", "who wrote", "who invented", "who discovered",
+        "who created", "who founded", "who directed", "who composed", "who won", "square root of",
+        "define", "spell", "translate", "what time", "distance between", "boiling point", "atomic number");
+
+    /** debugging / performance intent - genuinely hard when it's about code. */
+    private static final List<String> DEBUG_WORDS = List.of(
+        "fix", "debug", "error", "bug", "slow", "optimize", "optimise", "refactor", "won't compile",
+        "not working", "doesn't work", "why is my", "how do i fix", "memory leak", "crash",
+        "exception", "failing", "stack trace", "segfault", "null pointer");
+
+    /** tokens that mark a message as being about code (so debugging cues escalate correctly). */
+    private static final List<String> CODE_TOKENS = List.of(
+        "code", "function", "python", "java", "javascript", "typescript", "c++", "rust", "golang",
+        "sql", "query", "regex", "array", "loop", "recursion", "recursive", "fibonacci", "algorithm",
+        "compile", "variable", "api", "endpoint", "class", "method", "script", "linked list",
+        "binary tree", "runtime", "pointer", "async", "thread", "server");
+
+    /** follow-up connectors that mark a context-dependent turn ("and ...", "ok now ...", "also ..."). */
+    private static final List<String> FOLLOW_STARTS = List.of(
+        "and ", "ok ", "okay ", "now ", "also ", "then ", "so ", "but ", "what about", "how about",
+        "do the same", "make it", "and what", "same for", "same thing");
+
+    /** pronoun references that (with little other content) mean the real subject is in a PRIOR turn. */
+    private static final List<String> PRONOUN_REFS = List.of(
+        "it", "that", "them", "those", "the other", "the last one", "this one", "the same", "the previous");
 
     /**
-     * Classify a request into the effort it deserves. Pure + static. Explicit intent cues (HARD/MEDIUM
-     * words) are trusted BEFORE FastRouter.complexity, which is deliberately over-eager (it flags a plain
-     * "why is the sky blue" as COMPLEX). So a soft "why/how/explain" stays MEDIUM, and only genuinely
-     * analytical asks, code, or long-and-heavy questions with no soft cue land as HARD.
+     * Classify a request into the effort it deserves. Pure + static, word-bounded (via {@link Words}) so a cue
+     * never fires inside another word. Order encodes intent, not just keywords: strong emotion on a short vent
+     * stays fast and warm; meta/social is fast; code DEBUGGING is hard while code EXPLAIN is medium; a vague
+     * follow-up never escalates to the full debate; and an atomic factual lookup is instant even at 5+ words -
+     * so ordinary questions stay snappy and only genuinely hard, self-contained asks get the deep churn.
      */
     public static Level classify(String goal) {
         if (goal == null) return Level.SIMPLE;
         String g = goal.toLowerCase().strip();
         if (g.isEmpty()) return Level.SIMPLE;
         int words = g.split("\\s+").length;
-        if (words < 4) return Level.SIMPLE;                              // too short to be worth a debate
 
-        if (HARD_WORDS.stream().anyMatch(g::contains)) return Level.HARD;        // deep analysis
-        if (MEDIUM_WORDS.stream().anyMatch(g::contains)) return Level.MEDIUM;    // soft reasoning cue
+        boolean codey = Words.hasAny(g, CODE_TOKENS);
+        boolean hardSignal = Words.hasAny(g, HARD_WORDS) || (codey && Words.hasAny(g, DEBUG_WORDS));
+
+        // (gap 6) Strong negative/urgent feeling on a short vent -> answer FAST and warm, don't send venting to
+        // a multi-model debate. A genuinely hard ask (has a hard signal) still gets the effort it needs.
+        if (Manas.overrides(Manas.read(goal)) && words <= 12 && !hardSignal) return Level.SIMPLE;
+
+        if (words < 4) return Level.SIMPLE;                              // too short to be worth a debate
+        if (Words.hasAny(g, META_WORDS)) return Level.SIMPLE;           // (gap 3) don't debate "what can you do"
+
+        boolean follow = isFollowUp(g, words);
+
+        if (codey && Words.hasAny(g, DEBUG_WORDS)) return Level.HARD;    // (gap 5) code debugging is hard...
+        if (Words.hasAny(g, HARD_WORDS)) return follow ? Level.MEDIUM : Level.HARD;   // (gap 4) vague follow-ups don't escalate
+        if (Words.hasAny(g, MEDIUM_WORDS)) return Level.MEDIUM;          // ...code explain / soft reasoning is medium
 
         FastRouter.Complexity c = FastRouter.complexity(goal);
-        if (c == FastRouter.Complexity.CODE || c == FastRouter.Complexity.COMPLEX) return Level.HARD;
-        if (c == FastRouter.Complexity.NORMAL && words >= 5) return Level.MEDIUM;   // a substantive question
+        if (codey || c == FastRouter.Complexity.CODE) return Level.HARD;   // writing/implementing code from scratch
+        if (Words.hasAny(g, LOOKUP_WORDS)) return Level.SIMPLE;         // (gap 3) atomic fact -> instant
+        if (c == FastRouter.Complexity.COMPLEX) return Level.HARD;
+        if (c == FastRouter.Complexity.NORMAL && words >= 5) return Level.MEDIUM;
         return Level.SIMPLE;
+    }
+
+    /** a context-dependent follow-up: a leading connector, or pronoun-referenced with little standalone content. */
+    static boolean isFollowUp(String g, int words) {
+        for (String s : FOLLOW_STARTS) if (g.startsWith(s) || g.equals(s.strip())) return true;
+        if (Words.hasAny(g, List.of("what about", "how about"))) return true;
+        return words <= 8 && Words.hasAny(g, PRONOUN_REFS);   // short + "it/that/the other one" -> subject is prior
     }
 }

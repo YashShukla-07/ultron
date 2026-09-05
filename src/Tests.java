@@ -30,6 +30,7 @@ public class Tests {
         planCache_learnsFromOutcomes();
         playbook_recordsAndRetrieves();
         manthan_parsesConsolidation();
+        words_boundaryMatch();
         vivek_classifiesLevels();
         bodh_gatingAndDistill();
         knowledge_gathersAndRetrieves();
@@ -46,6 +47,17 @@ public class Tests {
         if (failed > 0) System.exit(1);
     }
 
+    // ---- Words (boundary-aware keyword matching): the root-cause fix for substring misfires ----
+    private static void words_boundaryMatch() {
+        check("words: 'ugh' does NOT match inside 'through'", !Words.has("why does it go through", "ugh"));
+        check("words: 'war' does NOT match inside 'toward'", !Words.has("two trains move toward each other", "war"));
+        check("words: 'now' does NOT match inside 'known'", !Words.has("the answer is well known", "now"));
+        check("words: whole word 'now' matches", Words.has("do it now please", "now"));
+        check("words: punctuation cue '!!!' still matches after a word", Words.has("i need it now!!!", "!!!"));
+        check("words: spaced phrase matches", Words.has("react vs vue for this", " vs "));
+        check("words: hasAny works", Words.hasAny("this is broken again", List.of("stuck", "again", "frozen")));
+    }
+
     // ---- Vivek (discernment layer): classify a request as SIMPLE / MEDIUM / HARD ----
     private static void vivek_classifiesLevels() {
         check("vivek: hard analytical -> HARD",
@@ -57,6 +69,26 @@ public class Tests {
         check("vivek: greeting -> SIMPLE", Vivek.classify("hey there Vyom") == Vivek.Level.SIMPLE);
         check("vivek: quick factual lookup -> SIMPLE", Vivek.classify("what time is it") == Vivek.Level.SIMPLE);
         check("vivek: too short -> SIMPLE", Vivek.classify("why") == Vivek.Level.SIMPLE);
+        // (gap 3) atomic factual lookups are instant, not a debate, even at 5+ words
+        check("vivek: 'capital of' lookup -> SIMPLE", Vivek.classify("what's the capital of Japan") == Vivek.Level.SIMPLE);
+        check("vivek: 'who painted' lookup -> SIMPLE", Vivek.classify("who painted the Mona Lisa") == Vivek.Level.SIMPLE);
+        check("vivek: 'how many' lookup -> SIMPLE", Vivek.classify("how many continents are there on Earth") == Vivek.Level.SIMPLE);
+        check("vivek: meta 'what can you do' -> SIMPLE", Vivek.classify("what can you actually do for me") == Vivek.Level.SIMPLE);
+        // (gap 4) a vague follow-up with a HARD word does NOT escalate to the full debate
+        check("vivek: follow-up 'compare it' -> MEDIUM not HARD",
+            Vivek.classify("ok now compare it with the other one") == Vivek.Level.MEDIUM);
+        // (gap 5) code debugging is HARD; code explain is MEDIUM
+        check("vivek: code debugging -> HARD",
+            Vivek.classify("why is my recursive fibonacci so slow and how do I fix it") == Vivek.Level.HARD);
+        check("vivek: code explain -> MEDIUM",
+            Vivek.classify("what does this regex do") == Vivek.Level.MEDIUM);
+        check("vivek: write code -> HARD",
+            Vivek.classify("write a Python function to reverse a linked list") == Vivek.Level.HARD);
+        // (gap 6) short emotional vent stays fast (and warm), not a debate
+        check("vivek: frustrated vent -> SIMPLE",
+            Vivek.classify("ugh this is still not working, I'm so frustrated") == Vivek.Level.SIMPLE);
+        check("vivek: frustrated + genuinely hard still -> HARD",
+            Vivek.classify("I'm so frustrated, compare Postgres vs Mongo for a ledger") == Vivek.Level.HARD);
     }
 
     // ---- Bodh (multi-model deliberation): insight distillation, prompt assembly ----
@@ -89,6 +121,8 @@ public class Tests {
             check("knowledge: fieldFor science", Knowledge.fieldFor("recent physics breakthroughs").equals("science"));
             check("knowledge: fieldFor finance", Knowledge.fieldFor("stock market valuation").equals("finance"));
             check("knowledge: fieldFor default", Knowledge.fieldFor("some idle small talk").equals("general"));
+            check("knowledge: 'war' inside 'toward' does NOT route to history",
+                Knowledge.fieldFor("two trains move toward each other and meet").equals("general"));
             String p = kb.forPrompt("why does water boil at sea level", 4);
             check("knowledge: retrieves the relevant fact only", p.contains("boils") && !p.contains("Inflation"));
             check("knowledge: no overlap -> empty", kb.forPrompt("qwerty zxcvb plugh", 4).isEmpty());
@@ -147,6 +181,12 @@ public class Tests {
         check("manas: gratitude -> GRATEFUL", Manas.read("thanks so much, that helped") == Manas.Mood.GRATEFUL);
         check("manas: delight -> HAPPY", Manas.read("this is perfect, love it") == Manas.Mood.HAPPY);
         check("manas: plain ask -> NEUTRAL", Manas.read("what is the capital of France") == Manas.Mood.NEUTRAL);
+        // (gap 1) 'ugh' must NOT match inside 'through'/'though' -> these are NEUTRAL, not FRUSTRATED
+        check("manas: 'through' is not frustration",
+            Manas.read("why does the moon change shape through the month") == Manas.Mood.NEUTRAL);
+        check("manas: 'though' is not frustration", Manas.read("why though") == Manas.Mood.NEUTRAL);
+        check("manas: 'step by step through' is not frustration",
+            Manas.read("walk me step by step through how HTTPS works") == Manas.Mood.NEUTRAL);
         check("manas: negative/urgent moods override intent", Manas.overrides(Manas.Mood.FRUSTRATED)
             && Manas.overrides(Manas.Mood.URGENT) && !Manas.overrides(Manas.Mood.HAPPY));
         check("manas: neutral has no tone directive", Manas.forMessage("list my files").isEmpty());
@@ -184,6 +224,15 @@ public class Tests {
         check("grounding: fresh cue detected", Grounding.needsFresh("what is the latest news on mars"));
         check("grounding: no fresh cue", !Grounding.needsFresh("what is recursion in programming"));
         check("grounding: null registry -> empty block", Grounding.web(null, "latest news").isEmpty());
+        // (gap 2) live cues still fire...
+        check("grounding: 'current' fires", Grounding.needsFresh("who's the current world chess champion"));
+        check("grounding: 'price ... right now' fires", Grounding.needsFresh("what's the price of Bitcoin right now"));
+        check("grounding: 'weather' fires", Grounding.needsFresh("what's the weather like today"));
+        // ...but the old false-positives no longer do
+        check("grounding: 'how many' stable fact does NOT fire", !Grounding.needsFresh("how many continents are there"));
+        check("grounding: social 'how are you today' does NOT fire", !Grounding.needsFresh("how are you doing today"));
+        check("grounding: chained 'ok now compare it' does NOT fire", !Grounding.needsFresh("ok now compare it with the other one"));
+        check("grounding: vision 'on my screen right now' does NOT fire", !Grounding.needsFresh("what's on my screen right now"));
     }
 
     // ---- AiPlanner.parse ----

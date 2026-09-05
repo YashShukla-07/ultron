@@ -49,7 +49,7 @@ public class Knowledge {
         if (containsAny(t, "physics", "chemistry", "chemical", "biology", "astronomy", "quantum",
                 "molecule", "scientific", "science", "theorem", "genetics", "evolution", "космос", "space")) return "science";
         if (containsAny(t, "computer", "software", "programming", "algorithm", "internet", "robot",
-                "gadget", "chip", "technology", " ai ", "artificial intelligence", "machine learning")) return "technology";
+                "gadget", "chip", "technology", "ai", "artificial intelligence", "machine learning")) return "technology";
         if (containsAny(t, "stock", "market", "economy", "economic", "invest", "finance", "financial",
                 "currency", "crypto", "bank", "trade", "inflation", "gdp")) return "finance";
         if (containsAny(t, "health", "medical", "medicine", "disease", "nutrition", "fitness", "brain",
@@ -66,7 +66,7 @@ public class Knowledge {
     }
 
     private static boolean containsAny(String hay, String... needles) {
-        for (String n : needles) if (hay.contains(n)) return true;
+        for (String n : needles) if (Words.has(hay, n)) return true;   // word-bounded: "war" no longer matches "toward"
         return false;
     }
 

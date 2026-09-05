@@ -14,16 +14,35 @@ import java.util.Map;
  */
 public class Grounding {
 
-    /** signals a question needs FRESH/precise facts -> pull live web results. Package-visible for tests. */
+    /**
+     * Signals a question needs FRESH/current facts -> pull live web results. Word-bounded (via {@link Words})
+     * and deliberately PRECISE: only cues that genuinely imply current/live state. The old list fired on bare
+     * "now"/"today"/"how many", which misread "how are you today", "ok now compare it", and stable facts like
+     * "how many continents" as needing the web. Package-visible for tests.
+     */
     static final List<String> FRESH_WORDS = List.of(
-        "latest", "current", "today", "now", "recent", "news", "price", "stock", "who is",
-        "how many", "when did", "this year", "2026", "score", "release", "released", "update");
+        "latest", "current", "currently", "recent", "recently", "nowadays", "these days",
+        "right now", "just now", "as of now", "at the moment", "up to date", "up-to-date",
+        "today's", "this week", "this month", "this year", "so far this",
+        "2025", "2026", "2027", "news", "breaking", "headline", "trending",
+        "price", "stock price", "share price", "exchange rate", "how much is", "cost of",
+        "score", "standings", "ranking", "rankings", "leaderboard", "weather", "forecast",
+        "who won", "who is winning", "who is the current", "release date", "just released", "latest version");
 
-    /** true if the question carries a freshness/precision signal. Pure + static. */
+    /**
+     * Patterns that should NEVER trigger a web lookup even if a stray cue slips in - social pleasantries, self/
+     * meta questions, and on-screen/vision asks. Checked first, so "how are you today" stays offline.
+     */
+    static final List<String> FRESH_EXCLUDE = List.of(
+        "how are you", "who are you", "what are you", "what can you do", "your name",
+        "on my screen", "my screen", "this screen", "screenshot", "how do you feel");
+
+    /** true if the question carries a genuine freshness/current-state signal. Pure + static, word-bounded. */
     static boolean needsFresh(String question) {
         if (question == null) return false;
         String g = question.toLowerCase();
-        return FRESH_WORDS.stream().anyMatch(g::contains);
+        if (Words.hasAny(g, FRESH_EXCLUDE)) return false;   // social/self/vision never needs the web
+        return Words.hasAny(g, FRESH_WORDS);
     }
 
     /**
