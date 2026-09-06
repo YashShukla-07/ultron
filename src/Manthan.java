@@ -1,5 +1,9 @@
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.function.Consumer;
 
 /**
@@ -33,7 +37,13 @@ public class Manthan {
     private final Atma atma;           // his soul - matured over time with TRUE reflections on how he's grown (may be null)
 
     private static final int KNOW_MIN_REFINE = 6;   // don't churn a field until it has a few raw facts
-    private int knowFieldCursor = 0;                // round-robin so every field gets refined over time
+    // Batched refinement: a field can hold up to Knowledge.MAX_PER_FIELD (5000) raw facts, so churning a whole
+    // field in ONE prompt would blow the model's context. Instead we split each field into digestible BATCHES
+    // and refine them - now CONCURRENTLY (bounded), which is safe because CloudModel rotates through many keys
+    // on a 429. One idle pass churns EVERY refinable field, not just one, so the growing pool stays refined.
+    private static final int REFINE_BATCH       = 50;   // raw facts per model call - a digestible prompt
+    private static final int REFINE_CONCURRENCY = 4;    // parallel refine calls per pass (multi-key makes this safe)
+    private static final List<String> REFINE_ORDER = List.of("mistral-small", "gemini", "groq");
     private static final int REFLECT_DELTA = 15;    // only mature the soul after this much genuine new knowledge
     private int lastReflectSize = 0;                // knowledge size at his last self-reflection
 
@@ -199,27 +209,68 @@ public class Manthan {
     }
 
     /**
-     * Churn ONE field of Gyan's raw knowledge into refined knowledge: the model merges duplicates, drops
-     * contradicted/trivial facts, and CONNECTS related raw facts into clearer combined statements. Round-robin
-     * over the fields so each is refined in turn. A field is only rewritten when the refinement actually
-     * changed it, and never with an empty/garbage result (parseReply returns null -> skip), so the pool is
-     * never wiped by a bad pass.
+     * Churn Gyan's raw knowledge into refined knowledge - the model merges duplicates, drops contradicted/
+     * trivial facts, and CONNECTS related notes into clearer combined statements. Now BATCHED and CONCURRENT:
+     * every refinable field is churned this pass, and each field's raw pool is split into {@link #REFINE_BATCH}
+     * chunks that refine in parallel (bounded by {@link #REFINE_CONCURRENCY}) - efficient model use that stays
+     * safe because {@link CloudModel} rotates keys on a 429. Data is never lost: a batch the model can't refine
+     * (null/empty/failed) keeps its own raw facts, so a bad pass only fails to improve, it never wipes. A field
+     * is rewritten only when the churn actually changed it.
      */
     void refineKnowledge() {
-        List<String> fields = Knowledge.FIELDS;
-        for (int i = 0; i < fields.size(); i++) {
-            String field = fields.get((knowFieldCursor + i) % fields.size());
-            List<String> raw = knowledge.snapshot(field);
-            if (raw.size() < KNOW_MIN_REFINE) continue;
-            knowFieldCursor = (knowFieldCursor + i + 1) % fields.size();   // next pass starts at the following field
-            List<String> refined = parseReply(router.askClouds(refinePrompt(field, raw),
-                    List.of("mistral-small", "gemini", "groq")));
-            if (refined != null && !sameSet(raw, refined)) {
-                knowledge.replaceField(field, refined);
-                log.accept("manthan: refined " + field + " knowledge (" + raw.size() + " -> " + refined.size() + ")");
+        List<String> fields = new ArrayList<>();
+        for (String f : Knowledge.FIELDS)
+            if (knowledge.snapshot(f).size() >= KNOW_MIN_REFINE) fields.add(f);
+        if (fields.isEmpty()) return;
+
+        ExecutorService pool = Executors.newFixedThreadPool(REFINE_CONCURRENCY, r -> {
+            Thread t = new Thread(r, "vyom-manthan-refine");
+            t.setDaemon(true); t.setPriority(Thread.MIN_PRIORITY);
+            return t;
+        });
+        int refinedFields = 0;
+        try {
+            for (String field : fields) {
+                if (SpeakStream.cancelled()) break;                       // user came back mid-churn - stop politely
+                List<String> raw = knowledge.snapshot(field);
+                List<List<String>> batches = chunk(raw, REFINE_BATCH);
+                List<Future<List<String>>> futures = new ArrayList<>();
+                for (List<String> batch : batches)                        // each batch refines concurrently
+                    futures.add(pool.submit(() -> {
+                        List<String> r = parseReply(router.askClouds(refinePrompt(field, batch), REFINE_ORDER));
+                        return (r == null || r.isEmpty()) ? batch : r;    // unusable churn -> keep this batch's raw
+                    }));
+                List<String> refined = new ArrayList<>();
+                for (Future<List<String>> fu : futures) {
+                    try { refined.addAll(fu.get()); }
+                    catch (Exception e) { /* a failed batch simply contributes nothing extra */ }
+                }
+                refined = dedup(refined);
+                if (!refined.isEmpty() && !sameSet(raw, refined)) {
+                    knowledge.replaceField(field, refined);
+                    refinedFields++;
+                    log.accept("manthan: refined " + field + " knowledge (" + raw.size() + " -> "
+                            + refined.size() + ", " + batches.size() + " batch" + (batches.size() == 1 ? "" : "es") + ")");
+                }
             }
-            return;   // one field per pass keeps it cheap
+        } finally {
+            pool.shutdown();
         }
+        if (refinedFields > 1) log.accept("manthan: batch-refined " + refinedFields + " fields this pass");
+    }
+
+    /** split a list into consecutive batches of at most {@code size}. Pure + static (unit-testable). */
+    static List<List<String>> chunk(List<String> items, int size) {
+        List<List<String>> out = new ArrayList<>();
+        if (items == null || items.isEmpty() || size < 1) return out;
+        for (int i = 0; i < items.size(); i += size)
+            out.add(new ArrayList<>(items.subList(i, Math.min(i + size, items.size()))));
+        return out;
+    }
+
+    /** order-preserving de-duplication, so concatenated refined batches don't reintroduce repeats. Pure + static. */
+    static List<String> dedup(List<String> items) {
+        return new ArrayList<>(new LinkedHashSet<>(items));
     }
 
     private static String refinePrompt(String field, List<String> raw) {

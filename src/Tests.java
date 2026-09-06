@@ -988,6 +988,18 @@ public class Tests {
         List<String> mixed = Manthan.parseReply("User uses a Pixel phone\nNONE\nUser's main project is Vyom");
         check("manthan: drops a stray NONE line among facts", mixed != null && mixed.size() == 2
                 && mixed.get(1).equals("User's main project is Vyom"));
+
+        // batched refinement: a big field is split into digestible chunks; batches concatenate + de-dupe cleanly
+        List<String> ten = new java.util.ArrayList<>();
+        for (int i = 0; i < 10; i++) ten.add("fact" + i);
+        List<List<String>> batches = Manthan.chunk(ten, 4);
+        check("manthan: chunk splits into ceil(n/size) batches", batches.size() == 3);
+        check("manthan: chunk fills batches in order, last is the remainder",
+            batches.get(0).size() == 4 && batches.get(2).size() == 2 && batches.get(0).get(0).equals("fact0"));
+        check("manthan: chunk of empty/zero is empty", Manthan.chunk(java.util.List.of(), 5).isEmpty()
+            && Manthan.chunk(ten, 0).isEmpty());
+        check("manthan: dedup keeps first occurrence order",
+            Manthan.dedup(java.util.List.of("a", "b", "a", "c", "b")).equals(java.util.List.of("a", "b", "c")));
     }
 
     // ---- Playbook (success-driven learning) ----
