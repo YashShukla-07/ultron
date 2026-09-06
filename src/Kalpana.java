@@ -51,6 +51,32 @@ public class Kalpana {
     /** true when an action is grave enough that imagining it through first is genuinely worth the cost. */
     public static boolean worthSimulating(String action) { return foresee(action).risk == Risk.GRAVE; }
 
+    /**
+     * Pull the concrete RISK out of a rehearsal ({@link #simulate}) so it can be surfaced to the user, or null
+     * when the rehearsal found nothing to worry about ("none obvious"). Pure + static, so it's unit-testable
+     * without a live model. Looks for the "RISKS" section the prompt asks for; falls back to the first sentence
+     * that names a hazard word.
+     */
+    public static String riskLine(String foresight) {
+        if (foresight == null || foresight.isBlank()) return null;
+        for (String raw : foresight.split("\\r?\\n")) {
+            String line = raw.strip();
+            String low = line.toLowerCase();
+            if (low.contains("risk")) {                                   // the "2) RISKS - …" line
+                String after = line.replaceFirst("(?i).*risks?\\b[\\s:)\\-]*", "").strip();
+                if (after.isEmpty()) continue;
+                if (after.toLowerCase().matches("(none|none obvious|no obvious risks?)[.!]?")) return null;
+                return trimTo(after, 240);
+            }
+        }
+        return null;
+    }
+
+    private static String trimTo(String s, int max) {
+        s = s.replaceAll("\\s+", " ").strip();
+        return s.length() <= max ? s : s.substring(0, max).strip() + " …";
+    }
+
     /** the prompt that has a model play a plan forward and predict outcome + pitfalls. Pure + static for testing. */
     static String rehearsePrompt(String goal, String plan) {
         return "Before this is actually carried out, imagine it step by step and predict what will happen.\n"

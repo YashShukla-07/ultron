@@ -70,6 +70,27 @@ public class Chetana {
 
     public synchronized int streamSize() { return stream.size(); }
 
+    /**
+     * Read the recent stream for a SUSTAINED trend across turns - the thing the raw chat window can't show and
+     * that per-turn {@link Manas} misses. If the last few turns have run negative, or stayed genuinely hard, say
+     * so as a directive the answer path weaves in, so Vyom responds to the ARC (a rough stretch, a long hard
+     * problem) rather than treating every turn as fresh. Empty when there's no clear trend, so most turns are
+     * untouched. This is what finally makes the "global workspace" an influence, not just a record.
+     */
+    public synchronized String arc() {
+        List<Focus> r = recent(3);
+        if (r.size() < 3) return "";                       // need a few turns before a trend means anything
+        int neg = 0, hard = 0;
+        for (Focus f : r) {
+            if (f.mood == Manas.Mood.FRUSTRATED || f.mood == Manas.Mood.ANXIOUS
+                || f.mood == Manas.Mood.SAD || f.mood == Manas.Mood.URGENT) neg++;
+            if (f.level == Vivek.Level.HARD) hard++;
+        }
+        if (neg >= 2)  return "Yash has seemed off for a few turns now - acknowledge how it's going for him, don't just plough ahead.";
+        if (hard >= 2) return "You've been in a genuinely hard problem together for a few turns - hold the thread and build on it.";
+        return "";
+    }
+
     /** clear the workspace (app close / test reset). */
     public synchronized void clear() { now = null; stream.clear(); }
 

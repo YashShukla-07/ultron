@@ -106,6 +106,13 @@ public class Tests {
         check("kalpana: rehearse prompt asks for outcome + risks",
             Kalpana.rehearsePrompt("clean up", "delete old files").contains("LIKELY OUTCOME")
             && Kalpana.rehearsePrompt("clean up", "delete old files").contains("RISKS"));
+        // riskLine: pull the concrete risk out of a rehearsal so it can be surfaced to Yash (U1 wire)
+        check("kalpana: riskLine extracts the named risk",
+            "This permanently deletes uncommitted work.".equals(
+                Kalpana.riskLine("1) LIKELY OUTCOME - the branch is reset.\n2) RISKS - This permanently deletes uncommitted work.\n3) BETTER - stash first.")));
+        check("kalpana: riskLine is null when nothing to worry about",
+            Kalpana.riskLine("1) LIKELY OUTCOME - fine.\n2) RISKS - none obvious\n3) BETTER - n/a") == null);
+        check("kalpana: riskLine null on empty", Kalpana.riskLine(null) == null && Kalpana.riskLine("") == null);
     }
 
     // ---- Kaal (prospective memory): "remind me … when" parsed, stored, and fired when due ----
@@ -246,6 +253,20 @@ public class Tests {
         for (int i = 0; i < 60; i++) c.attend("g" + i, Manas.Mood.NEUTRAL, Vivek.Level.SIMPLE);
         check("chetana: stream of consciousness is bounded", c.streamSize() == 50);
         check("chetana: recent returns the newest foci", c.recent(3).get(2).goal.equals("g59"));
+        // arc: the stream is now READ for a sustained trend (U2 wire) - a rough stretch / a long hard problem
+        Chetana c2 = new Chetana();
+        c2.attend("q1", Manas.Mood.FRUSTRATED, Vivek.Level.MEDIUM);
+        c2.attend("q2", Manas.Mood.NEUTRAL, Vivek.Level.SIMPLE);
+        c2.attend("q3", Manas.Mood.FRUSTRATED, Vivek.Level.SIMPLE);
+        check("chetana: a sustained rough stretch is read from the stream", c2.arc().toLowerCase().contains("acknowledge"));
+        Chetana c3 = new Chetana();
+        c3.attend("h1", Manas.Mood.NEUTRAL, Vivek.Level.HARD);
+        c3.attend("h2", Manas.Mood.NEUTRAL, Vivek.Level.HARD);
+        c3.attend("h3", Manas.Mood.NEUTRAL, Vivek.Level.SIMPLE);
+        check("chetana: a sustained hard problem is read from the stream", c3.arc().toLowerCase().contains("hard problem"));
+        Chetana c4 = new Chetana();
+        c4.attend("ok", Manas.Mood.NEUTRAL, Vivek.Level.SIMPLE);
+        check("chetana: no trend -> no arc directive (most turns untouched)", c4.arc().isEmpty());
     }
 
     // ---- Words (boundary-aware keyword matching): the root-cause fix for substring misfires ----

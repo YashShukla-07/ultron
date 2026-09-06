@@ -257,14 +257,20 @@ public class VyomEngine {
         // Kalpana (imagination): before a consequential multi-step plan runs, rehearse it in his head - predict
         // the outcome and what could go wrong - so a flaw is caught before reality, not after. Only for a plan
         // that actually contains a GRAVE step (checked over tool+args, so a dangerous shell command is caught too).
+        // The foresight goes to the HUD AND, when it flags a real risk, is woven into the reply below - so Yash
+        // actually hears "before I do this, heads up: …", not just a line in the log he never sees.
+        String foresightNote = null;
         if (!lastFastPath && plan.size() >= 2 && !SpeakStream.cancelled()) {
             boolean grave = plan.stream().anyMatch(s -> Kalpana.foresee(s.tool() + " " + s.args()).risk == Kalpana.Risk.GRAVE);
             if (grave) {
                 StringBuilder pt = new StringBuilder();
                 for (Step s : plan) pt.append("- ").append(s.tool()).append(' ').append(s.args()).append('\n');
                 String foresight = core.mastak.buddhi.kalpana.simulate(goal, pt.toString());
-                if (foresight != null && !foresight.isBlank())
+                if (foresight != null && !foresight.isBlank()) {
                     status("imagined it through - " + foresight.split("\\r?\\n")[0].strip());
+                    String risk = Kalpana.riskLine(foresight);   // the concrete risk, if the rehearsal found one
+                    if (risk != null) foresightNote = "Before I do this — heads up: " + risk;
+                }
             }
         }
 
@@ -332,6 +338,10 @@ public class VyomEngine {
                 planCache.penalize(goal);
             }
         }
+
+        // Kalpana: if the rehearsal foresaw a real risk, say it to Yash (not just the HUD) before the result.
+        if (foresightNote != null && !lastOutput.isBlank())
+            lastOutput = foresightNote + "\n\n" + lastOutput;
 
         // Dharma: weave the conscience note into the reply so a voice user actually hears him name the tension,
         // not just the HUD - he says the honest concern first, then the answer. He still answers (never blocks).

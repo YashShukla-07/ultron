@@ -153,6 +153,13 @@ public class AskTool implements Tool {
             if (!selfMood.isBlank()) task = "(Your own state right now: " + selfMood + ")\n" + task;
         }
 
+        // Chetana (global workspace): read the recent-focus STREAM for a sustained arc across turns - a rough
+        // stretch, a long hard problem - so Vyom answers the whole conversation's shape, not just this one line.
+        if (!grounded) {
+            String arc = Chetana.I.arc();
+            if (!arc.isBlank()) task = "(Where this conversation has been: " + arc + ")\n" + task;
+        }
+
         // speak as Vyom: warm, capable, honest, occasionally witty
         String prompt = Personality.voice(question.toString(), task);
         String answer = ai.ask(prompt, question.toString(), SpeakStream.current());
@@ -162,6 +169,18 @@ public class AskTool implements Tool {
             return ToolResult.ok(answer.strip());
         }
         if (answer == null || answer.isBlank()) return ToolResult.fail("no answer");
+
+        // U3 - synchronous metacognition (Reflexion): if the fast answer came out UNSURE, don't just file a gap
+        // for LATER - reconsider NOW via a light Bodh debate (grounded + cross-checked) and take the better one.
+        // "I wasn't sure, let me think harder," in the moment. Guarded to the non-streaming path (no live sink)
+        // so the GUI's already-streamed reply is never double-spoken; a streaming revise-in-place is a follow-up.
+        if (!grounded && bodh != null && level == Vivek.Level.SIMPLE
+                && SpeakStream.current() == null && !SpeakStream.cancelled()
+                && Ahamkara.assess(answer) == Ahamkara.Confidence.LOW) {
+            String reconsidered = bodh.uuchBodh(question.toString(), flow);
+            if (reconsidered != null && !reconsidered.isBlank()) answer = reconsidered;
+        }
+
         // Ahamkara watches Vyom's own answer: grade the confidence, and if he hedged/was unsure, file this
         // question as a gap for Gyan to research - so he learns exactly where he was weak. Skipped for a
         // web-grounded synthesis step (the "question" there is a data blob, not a researchable question).
