@@ -42,7 +42,7 @@ javac --module-path "$FXMP" --add-modules javafx.controls,javafx.graphics,javafx
       -d "$BUILD/classes" src/*.java
 
 echo "==> test (gate the build on the unit suite)"
-java -cp "$BUILD/classes" Tests || { echo "!! tests failed - aborting build"; exit 1; }
+java -cp "$BUILD/classes:$LIBCP" Tests || { echo "!! tests failed - aborting build"; exit 1; }
 
 echo "==> jar (main class VyomUI + Class-Path to bundled libs)"
 cp lib/*.jar lib/jcef/*.jar "$BUILD/input"/       # ship the extra jars (PDFBox + JCEF) next to vyom.jar
