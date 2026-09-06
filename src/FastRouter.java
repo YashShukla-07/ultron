@@ -181,6 +181,15 @@ public final class FastRouter {
             }
         }
 
+        // ---- "read/open/cat <file.ext> [and tell me / summarise …]" -> fs (deterministic, never the flaky
+        //      planner). A bare filename is FOUND first (fs.find) then read; a path is read directly. If they
+        //      also asked a question about it, a synthesis ask is chained. This is the fix for Vyom bare-asking
+        //      a file task and then falsely claiming it "can't access files". Media exts are handled above. ----
+        if (!g.contains("http") && !g.contains("www.")) {
+            List<Step> fr = fileReadPlan(g, goalRaw);
+            if (fr != null) return fr;
+        }
+
         // ---- time / date -> clock.now (never the LLM). Excludes "timer". ----
         if (!g.contains("timer") && (mentionsTime(g) || mentionsDate(g)))
             return one("clock.now");
@@ -411,6 +420,47 @@ public final class FastRouter {
     private static List<Step> one(String tool, String k, String v) {
         Map<String, Object> args = new LinkedHashMap<>(); args.put(k, v);
         List<Step> s = new ArrayList<>(); s.add(new Step(tool, args)); return s;
+    }
+
+    // code/text/doc extensions Vyom can read + summarise (media exts are handled by photo/video rules earlier).
+    private static final java.util.regex.Pattern READABLE_FILE = java.util.regex.Pattern.compile(
+        "([\\w./~-]*[\\w~-]\\.(?:java|py|js|ts|tsx|jsx|txt|md|json|xml|html|css|scss|c|cpp|cc|h|hpp|go|rs|rb|php|sh|bash|zsh|yml|yaml|toml|sql|log|csv|tsv|kt|swift|gradle|properties|cfg|ini|conf|env|lock|gitignore|dockerfile|make|mk))\\b",
+        java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern READ_VERB = java.util.regex.Pattern.compile(
+        "\\b(read|open|cat|show|display|view|print|summari[sz]e|explain|what(?:'s| is| does)|contents? of)\\b",
+        java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /**
+     * Deterministic plan for "read/open/summarise a specific FILE" - so it never depends on the flaky LLM planner
+     * (which sometimes bare-asks and then falsely claims it can't access files). A bare filename is FOUND first
+     * (fs.find -> fs.read ${1}); a path is read directly. If the goal also asks ABOUT the file, a synthesis ask is
+     * chained. Returns null when the goal isn't a file-read. Pure + static (unit-testable).
+     */
+    static List<Step> fileReadPlan(String g, String goalRaw) {
+        if (!READ_VERB.matcher(g).find()) return null;
+        java.util.regex.Matcher fm = READABLE_FILE.matcher(goalRaw);
+        if (!fm.find()) return null;
+        String file = fm.group(1);
+        boolean wantsSummary = g.matches(".*\\b(tell me|summari[sz]|what (?:does|is|it|'s)|explain|describe"
+            + "|in one|one sentence|one line|purpose|does it do)\\b.*");
+        List<Step> plan = new ArrayList<>();
+        String readRef;
+        if (file.contains("/")) {                              // an explicit path -> read directly
+            plan.add(new Step("fs.read", mapOf("path", file)));
+            readRef = "${1}";
+        } else {                                               // a bare filename -> locate it, then read it
+            plan.add(new Step("fs.find", mapOf("name", file)));
+            plan.add(new Step("fs.read", mapOf("path", "${1}")));
+            readRef = "${2}";
+        }
+        if (wantsSummary)
+            plan.add(new Step("ask", mapOf("question",
+                "In one or two sentences, say plainly what this file does or contains - no code dump, no filler:\n" + readRef)));
+        return plan;
+    }
+
+    private static Map<String, Object> mapOf(String k, String v) {
+        Map<String, Object> m = new LinkedHashMap<>(); m.put(k, v); return m;
     }
 
     // ======================================================================

@@ -686,6 +686,19 @@ public class Tests {
                 && FastRouter.isMemoryStatement("my flight is at 6, remember that")
                 && !FastRouter.isMemoryStatement("open safari")
                 && !FastRouter.isMemoryStatement("what did i ask you to remember"));
+        // file reads route to fs.* deterministically (fix for the false "I can't access files") -
+        List<Step> fr = FastRouter.fileReadPlan("read your dharma.java file and tell me what it does",
+                "read your Dharma.java file and tell me what it does");
+        check("router: 'read <bare file> + tell me' -> find, read, summarise (3 steps)",
+                fr != null && fr.size() == 3 && fr.get(0).tool().equals("fs.find")
+                && fr.get(1).tool().equals("fs.read") && fr.get(2).tool().equals("ask"));
+        List<Step> fp = FastRouter.fileReadPlan("read src/kaal.java", "read src/Kaal.java");
+        check("router: 'read <path>' (no question) -> single fs.read",
+                fp != null && fp.size() == 1 && fp.get(0).tool().equals("fs.read")
+                && "src/Kaal.java".equals(fp.get(0).args().get("path")));
+        check("router: non-file 'read' requests are NOT hijacked",
+                FastRouter.fileReadPlan("read me a poem", "read me a poem") == null
+                && FastRouter.fileReadPlan("what should i read next", "what should i read next") == null);
     }
 
     // ---- FileAccess: the project (cwd) is reachable, and its roots are exposed to the planner ----
