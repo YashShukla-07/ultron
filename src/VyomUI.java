@@ -240,6 +240,13 @@ public class VyomUI extends Application {
                 }
             });
             vyom.setApprover(this::requestApproval);   // GUI approval dialog instead of stdin
+            // Kaal (prospective memory): a fired reminder must actually reach Yash - surface it in the
+            // transcript AND speak it, not just drop a line in the HUD log.
+            vyom.onReminderFired(text -> Platform.runLater(() -> {
+                String say = "Reminder — you asked me to " + text + ".";
+                addMsg("VYOM", say);
+                if (voiceOut != null) voiceOut.speak(say, d -> {});
+            }));
             Platform.runLater(() -> {
                 if (toolLabel!=null) toolLabel.setText(vyom.toolCount()+" TOOLS");
                 addMsg("VYOM", "Core online. " + vyom.toolCount() + " tools ready.");

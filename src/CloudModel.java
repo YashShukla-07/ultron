@@ -35,8 +35,12 @@ public class CloudModel {
     // debate seats fed under load. On a 429, ask() rotates to the next key and RETRIES immediately; only when
     // EVERY key is throttled does the model get benched (cooldownUntil). One key -> exactly as before. Lazy.
     private static final int MAX_KEYS = 40;
+    // Cap how many keys one ask() will try in a single call, so a big pool can't turn one turn into 40 blocking
+    // round-trips. The cursor PERSISTS across calls, so the untried keys are simply used by the next call.
+    private static final int MAX_TRIES_PER_CALL = 6;
     private volatile java.util.List<String> keyPool;   // null until first resolved
-    private volatile int keyIdx = 0;                    // round-robin cursor into keyPool
+    private final java.util.concurrent.atomic.AtomicInteger keyIdx =
+            new java.util.concurrent.atomic.AtomicInteger(0);   // round-robin cursor (atomic: many threads rotate it)
 
     private CloudModel(String name, String envKey, String url, String model, boolean gemini) {
         this(name, envKey, url, model, gemini, false);
@@ -208,7 +212,7 @@ public class CloudModel {
     /** the key currently in play (rotates on 429). Null when the provider has no key at all. */
     private String key() {
         java.util.List<String> ks = keys();
-        return ks.isEmpty() ? null : ks.get(Math.floorMod(keyIdx, ks.size()));
+        return ks.isEmpty() ? null : ks.get(Math.floorMod(keyIdx.get(), ks.size()));
     }
 
     /** how many keys back this model - so callers/tests can see the rotation depth. */
@@ -225,9 +229,11 @@ public class CloudModel {
     public String ask(String prompt) {
         if (!hasKey()) return "";
         int n = keys().size();
-        // Try the current key; on 429 rotate to the next key and retry immediately. Only when every key is
-        // throttled do we bench the model. One key -> the loop runs once and behaves exactly as before.
-        for (int attempt = 0; attempt < n; attempt++) {
+        int tries = Math.min(n, MAX_TRIES_PER_CALL);
+        // Try the current key; on 429 rotate to the next key and retry immediately - but at most `tries` times
+        // this call (the cursor persists, so the next call continues through the pool). Bench the model only
+        // when we've actually tried every key. One key -> the loop runs once and behaves exactly as before.
+        for (int attempt = 0; attempt < tries; attempt++) {
         try {
             JsonObject body = new JsonObject();
             String reqUrl = url;
@@ -275,16 +281,21 @@ public class CloudModel {
 
             HttpResponse<String> res = Kavach.I.callApi(http, b.build(), HttpResponse.BodyHandlers.ofString());
             if (res.statusCode() == 429) {
-                if (attempt < n - 1) {                             // more keys to try -> rotate + retry now
-                    keyIdx++;
-                    System.out.println("  [" + name + "] key " + (attempt + 1) + "/" + n
-                        + " rate-limited - rotating to key " + (attempt + 2) + "/" + n);
+                keyIdx.incrementAndGet();                          // advance the cursor (persists across calls)
+                if (attempt < tries - 1) {                         // still within this call's retry budget
+                    System.out.println("  [" + name + "] key rate-limited - rotating (try "
+                        + (attempt + 2) + "/" + tries + ", pool " + n + ")");
                     continue;
                 }
-                long ms = retryAfterMs(res);
-                cooldownUntil = System.currentTimeMillis() + ms;   // every key throttled -> bench the model
-                System.out.println("  [" + name + "] HTTP 429 rate-limited"
-                    + (n > 1 ? " (all " + n + " keys)" : "") + " - cooling down " + (ms / 1000) + "s");
+                if (tries >= n) {                                  // we tried every key -> bench the model
+                    long ms = retryAfterMs(res);
+                    cooldownUntil = System.currentTimeMillis() + ms;
+                    System.out.println("  [" + name + "] HTTP 429 rate-limited"
+                        + (n > 1 ? " (all " + n + " keys)" : "") + " - cooling down " + (ms / 1000) + "s");
+                } else {                                           // untried keys remain -> no bench, next call uses them
+                    System.out.println("  [" + name + "] 429 after " + tries + "/" + n
+                        + " keys - deferring the rest to the next call");
+                }
                 return "";
             }
             if (res.statusCode() != 200) {
@@ -309,7 +320,8 @@ public class CloudModel {
     public String askStream(String prompt, java.util.function.Consumer<String> onPartial) {
         if (!hasKey() || !supportsOpenAiStream()) return "";
         int n = keys().size();
-        for (int attempt = 0; attempt < n; attempt++) {
+        int tries = Math.min(n, MAX_TRIES_PER_CALL);
+        for (int attempt = 0; attempt < tries; attempt++) {
         try {
             JsonObject body = new JsonObject();
             body.addProperty("model", model);
@@ -329,8 +341,9 @@ public class CloudModel {
             HttpResponse<java.io.InputStream> res = Kavach.I.callApi(http, b.build(),
                     HttpResponse.BodyHandlers.ofInputStream());
             if (res.statusCode() == 429) {
-                if (attempt < n - 1) { keyIdx++; continue; }        // rotate to the next key and retry the stream
-                cooldownUntil = System.currentTimeMillis() + DEFAULT_COOLDOWN_MS;
+                keyIdx.incrementAndGet();                           // advance the cursor (persists across calls)
+                if (attempt < tries - 1) continue;                  // rotate to the next key and retry the stream
+                if (tries >= n) cooldownUntil = System.currentTimeMillis() + DEFAULT_COOLDOWN_MS;  // all keys tried -> bench
                 return "";
             }
             if (res.statusCode() != 200) return "";

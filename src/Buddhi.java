@@ -62,9 +62,6 @@ public class Buddhi {
     /** Manas: read how the user feels, so the reply's tone can adapt (neutral/frustrated/urgent/…). */
     public Manas.Mood feel(String message) { return Manas.read(message); }
 
-    /** Dharma: weigh a proposed action against his values (conscience) - "is this true to who I am?". */
-    public Dharma.Verdict conscience(String action) { return Dharma.weigh(action); }
-
     /** start the mind's background daemons (gatherer + refiner + the prospective-memory alarm). Idempotent. */
     public void start() { manthan.start(); gyan.start(); kaal.start(); }
 

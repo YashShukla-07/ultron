@@ -246,6 +246,14 @@ public class Manthan {
                     catch (Exception e) { /* a failed batch simply contributes nothing extra */ }
                 }
                 refined = dedup(refined);
+                // Race guard: Gyan may have appended new facts to this field while we were refining (the refine
+                // window is seconds long). Re-read right before the replace and carry any fact that wasn't in our
+                // original snapshot, so replaceField never clobbers what Gyan just gathered. The residual window
+                // (this re-read -> replace) is two back-to-back synchronized calls, i.e. negligible.
+                java.util.Set<String> hadRaw = new java.util.HashSet<>(raw);
+                for (String fresh : knowledge.snapshot(field))
+                    if (!hadRaw.contains(fresh)) refined.add(fresh);
+                refined = dedup(refined);
                 if (!refined.isEmpty() && !sameSet(raw, refined)) {
                     knowledge.replaceField(field, refined);
                     refinedFields++;

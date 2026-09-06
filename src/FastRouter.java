@@ -200,7 +200,7 @@ public final class FastRouter {
         // NEVER a tool task. Critically, routing them here keeps the user's ACTUAL words: the LLM planner was
         // rewriting "what language did I say?" into "confirm that to him" (an echo) and "which should I build
         // first?" into a filesystem crawl. Verbatim + context is the correct, faithful answer path.
-        if (isChatFollowup(g))
+        if (isChatFollowup(g) || isMemoryStatement(g))
             return one("ask", "question", goalRaw.strip());
 
         return null;   // not obvious -> let the real planner handle it
@@ -293,6 +293,13 @@ public final class FastRouter {
         "which should i", "which one should i", "what should i", "should i ", "what do you think",
         "what would you", "which would you", "in your opinion", "what do you recommend", "would you recommend"
     };
+    /** "remember this about me" statements - a memory intent (maybeLearn stores it), NEVER a file-write task.
+     *  The `remember <x>` built-in only catches messages that START with it; natural "… remember that" slipped
+     *  to the planner, which picked fs.write. Routing these to a verbatim ask fixes that. */
+    private static final String[] MEM_REF = {
+        "remember that", "remember this", "remember:", "please remember", "note that", "make a note",
+        "keep in mind", "don't forget", "dont forget", "for future reference", "note this", "jot this down"
+    };
 
     /**
      * A question about THIS conversation, or a plain advice ask - answerable from context by the mind, never a
@@ -306,6 +313,14 @@ public final class FastRouter {
         for (String s : CHAT_REF)   if (g.contains(s)) return true;
         for (String s : ADVICE_REF) if (g.contains(s)) return true;
         return false;
+    }
+
+    /** a "remember this about me / note that …" statement - a memory intent, never a tool task. Pure + static. */
+    static boolean isMemoryStatement(String g) {
+        if (g == null) return false;
+        if (extractUrl(g) != null) return false;
+        for (String s : MEM_REF) if (g.contains(s)) return true;
+        return g.endsWith("remember that") || g.endsWith("remember this");
     }
 
     /** true if the goal is a simple greeting/social line or a general-concept question we can

@@ -50,7 +50,25 @@ public class Smriti {
         if (!episodes.isEmpty() && episodes.peekLast().what.equals(w)) return;   // don't log the same thing twice in a row
         episodes.addLast(new Episode(at, w));
         while (episodes.size() > MAX_EPISODES) episodes.removeFirst();
+        forgetStale(at);   // Vismriti: let go of episodes past the horizon (keeping the most-recent floor)
         save();
+    }
+
+    /**
+     * Vismriti (forgetting): fade episodes older than the decay horizon, but never drop below {@link Vismriti#KEEP_MIN}
+     * of the most-recent ones. Episodes are stored oldest-first, so this just peels stale ones off the front and
+     * stops at the first that's still within the horizon. Returns how many were forgotten. Caller holds the lock.
+     */
+    int forgetStale(long now) {
+        long cutoff = Vismriti.cutoff(now);
+        int forgotten = 0;
+        while (episodes.size() > Vismriti.KEEP_MIN) {
+            Episode oldest = episodes.peekFirst();
+            if (oldest == null || oldest.at >= cutoff) break;   // front is recent enough -> the rest are too
+            episodes.removeFirst();
+            forgotten++;
+        }
+        return forgotten;
     }
 
     /** remember something happening now. */

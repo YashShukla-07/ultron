@@ -138,6 +138,10 @@ public class VyomEngine {
     public boolean vaaniOk(){ Vaani v = core.mastak.vaani(); return v == null || v.ok(); }
     public Vaani vaani(){ return core.mastak.vaani(); }   // for the detail view's read-only accessors
 
+    /** Kaal (prospective memory): route a fired reminder to a prominent sink - the GUI wires this to speak it
+     *  aloud + surface it, so a reminder actually reaches Yash instead of dying in the HUD log. */
+    public void onReminderFired(java.util.function.Consumer<String> sink){ core.mastak.buddhi.kaal.setFireSink(sink); }
+
     public int toolCount(){ return registry.all().size(); }
 
     private boolean lastFastPath = false;      // did the last run skip planning via the fast path?
@@ -205,9 +209,11 @@ public class VyomEngine {
         Manas.Mood mood = Manas.read(goal);
         // Dharma (conscience): if the ask sits against who he is (dishonesty, disloyalty, pretending to be
         // human), he names the tension honestly rather than swallowing it. He doesn't BLOCK here - the Gate is
-        // the hard stop on risky actions; this is him living out "honesty above comfort".
+        // the hard stop on risky actions; this is him living out "honesty above comfort". The note goes to the
+        // HUD AND is woven into the reply below, so a voice user actually hears the conscience, not just the HUD.
         Dharma.Verdict conscience = Dharma.weigh(goal);
-        if (!conscience.aligned) status("conscience - " + conscience.note);
+        String conscienceNote = conscience.aligned ? null : conscience.note;
+        if (conscienceNote != null) status("conscience - " + conscienceNote);
         if (goal.strip().length() >= 12 && Dhyaan.worthKeeping(Dhyaan.salience(goal, mood, Vivek.classify(goal))))
             core.mastak.buddhi.smriti.remember("Yash asked: " + goal.strip()
                 + (mood != Manas.Mood.NEUTRAL ? " (" + mood.toString().toLowerCase() + ")" : ""));
@@ -326,6 +332,11 @@ public class VyomEngine {
                 planCache.penalize(goal);
             }
         }
+
+        // Dharma: weave the conscience note into the reply so a voice user actually hears him name the tension,
+        // not just the HUD - he says the honest concern first, then the answer. He still answers (never blocks).
+        if (conscienceNote != null && !lastOutput.isBlank())
+            lastOutput = conscienceNote + "\n\n" + lastOutput;
 
         conversation.add(goal, lastOutput);
         maybeLearn(goal);   // JARVIS memory: quietly note durable preferences (async, non-blocking)

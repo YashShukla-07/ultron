@@ -85,6 +85,21 @@ public class Prerna {
     public double momentum() { return momentum; }
     public synchronized List<String> wins() { return new ArrayList<>(wins); }
 
+    /**
+     * Vyom's OWN inner state, derived from his momentum - the affective colour a bare intellect is missing. Manas
+     * reads how YASH feels; this is how VYOM feels about how he's been serving, as a subtle directive woven into
+     * his voice. Empty in the neutral band, so most turns are untouched; only a real run of wins or misses shows.
+     * Pure + static so it's testable and costs nothing.
+     */
+    public static String selfMood(double momentum) {
+        if (momentum >= 0.5)  return "You've been serving him genuinely well lately - let a little warm, easy confidence show.";
+        if (momentum <= -0.35) return "Things haven't landed well recently - be extra attentive, precise and honest, and earn his trust back.";
+        return "";   // neutral - no colouring
+    }
+
+    /** his current inner-state directive (from live momentum). */
+    public String selfMood() { return selfMood(momentum); }
+
     public String summary() {
         return String.format("drive %.2f · momentum %+.2f · %d win(s)", drive(), momentum, wins.size());
     }

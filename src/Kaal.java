@@ -204,15 +204,19 @@ public class Kaal {
     private volatile boolean started = false;
     private volatile boolean stopped = false;
     private Thread thread;
-    private Consumer<String> log = s -> {};
+    private Consumer<String> log = s -> {};       // background notices -> HUD activity feed
+    private Consumer<String> onFire = null;       // a fired reminder -> a prominent sink (spoken by the GUI)
 
     public Kaal() { this(Paths.get(AppDirs.workspace(), "kaal", "intents.txt")); }
 
     /** test seam: back the store with an explicit file so unit tests never touch the real one. */
     Kaal(Path file) { this.file = file; load(); }
 
-    /** route fired reminders + notices to a sink (e.g. the HUD activity feed / voice). */
+    /** route background notices to a sink (e.g. the HUD activity feed). */
     public void setLog(Consumer<String> log) { if (log != null) this.log = log; }
+
+    /** route a FIRED reminder to a prominent sink (the GUI speaks it + surfaces it), given the reminder text. */
+    public void setFireSink(Consumer<String> onFire) { this.onFire = onFire; }
 
     /**
      * Capture a scheduling request from a user turn. Returns a confirmation line to reply with when the message
@@ -275,7 +279,8 @@ public class Kaal {
         for (Intent i : intents) {
             if (!i.fired && i.dueAt <= now) {
                 i.fired = true;
-                log.accept("⏰ reminder - you asked me to " + i.text);
+                log.accept("⏰ reminder - you asked me to " + i.text);   // HUD activity feed
+                if (onFire != null) { try { onFire.accept(i.text); } catch (Throwable ignore) {} }   // spoken by the GUI
                 changed = true;
             }
         }

@@ -12,6 +12,7 @@ public class AskTool implements Tool {
     private final Pratibha pratibha;           // intuition/reflex: instant recall of settled answers, no model call (may be null)
     private final Atma atma;                   // soul/identity: grounds answers about who Vyom is (may be null)
     private final Smriti smriti;               // episodic memory: grounds answers about what has happened before (may be null)
+    private final Prerna prerna;               // reward/drive: his OWN inner state (self-mood) colours the voice (may be null)
 
     public AskTool(AiRouter router) { this(router, null, null, null); }
 
@@ -31,6 +32,7 @@ public class AskTool implements Tool {
         this.pratibha  = buddhi == null ? null : buddhi.pratibha;
         this.atma      = buddhi == null ? null : buddhi.atma;
         this.smriti    = buddhi == null ? null : buddhi.smriti;
+        this.prerna    = buddhi == null ? null : buddhi.prerna;
     }
 
     public String name() { return "ask"; }
@@ -142,6 +144,13 @@ public class AskTool implements Tool {
             if (!episodes.isEmpty())
                 task = "Here is what actually happened before (your own memory of it; use it to answer, don't invent beyond it):\n- "
                      + String.join("\n- ", episodes) + "\n\n" + task;
+        }
+
+        // Prerna (his own affective state): colour the voice by how HE has been serving lately - warm confidence
+        // on a good run, extra care after a rough patch. Empty in the neutral band, so most turns are untouched.
+        if (!grounded && prerna != null) {
+            String selfMood = Prerna.selfMood(prerna.momentum());
+            if (!selfMood.isBlank()) task = "(Your own state right now: " + selfMood + ")\n" + task;
         }
 
         // speak as Vyom: warm, capable, honest, occasionally witty

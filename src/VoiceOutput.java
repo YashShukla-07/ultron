@@ -994,6 +994,19 @@ public class VoiceOutput {
         if (text == null) return "";
         return text.replaceAll("https?://\\S+", " a link ")
                    .replaceAll("(?:~|/Users)/\\S+", " ")
+                   // --- LaTeX -> speakable (answers embed math that reads as garbage aloud) ---
+                   .replaceAll("\\\\\\[|\\\\\\]|\\\\\\(|\\\\\\)", " ")     // \[ \] \( \)  math delimiters
+                   .replaceAll("\\^\\{([^}]*)\\}", " to the power $1 ")     // x^{n}
+                   .replaceAll("\\^(-?[0-9A-Za-z]+)", " to the power $1 ")  // x^n
+                   .replaceAll("_\\{([^}]*)\\}", " $1 ")                     // subscripts x_{i}
+                   .replaceAll("\\\\times", " times ")
+                   .replaceAll("\\\\cdot", " times ")
+                   .replaceAll("\\\\div", " divided by ")
+                   .replaceAll("\\\\approx", " approximately ")
+                   .replaceAll("\\\\times10", " times ten ")
+                   .replaceAll("\\\\[a-zA-Z]+", " ")                         // any remaining \command -> drop
+                   .replaceAll("[{}$\\\\]", " ")                            // leftover braces / $ / backslashes
+                   // --- markdown symbols ---
                    .replaceAll("[*_`#>|]", " ")
                    .replaceAll("\\s+", " ")
                    .strip();

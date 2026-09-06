@@ -27,6 +27,7 @@ public class Tests {
         offlineOnly_14bNeverOnline();
         webSearch_parsersAndDecode();
         vaani_lexAndVad();
+        voice_cleanForSpeech();
         planCache_learnsFromOutcomes();
         playbook_recordsAndRetrieves();
         manthan_parsesConsolidation();
@@ -194,6 +195,17 @@ public class Tests {
             check("smriti: episodic question is detected", AskTool.isEpisodic("what did we do last week")
                 && AskTool.isEpisodic("remember when I was debugging that"));
             check("smriti: a plain question is not episodic", !AskTool.isEpisodic("what is the capital of France"));
+            // Vismriti (forgetting): episodes past the horizon fade, but the KEEP_MIN most-recent never do
+            check("vismriti: an old episode is stale, a fresh one is not",
+                Vismriti.stale(now - Vismriti.HORIZON_MS - day, now) && !Vismriti.stale(now, now));
+            java.nio.file.Path d2 = java.nio.file.Files.createTempDirectory("vyom-vismriti");
+            Smriti s2 = new Smriti(d2);
+            // lay down many ancient episodes (recorded AT that ancient time, so they don't self-fade yet)...
+            for (int i = 0; i < Vismriti.KEEP_MIN + 25; i++) s2.record(now - (Vismriti.HORIZON_MS + day), "ancient episode number " + i);
+            // ...then a fresh episode (recorded NOW) triggers the fade of everything past the horizon, down to the floor
+            s2.record(now, "a fresh episode happened just now");
+            check("vismriti: fading floors at KEEP_MIN once a fresh record runs the decay", s2.size() == Vismriti.KEEP_MIN);
+            check("vismriti: the fresh episode is kept", s2.recent(1).get(0).contains("fresh episode"));
         } catch (Exception e) { check("smriti: no exception (" + e + ")", false); }
     }
 
@@ -213,6 +225,10 @@ public class Tests {
             check("prerna: frustration drops momentum negative", p.momentum() < 0);
             check("prerna: not landing raises his drive", p.drive() > 0.5);
             check("prerna: momentum persists + reloads", Math.abs(new Prerna(d).momentum() - p.momentum()) < 1e-9);
+            // his OWN affective state (self-mood) from momentum - warm on a roll, careful after a rough patch, quiet in between
+            check("prerna: a good run reads as warm confidence", Prerna.selfMood(0.6).toLowerCase().contains("confidence"));
+            check("prerna: a rough patch reads as extra care", Prerna.selfMood(-0.5).toLowerCase().contains("attentive"));
+            check("prerna: the neutral band adds no colouring", Prerna.selfMood(0.1).isEmpty());
         } catch (Exception e) { check("prerna: no exception (" + e + ")", false); }
     }
 
@@ -610,6 +626,27 @@ public class Tests {
                 FastRouter.isChatFollowup("what did i say the project is called")
                 && !FastRouter.isChatFollowup("what is the latest iphone")   // fresh-data signal -> normal path
                 && !FastRouter.isChatFollowup("open safari"));
+        // "remember this about me" statements must route to a verbatim ask (maybeLearn stores it), NOT fs.write -
+        // the fix for "My name is Yash… Remember that" -> "you declined fs.write"
+        check("router: '… remember that' -> ask, not a file write",
+                tool(FastRouter.fastPlan("My name is Yash and my project is Vyom in Java. Remember that.")).equals("ask"));
+        check("router: memory-statement detector is precise",
+                FastRouter.isMemoryStatement("note that I prefer dark mode")
+                && FastRouter.isMemoryStatement("my flight is at 6, remember that")
+                && !FastRouter.isMemoryStatement("open safari")
+                && !FastRouter.isMemoryStatement("what did i ask you to remember"));
+    }
+
+    // ---- VoiceOutput.cleanForSpeech: strip LaTeX + markdown so answers don't read as garbage aloud ----
+    private static void voice_cleanForSpeech() {
+        String said = VoiceOutput.cleanForSpeech(
+            "The thickness is \\(0.1 \\times 2^{42}\\) mm, about **440,000 km** — see the `table` above. ## Why");
+        check("voice: LaTeX delimiters removed", !said.contains("\\(") && !said.contains("\\)"));
+        check("voice: superscript spoken as 'to the power'", said.contains("to the power 42"));
+        check("voice: \\times spoken as 'times'", said.contains("times"));
+        check("voice: markdown emphasis/heading chars stripped",
+                !said.contains("**") && !said.contains("`") && !said.contains("#"));
+        check("voice: no stray backslashes or braces left", !said.contains("\\") && !said.contains("{"));
     }
 
     // ---- 14B trigger: heavy goals classify COMPLEX so AiPlanner uses the 14B offline ----
