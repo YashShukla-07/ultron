@@ -175,6 +175,25 @@ public class AiRouter {
         return result;
     }
 
+    /**
+     * Native tool-calling (JARVIS-ROADMAP #2): ask the ordered OpenAI-compatible clouds WITH tool schemas and
+     * return the first raw response body that carries a tool_call (via {@link CloudModel#askWithTools}), or "" if
+     * none do - so the caller falls back to the text planner. Sequential (planning isn't latency-critical) and a
+     * complete no-op offline.
+     */
+    public String askWithTools(String prompt, String toolsJson, List<String> order) {
+        if (!online() || toolsJson == null || toolsJson.isBlank()) return "";
+        List<CloudModel> cands = resolveCands(order, true);
+        if (cands.isEmpty()) cands = resolveCands(order, false);
+        for (CloudModel c : cands) {
+            if (!c.available() || !c.supportsOpenAiStream()) continue;   // OpenAI-shaped only (excludes gemini/anthropic)
+            String body = "";
+            try { body = c.askWithTools(prompt, toolsJson); } catch (Exception ignored) {}
+            if (body != null && !body.isBlank()) { lastCloudWinner = c.name; return body; }
+        }
+        return "";
+    }
+
     /** resolve ordered names to keyed models (<= RACE_LIMIT); when useHealth, skip models Prahari marks DOWN. */
     private List<CloudModel> resolveCands(List<String> order, boolean useHealth) {
         ModelHealth h = health;

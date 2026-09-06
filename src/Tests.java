@@ -28,11 +28,14 @@ public class Tests {
         webSearch_parsersAndDecode();
         vaani_lexAndVad();
         voice_cleanForSpeech();
+        u5_parallelSafety();
+        u4_nativeToolCalling();
         planCache_learnsFromOutcomes();
         playbook_recordsAndRetrieves();
         manthan_parsesConsolidation();
         chetana_globalWorkspace();
         prerna_rewardAndDrive();
+        antara_theoryOfMind();
         smriti_episodicTimeline();
         kalpana_foresight();
         kaal_prospectiveMemory();
@@ -237,6 +240,23 @@ public class Tests {
             check("prerna: a rough patch reads as extra care", Prerna.selfMood(-0.5).toLowerCase().contains("attentive"));
             check("prerna: the neutral band adds no colouring", Prerna.selfMood(0.1).isEmpty());
         } catch (Exception e) { check("prerna: no exception (" + e + ")", false); }
+    }
+
+    // ---- Antara (theory of mind): model what YASH knows, so answer depth tracks him ----
+    private static void antara_theoryOfMind() {
+        try {
+            java.nio.file.Path f = java.nio.file.Files.createTempFile("vyom-antara", ".txt");
+            f.toFile().deleteOnExit();
+            Antara a = new Antara(f);
+            check("antara: no profile yet -> no directive", a.read("explain quantum entanglement clearly").isEmpty());
+            for (int i = 0; i < 4; i++) a.note("how do I handle errors in rust with the borrow checker");
+            check("antara: a repeated area becomes established", a.established().contains("rust"));
+            check("antara: familiar ground -> be concise",
+                a.read("rust borrow checker lifetimes question").toLowerCase().contains("concise"));
+            check("antara: a genuinely new area -> explain from the ground up",
+                a.read("explain byzantine fault tolerance consensus algorithm").toLowerCase().contains("ground up"));
+            check("antara: profile persists + reloads", new Antara(f).established().contains("rust"));
+        } catch (Exception e) { check("antara: no exception (" + e + ")", false); }
     }
 
     // ---- Chetana (global workspace): the shared "now" every faculty reads and writes ----
@@ -656,6 +676,46 @@ public class Tests {
                 && FastRouter.isMemoryStatement("my flight is at 6, remember that")
                 && !FastRouter.isMemoryStatement("open safari")
                 && !FastRouter.isMemoryStatement("what did i ask you to remember"));
+    }
+
+    // ---- U4: native structured tool-calling - schema out, tool_call in (with a name-mapping gotcha) ----
+    private static void u4_nativeToolCalling() {
+        check("u4: dotted tool name encodes provider-safe and decodes back",
+            ToolSchema.encodeName("fs.find").equals("fs__find") && ToolSchema.decodeName("fs__find").equals("fs.find"));
+        String json = ToolSchema.toolsJson(java.util.List.of(new ClockTool()));
+        check("u4: tools json has the function shape (no raw dotted name in it)",
+            json.contains("\"type\":\"function\"") && json.contains("\"parameters\"") && !json.contains("clock.now"));
+        // a tool_call with arguments given as a JSON STRING (the OpenAI norm)
+        String resp = "{\"choices\":[{\"message\":{\"tool_calls\":[{\"function\":{\"name\":\"fs__find\",\"arguments\":\"{\\\"name\\\":\\\"README\\\"}\"}}]}}]}";
+        Step s = ToolSchema.parseToolCall(resp);
+        check("u4: parses a tool_call into a Step with the DECODED dotted name",
+            s != null && s.tool().equals("fs.find") && "README".equals(s.args().get("name")));
+        // arguments given as an inline object
+        String resp2 = "{\"choices\":[{\"message\":{\"tool_calls\":[{\"function\":{\"name\":\"ask\",\"arguments\":{\"question\":\"hi\"}}}]}}]}";
+        Step s2 = ToolSchema.parseToolCall(resp2);
+        check("u4: parses inline-object arguments too", s2 != null && s2.tool().equals("ask") && "hi".equals(s2.args().get("question")));
+        // no tool_call -> null so the caller falls back to the text planner
+        check("u4: a plain message (no tool_calls) -> null",
+            ToolSchema.parseToolCall("{\"choices\":[{\"message\":{\"content\":\"hello\"}}]}") == null);
+        check("u4: junk / null -> null (safe fallback)",
+            ToolSchema.parseToolCall("not json") == null && ToolSchema.parseToolCall(null) == null);
+    }
+
+    // ---- U5: only stateless read-only, independent steps are allowed to run in parallel ----
+    private static void u5_parallelSafety() {
+        check("u5: read-only fs.find is parallelizable",
+            VyomEngine.isParallelizable(new Step("fs.find", java.util.Map.of("name", "README"))));
+        check("u5: web.search is parallelizable",
+            VyomEngine.isParallelizable(new Step("web.search", java.util.Map.of("q", "rust ownership"))));
+        check("u5: a WRITE tool is NEVER parallelized",
+            !VyomEngine.isParallelizable(new Step("fs.write", java.util.Map.of("path", "a.txt", "content", "x"))));
+        check("u5: app.open / shell are NEVER parallelized",
+            !VyomEngine.isParallelizable(new Step("app.open", java.util.Map.of("name", "Safari")))
+            && !VyomEngine.isParallelizable(new Step("shell.run", java.util.Map.of("cmd", "ls"))));
+        check("u5: 'ask' is excluded (it writes the shared Chetana workspace)",
+            !VyomEngine.isParallelizable(new Step("ask", java.util.Map.of("question", "hi"))));
+        check("u5: a ${n}-dependent read step stays sequential",
+            !VyomEngine.isParallelizable(new Step("fs.read", java.util.Map.of("path", "${1}"))));
     }
 
     // ---- VoiceOutput.cleanForSpeech: strip LaTeX + markdown so answers don't read as garbage aloud ----

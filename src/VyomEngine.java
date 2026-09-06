@@ -372,15 +372,36 @@ public class VyomEngine {
             status(sb.toString());
         }
 
-        // Phase 1 - the seed plan
-        for (Step step : plan) {
+        // Phase 1 - the seed plan. A maximal run of INDEPENDENT read-only steps executes in PARALLEL (U5); every
+        // other step (writes, side-effects, ${n}-dependent, or a lone read) stays sequential + gated as before.
+        int i = 0;
+        while (i < plan.size()) {
             if (SpeakStream.cancelled()) return false;
-            announce(step.tool());                   // live, in-voice progress on the HUD + transcript
-            int n = ctx.nextIndex();
-            WorkflowEngine.StepStatus s = engine.runStep(step, ctx, journal, n);
-            announceEnd(step.tool(), s);
-            if (s == WorkflowEngine.StepStatus.STOPPED) return false;
-            if (s == WorkflowEngine.StepStatus.FAILED || s == WorkflowEngine.StepStatus.DECLINED) return false;
+            int j = i;
+            while (j < plan.size() && isParallelizable(plan.get(j))) j++;   // gather consecutive parallel-safe steps
+            if (j - i >= 2) {
+                java.util.List<Step> group = plan.subList(i, j);
+                int base = ctx.nextIndex();
+                int[] idx = new int[group.size()];
+                for (int k = 0; k < group.size(); k++) { idx[k] = base + k; announce(group.get(k).tool()); }
+                status("running " + group.size() + " independent read-only steps in parallel");
+                WorkflowEngine.StepStatus s = engine.runParallelGroup(group, ctx, journal, idx);
+                for (int k = 0; k < group.size(); k++)
+                    announceEnd(group.get(k).tool(),
+                        ctx.results().containsKey(idx[k]) ? WorkflowEngine.StepStatus.OK : WorkflowEngine.StepStatus.FAILED);
+                if (s == WorkflowEngine.StepStatus.STOPPED) return false;
+                if (s == WorkflowEngine.StepStatus.FAILED || s == WorkflowEngine.StepStatus.DECLINED) return false;
+                i = j;
+            } else {
+                Step step = plan.get(i);
+                announce(step.tool());               // live, in-voice progress on the HUD + transcript
+                int n = ctx.nextIndex();
+                WorkflowEngine.StepStatus s = engine.runStep(step, ctx, journal, n);
+                announceEnd(step.tool(), s);
+                if (s == WorkflowEngine.StepStatus.STOPPED) return false;
+                if (s == WorkflowEngine.StepStatus.FAILED || s == WorkflowEngine.StepStatus.DECLINED) return false;
+                i++;
+            }
         }
         if (!allowLoop) return true;
         if (plan.isEmpty()) return true;
@@ -407,6 +428,20 @@ public class VyomEngine {
             if (s == WorkflowEngine.StepStatus.FAILED || s == WorkflowEngine.StepStatus.DECLINED) return false;
         }
         if (ctx.budget().exhausted()) status("stopped: " + ctx.budget().reason());
+        return true;
+    }
+
+    /** Tools that are stateless AND read-only - safe to run concurrently (U5). NB: `ask` is excluded on purpose
+     *  (it writes the shared Chetana workspace), as is anything that opens/writes/executes. */
+    private static final java.util.Set<String> PARALLEL_SAFE = java.util.Set.of(
+        "fs.read", "fs.find", "fs.list", "web.search", "web.fetch");
+
+    /** true when a step can run in parallel with its neighbours: a stateless read-only tool AND no ${n} data
+     *  dependency on an earlier step. Pure + static so the grouping is unit-testable. */
+    static boolean isParallelizable(Step s) {
+        if (s == null || !PARALLEL_SAFE.contains(s.tool())) return false;
+        for (Object v : s.args().values())
+            if (v != null && v.toString().contains("${")) return false;   // depends on an earlier result -> sequential
         return true;
     }
 

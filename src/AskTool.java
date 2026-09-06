@@ -13,6 +13,7 @@ public class AskTool implements Tool {
     private final Atma atma;                   // soul/identity: grounds answers about who Vyom is (may be null)
     private final Smriti smriti;               // episodic memory: grounds answers about what has happened before (may be null)
     private final Prerna prerna;               // reward/drive: his OWN inner state (self-mood) colours the voice (may be null)
+    private final Antara antara;               // theory of mind: what YASH knows, so answer depth tracks him (may be null)
 
     public AskTool(AiRouter router) { this(router, null, null, null); }
 
@@ -33,6 +34,7 @@ public class AskTool implements Tool {
         this.atma      = buddhi == null ? null : buddhi.atma;
         this.smriti    = buddhi == null ? null : buddhi.smriti;
         this.prerna    = buddhi == null ? null : buddhi.prerna;
+        this.antara    = buddhi == null ? null : buddhi.antara;
     }
 
     public String name() { return "ask"; }
@@ -158,6 +160,13 @@ public class AskTool implements Tool {
         if (!grounded) {
             String arc = Chetana.I.arc();
             if (!arc.isBlank()) task = "(Where this conversation has been: " + arc + ")\n" + task;
+        }
+
+        // Antara (theory of mind): pitch the depth to what YASH already knows - concise on ground he's worked in,
+        // thorough on what's new to him - instead of a one-size default. Empty (untouched) until he has a profile.
+        if (!grounded && antara != null) {
+            String depth = antara.read(question.toString());
+            if (!depth.isBlank()) task = "(What Yash knows: " + depth + ")\n" + task;
         }
 
         // speak as Vyom: warm, capable, honest, occasionally witty

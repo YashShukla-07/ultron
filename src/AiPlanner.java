@@ -56,6 +56,13 @@ public class AiPlanner {
         boolean online = router.online() && !router.clouds().isEmpty();
         boolean localAction = isLocalAction(goal);
 
+        // U4 - native structured tool-calling (JARVIS-ROADMAP #2): the INFRASTRUCTURE is built and tested
+        // (ToolSchema, CloudModel.askWithTools, AiRouter.askWithTools), but live testing showed a single native
+        // tool_call makes a WORSE seed for compound "do X and tell me" goals - it returns just [web.search] and
+        // drops the synthesis step the text planner adds as [web.search, ask], dumping raw results. So native is
+        // NOT the primary planner: the proven text path below stays in charge until a multi-tool_call planning
+        // design lands. tryNativePlan() remains available (see below) for that follow-up, deliberately not called.
+
         List<String> order = new ArrayList<>();
         if (localAction) {
             order.add("qwen2.5:7b");
@@ -374,6 +381,28 @@ public class AiPlanner {
         "clock.now","fs.read","fs.write","fs.edit","fs.list","fs.find","fs.move","fs.delete",
         "ask","shell.run","app.open","app.close","web.search","web.fetch","disk.free","echo.say",
         "image.generate","image.look","screen.read","photo.show","video.show","youtube.play","console.run","link.check","web.open","agent.run");
+
+    /**
+     * U4 - build the native-tool-calling seed the way a future multi-tool_call planner would: ask an OpenAI-shaped
+     * cloud to pick the tool NATIVELY and parse the structured tool_call into a {@link Step}. NOT on the live path
+     * yet (see plan() - a single tool_call drops the synthesis step on compound goals); kept + exercised so the
+     * tested infrastructure (ToolSchema, AiRouter.askWithTools) stays wired and ready to activate. Returns null on
+     * any miss so a caller would fall back to the text planner.
+     */
+    Step tryNativePlan(String goal) {
+        try {
+            String tools = ToolSchema.toolsJson(registry.all());
+            if (tools.equals("[]")) return null;
+            String prompt = "You are Vyom's planner. Choose the single most appropriate tool to accomplish the "
+                    + "user's request, and call it with the right arguments. If the request is just a question, a "
+                    + "greeting, or chat, call the `ask` tool with the user's question as the `question` argument.\n\n"
+                    + "User request: " + goal;
+            String body = router.askWithTools(prompt, tools, CloudPicker.planOrder());
+            Step s = ToolSchema.parseToolCall(body);
+            if (s != null && registry.get(s.tool()) != null) return s;
+        } catch (Exception ignored) {}
+        return null;
+    }
 
     static List<Step> parse(String reply) {
         StringBuilder alt = new StringBuilder();

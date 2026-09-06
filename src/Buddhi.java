@@ -31,6 +31,7 @@ public class Buddhi {
     public final Smriti smriti;         // स्मृति - episodic memory: a time-indexed autobiography of what happened
     public final Kalpana kalpana;       // कल्पना - imagination: foresee an action's outcome/risk before doing it
     public final Kaal kaal;             // काल - prospective memory: holds a future intention and fires it when due
+    public final Antara antara;         // अन्तर - theory of mind: a model of what YASH knows, so depth tracks him
     public final Gyan gyan;             // background gatherer (fills Knowledge; prioritises Ahamkara's gaps, driven by Prerna)
     public final Manthan manthan;       // background refiner (churns Knowledge, consolidates Memory)
 
@@ -52,6 +53,7 @@ public class Buddhi {
         this.smriti    = new Smriti();
         this.kalpana   = new Kalpana(router);
         this.kaal      = new Kaal();
+        this.antara    = new Antara();
         this.manthan   = new Manthan(memory, habits, router, playbook, bodh, knowledge, atma);   // Manthan matures Atma over time
         this.gyan      = new Gyan(registry, router, knowledge, ahamkara, prerna);   // gaps + Prerna's drive steer how hard Gyan grinds
     }
@@ -92,8 +94,8 @@ public class Buddhi {
         gyan.touch();
     }
 
-    /** seed Gyan's research with a real user goal (kept separate from touch so callers can gate it). */
+    /** seed Gyan's research with a real user goal, and deepen Antara's model of what Yash knows. */
     public void noteGoal(String goal) {
-        if (goal != null) gyan.noteGoal(goal);
+        if (goal != null) { gyan.noteGoal(goal); antara.note(goal); }
     }
 }

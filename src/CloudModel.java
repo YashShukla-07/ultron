@@ -371,6 +371,51 @@ public class CloudModel {
         return "";
     }
 
+    /**
+     * Native structured tool-calling (JARVIS-ROADMAP #2), OpenAI-compatible providers only: send the prompt WITH
+     * the tool schemas and return the RAW response body, so the caller runs {@link ToolSchema#parseToolCall} on
+     * it. Returns "" when the provider isn't OpenAI-shaped, has no key, or the call fails - the caller then falls
+     * back to the text planner. Reuses the multi-key rotation exactly like {@link #ask}.
+     */
+    public String askWithTools(String prompt, String toolsJson) {
+        if (!hasKey() || gemini || anthropic) return "";
+        if (toolsJson == null || toolsJson.isBlank() || toolsJson.equals("[]")) return "";
+        int n = keys().size();
+        int tries = Math.min(n, MAX_TRIES_PER_CALL);
+        for (int attempt = 0; attempt < tries; attempt++) {
+            try {
+                JsonObject body = new JsonObject();
+                body.addProperty("model", model);
+                body.addProperty("temperature", 0);
+                JsonObject msg = new JsonObject();
+                msg.addProperty("role", "user");
+                msg.addProperty("content", prompt);
+                JsonArray messages = new JsonArray(); messages.add(msg);
+                body.add("messages", messages);
+                body.add("tools", JsonParser.parseString(toolsJson));
+                body.addProperty("tool_choice", "auto");
+                HttpRequest.Builder b = HttpRequest.newBuilder()
+                        .uri(URI.create(url))
+                        .timeout(Duration.ofSeconds(30))
+                        .header("Content-Type", "application/json")
+                        .header("Authorization", "Bearer " + key())
+                        .POST(HttpRequest.BodyPublishers.ofString(GSON.toJson(body)));
+                HttpResponse<String> res = Kavach.I.callApi(http, b.build(), HttpResponse.BodyHandlers.ofString());
+                if (res.statusCode() == 429) {
+                    keyIdx.incrementAndGet();
+                    if (attempt < tries - 1) continue;
+                    if (tries >= n) cooldownUntil = System.currentTimeMillis() + retryAfterMs(res);
+                    return "";
+                }
+                if (res.statusCode() != 200) return "";
+                return res.body();
+            } catch (Exception e) {
+                return "";
+            }
+        }
+        return "";
+    }
+
     private String extractOpenAIDelta(String json) {
         try {
             JsonObject root = JsonParser.parseString(json).getAsJsonObject();

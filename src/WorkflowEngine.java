@@ -140,6 +140,54 @@ public class WorkflowEngine {
         return StepStatus.OK;
     }
 
+    /**
+     * U5 - run a group of INDEPENDENT, read-only (SAFE) steps concurrently. Only the tool.run() calls (the slow
+     * I/O) race, on a small daemon pool; EVERY mutation of ctx/journal/results happens sequentially on this thread
+     * afterwards, so no shared state is ever written from two threads. The caller guarantees each step is SAFE
+     * (no Gate needed) and carries no ${n} reference (so no cross-step substitution) - which is why this is sound
+     * where general parallel execution is not. Returns OK only if every step succeeded, else FAILED (or STOPPED).
+     * Pre-assigned indices {@code idx} key the results in order, matching what a sequential run would have used.
+     */
+    public StepStatus runParallelGroup(java.util.List<Step> group, RunContext ctx, Journal journal, int[] idx) {
+        if (SpeakStream.cancelled()) { lastError = "stopped"; return StepStatus.STOPPED; }
+        Map<Integer, String> results = ctx.results();
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(
+            Math.min(group.size(), 4), r -> { Thread t = new Thread(r, "vyom-parallel-tool"); t.setDaemon(true); return t; });
+        try {
+            // 1) fire the read-only tool calls concurrently (independent args, so no fill/substitution)
+            java.util.List<java.util.concurrent.Future<ToolResult>> futs = new java.util.ArrayList<>();
+            for (Step s : group) {
+                Tool tool = registry.get(s.tool());
+                futs.add(pool.submit(() -> {
+                    try { return tool == null ? ToolResult.fail("unknown tool: " + s.tool()) : tool.run(s.args()); }
+                    catch (Exception e) { return ToolResult.fail(String.valueOf(e.getMessage())); }
+                }));
+            }
+            // 2) merge outcomes SEQUENTIALLY on this thread - ctx/journal/results touched by one thread only
+            StepStatus agg = StepStatus.OK;
+            for (int i = 0; i < group.size(); i++) {
+                Step s = group.get(i); int n = idx[i];
+                ToolResult r; try { r = futs.get(i).get(); } catch (Exception e) { r = ToolResult.fail(String.valueOf(e)); }
+                if (r != null && r.ok()) {
+                    results.put(n, r.output());
+                    journal.record(n, s.tool(), "DONE", r.output());
+                    ctx.record(s.tool(), s.args(), true, r.output());
+                    System.out.println("  step " + n + " ok (parallel) - " + r.output());
+                } else {
+                    String err = (r == null || r.error() == null) ? "" : r.error();
+                    lastError = err;
+                    journal.record(n, s.tool(), "FAILED", null);
+                    ctx.record(s.tool(), s.args(), false, err);
+                    System.out.println("  step " + n + " FAILED (parallel) - " + err);
+                    if (agg == StepStatus.OK) agg = StepStatus.FAILED;
+                }
+            }
+            return agg;
+        } finally {
+            pool.shutdown();
+        }
+    }
+
     private static Step fill(Step step, Map<Integer, String> results) {
         Map<String, Object> args = new LinkedHashMap<>();
         for (Map.Entry<String, Object> e : step.args().entrySet()) {
