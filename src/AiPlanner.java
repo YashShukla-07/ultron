@@ -264,6 +264,10 @@ public class AiPlanner {
                 + "play from YouTube; 'jot this into notes.txt' means write a file. Map meaning -> tool, then fill "
                 + "its arguments. Only fall back to the ask tool when no tool actually fits.\n\n"
                 + "Available tools:\n" + catalog + "\n"
+                + (FileAccess.accessibleFolders().isBlank() ? "" :
+                   "For any file/directory tool (fs.read, fs.list, fs.find, fs.write), use REAL paths under these "
+                 + "accessible folders - the FIRST one is the current project - and NEVER guess or invent a path:\n  "
+                 + FileAccess.accessibleFolders() + "\n\n")
                 + memory.forPrompt(goal, 8)
                 + lessons.forPrompt(goal, 6)
                 + playbook.forPrompt(goal, 4)

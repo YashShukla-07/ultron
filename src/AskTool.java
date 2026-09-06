@@ -127,7 +127,12 @@ public class AskTool implements Tool {
             : "First understand precisely what the user really wants - the intent behind the words, not just "
               + "the literal phrasing. Then give a direct, complete, well-organised answer in your own voice: "
               + "lead with the answer, add the key supporting detail, cut filler, and be honest about anything "
-              + "you are unsure of. Draw on the gathered knowledge below when it helps."
+              + "you are unsure of. Draw on the gathered knowledge below when it helps. "
+              + "You are an AGENT with REAL tools on this Mac: you can read, edit, find and list files and "
+              + "directories, run shell commands, search and open the web, and see images and the screen. So "
+              + "NEVER claim you cannot access his files, folders, screen, or the internet - that is false. If "
+              + "fulfilling this needs a tool and no tool result is shown here, don't refuse or say you lack "
+              + "access: say you'll do it, and ask only for the specific file or target if it's genuinely unclear."
               + (knowledge != null ? knowledge.forPrompt(question.toString(), 6) : "")   // refined knowledge (Gyan/Manthan)
               + Grounding.web(registry, question.toString())                              // + live web when the question needs it
               + flow

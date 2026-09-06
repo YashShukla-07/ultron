@@ -57,6 +57,7 @@ public class Tests {
         habits_detectsRecurringGoals();
         embeddings_cosine();
         appdirs_atomicWrite();
+        fileaccess_rootsAndPlannerHint();
 
         System.out.println("\n" + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
@@ -685,6 +686,21 @@ public class Tests {
                 && FastRouter.isMemoryStatement("my flight is at 6, remember that")
                 && !FastRouter.isMemoryStatement("open safari")
                 && !FastRouter.isMemoryStatement("what did i ask you to remember"));
+    }
+
+    // ---- FileAccess: the project (cwd) is reachable, and its roots are exposed to the planner ----
+    private static void fileaccess_rootsAndPlannerHint() {
+        FileAccess fa = new FileAccess();
+        String cwd = java.nio.file.Paths.get(System.getProperty("user.dir")).toAbsolutePath().normalize().toString();
+        boolean hasCwd = fa.roots().stream().anyMatch(r -> r.toString().equals(cwd));
+        check("fileaccess: the current project (cwd) is an allowed root", hasCwd);
+        check("fileaccess: accessibleFolders is populated for the planner + names the cwd",
+            !FileAccess.accessibleFolders().isBlank() && FileAccess.accessibleFolders().contains(cwd));
+        // the fix for "the path src isn't a folder": a relative path resolves to the EXISTING match, not the
+        // first allowed root's non-existent one (Tests runs from the project root, which has a real src/).
+        java.nio.file.Path resolvedSrc = fa.resolve("src");
+        check("fileaccess: relative 'src' resolves to the existing project src (not a non-existent root)",
+            resolvedSrc != null && java.nio.file.Files.exists(resolvedSrc) && resolvedSrc.toString().equals(cwd + "/src"));
     }
 
     // ---- U4: native structured tool-calling - schema out, tool_call in (with a name-mapping gotcha) ----
