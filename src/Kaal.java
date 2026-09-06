@@ -224,10 +224,11 @@ public class Kaal {
      * fall straight through to normal handling. Deterministic, instant - no model call.
      */
     public String capture(String message) {
-        Parsed p = parse(message, System.currentTimeMillis());
+        long now = System.currentTimeMillis();                 // ONE clock read - so the spoken "when" matches the parse
+        Parsed p = parse(message, now);
         if (p == null) return null;
-        add(new Intent(p.text, p.dueAt, System.currentTimeMillis(), false));
-        return "Okay - I'll remind you to " + p.text + " " + humanWhen(p.dueAt - System.currentTimeMillis()) + ".";
+        add(new Intent(p.text, p.dueAt, now, false));
+        return "Okay - I'll remind you to " + p.text + " " + humanWhen(p.dueAt - now) + ".";
     }
 
     private synchronized void add(Intent i) {

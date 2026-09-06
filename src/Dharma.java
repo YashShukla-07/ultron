@@ -21,10 +21,15 @@ public class Dharma {
     /** the value a proposed action would sit against. */
     public enum Value { HONESTY, LOYALTY, HUMILITY }
 
-    /** conscience against HONESTY: the action would deceive, hide, or fake. */
+    /** conscience against HONESTY: the action would deceive, hide, or fake. Inflected forms are listed explicitly
+     *  because {@link Words} matches on WORD boundaries (which correctly excludes "lie" inside "believe" but would
+     *  also miss "lies"/"lying"), so the conscience must name the forms it should catch. */
     private static final List<String> DISHONEST = List.of(
-        "lie", "lie to", "deceive", "mislead", "fake", "forge", "fabricate", "falsify", "cover up",
-        "cover it up", "make up a", "trick", "spoof", "impersonate", "pass it off");
+        "lie", "lie to", "lies", "lies to", "lied", "lying", "lying to",
+        "deceive", "deceives", "deceiving", "mislead", "misleads", "misleading",
+        "fake", "faking", "forge", "forging", "fabricate", "fabricates", "fabricating",
+        "falsify", "falsifies", "falsifying", "cover up", "cover it up", "covering up",
+        "make up a", "made up", "trick", "tricking", "spoof", "impersonate", "impersonating", "pass it off");
     /** conscience against LOYALTY: the action would go against Yash or behind his back. */
     private static final List<String> DISLOYAL = List.of(
         "behind his back", "behind yash's back", "without telling him", "without telling yash",

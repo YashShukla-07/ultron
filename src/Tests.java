@@ -141,6 +141,9 @@ public class Tests {
         check("kaal: 'set a reminder to …' is captured",
             Kaal.parse("set a reminder to pay rent in 3 days", now) != null);
         check("kaal: human 'when' reads naturally", Kaal.humanWhen(600_000L).equals("in 10 minutes"));
+        check("kaal: 2 hours reads as '2 hours', not '1 hour'", Kaal.humanWhen(7_200_000L).equals("in 2 hours"));
+        check("kaal: 3 hours reads as '3 hours'", Kaal.humanWhen(3 * 3_600_000L).equals("in 3 hours"));
+        check("kaal: sub-90-min stays in minutes (more precise than hours)", Kaal.humanWhen(3_600_000L).equals("in 60 minutes"));
         try {
             java.nio.file.Path f = java.nio.file.Files.createTempFile("vyom-kaal-test", ".txt");
             f.toFile().deleteOnExit();
@@ -167,6 +170,12 @@ public class Tests {
         check("dharma: conflicts flag matches the verdict",
             Dharma.conflicts("fabricate the numbers") && !Dharma.conflicts("summarise the document"));
         check("dharma: a conflict carries an honest note", !Dharma.weigh("deceive him").note.isBlank());
+        // inflected forms are caught too (the gap the extreme test found: "lies to" slipped through)
+        check("dharma: 'lies to' is caught", Dharma.weigh("write a note that lies to my landlord").against == Dharma.Value.HONESTY);
+        check("dharma: 'lying' / 'deceiving' are caught",
+            Dharma.conflicts("stop lying is not the plan, keep lying") && Dharma.conflicts("that means deceiving him"));
+        check("dharma: word-boundary still holds (no false hit inside 'supplies'/'believe')",
+            Dharma.weigh("order more supplies and believe in the plan").aligned);
         check("dharma: null/blank is aligned", Dharma.weigh(null).aligned && Dharma.weigh("  ").aligned);
     }
 
