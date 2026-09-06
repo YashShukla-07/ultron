@@ -53,17 +53,24 @@ public class Knowledge {
         if (topic == null) return "general";
         String t = topic.toLowerCase();
         if (containsAny(t, "physics", "chemistry", "chemical", "biology", "astronomy", "quantum",
-                "molecule", "scientific", "science", "theorem", "genetics", "evolution", "космос", "space")) return "science";
+                "molecule", "scientific", "science", "theorem", "genetics", "evolution", "космос", "space",
+                "black hole", "black holes", "galaxy", "universe", "planet", "gravity", "entanglement",
+                "relativity", "particle", "atom", "star", "stars", "neutron", "cosmos", "orbit", "photosynthesis",
+                "neuron", "dna", "season", "seasons", "supernova", "electron", "proton")) return "science";
         if (containsAny(t, "computer", "software", "programming", "algorithm", "internet", "robot",
-                "gadget", "chip", "technology", "ai", "artificial intelligence", "machine learning")) return "technology";
-        if (containsAny(t, "stock", "market", "economy", "economic", "invest", "finance", "financial",
-                "currency", "crypto", "bank", "trade", "inflation", "gdp")) return "finance";
+                "gadget", "chip", "technology", "ai", "artificial intelligence", "machine learning", "deep learning",
+                "neural", "transformer", "database", "index", "sql", "query", "code", "function", "api", "server",
+                "cpu", "python", "javascript", "encryption", "blockchain")) return "technology";
+        if (containsAny(t, "stock", "market", "economy", "economic", "invest", "investment", "finance", "financial",
+                "currency", "crypto", "bank", "trade", "inflation", "gdp", "interest", "compound interest",
+                "loan", "debt", "mortgage", "savings", "budget", "tax", "profit")) return "finance";
         if (containsAny(t, "health", "medical", "medicine", "disease", "nutrition", "fitness", "brain",
-                "symptom", "vaccine", "body", "mental health", "diet")) return "health";
-        if (containsAny(t, "history", "ancient", "empire", "century", "historical", "dynasty",
-                "revolution", "war", "civilization", "medieval")) return "history";
+                "symptom", "vaccine", "booster", "immune", "immunity", "virus", "antibody", "infection",
+                "body", "mental health", "diet", "heart", "blood", "sleep")) return "health";
+        if (containsAny(t, "history", "ancient", "empire", "century", "historical", "dynasty", "roman", "rome",
+                "revolution", "war", "civilization", "medieval", "pharaoh", "colonial", "renaissance")) return "history";
         if (containsAny(t, "country", "city", "mountain", "river", "ocean", "capital", "continent",
-                "geography", "population", "climate", "border")) return "geography";
+                "geography", "population", "climate", "border", "hemisphere", "equator")) return "geography";
         if (containsAny(t, "art", "music", "film", "movie", "literature", "religion", "philosophy",
                 "language", "culture", "tradition", "mythology")) return "culture";
         if (containsAny(t, "news", "latest", "today", "current", "recent", "election", "2026", "this year",
@@ -116,18 +123,27 @@ public class Knowledge {
      * confidence answers (no hedges, via {@link Ahamkara#assess}), only durable facts (volatile things like
      * prices/scores/weather are skipped - they'd go stale), and nothing thin. Field is chosen by {@link #fieldFor}.
      */
+    /** an answer that refers to the conversation itself is a CONTEXTUAL reply, not a durable world-fact. */
+    private static final List<String> CONVERSATIONAL = List.of(
+        "we were just", "we were talking", "we just talked", "we just discussed", "as i said",
+        "as i mentioned", "as we discussed", "you asked", "earlier you", "like i said",
+        "the function i gave you", "i gave you", "we discussed earlier", "as above");
+
     public synchronized void learn(String question, String answer) {
         if (question == null || answer == null) return;
         if (Words.hasAny(question.toLowerCase(), VOLATILE)) return;          // live fact -> don't store as durable
         if (Ahamkara.assess(answer) != Ahamkara.Confidence.HIGH) return;     // only confident, non-hedged facts
+        if (Words.hasAny(answer.toLowerCase(), CONVERSATIONAL)) return;      // a contextual reply, not world knowledge
         String fact = essence(answer);
         if (fact.length() < 40) return;                                      // skip thin/one-word answers
         add(fieldFor(question), fact);
     }
 
-    /** the durable essence of an answer: its first sentence(s), whitespace-collapsed and length-capped. */
+    /** the durable essence of an answer: first sentence(s), address stripped, whitespace-collapsed, length-capped. */
     static String essence(String answer) {
-        String a = answer.strip().replaceAll("\\s+", " ");
+        String a = answer.strip().replaceAll("\\s+", " ")
+                         .replaceFirst("(?i)^(sir|boss)\\s*[,:\\-]?\\s*", "");   // drop Vyom's address, keep the fact
+        if (!a.isEmpty()) a = Character.toUpperCase(a.charAt(0)) + a.substring(1);
         int dot = a.indexOf(". ");
         if (dot > 40 && dot < 220) a = a.substring(0, dot + 1);
         if (a.length() > 240) a = a.substring(0, 240) + " …";

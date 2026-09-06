@@ -259,6 +259,15 @@ public class Tests {
             check("knowledge: learn skips volatile (price) facts", kb2.size() == 1);
             kb2.learn("how do black holes form", "I'm not sure, I couldn't find a clear answer.");
             check("knowledge: learn skips hedged/low-confidence answers", kb2.size() == 1);
+            kb2.learn("what were we talking about", "Sir, we were just talking about prime numbers and how to speed them up.");
+            check("knowledge: learn skips conversational/contextual replies", kb2.size() == 1);
+            // richer field routing (was dumping most into 'general')
+            check("knowledge: black hole -> science", Knowledge.fieldFor("how do black holes form").equals("science"));
+            check("knowledge: compound interest -> finance", Knowledge.fieldFor("how does compound interest work").equals("finance"));
+            check("knowledge: database index -> technology", Knowledge.fieldFor("what makes a good database index").equals("technology"));
+            check("knowledge: roman empire -> history", Knowledge.fieldFor("history of the roman empire").equals("history"));
+            check("knowledge: immune system -> health", Knowledge.fieldFor("how does the immune system fight a virus").equals("health"));
+            check("knowledge: essence strips the address", Knowledge.essence("Sir, Paris is the capital of France and a major city.").startsWith("Paris"));
         } catch (Exception e) { check("knowledge: no exception (" + e + ")", false); }
     }
     private static void gyan_parsesFacts() {
