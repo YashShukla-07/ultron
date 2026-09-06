@@ -91,9 +91,8 @@ public class VyomCore {
                 .addCloud(CloudModel.geminiOf("gemini-3.5-lite", "gemini-3.5-flash-lite"))
                 .addCloud(CloudModel.geminiOf("gemini-3.1-lite", "gemini-3.1-flash-lite"))
                 .addCloud(CloudModel.geminiOf("gemini-3-flash", "gemini-3-flash-preview"))
-                .addCloud(CloudModel.geminiOf("gemini-2.5", "gemini-2.5-flash"))
-                .addCloud(CloudModel.geminiOf("gemini-2.5-lite", "gemini-2.5-flash-lite"))
-                .addCloud(CloudModel.geminiOf("gemini-2.5-pro", "gemini-2.5-pro"))
+                // (gemini-2.5-flash / -lite / -pro removed Sept 2026: Google returns 404 "no longer available
+                //  to new users - use gemini-3.x" for the 2.5 family, so keeping them only wasted a round-trip.)
                 .addCloud(CloudModel.geminiOf("gemini-3.1-pro", "gemini-3.1-pro-preview"))
                 .addCloud(CloudModel.geminiOf("gemini-flash", "gemini-flash-latest"))
                 .addCloud(CloudModel.geminiOf("gemma4", "gemma-4-31b-it"))
@@ -142,15 +141,12 @@ public class VyomCore {
                 .addCloud(CloudModel.hfOf("hf-qwen-coder", "Qwen/Qwen2.5-Coder-32B-Instruct"))
                 .addCloud(CloudModel.hfOf("hf-qwen3-coder", "Qwen/Qwen3-Coder-480B-A35B-Instruct"))
                 .addCloud(CloudModel.hfOf("hf-kimi-code", "moonshotai/Kimi-K2.7-Code"))
-                .addCloud(CloudModel.hfOf("hf-lunaris", "Sao10K/L3-8B-Lunaris-v1"))
-                // ===== Cloudflare Workers AI (CF_API_KEY + CF_ACCOUNT_ID): free 10k neurons/day. QwQ (math),
-                // R1-distill (reasoning), Qwen-Coder (code), Nemotron/Llama-4/Mistral-Small (general). =====
-                .addCloud(CloudModel.cfOf("cf-qwq", "@cf/qwen/qwq-32b"))
-                .addCloud(CloudModel.cfOf("cf-r1-distill", "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b"))
-                .addCloud(CloudModel.cfOf("cf-qwen-coder", "@cf/qwen/qwen2.5-coder-32b-instruct"))
-                .addCloud(CloudModel.cfOf("cf-nemotron", "@cf/nvidia/nemotron-3-120b-a12b"))
-                .addCloud(CloudModel.cfOf("cf-llama4-scout", "@cf/meta/llama-4-scout-17b-16e-instruct"))
-                .addCloud(CloudModel.cfOf("cf-mistral-small", "@cf/mistralai/mistral-small-3.1-24b-instruct"));
+                .addCloud(CloudModel.hfOf("hf-lunaris", "Sao10K/L3-8B-Lunaris-v1"));
+                // Cloudflare Workers AI removed Sept 2026: the OpenAI-compatible path
+                // (/ai/v1/chat/completions) now returns 410 Gone, and the only working path (/ai/run/{model})
+                // returns a non-OpenAI {"result":{...}} shape the generic client can't parse. It was 405/410-ing
+                // ~6-12x per answer for six models; the roster (Groq/Mistral/Gemini/OpenRouter/NVIDIA/HF) is
+                // more than deep enough without it. Re-add via a CF-specific request/response path if wanted.
 
         // Prahari: background health watchdog. Advises the router only; safe defaults until its
         // first check, and the answer path (incl. local/14B) works even if it never runs.

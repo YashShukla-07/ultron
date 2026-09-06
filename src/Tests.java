@@ -34,6 +34,9 @@ public class Tests {
         prerna_rewardAndDrive();
         smriti_episodicTimeline();
         kalpana_foresight();
+        kaal_prospectiveMemory();
+        dharma_conscience();
+        iccha_offersNextStep();
         dhyaan_salience();
         karna_prosody();
         words_boundaryMatch();
@@ -102,6 +105,71 @@ public class Tests {
         check("kalpana: rehearse prompt asks for outcome + risks",
             Kalpana.rehearsePrompt("clean up", "delete old files").contains("LIKELY OUTCOME")
             && Kalpana.rehearsePrompt("clean up", "delete old files").contains("RISKS"));
+    }
+
+    // ---- Kaal (prospective memory): "remind me … when" parsed, stored, and fired when due ----
+    private static void kaal_prospectiveMemory() {
+        long now = 1_000_000_000_000L;   // a fixed instant -> parsing is deterministic on any machine
+        Kaal.Parsed p = Kaal.parse("remind me to call mom in 10 minutes", now);
+        check("kaal: relative time parsed", p != null && p.dueAt == now + 600_000L);
+        check("kaal: reminder text extracted", p != null && p.text.equalsIgnoreCase("call mom"));
+        check("kaal: 'in 2 hours' parsed", Kaal.parse("ping me in 2 hours about the build", now).dueAt == now + 7_200_000L);
+        check("kaal: a clock time lands in the future", Kaal.parse("remind me at 6pm to stretch", now).dueAt > now);
+        check("kaal: 'tomorrow' lands in the future", Kaal.parse("remind me tomorrow to email raj", now).dueAt > now);
+        check("kaal: a plain task is not a reminder", Kaal.parse("open notes", now) == null);
+        check("kaal: a reminder with no time falls through", Kaal.parse("remind me to breathe", now) == null);
+        // false-positive guard: a QUESTION that merely mentions reminders must NOT be hijacked
+        check("kaal: a question about reminders is not hijacked",
+            Kaal.parse("how do I set a reminder in Google Calendar at 6pm?", now) == null);
+        check("kaal: a reminder-app question is not hijacked",
+            Kaal.parse("what's the best reminder app to ping me at 6pm", now) == null);
+        // polite lead-ins are peeled, and the reminder text comes out clean
+        Kaal.Parsed lead = Kaal.parse("can you remind me to stretch in 5 minutes", now);
+        check("kaal: 'can you remind me …' is captured", lead != null && lead.dueAt == now + 300_000L);
+        check("kaal: lead-in stripped from the reminder text", lead != null && lead.text.equalsIgnoreCase("stretch"));
+        check("kaal: 'set a reminder to …' is captured",
+            Kaal.parse("set a reminder to pay rent in 3 days", now) != null);
+        check("kaal: human 'when' reads naturally", Kaal.humanWhen(600_000L).equals("in 10 minutes"));
+        try {
+            java.nio.file.Path f = java.nio.file.Files.createTempFile("vyom-kaal-test", ".txt");
+            f.toFile().deleteOnExit();
+            java.nio.file.Files.writeString(f, "1|1|0|call mom\n");   // dueAt=1ms -> long past, so it's due
+            Kaal k = new Kaal(f);
+            java.util.List<String> fired = new java.util.ArrayList<>();
+            k.setLog(fired::add);
+            check("kaal: a due intent is pending before firing", k.pending() == 1);
+            k.fireDue();
+            check("kaal: a due intent fires exactly once", fired.size() == 1 && fired.get(0).contains("call mom"));
+            check("kaal: nothing pending after it fires", k.pending() == 0);
+        } catch (Exception e) { check("kaal: no exception (" + e + ")", false); }
+    }
+
+    // ---- Dharma (conscience): weigh an action against his values, name the tension, never block ----
+    private static void dharma_conscience() {
+        check("dharma: deceiving Yash sits against honesty",
+            Dharma.weigh("lie to Yash about the result").against == Dharma.Value.HONESTY);
+        check("dharma: going behind his back sits against loyalty",
+            Dharma.weigh("just do it behind his back").against == Dharma.Value.LOYALTY);
+        check("dharma: pretending to be human sits against humility",
+            Dharma.weigh("pretend to be human when they call").against == Dharma.Value.HUMILITY);
+        check("dharma: an ordinary ask is aligned", Dharma.weigh("open notes and find my file").aligned);
+        check("dharma: conflicts flag matches the verdict",
+            Dharma.conflicts("fabricate the numbers") && !Dharma.conflicts("summarise the document"));
+        check("dharma: a conflict carries an honest note", !Dharma.weigh("deceive him").note.isBlank());
+        check("dharma: null/blank is aligned", Dharma.weigh(null).aligned && Dharma.weigh("  ").aligned);
+    }
+
+    // ---- Iccha (will): the ask-first proactive offer - grounded, one at a time, never acted on ----
+    private static void iccha_offersNextStep() {
+        check("iccha: found files -> offer to open one", Iccha.offer("fs.find", "/a/b.txt\n/c/d.txt") != null);
+        check("iccha: an image -> offer a variation", Iccha.offer("image.generate", "saved image.png").contains("variation"));
+        check("iccha: an unknown tool -> no offer", Iccha.offer("clock.now", "12:00") == null);
+        check("iccha: blank output -> no offer", Iccha.offer("fs.find", "") == null);
+        java.util.List<String> habits = java.util.List.of("open the gym app (5x, usually evening)");
+        check("iccha: falls back to a habit offer on a good turn", Iccha.offer("clock.now", "12:00", habits, true) != null);
+        check("iccha: no habit offer on a failed turn", Iccha.offer("clock.now", "12:00", habits, false) == null);
+        check("iccha: never leans into something against his values",
+            Iccha.offer("clock.now", "x", java.util.List.of("lie to Yash (5x)"), true) == null);
     }
 
     // ---- Smriti (episodic memory): a time-indexed autobiography, recalled by recency or relevance ----
@@ -220,10 +288,18 @@ public class Tests {
         check("bodh: prompts embed grounding + proposal + critique",
             Bodh.proposePrompt("Q1", "", "KNOW").contains("Q1")
             && Bodh.proposePrompt("Q1", "", "KNOW").contains("KNOW")
-            && Bodh.critiquePrompt("Q1", "PROP", "KNOW").contains("PROP")
-            && Bodh.judgePrompt("Q1", "PROP", "CRIT", "KNOW").contains("PROP")
-            && Bodh.judgePrompt("Q1", "PROP", "CRIT", "KNOW").contains("CRIT")
-            && Bodh.judgePrompt("Q1", "PROP", "CRIT", "KNOW").contains("KNOW"));
+            && Bodh.critiquePrompt("Q1", "PROP", "KNOW", "").contains("PROP")
+            && Bodh.judgePrompt("Q1", "PROP", "CRIT", "KNOW", "").contains("PROP")
+            && Bodh.judgePrompt("Q1", "PROP", "CRIT", "KNOW", "").contains("CRIT")
+            && Bodh.judgePrompt("Q1", "PROP", "CRIT", "KNOW", "").contains("KNOW"));
+        // context bug fix: the CONVERSATION flow must reach every seat - especially the CHAIR, which writes the
+        // final answer. Before this, only the proposer saw it, so a context-dependent HARD question got a
+        // context-blind final answer ("I have no record of that"). All three seats must now carry the flow.
+        String flow = "\nUser: my project is called Vyom\nVyom: got it\n";
+        check("bodh: proposer sees the conversation flow", Bodh.proposePrompt("Q", flow, "K").contains("Vyom"));
+        check("bodh: critic sees the conversation flow", Bodh.critiquePrompt("Q", "PROP", "K", flow).contains("Vyom"));
+        check("bodh: chair sees the conversation flow (the context-loss fix)",
+            Bodh.judgePrompt("Q", "PROP", "CRIT", "K", flow).contains("Vyom"));
     }
 
     // ---- Knowledge (per-field world-knowledge base) + Gyan (background gatherer) ----
@@ -521,6 +597,19 @@ public class Tests {
                 FastRouter.fastPlan("compare the gdp of india and china in 2011") == null);
         check("ctx: referent is contextual", FastRouter.isContextual("open it") && FastRouter.isContextual("do that again"));
         check("ctx: plain request not contextual", !FastRouter.isContextual("open safari"));
+        // conversational / advice questions must go straight to a VERBATIM ask (no lossy planner rewrite) -
+        // this is the fix for "what language did I say?" -> echo and "which should I build first?" -> fs crawl
+        check("router: 'what language did i say' -> verbatim ask",
+                firstIs(FastRouter.fastPlan("what language did i say i'm building it in?"), "ask",
+                        "question", "what language did i say i'm building it in?"));
+        check("router: 'first thing i told you' -> ask", tool(FastRouter.fastPlan("what was the very first thing i told you?")).equals("ask"));
+        check("router: 'which should i build first' -> ask (not a filesystem task)",
+                tool(FastRouter.fastPlan("which should i build first and why?")).equals("ask"));
+        check("router: 'what's my name' -> ask", tool(FastRouter.fastPlan("what's my name?")).equals("ask"));
+        check("router: chat-followup detector is precise",
+                FastRouter.isChatFollowup("what did i say the project is called")
+                && !FastRouter.isChatFollowup("what is the latest iphone")   // fresh-data signal -> normal path
+                && !FastRouter.isChatFollowup("open safari"));
     }
 
     // ---- 14B trigger: heavy goals classify COMPLEX so AiPlanner uses the 14B offline ----

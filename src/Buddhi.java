@@ -30,8 +30,13 @@ public class Buddhi {
     public final Prerna prerna;         // प्रेरणा - reward/drive: outcomes reinforce, and his hunger to improve
     public final Smriti smriti;         // स्मृति - episodic memory: a time-indexed autobiography of what happened
     public final Kalpana kalpana;       // कल्पना - imagination: foresee an action's outcome/risk before doing it
+    public final Kaal kaal;             // काल - prospective memory: holds a future intention and fires it when due
     public final Gyan gyan;             // background gatherer (fills Knowledge; prioritises Ahamkara's gaps, driven by Prerna)
     public final Manthan manthan;       // background refiner (churns Knowledge, consolidates Memory)
+
+    // Dharma (धर्म - conscience) and Iccha (इच्छा - will) are pure + static faculties (no state to own): the
+    // answer/action path calls Dharma.weigh to check an action against his values, and Iccha.offer to form an
+    // ask-first "want me to?" suggestion. They live beside the mind rather than inside it.
 
     /**
      * Build the mind. Bodh and Gyan only USE the registry (web.search) at runtime, so an as-yet-empty
@@ -46,6 +51,7 @@ public class Buddhi {
         this.prerna    = new Prerna();
         this.smriti    = new Smriti();
         this.kalpana   = new Kalpana(router);
+        this.kaal      = new Kaal();
         this.manthan   = new Manthan(memory, habits, router, playbook, bodh, knowledge, atma);   // Manthan matures Atma over time
         this.gyan      = new Gyan(registry, router, knowledge, ahamkara, prerna);   // gaps + Prerna's drive steer how hard Gyan grinds
     }
@@ -56,18 +62,22 @@ public class Buddhi {
     /** Manas: read how the user feels, so the reply's tone can adapt (neutral/frustrated/urgent/…). */
     public Manas.Mood feel(String message) { return Manas.read(message); }
 
-    /** start the mind's background daemons (gatherer + refiner). Idempotent. */
-    public void start() { manthan.start(); gyan.start(); }
+    /** Dharma: weigh a proposed action against his values (conscience) - "is this true to who I am?". */
+    public Dharma.Verdict conscience(String action) { return Dharma.weigh(action); }
+
+    /** start the mind's background daemons (gatherer + refiner + the prospective-memory alarm). Idempotent. */
+    public void start() { manthan.start(); gyan.start(); kaal.start(); }
 
     /** stop the background daemons cleanly (on app close). Idempotent + swallow-safe. */
     public void stop() {
         try { manthan.stop(); } catch (Throwable ignore) {}
         try { gyan.stop(); }   catch (Throwable ignore) {}
+        try { kaal.stop(); }   catch (Throwable ignore) {}
         try { chetana.clear(); } catch (Throwable ignore) {}   // let the working awareness go when the mind rests
     }
 
-    /** route the mind's background notices (consolidation, gathering, wins) to one log sink (e.g. the HUD). */
-    public void setLog(Consumer<String> log) { manthan.setLog(log); gyan.setLog(log); prerna.setLog(log); }
+    /** route the mind's background notices (consolidation, gathering, wins, fired reminders) to one log sink. */
+    public void setLog(Consumer<String> log) { manthan.setLog(log); gyan.setLog(log); prerna.setLog(log); kaal.setLog(log); }
 
     /** one-line read of the whole mind's live state, for the HUD / status. */
     public String mindSummary() {
@@ -75,7 +85,8 @@ public class Buddhi {
         return chetana.summary()
              + (mulling > 1 ? " (mulling " + mulling + ")" : "")   // depth of the stream of consciousness
              + "  ·  " + prerna.summary() + "  ·  " + ahamkara.selfSummary()
-             + (smriti.size() > 0 ? "  ·  " + smriti.size() + " memories" : "");
+             + (smriti.size() > 0 ? "  ·  " + smriti.size() + " memories" : "")
+             + (kaal.pending() > 0 ? "  ·  " + kaal.pending() + " reminder" + (kaal.pending() == 1 ? "" : "s") : "");
     }
 
     /** the user is active on this turn: defer the mind's background work. */

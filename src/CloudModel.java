@@ -29,6 +29,15 @@ public class CloudModel {
     private static final long DEFAULT_COOLDOWN_MS = 15_000;   // when the provider gives no Retry-After
     private static final long MAX_COOLDOWN_MS     = 60_000;   // never bench a model longer than this
 
+    // Multi-key rotation: the same provider can be given SEVERAL keys - envKey plus envKey+"2", "3", … "40"
+    // (e.g. MISTRAL_API_KEY, MISTRAL_API_KEY2, … MISTRAL_API_KEY40) - so the same model gets N× the free quota.
+    // Stack as many as 40 on the experts / important providers (Mistral, Gemini, Groq, OpenRouter) to keep the
+    // debate seats fed under load. On a 429, ask() rotates to the next key and RETRIES immediately; only when
+    // EVERY key is throttled does the model get benched (cooldownUntil). One key -> exactly as before. Lazy.
+    private static final int MAX_KEYS = 40;
+    private volatile java.util.List<String> keyPool;   // null until first resolved
+    private volatile int keyIdx = 0;                    // round-robin cursor into keyPool
+
     private CloudModel(String name, String envKey, String url, String model, boolean gemini) {
         this(name, envKey, url, model, gemini, false);
     }
@@ -175,12 +184,37 @@ public class CloudModel {
             "gemini-3.6-flash", true);
     }
 
-    private String key() { return Env.get(envKey); }
-
-    public boolean hasKey() {
-        String k = key();
-        return k != null && !k.isBlank();
+    /** the key pool for this provider: envKey, then envKey+"2".."9" - every non-blank one. Resolved once. */
+    private java.util.List<String> keys() {
+        java.util.List<String> ks = keyPool;
+        if (ks == null) {
+            synchronized (this) {
+                if (keyPool == null) {
+                    java.util.List<String> found = new java.util.ArrayList<>();
+                    String base = Env.get(envKey);
+                    if (base != null && !base.isBlank()) found.add(base.strip());
+                    for (int i = 2; i <= MAX_KEYS; i++) {                 // MISTRAL_API_KEY2 … MISTRAL_API_KEY9
+                        String k = Env.get(envKey + i);
+                        if (k != null && !k.isBlank() && !found.contains(k.strip())) found.add(k.strip());
+                    }
+                    keyPool = found;
+                }
+                ks = keyPool;
+            }
+        }
+        return ks;
     }
+
+    /** the key currently in play (rotates on 429). Null when the provider has no key at all. */
+    private String key() {
+        java.util.List<String> ks = keys();
+        return ks.isEmpty() ? null : ks.get(Math.floorMod(keyIdx, ks.size()));
+    }
+
+    /** how many keys back this model - so callers/tests can see the rotation depth. */
+    public int keyCount() { return keys().size(); }
+
+    public boolean hasKey() { return !keys().isEmpty(); }
 
     /** Selectable right now? Keyed AND not inside a rate-limit cooldown window. */
     public boolean available() { return hasKey() && System.currentTimeMillis() >= cooldownUntil; }
@@ -190,6 +224,10 @@ public class CloudModel {
 
     public String ask(String prompt) {
         if (!hasKey()) return "";
+        int n = keys().size();
+        // Try the current key; on 429 rotate to the next key and retry immediately. Only when every key is
+        // throttled do we bench the model. One key -> the loop runs once and behaves exactly as before.
+        for (int attempt = 0; attempt < n; attempt++) {
         try {
             JsonObject body = new JsonObject();
             String reqUrl = url;
@@ -237,9 +275,16 @@ public class CloudModel {
 
             HttpResponse<String> res = Kavach.I.callApi(http, b.build(), HttpResponse.BodyHandlers.ofString());
             if (res.statusCode() == 429) {
+                if (attempt < n - 1) {                             // more keys to try -> rotate + retry now
+                    keyIdx++;
+                    System.out.println("  [" + name + "] key " + (attempt + 1) + "/" + n
+                        + " rate-limited - rotating to key " + (attempt + 2) + "/" + n);
+                    continue;
+                }
                 long ms = retryAfterMs(res);
-                cooldownUntil = System.currentTimeMillis() + ms;   // bench this model so the race skips it
-                System.out.println("  [" + name + "] HTTP 429 rate-limited - cooling down " + (ms / 1000) + "s");
+                cooldownUntil = System.currentTimeMillis() + ms;   // every key throttled -> bench the model
+                System.out.println("  [" + name + "] HTTP 429 rate-limited"
+                    + (n > 1 ? " (all " + n + " keys)" : "") + " - cooling down " + (ms / 1000) + "s");
                 return "";
             }
             if (res.statusCode() != 200) {
@@ -254,6 +299,8 @@ public class CloudModel {
             System.out.println("  [" + name + "] request error: " + e.getMessage());
             return "";
         }
+        }
+        return "";
     }
 
     public boolean supportsOpenAiStream() { return !gemini && !anthropic; }
@@ -261,6 +308,8 @@ public class CloudModel {
     /** SSE chat.completions stream. {@code onPartial} gets the accumulated assistant text. */
     public String askStream(String prompt, java.util.function.Consumer<String> onPartial) {
         if (!hasKey() || !supportsOpenAiStream()) return "";
+        int n = keys().size();
+        for (int attempt = 0; attempt < n; attempt++) {
         try {
             JsonObject body = new JsonObject();
             body.addProperty("model", model);
@@ -280,6 +329,7 @@ public class CloudModel {
             HttpResponse<java.io.InputStream> res = Kavach.I.callApi(http, b.build(),
                     HttpResponse.BodyHandlers.ofInputStream());
             if (res.statusCode() == 429) {
+                if (attempt < n - 1) { keyIdx++; continue; }        // rotate to the next key and retry the stream
                 cooldownUntil = System.currentTimeMillis() + DEFAULT_COOLDOWN_MS;
                 return "";
             }
@@ -304,6 +354,8 @@ public class CloudModel {
         } catch (Exception e) {
             return "";
         }
+        }
+        return "";
     }
 
     private String extractOpenAIDelta(String json) {

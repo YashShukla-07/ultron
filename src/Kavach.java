@@ -41,7 +41,12 @@ public final class Kavach {
         "generativelanguage.googleapis.com",
         "image.pollinations.ai",
         "api.cloudflare.com",
+        // HuggingFace moved its OpenAI-compatible inference to the router host; NVIDIA NIM is a first-party,
+        // keyed provider. Both are wired into the model roster (CloudModel.hfOf / nvidiaOf) and return 200 -
+        // they were only ever blocked here because their hosts were missing from this allowlist.
         "api-inference.huggingface.co",
+        "router.huggingface.co",
+        "integrate.api.nvidia.com",
         // web.search backends (multi-provider fallback chain, all key-free):
         //   api.duckduckgo.com  - Instant Answer JSON (direct factual answers)
         //   lite/html.duck...   - full-text result scraping (lite is the most rate-limit resistant)

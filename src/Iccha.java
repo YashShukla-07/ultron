@@ -1,0 +1,60 @@
+import java.util.List;
+
+/**
+ * Iccha (इच्छा - "will / wish") - Vyom's volition, in the SAFE form Yash chose: not an agent that acts
+ * unprompted (that is the dangerous leap - an assistant should not decide on its own to change your files or
+ * send things), but one that forms a wish about the useful next step and OFFERS it - "here's what I could do
+ * next, want me to?". The initiative is his; the decision stays Yash's. It's the difference between a tool that
+ * waits and a mind that leans forward, without ever crossing into acting behind your back.
+ *
+ * It is the one home for every proactive offer, replacing the scattered next-step hints. Grounded and
+ * model-free by design: it only ever offers something concrete that follows from what JUST happened (the last
+ * tool result) or from what Yash reliably does (a detected {@link Habits} pattern) - never an invented idea. It
+ * returns ONE offer, always phrased as a question, or null when there's nothing worth leaning forward about
+ * (which is most turns - restraint is the point). Pure + static and deterministic, so it's fully unit-testable.
+ */
+public class Iccha {
+
+    /**
+     * The next-step Vyom wishes he could take, phrased as an offer - or null when there's nothing grounded to
+     * offer. Grounded strictly in the last successful action's result. Pure + static.
+     */
+    public static String offer(String lastTool, String lastOutput) {
+        if (lastTool == null || lastOutput == null || lastOutput.isBlank()) return null;
+        switch (lastTool) {
+            case "fs.find":
+            case "fs.list":
+                return lastOutput.contains("/") ? "Want me to open or read one of these, sir?" : null;
+            case "image.generate":
+                return "Say the word if you want a variation or a different style.";
+            case "web.search":
+                return "Want me to open any of these or dig into one?";
+            case "fs.read":
+            case "doc.read":
+                return "Want me to summarise this or pull something specific out of it?";
+            case "screen.read":
+                return "Want me to act on anything I can see there?";
+            default:
+                return null;
+        }
+    }
+
+    /**
+     * The fuller wish: the grounded next-step offer if there is one, else - when Yash is idle-ended a turn and
+     * there's a habit that fits - a gentle offer to do the thing he usually does. Still one offer, still a
+     * question, still never acted on. 'habits' is Habits#detect output (may be empty); null-safe.
+     */
+    public static String offer(String lastTool, String lastOutput, List<String> habits, boolean turnSucceeded) {
+        String grounded = offer(lastTool, lastOutput);
+        if (grounded != null) return grounded;
+        if (!turnSucceeded || habits == null || habits.isEmpty()) return null;
+        // a single habit-grounded offer: lean on the strongest recurring thing, phrased as a wish, not a claim.
+        String h = habits.get(0);
+        String what = h.contains(" (") ? h.substring(0, h.indexOf(" (")).strip() : h.strip();
+        if (what.isEmpty()) return null;
+        // conscience vet: his own initiative must sit right with who he is - never lean forward into something
+        // that cuts against his values (Dharma is the gate on his WILL, exactly as it is on his actions).
+        if (Dharma.conflicts(what)) return null;
+        return "You often " + what + " - want me to, sir?";
+    }
+}

@@ -182,6 +182,13 @@ public class VyomEngine {
             return sb.toString().strip();
         }
 
+        // Kaal (prospective memory): "remind me to … in 10 minutes / at 6pm" is a scheduling request, not a task
+        // to plan - it's an intention to hold. Capture + persist it and answer with a confirmation now; Vyom's
+        // background alarm surfaces it when it comes due. Only fires on a real reminder cue + a parseable time;
+        // anything else falls straight through to normal handling.
+        String reminder = core.mastak.buddhi.kaal.capture(goal);
+        if (reminder != null) { conversation.add(goal, reminder); phase("idle"); return reminder; }
+
         // ---- normal goal: plan then run (mirrors Main.java) ----
         activeGoal = goal;   // for the self-correct recovery hook
         core.habits.record(goal);   // temporal learning: log real goals so recurring ones become habits
@@ -196,6 +203,11 @@ public class VyomEngine {
         // Smriti (episodic memory): Dhyaan decides what's worth keeping - a salient (emotional / hard / emphasised)
         // turn burns into the timeline; idle small talk washes over. So what Vyom remembers is what mattered.
         Manas.Mood mood = Manas.read(goal);
+        // Dharma (conscience): if the ask sits against who he is (dishonesty, disloyalty, pretending to be
+        // human), he names the tension honestly rather than swallowing it. He doesn't BLOCK here - the Gate is
+        // the hard stop on risky actions; this is him living out "honesty above comfort".
+        Dharma.Verdict conscience = Dharma.weigh(goal);
+        if (!conscience.aligned) status("conscience - " + conscience.note);
         if (goal.strip().length() >= 12 && Dhyaan.worthKeeping(Dhyaan.salience(goal, mood, Vivek.classify(goal))))
             core.mastak.buddhi.smriti.remember("Yash asked: " + goal.strip()
                 + (mood != Manas.Mood.NEUTRAL ? " (" + mood.toString().toLowerCase() + ")" : ""));
@@ -294,9 +306,10 @@ public class VyomEngine {
                 else if (lastOutput.isEmpty()) lastOutput = err.isBlank() ? "That didn't work." : err;
             }
         } else {
-            // JARVIS proactivity: when there's an obvious, grounded next step, offer it (rare, never invented).
-            String hint = proactiveHint(ctx, lastOutput);
-            if (hint != null && !lastOutput.isBlank()) lastOutput = lastOutput + "\n\n" + hint;
+            // Iccha (will): the reactive->proactive lean, in its safe form - he forms a wish about the useful
+            // next step and OFFERS it, phrased as a question. He never acts on it; Yash's yes is what runs it.
+            String offer = icchaOffer(ctx, lastOutput);
+            if (offer != null && !lastOutput.isBlank()) lastOutput = lastOutput + "\n\n" + offer;
         }
 
         // Self-learning: let this run's outcome shape the remembered-plan store (JARVIS-ROADMAP - learn
@@ -479,20 +492,16 @@ public class VyomEngine {
         return (reply == null || reply.isBlank()) ? null : reply.strip();
     }
 
-    /** JARVIS proactivity: a grounded, deterministic next-step offer based on the LAST step actually run. */
-    private String proactiveHint(RunContext ctx, String lastOutput) {
+    /**
+     * Iccha (will): form the one grounded, ask-first offer for what to do next - the continuation of the last
+     * successful step, or the thing Yash reliably does (a detected habit). Deterministic; never acts, only
+     * offers. All the phrasing/grounding lives in {@link Iccha}; the engine just supplies the live signals.
+     */
+    private String icchaOffer(RunContext ctx, String lastOutput) {
         if (lastOutput == null || ctx.trace().isEmpty()) return null;
         RunContext.Executed last = ctx.trace().get(ctx.trace().size() - 1);
-        if (!last.ok()) return null;
-        switch (last.tool()) {
-            case "fs.find":
-            case "fs.list":
-                return lastOutput.contains("/") ? "Want me to open or read one of these, sir?" : null;
-            case "image.generate":
-                return "Say the word if you want a variation or a different style.";
-            default:
-                return null;
-        }
+        String lastTool = last.ok() ? last.tool() : null;
+        return Iccha.offer(lastTool, lastOutput, core.habits.detect(3, 2), last.ok());
     }
 
     /** JARVIS memory: if the user STATED a durable preference/fact about themselves, remember it (async). */

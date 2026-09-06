@@ -15,6 +15,23 @@
 > (#4 upgraded: local nomic-embed-text vectors + cosine recall, with lexical fallback). Each is a
 > no-op when offline / model-absent, never blocks a turn, and is gated by the unit suite (`Tests`).
 >
+> **MIND-COMPLETION faculties (new):** three gaps in the cognitive architecture, now closed — **Kaal**
+> (काल · prospective memory: a "remind me … when" intention is parsed deterministically, persisted, and
+> fired by a low-priority daemon on the Manthan/Prahari contract), **Dharma** (धर्म · conscience: weighs a
+> proposed action against Atma's values — honesty / loyalty / humility — and surfaces the tension rather
+> than swallowing it; it names, it never blocks, the Gate stays the hard stop), and **Iccha** (इच्छा ·
+> will, in its safe form: the reactive→proactive lean — Vyom forms a wish about the useful next step and
+> OFFERS it, phrased as a question; he never acts on his own initiative, Yash's yes is what runs it). All
+> three are pure/deterministic (no model call, no latency), Dharma/Iccha static, Kaal persisted atomically,
+> and each is gated by the unit suite.
+>
+> **RESILIENCE (new):** **multi-key rotation** — a provider can be given several keys (`MISTRAL_API_KEY`,
+> `MISTRAL_API_KEY2`, … up to `…40` — stack the most on the expert/important providers); on a 429 the model
+> rotates to the next key and RETRIES immediately, and
+> only benches (cools down) when EVERY key is throttled. One key = unchanged behaviour. This multiplies the
+> free quota for the same model and is the fix for the 429 thrash seen in strict testing. Lives in
+> `CloudModel` (`ask`/`askStream` loop over `keys()`), validated by a rotation probe.
+>
 > **Deferred (with reason):** #2 native function-calling — a hot-path rewrite that needs live API
 > testing to avoid regressions; with the Gson layer + frontier-driver option the text tool format is
 > already reliable, so this is a refinement, not a blocker. #8 parallel tool calls — concurrent

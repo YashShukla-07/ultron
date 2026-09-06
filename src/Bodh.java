@@ -29,7 +29,7 @@ public class Bodh {
     // Distinct seats by DESIGN: each role leads with a different model family, so the debate is a real
     // cross-check instead of one family marking its own work. The chair (CloudPicker.planOrder) leads with
     // Groq's gpt-oss-120b, so the proposer leads with MiniMax-M3 and the critic with GLM-5.2 / Nemotron.
-    private static final List<String> PROPOSE_ORDER  = List.of("or-deepseek", "gemini-2.5-pro", "or-minimax27", "mistral-medium", "or-gemma-flash");
+    private static final List<String> PROPOSE_ORDER  = List.of("or-deepseek", "gemini-3.1-pro", "or-minimax27", "mistral-medium", "or-gemma-flash");
     // a SECOND, deliberately different proposer lineup - Param Bodh gets two diverse first answers to weigh.
     private static final List<String> PROPOSE_ALT_ORDER = List.of("hf-glm53", "or-super", "gemini-3.8", "hf-kimi-k3", "groq");
     private static final List<String> CRITIQUE_ORDER = List.of("or-qwen", "magistral", "or-super", "gemini-3.1-pro", "or-lightning");
@@ -79,7 +79,7 @@ public class Bodh {
         String proposal = router.askClouds(proposePrompt(question, ctx, grounding), PROPOSE_ORDER);
         if (proposal == null || proposal.isBlank() || SpeakStream.cancelled()) return null;
 
-        String verdict = router.askCloudsStream(judgePrompt(question, proposal, "", grounding), CloudPicker.planOrder(), SpeakStream.current());
+        String verdict = router.askCloudsStream(judgePrompt(question, proposal, "", grounding, ctx), CloudPicker.planOrder(), SpeakStream.current());
         return record(question, "PROPOSAL:\n" + proposal.strip(),
                       (verdict == null || verdict.isBlank()) ? proposal : verdict);
     }
@@ -108,10 +108,10 @@ public class Bodh {
                 + (propB == null || propB.isBlank() ? "" : "\n\nProposal B:\n" + propB.strip());
         if (SpeakStream.cancelled()) return null;
 
-        String critique = router.askClouds(critiquePrompt(question, combined, grounding), CRITIQUE_ORDER);
+        String critique = router.askClouds(critiquePrompt(question, combined, grounding, ctx), CRITIQUE_ORDER);
         if (SpeakStream.cancelled()) return null;
 
-        String verdict = router.askCloudsStream(judgePrompt(question, combined, critique, grounding), CloudPicker.planOrder(), SpeakStream.current());
+        String verdict = router.askCloudsStream(judgePrompt(question, combined, critique, grounding, ctx), CloudPicker.planOrder(), SpeakStream.current());
         String transcript = combined + (critique == null || critique.isBlank() ? "" : "\n\nCRITIQUE:\n" + critique.strip());
         return record(question, transcript, (verdict == null || verdict.isBlank()) ? propA : verdict);
     }
@@ -169,25 +169,29 @@ public class Bodh {
              + "\n\nQuestion: " + question + "\n";
     }
 
-    static String critiquePrompt(String question, String proposal, String grounding) {
+    static String critiquePrompt(String question, String proposal, String grounding, String flow) {
         return "You are the CRITIC on an expert bodh. Another member proposed the answer below to the "
              + "user's question. Your job is to make the final answer better: point out any factual errors, "
              + "flawed reasoning, missing nuance, or a clearer framing - checking it against the knowledge "
-             + "below where relevant. Be specific and concise. If the proposal is already fully correct and "
-             + "complete, reply with exactly: SOUND\n"
+             + "and the conversation below where relevant. Be specific and concise. If the proposal is already "
+             + "fully correct and complete, reply with exactly: SOUND\n"
              + (grounding == null ? "" : grounding)
+             + (flow == null || flow.isBlank() ? "" : flow)
              + "\nQuestion: " + question + "\n\n"
              + "Proposed answer:\n" + proposal + "\n";
     }
 
-    static String judgePrompt(String question, String proposal, String critique, String grounding) {
+    static String judgePrompt(String question, String proposal, String critique, String grounding, String flow) {
         String task = "You are the CHAIR of an expert bodh. A member proposed an answer and a critic "
              + "reviewed it. Produce the FINAL answer for the user: keep what is right, correct whatever the "
              + "critique legitimately caught, use the knowledge below where it makes the answer more precise, "
              + "and drop anything uncertain. Answer the user directly and concisely - do NOT mention the bodh, "
              + "the proposal, the critique, or that any review happened. Never invent facts; if something "
-             + "genuinely can't be pinned down, say so plainly.\n"
+             + "genuinely can't be pinned down, say so plainly. Use the recent conversation below to resolve "
+             + "references and to recall what the user already told you - do not claim you have no record of "
+             + "something that is stated there.\n"
              + (grounding == null ? "" : grounding)
+             + (flow == null || flow.isBlank() ? "" : flow)
              + "\nQuestion: " + question + "\n\n"
              + "Proposed answer:\n" + proposal + "\n\n"
              + "Critique:\n" + (critique == null || critique.isBlank() ? "(none)" : critique) + "\n";

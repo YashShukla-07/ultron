@@ -42,7 +42,7 @@ public class Gyan {
      *  skips any in 429 cooldown, so load naturally spreads across whatever is currently healthy. */
     private static final List<String> DISTILL_ORDER = List.of(
         "groq", "gemini-3.5", "mistral-medium", "nv-gpt-oss-20b", "or-nemotron-nano",
-        "cf-mistral-small", "hf-glm53", "gemini-2.5", "magistral", "ministral-8b");
+        "mistral-small", "hf-glm53", "gemini-3.5", "magistral", "ministral-8b");
 
     /** broad seed topics per field, so Gyan widens Vyom's knowledge even when the user hasn't asked much. */
     private static final Map<String, List<String>> SEEDS = Map.of(

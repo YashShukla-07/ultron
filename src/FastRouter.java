@@ -195,6 +195,14 @@ public final class FastRouter {
         if (isDirectAsk(g))
             return one("ask", "question", goalRaw.strip());
 
+        // ---- a question ABOUT this conversation, or a plain advice ask -> answer directly, VERBATIM ----
+        // These are answerable from the chat context (which the mind now carries into every seat), and are
+        // NEVER a tool task. Critically, routing them here keeps the user's ACTUAL words: the LLM planner was
+        // rewriting "what language did I say?" into "confirm that to him" (an echo) and "which should I build
+        // first?" into a filesystem crawl. Verbatim + context is the correct, faithful answer path.
+        if (isChatFollowup(g))
+            return one("ask", "question", goalRaw.strip());
+
         return null;   // not obvious -> let the real planner handle it
     }
 
@@ -270,6 +278,35 @@ public final class FastRouter {
         "explain ", "what is ", "what are ", "what's a ", "whats a ", "define ",
         "how does ", "how do ", "why is ", "why do ", "tell me about ", "difference between"
     };
+
+    /** phrases that make a question be ABOUT this conversation - answerable purely from the chat context. */
+    private static final String[] CHAT_REF = {
+        "what did i say", "what did i tell you", "did i tell you", "did i say", "what did we",
+        "what were we", "what was the first thing", "what was the very first", "first thing i told",
+        "you said earlier", "you told me", "i told you", "we talked about", "we discussed",
+        "remind me what", "what's my name", "whats my name", "what is my name", "who am i",
+        "what have we", "summarize what we", "summarise what we", "what were we talking", "recall what",
+        "what did i just", "as i mentioned", "like i said", "what did i ask"
+    };
+    /** plain advice/opinion asks - the mind should reason from context, never spin up tools. */
+    private static final String[] ADVICE_REF = {
+        "which should i", "which one should i", "what should i", "should i ", "what do you think",
+        "what would you", "which would you", "in your opinion", "what do you recommend", "would you recommend"
+    };
+
+    /**
+     * A question about THIS conversation, or a plain advice ask - answerable from context by the mind, never a
+     * tool task, and it must NOT be rewritten by the planner. Excluded when it carries a fresh/specific
+     * data signal (those still take the normal web-grounded path). Pure + static.
+     */
+    static boolean isChatFollowup(String g) {
+        if (g == null) return false;
+        for (String s : LOOKUP_SIGNALS) if (g.contains(s)) return false;   // needs live/specific data -> normal path
+        if (extractUrl(g) != null) return false;                          // a URL -> a real web/tool task
+        for (String s : CHAT_REF)   if (g.contains(s)) return true;
+        for (String s : ADVICE_REF) if (g.contains(s)) return true;
+        return false;
+    }
 
     /** true if the goal is a simple greeting/social line or a general-concept question we can
      *  answer directly without planning or a web lookup. Anything factual/specific -> false. */
