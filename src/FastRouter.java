@@ -76,6 +76,13 @@ public final class FastRouter {
             if (u != null && !u.isEmpty()) return one("web.open", "url", u);
         }
 
+        // ---- "read/fetch/scrape <url>" -> web.fetch (reads ANY web resource: a page, a PDF/Word/Excel doc, a
+        //      raw JSON/CSV/text/code file, or an honest note for an image); "show <image-url>" -> photo.show
+        //      (downloads + previews it). Runs BEFORE the media/file blocks below, which deliberately skip http
+        //      URLs, so a URL request is handled here rather than mis-routed or left to the flaky planner. ----
+        List<Step> wr = webUrlPlan(g, goalRaw);
+        if (wr != null) return wr;
+
         // ---- "lab portal <ssid>" -> run the SAFE captive-portal lab on Kali in a live console ----
         if (g.startsWith("lab portal") || g.startsWith("portal ") || g.startsWith("captive portal")) {
             String rest = goalRaw.strip().replaceFirst("(?i)^(lab portal|captive portal|portal)\\s*", "").strip();
@@ -136,19 +143,18 @@ public final class FastRouter {
             }
         }
 
-        // ---- show / open a PHOTO -> photo.show. Triggers ONLY on a real image request: an image
-        //      extension is present, OR a photo word ("photo/image/picture/pic/screenshot/…") together
-        //      with a view verb ("show/open/display/view/preview"). A plain non-photo command never
-        //      matches. Placed before screen.read so "screenshot" (contains "screen") isn't hijacked. ----
+        // ---- show / open a PHOTO -> photo.show. Intent is read from CONTEXT, not a required command word: an
+        //      image extension, OR a photo word ("photo/image/picture/pic/screenshot/…") naming a specific one -
+        //      even without a "show" verb ("the beach photo", "my selfie"). Showing is read-only and reversible,
+        //      so we lean towards displaying. We only STAND DOWN when the goal has a competing intent (make/edit/
+        //      delete/send/analyse a photo), which belongs to another tool. Before screen.read so "screenshot"
+        //      (contains "screen") isn't hijacked. ----
         if (!g.contains("http") && !g.contains("www.")) {
             boolean hasImgExt = g.matches(".*\\.(?:jpg|jpeg|png|gif|webp)\\b.*");
             boolean photoWord = g.contains("photo") || g.contains("image") || g.contains("picture")
                     || g.matches(".*\\bpic\\b.*") || g.contains("screenshot") || g.contains("selfie")
                     || g.contains("wallpaper");
-            boolean viewVerb = g.startsWith("show ") || g.contains("show me ") || g.startsWith("open ")
-                    || g.startsWith("display ") || g.startsWith("view ") || g.startsWith("preview ")
-                    || g.startsWith("let me see") || g.startsWith("pull up ");
-            if (hasImgExt || (photoWord && viewVerb)) {
+            if ((hasImgExt || (photoWord && SHOW_VERB.matcher(g).find())) && !hasCompetingMediaIntent(g)) {
                 String query = photoQuery(goalRaw.strip());
                 if (!query.isEmpty()) return one("photo.show", "query", query);
             }
@@ -172,10 +178,7 @@ public final class FastRouter {
             boolean hasVidExt = g.matches(".*\\.(?:mp4|mov|m4v|mkv|avi|webm|wmv|flv|hevc|mpg|mpeg)\\b.*");
             boolean videoWord = g.contains("video") || g.contains("movie") || g.contains("clip")
                     || g.contains("film") || g.contains("footage");
-            boolean viewVerb = g.startsWith("play ") || g.startsWith("watch ") || g.startsWith("show ")
-                    || g.contains("show me ") || g.startsWith("open ") || g.startsWith("view ")
-                    || g.startsWith("let me see") || g.startsWith("pull up ");
-            if (hasVidExt || (videoWord && viewVerb)) {
+            if ((hasVidExt || (videoWord && PLAY_VERB.matcher(g).find())) && !hasCompetingMediaIntent(g)) {
                 String query = videoQuery(goalRaw.strip());
                 if (!query.isEmpty()) return one("video.show", "query", query);
             }
@@ -344,6 +347,32 @@ public final class FastRouter {
         return true;
     }
 
+    // "display it" verbs - allowed ANYWHERE in the goal (not just the start), with natural synonyms, so Vyom
+    // reads the intent from context instead of demanding one magic word ("can I see my selfie", "the dog pic,
+    // pull it up"). PLAY_VERB is the video variant (adds play/watch).
+    private static final java.util.regex.Pattern SHOW_VERB = java.util.regex.Pattern.compile(
+        "\\b(show|see|view|display|open|preview|pull up|bring up|put up|lemme see|let me see)\\b",
+        java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern PLAY_VERB = java.util.regex.Pattern.compile(
+        "\\b(play|watch|show|see|view|display|open|preview|pull up|bring up|put up|lemme see|let me see)\\b",
+        java.util.regex.Pattern.CASE_INSENSITIVE);
+    // the user wants to DO something to the media OTHER than view it -> not a plain show/play (let the planner
+    // route it: generate/edit an image, delete/move/send a file, analyse a photo, list/count them, …).
+    private static final java.util.regex.Pattern COMPETING_MEDIA = java.util.regex.Pattern.compile(
+        "\\b(generate|create|make|draw|render|produce|design"
+      + "|delete|remove|trash|erase|move|rename|copy"
+      + "|send|email|e-mail|share|upload|post|attach|download|save|export"
+      + "|analy[sz]e|describe|identify|caption|edit|crop|resize|rotate|compress|convert"
+      + "|what(?:'s| is|s)? in|what does it (?:say|show)|read the text"
+      + "|find|locate|search|list|count|how many|where (?:is|are))\\b",
+        java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /** true if the goal wants an action on the media other than viewing it (so FastRouter must NOT hijack it to a
+     *  plain show/play - the planner picks the right tool). Pure + static. */
+    static boolean hasCompetingMediaIntent(String g) {
+        return g != null && COMPETING_MEDIA.matcher(g).find();
+    }
+
     /** Extract the file the user wants shown: an explicit "<name>.<imgext>" token if present, else the
      *  goal minus the leading view-verb/filler and any trailing generic photo noun ("beach photo" -> "beach"). */
     private static String photoQuery(String goal) {
@@ -353,15 +382,19 @@ public final class FastRouter {
         if (m.find()) return m.group(1);
 
         String s = goal.toLowerCase().strip();
-        String[] verbs = {"can you ", "could you ", "please ", "let me see ", "pull up ",
-                          "show me ", "show ", "open ", "display ", "view ", "preview "};
+        // lead-ins are stripped from the FRONT, repeatedly, so "can i see my selfie" -> "selfie" (verb can be
+        // anywhere the request naturally puts it, not just a rigid leading command word).
+        String[] verbs = {"can you ", "could you ", "can i ", "could i ", "please ", "i want to see ", "i wanna see ",
+                          "i want to ", "i wanna ", "lemme see ", "let me see ", "let me ", "lemme ", "pull up ",
+                          "bring up ", "put up ", "show me ", "show ", "open ", "display ", "view ", "see ", "preview "};
         boolean changed = true;
         while (changed) { changed = false;
             for (String v : verbs) if (s.startsWith(v)) { s = s.substring(v.length()).strip(); changed = true; } }
-        String[] fillers = {"the ", "my ", "a ", "an ", "that ", "this "};
+        String[] fillers = {"the ", "my ", "a ", "an ", "that ", "this ", "some "};
         changed = true;
         while (changed) { changed = false;
             for (String f : fillers) if (s.startsWith(f)) { s = s.substring(f.length()).strip(); changed = true; } }
+        s = s.replaceAll("\\s+(for me|please|now)\\.?$", "").strip();     // trailing politeness
         String noNoun = s.replaceAll("\\b(?:photos?|images?|pictures?|pics?|screenshot|selfie|wallpaper)\\b", "")
                          .replaceAll("\\s+", " ").strip();
         return noNoun.isEmpty() ? s : noNoun;
@@ -400,15 +433,17 @@ public final class FastRouter {
         if (m.find()) return m.group(1);
 
         String s = goal.toLowerCase().strip();
-        String[] verbs = {"can you ", "could you ", "please ", "let me see ", "pull up ",
-                          "show me ", "show ", "play ", "watch ", "open ", "view "};
+        String[] verbs = {"can you ", "could you ", "can i ", "could i ", "please ", "i want to watch ", "i wanna watch ",
+                          "i want to ", "i wanna ", "lemme see ", "let me see ", "let me ", "lemme ", "pull up ",
+                          "bring up ", "put up ", "show me ", "show ", "play ", "watch ", "open ", "view ", "see "};
         boolean changed = true;
         while (changed) { changed = false;
             for (String v : verbs) if (s.startsWith(v)) { s = s.substring(v.length()).strip(); changed = true; } }
-        String[] fillers = {"the ", "my ", "a ", "an ", "that ", "this "};
+        String[] fillers = {"the ", "my ", "a ", "an ", "that ", "this ", "some "};
         changed = true;
         while (changed) { changed = false;
             for (String f : fillers) if (s.startsWith(f)) { s = s.substring(f.length()).strip(); changed = true; } }
+        s = s.replaceAll("\\s+(for me|please|now)\\.?$", "").strip();
         String noNoun = s.replaceAll("\\b(?:videos?|movies?|clips?|films?|footage)\\b", "")
                          .replaceAll("\\s+", " ").strip();
         return noNoun.isEmpty() ? s : noNoun;
@@ -424,7 +459,7 @@ public final class FastRouter {
 
     // code/text/doc extensions Vyom can read + summarise (media exts are handled by photo/video rules earlier).
     private static final java.util.regex.Pattern READABLE_FILE = java.util.regex.Pattern.compile(
-        "([\\w./~-]*[\\w~-]\\.(?:java|py|js|ts|tsx|jsx|txt|md|json|xml|html|css|scss|c|cpp|cc|h|hpp|go|rs|rb|php|sh|bash|zsh|yml|yaml|toml|sql|log|csv|tsv|kt|swift|gradle|properties|cfg|ini|conf|env|lock|gitignore|dockerfile|make|mk))\\b",
+        "([\\w./~-]*[\\w~-]\\.(?:java|py|js|ts|tsx|jsx|txt|md|json|xml|html|css|scss|c|cpp|cc|h|hpp|go|rs|rb|php|sh|bash|zsh|yml|yaml|toml|sql|log|csv|tsv|kt|swift|gradle|properties|cfg|ini|conf|env|lock|gitignore|dockerfile|make|mk|pdf|docx|doc|rtf|odt|xlsx|pptx))\\b",
         java.util.regex.Pattern.CASE_INSENSITIVE);
     private static final java.util.regex.Pattern READ_VERB = java.util.regex.Pattern.compile(
         "\\b(read|open|cat|show|display|view|print|summari[sz]e|explain|what(?:'s| is| does)|contents? of)\\b",
@@ -461,6 +496,98 @@ public final class FastRouter {
 
     private static Map<String, Object> mapOf(String k, String v) {
         Map<String, Object> m = new LinkedHashMap<>(); m.put(k, v); return m;
+    }
+
+    // a URL that points at an image / video file (extension test - all we can know before fetching).
+    private static final java.util.regex.Pattern IMG_URL = java.util.regex.Pattern.compile(
+        ".*\\.(?:jpg|jpeg|png|gif|webp|bmp|svg|tiff?|ico|avif|heic)$", java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern VIDEO_URL = java.util.regex.Pattern.compile(
+        ".*\\.(?:mp4|mov|m4v|webm|mkv|avi|wmv|flv|mpe?g)$", java.util.regex.Pattern.CASE_INSENSITIVE);
+    // verbs that mean "read the CONTENT of this URL to me" (not "open it in a browser window").
+    private static final java.util.regex.Pattern READ_URL_VERB = java.util.regex.Pattern.compile(
+        "\\b(read|fetch|scrape|summari[sz]e|extract|contents? of|text of|what(?:'s| is| does)|whats)\\b",
+        java.util.regex.Pattern.CASE_INSENSITIVE);
+    // vision intent - the user wants the image ANALYSED, not merely displayed (defer to the planner's image.look).
+    private static final java.util.regex.Pattern ANALYSE_VERB = java.util.regex.Pattern.compile(
+        "\\b(what(?:'s| is| are)?\\s*in|describe|analy[sz]e|identify|caption|read the text|what does it (?:say|show))\\b",
+        java.util.regex.Pattern.CASE_INSENSITIVE);
+    // INTERACTIVE, multi-step browsing - the user wants Vyom to OPERATE a site (log in, click, fill, buy…), not
+    // just read/open it. These MUST go to the agentic planner (which drives with web.goto/web.click/web.type): a
+    // fast-path plan does NOT loop, so a single deterministic step would open the page and stop mid-task. We
+    // detect the intent and DEFER (return null) rather than mis-route it to web.fetch/web.open.
+    private static final java.util.regex.Pattern INTERACTIVE_BROWSE = java.util.regex.Pattern.compile(
+        "\\b(log ?in|log ?into|sign ?in|sign ?into|click|press the|fill (?:in|out)|type (?:in|into)|enter my"
+      + "|select the|choose the|check ?out|add to (?:cart|basket|bag)|book (?:a|the|my)|apply for|apply to"
+      + "|submit (?:the|this|my)?|post (?:a|the|this|my)|upload|compose|reply to|search (?:for .+ )?on"
+      + "|and (?:then )?(?:click|type|fill|select|submit|log ?in|sign ?in|search|add|buy|book|download))\\b",
+        java.util.regex.Pattern.CASE_INSENSITIVE);
+    // the page needs JavaScript to render (an SPA / dynamic page) - so read it via the LIVE browser (web.read),
+    // which reads the rendered DOM after JS, not the static HTML web.fetch sees.
+    private static final java.util.regex.Pattern LIVE_RENDER = java.util.regex.Pattern.compile(
+        "\\b(render(?:ed)?|live|dynamic|spa|single[- ]page|javascript|js[- ]?rendered|after it loads"
+      + "|once it loads|fully loaded|the actual page|as it appears)\\b",
+        java.util.regex.Pattern.CASE_INSENSITIVE);
+    // a bare "take me to <site>" opener with NO trailing action - open a page Vyom can then DRIVE. One-shot and
+    // complete, so it's a safe fast-path; anything with a trailing " and <do> " is multi-step -> planner.
+    private static final java.util.regex.Pattern BROWSE_OPENER = java.util.regex.Pattern.compile(
+        "^(?:can you |could you |please |now )*(?:browse to|browse|go to|goto|take me to|navigate to|visit|pull up|open up|drive|operate)\\b",
+        java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    // A token is a real WEB address (so "read node.js docs", "read main.py", "read syllabus.pdf" are NOT web
+    // fetches - they fall through to file handling). True when it has a scheme/www, OR a domain ending in a real
+    // TLD (optionally with a path), OR a two-label ccTLD like ac.in / co.uk. Bare filenames like *.pdf/*.py fail.
+    private static final java.util.regex.Pattern WEB_URLISH = java.util.regex.Pattern.compile(
+        "(?i)^(?:https?://|www\\.).+"
+      + "|(?i)^[a-z0-9.-]+\\.(?:com|org|net|edu|gov|mil|int|io|co|in|ai|dev|app|info|biz|me|us|uk|ca|au|de|fr|jp|cn|ru|br|xyz|tech|online|site|cloud|news|tv|gg|so|sh|edu)(?:[/?#].*)?$"
+      + "|(?i)^[a-z0-9.-]+\\.(?:ac|co|gov|edu|org|net)\\.[a-z]{2}(?:[/?#].*)?$");
+
+    /**
+     * Deterministic plan for a request that carries a URL - intent read from CONTEXT, not a required command word:
+     *   - a photo link  -> photo.show (download + preview)   [shown BY DEFAULT; no "show" word needed]
+     *   - a video link  -> web.open (Chromium plays it)      [played BY DEFAULT]
+     *   - anything else with a read/summarise intent -> web.fetch (reads pages, PDFs/docs, JSON/CSV/text alike)
+     * An image link with an ANALYSE intent ("what's in this photo") is left to the planner (image.look), and a
+     * plain "open &lt;page&gt;" with no read intent falls through (the planner may open it in Chromium). Pure + static.
+     */
+    static List<Step> webUrlPlan(String g, String goalRaw) {
+        java.util.List<String> urls = extractUrls(goalRaw);
+        if (urls.isEmpty()) return null;
+        String url = urls.get(0);
+        if (!WEB_URLISH.matcher(url).matches()) return null;   // a filename / version number, not a web URL
+        String bare = url.replaceAll("[?#].*$", "");
+        String withScheme = url.matches("(?i)^https?://.*") ? url : "https://" + url;
+
+        // interactive, multi-step task on a site -> the agentic planner drives it (web.goto/click/type). Deferring
+        // FIRST means "log into x.com and post …" or "… and click …" is never mis-routed to a one-shot read/open.
+        if (INTERACTIVE_BROWSE.matcher(g).find()) return null;
+
+        // a photo link -> SHOW it. If they asked to ANALYSE it ("what's in this photo"), that's a vision task:
+        // defer (return null) so the planner routes it to image.look, rather than falling through to a read.
+        if (IMG_URL.matcher(bare).matches())
+            return ANALYSE_VERB.matcher(g).find() ? null : one("photo.show", "query", withScheme);
+
+        // a video link -> PLAY it in Chromium
+        if (VIDEO_URL.matcher(bare).matches())
+            return one("web.open", "url", withScheme);
+
+        // a read/summarise intent -> read its content. A "live/rendered/SPA" cue routes to the LIVE browser
+        // (web.read reads the post-JS DOM); otherwise the lighter static reader (web.fetch: pages, PDFs, JSON…).
+        if (READ_URL_VERB.matcher(g).find()) {
+            String about = goalRaw.replace(url, " ").replaceAll("\\s+", " ").strip();
+            Map<String, Object> a = new LinkedHashMap<>();
+            a.put("url", url);
+            if (!about.isBlank()) a.put("about", about);
+            List<Step> s = new ArrayList<>();
+            s.add(new Step(LIVE_RENDER.matcher(g).find() ? "web.read" : "web.fetch", a));
+            return s;
+        }
+
+        // a bare "browse to <site>" opener (no trailing action) -> open a page Vyom can DRIVE. One-shot + complete,
+        // so it's fast-path safe; a trailing " and <action>" is multi-step and already deferred above/below.
+        if (BROWSE_OPENER.matcher(g).find() && !g.contains(" and "))
+            return one("web.goto", "url", withScheme);
+
+        return null;
     }
 
     // ======================================================================

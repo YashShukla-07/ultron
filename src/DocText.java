@@ -29,6 +29,37 @@ public final class DocText {
 
     private static final int MAX_CHARS = 120_000;   // keep the model's context sane
 
+    /** Document formats DocText can turn into readable text (not plain-text / code - those read as-is). */
+    private static final java.util.Set<String> DOC_EXTS =
+        java.util.Set.of("pdf", "docx", "doc", "rtf", "odt", "xlsx", "pptx");
+
+    /** true if a file name (or bare extension) is a rich document DocText extracts - used by web.fetch to
+     *  decide whether a downloaded URL is a PDF/Office doc rather than an HTML page. */
+    public static boolean isDoc(String nameOrExt) {
+        if (nameOrExt == null) return false;
+        String s = nameOrExt.toLowerCase(Locale.ROOT);
+        int dot = s.lastIndexOf('.');
+        String ext = dot >= 0 ? s.substring(dot + 1) : s;
+        return DOC_EXTS.contains(ext);
+    }
+
+    /**
+     * Extract text from raw document bytes (e.g. a PDF/Office file downloaded by web.fetch) by writing them
+     * to a temp file and reusing the same per-format handling as {@link #extract(Path)} - PDFBox for PDF,
+     * textutil for legacy Word, pure-Java unzip for the OOXML formats. The temp file is always cleaned up.
+     */
+    public static String extractBytes(byte[] data, String ext) throws Exception {
+        String safe = ext == null ? "" : ext.replaceAll("[^A-Za-z0-9]", "").toLowerCase(Locale.ROOT);
+        if (safe.isEmpty()) safe = "bin";
+        Path tmp = Files.createTempFile("vyom-doc-", "." + safe);
+        try {
+            Files.write(tmp, data);
+            return extract(tmp);
+        } finally {
+            try { Files.deleteIfExists(tmp); } catch (Exception ignore) {}
+        }
+    }
+
     public static String extract(Path file) throws Exception {
         String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
         String ext = name.contains(".") ? name.substring(name.lastIndexOf('.') + 1) : "";

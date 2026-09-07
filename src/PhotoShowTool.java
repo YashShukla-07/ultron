@@ -1,7 +1,13 @@
 import java.io.File;
+import java.net.URI;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.time.Duration;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -35,10 +41,13 @@ public class PhotoShowTool implements Tool {
         this.find = new FindTool(access);   // reuse the existing fuzzy finder
     }
 
+    // image formats the HUD's JavaFX ImageView can actually render (VyomUI.VIEW_PATH matches these).
+    private static final Set<String> SHOWABLE = Set.of("jpg", "jpeg", "png", "gif", "webp");
+
     public String name() { return "photo.show"; }
-    public String description() { return "Preview an existing photo/image file inside Vyom's frame. Arg: query (file name or path)."; }
+    public String description() { return "Preview an image inside Vyom's frame - a LOCAL file (by name/path) OR an image from the WEB (an http(s) image URL, which is downloaded and shown). Arg: query."; }
     public List<String> argNames() { return List.of("query"); }
-    public Risk risk() { return Risk.SAFE; }   // read-only display of a local file the user named
+    public Risk risk() { return Risk.SAFE; }   // read-only display of an image the user named (local or a URL they gave)
 
     public ToolResult run(Map<String, Object> args) {
         if (Abort.stopped()) return Abort.stoppedResult();
@@ -47,11 +56,67 @@ public class PhotoShowTool implements Tool {
         String query = q.toString().strip();
         if (query.isEmpty()) return ToolResult.fail("empty query");
 
+        // a web image URL -> download it to a local cache file, then preview that (revealImage is local-file only)
+        if (query.matches("(?i)^https?://\\S+")) {
+            File dl = fetchWebImage(query.replaceAll("[)\\]}>,.\"']+$", ""));
+            if (dl == null) return ToolResult.ok("couldn't fetch a showable image from " + query);
+            return ToolResult.ok("Showing " + dl.getName() + "\nVYOM_VIEW " + dl.getAbsolutePath());
+        }
+
         File hit = locate(query);
         if (hit == null) return ToolResult.ok("no photo matching '" + query + "'");
 
         // marker line tells the HUD to PREVIEW this file (not prompt to save it)
         return ToolResult.ok("Showing " + hit.getName() + "\nVYOM_VIEW " + hit.getAbsolutePath());
+    }
+
+    /** Fetch a web image (SSRF-guarded, size-capped via Kavach.browse) into the workspace cache and return the
+     *  saved file, or null if the URL isn't a renderable image. Format is decided by content-type / magic bytes /
+     *  URL extension, and restricted to what the HUD frame can display. */
+    static File fetchWebImage(String url) {
+        try {
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .timeout(Duration.ofSeconds(15))
+                    .header("User-Agent", Http.nextUa())
+                    .header("Accept", "image/*")
+                    .GET().build();
+            HttpResponse<byte[]> res = Kavach.I.browse(Http.CLIENT, req, HttpResponse.BodyHandlers.ofByteArray());
+            if (res.statusCode() != 200) return null;
+            byte[] b = res.body();
+            if (b == null || b.length == 0) return null;
+
+            String ct = res.headers().firstValue("content-type").orElse("").toLowerCase(Locale.ROOT);
+            String ext = imageKind(url, ct, b);
+            if (ext == null || !SHOWABLE.contains(ext)) return null;   // not a renderable image
+
+            Path dir = Paths.get(AppDirs.workspace(), "images", "web");
+            Files.createDirectories(dir);
+            Path out = dir.resolve("web-" + Integer.toHexString(url.hashCode()) + "." + ext);
+            Files.write(out, b);
+            return out.toFile();
+        } catch (Exception e) {
+            return null;   // network/kavach failure -> treated as "couldn't fetch"
+        }
+    }
+
+    /** Renderable image kind (jpg/png/gif/webp) from content-type, URL extension, or magic bytes; null if not one. */
+    private static String imageKind(String url, String ct, byte[] b) {
+        if (ct.contains("jpeg") || ct.contains("jpg")) return "jpg";
+        if (ct.contains("png")) return "png";
+        if (ct.contains("gif")) return "gif";
+        if (ct.contains("webp")) return "webp";
+        if (b.length >= 4 && (b[0] & 0xff) == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G') return "png";
+        if (b.length >= 3 && (b[0] & 0xff) == 0xFF && (b[1] & 0xff) == 0xD8) return "jpg";
+        if (b.length >= 4 && b[0] == 'G' && b[1] == 'I' && b[2] == 'F') return "gif";
+        if (b.length >= 12 && b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[8] == 'W' && b[9] == 'E' && b[10] == 'B' && b[11] == 'P') return "webp";
+        int dot = url.replaceAll("[?#].*$", "").lastIndexOf('.');
+        if (dot >= 0) {
+            String e = url.replaceAll("[?#].*$", "").substring(dot + 1).toLowerCase(Locale.ROOT);
+            if (e.equals("jpeg")) return "jpg";
+            if (SHOWABLE.contains(e)) return e;
+        }
+        return null;
     }
 
     /** direct path -> whole-query fuzzy find -> per-word fuzzy find; first real IMAGE file wins. */

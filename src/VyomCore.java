@@ -183,6 +183,19 @@ public class VyomCore {
         registry.register(new MoveTool(access));
         registry.register(new DeleteTool(access));
         registry.register(new WebFetchTool());
+        // Agentic browsing (the Browser organ): drive a real browser like a person - read JS-rendered/SPA pages,
+        // map clickables, click, type, run JS with a value returned, watch console/network, screenshot, multi-tab.
+        registry.register(new BrowserTools.Goto());       // open a page Vyom can operate
+        registry.register(new BrowserTools.Read());       // rendered text (post-JS) - reads SPAs web.fetch can't
+        registry.register(new BrowserTools.Source());     // rendered HTML / live DOM
+        registry.register(new BrowserTools.MapTool());    // clickable-elements map (links/buttons/fields)
+        registry.register(new BrowserTools.Click());      // click by selector or visible text (WRITE - gated)
+        registry.register(new BrowserTools.Type());       // type into a field, optionally submit (WRITE - gated)
+        registry.register(new BrowserTools.Js());         // run JS, get the value back (WRITE - gated)
+        registry.register(new BrowserTools.Shot());       // screenshot -> HUD preview
+        registry.register(new BrowserTools.Console());    // captured console messages
+        registry.register(new BrowserTools.Network());    // network requests (resource timing)
+        registry.register(new BrowserTools.Tabs());       // list / close browser tabs
         registry.register(new ImageTool());
         VisionTool vision = new VisionTool(access);
         Netra netra = new Netra(vision, prahari);   // Netra owns vision; VisionTool is its executor

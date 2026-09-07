@@ -26,6 +26,8 @@ public class Tests {
         complexity_heavyGoalsPick14b();
         offlineOnly_14bNeverOnline();
         webSearch_parsersAndDecode();
+        browserTools_driveSurface();
+        docText_readsPdfBytes();
         vaani_lexAndVad();
         voice_cleanForSpeech();
         u5_parallelSafety();
@@ -703,6 +705,74 @@ public class Tests {
         check("router: non-file 'read' requests are NOT hijacked",
                 FastRouter.fileReadPlan("read me a poem", "read me a poem") == null
                 && FastRouter.fileReadPlan("what should i read next", "what should i read next") == null);
+        // documents (PDF/Word/Excel/PPT) are readable files too - "read/open/show syllabus.pdf" must route to
+        // fs.read (DocText), never to photo.show (the "no photo matching 'syllabus.pdf'" bug).
+        List<Step> pdf = FastRouter.fileReadPlan("open notes.pdf", "open notes.pdf");
+        check("router: 'open <file>.pdf' -> fs (find+read), not photo.show",
+                pdf != null && pdf.get(0).tool().equals("fs.find"));
+        check("router: 'show syllabus.pdf' is NOT sent to photo.show",
+                !tool(FastRouter.fastPlan("show syllabus.pdf")).equals("photo.show"));
+        check("router: '<path>.docx' read -> single fs.read",
+                firstIs(FastRouter.fileReadPlan("read docs/report.docx", "read docs/report.docx"), "fs.read", "path", "docs/report.docx"));
+        // web URLs: "read/fetch/scrape <url>" reads ANY resource via web.fetch; "show <image url>" previews it.
+        check("router: 'read <url>' -> web.fetch",
+                firstIs(FastRouter.webUrlPlan("read https://mu.ac.in/iot.pdf", "read https://mu.ac.in/iot.pdf"),
+                        "web.fetch", "url", "https://mu.ac.in/iot.pdf"));
+        check("router: 'summarise <url>' -> web.fetch",
+                tool(FastRouter.webUrlPlan("summarise https://example.com/article", "summarise https://example.com/article")).equals("web.fetch"));
+        check("router: 'fetch that json <url>' -> web.fetch (raw data, not HTML)",
+                tool(FastRouter.webUrlPlan("fetch https://api.example.com/data.json", "fetch https://api.example.com/data.json")).equals("web.fetch"));
+        check("router: 'show <image url>' -> photo.show (download + preview)",
+                firstIs(FastRouter.webUrlPlan("show https://site.com/pic.png", "show https://site.com/pic.png"),
+                        "photo.show", "query", "https://site.com/pic.png"));
+        // context over command words: a pasted media URL shows/plays with NO verb at all
+        check("router: bare image URL shows itself (no 'show' needed)",
+                tool(FastRouter.webUrlPlan("https://site.com/pic.jpg", "https://site.com/pic.jpg")).equals("photo.show"));
+        check("router: bare video URL plays itself (no 'play' needed)",
+                firstIs(FastRouter.webUrlPlan("https://site.com/clip.mp4", "https://site.com/clip.mp4"),
+                        "web.open", "url", "https://site.com/clip.mp4"));
+        // but "what's in <image url>" is a vision task -> defer to the planner (image.look), NOT a plain show
+        check("router: 'what's in <image url>' defers (vision, not show)",
+                FastRouter.webUrlPlan("what's in https://site.com/pic.jpg", "what's in https://site.com/pic.jpg") == null);
+        List<Step> readFocus = FastRouter.webUrlPlan(
+                "read https://mu.ac.in/syllabus.pdf and list the iot subjects",
+                "read https://mu.ac.in/syllabus.pdf and list the iot subjects");
+        check("router: 'read <url>' carries an 'about' focus for extraction",
+                readFocus != null && readFocus.get(0).args().containsKey("about")
+                && String.valueOf(readFocus.get(0).args().get("about")).contains("iot subjects"));
+        // a bare filename / library / version is NOT a web URL - must fall through to file handling, never web.fetch
+        check("router: 'read main.py' is NOT a web fetch",
+                FastRouter.webUrlPlan("read main.py", "read main.py") == null);
+        check("router: 'read syllabus.pdf' (bare) is NOT a web fetch -> stays a file read",
+                FastRouter.webUrlPlan("read syllabus.pdf", "read syllabus.pdf") == null
+                && FastRouter.fastPlan("read syllabus.pdf") != null
+                && FastRouter.fastPlan("read syllabus.pdf").get(0).tool().equals("fs.find"));
+        check("router: 'summarize node.js docs' is NOT a web fetch",
+                FastRouter.webUrlPlan("summarize node.js docs", "summarize node.js docs") == null);
+        // plain "open <url>" stays ambiguous -> defer (planner may open it in Chromium), NOT a forced read
+        check("router: plain 'open <url>' does not force web.fetch",
+                FastRouter.webUrlPlan("open https://example.com", "open https://example.com") == null);
+        // local media, intent from context: a view verb ANYWHERE (not a rigid leading command word) shows it
+        check("router: 'can I see my selfie' -> photo.show (verb anywhere)",
+                firstIs(FastRouter.fastPlan("can I see my selfie"), "photo.show", "query", "selfie"));
+        check("router: 'pull up the beach photo' -> photo.show",
+                firstIs(FastRouter.fastPlan("pull up the beach photo"), "photo.show", "query", "beach"));
+        check("router: 'play the beach clip' -> video.show",
+                tool(FastRouter.fastPlan("play the beach clip")).equals("video.show"));
+        // competing intent stands down: generate/delete/analyse a photo is NOT a plain show
+        check("router: 'generate a photo of a cat' is NOT photo.show",
+                !tool(FastRouter.fastPlan("generate a photo of a cat")).equals("photo.show"));
+        check("router: 'delete dog.jpg' is NOT photo.show",
+                !tool(FastRouter.fastPlan("delete dog.jpg")).equals("photo.show"));
+        check("router: 'what's in this picture' is NOT a plain show (vision)",
+                !tool(FastRouter.fastPlan("what's in this picture")).equals("photo.show"));
+        // no view verb, no reference -> not hijacked (recommend/what-should stay conversational)
+        check("router: 'recommend a movie' is NOT video.show",
+                !tool(FastRouter.fastPlan("recommend a good movie")).equals("video.show"));
+        check("router: media-intent helper is precise",
+                FastRouter.hasCompetingMediaIntent("delete my selfie")
+                && FastRouter.hasCompetingMediaIntent("generate an image of a fox")
+                && !FastRouter.hasCompetingMediaIntent("show me the beach photo"));
     }
 
     // ---- FileAccess: the project (cwd) is reachable, and its roots are exposed to the planner ----
@@ -880,6 +950,110 @@ public class Tests {
                 AskTool.looksGrounded("summarize https://example.com/page for me"));
         check("ask: plain chat is NOT grounded", !AskTool.looksGrounded("haha nice, appreciate that"));
         check("ask: short factual question is NOT grounded", !AskTool.looksGrounded("what's the capital of France?"));
+    }
+
+    // ---- Browser (agentic browsing): the driving surface. CEF isn't started here, so we test the offline-safe
+    //      pieces - JS-literal escaping (what shields click/type/eval from breaking on quotes), the whole tool
+    //      set's names/risk/args, and that acting with no page open fails gracefully instead of throwing. ----
+    private static void browserTools_driveSurface() {
+        // JS string escaping: the one place a stray quote/newline could inject or break an eval.
+        check("browser: jsStr wraps + escapes a single quote", Browser.jsStr("a'b").equals("'a\\'b'"));
+        check("browser: jsStr escapes backslash", Browser.jsStr("a\\b").equals("'a\\\\b'"));
+        check("browser: jsStr escapes newline", Browser.jsStr("a\nb").equals("'a\\nb'"));
+        check("browser: jsStr null -> empty literal", Browser.jsStr(null).equals("''"));
+        // unquote peels one JSON-string layer off an eval payload (a JS string result comes back quoted).
+        check("browser: unquote peels JSON quoting", Browser.unquote("\"clicked a link\"").equals("clicked a link"));
+        check("browser: unquote unescapes an inner quote", Browser.unquote("\"say \\\"hi\\\"\"").equals("say \"hi\""));
+        check("browser: unquote leaves bare text", Browser.unquote("not found: x").equals("not found: x"));
+
+        // The full driving surface registers, with the right names, risks and required args.
+        Registry r = new Registry();
+        for (Tool t : new Tool[]{ new BrowserTools.Goto(), new BrowserTools.Read(), new BrowserTools.Source(),
+                new BrowserTools.MapTool(), new BrowserTools.Click(), new BrowserTools.Type(), new BrowserTools.Js(),
+                new BrowserTools.Shot(), new BrowserTools.Console(), new BrowserTools.Network(), new BrowserTools.Tabs() })
+            r.register(t);
+        check("browser: goto/read/click/type/js/shot/tabs all registered",
+                r.get("web.goto") != null && r.get("web.read") != null && r.get("web.click") != null
+                && r.get("web.type") != null && r.get("web.js") != null && r.get("web.shot") != null
+                && r.get("web.map") != null && r.get("web.source") != null && r.get("web.console") != null
+                && r.get("web.network") != null && r.get("web.tabs") != null);
+        // Reads are SAFE; page-changing verbs are WRITE so Vyom's Gate can ask before it acts.
+        check("browser: web.read is SAFE", r.get("web.read").risk() == Tool.Risk.SAFE);
+        check("browser: web.goto is SAFE", r.get("web.goto").risk() == Tool.Risk.SAFE);
+        check("browser: web.click is WRITE (gated)", r.get("web.click").risk() == Tool.Risk.WRITE);
+        check("browser: web.type is WRITE (gated)", r.get("web.type").risk() == Tool.Risk.WRITE);
+        check("browser: web.js is WRITE (gated)", r.get("web.js").risk() == Tool.Risk.WRITE);
+        check("browser: web.click requires a target", r.get("web.click").requiredArgs().contains("target"));
+        check("browser: web.type requires target+text",
+                r.get("web.type").requiredArgs().contains("target") && r.get("web.type").requiredArgs().contains("text"));
+
+        // No page open: a read must fail with a helpful message, not throw (CEF never touched).
+        ToolResult noPage = new BrowserTools.Read().run(Map.of());
+        check("browser: read with no tab fails gracefully",
+                !noPage.ok() && noPage.error() != null && noPage.error().toLowerCase().contains("no browser"));
+        // Listing tabs when none are open is a clean, CEF-free answer.
+        ToolResult tabs = new BrowserTools.Tabs().run(Map.of("action", "list"));
+        check("browser: tabs list is empty + safe offline", tabs.ok() && tabs.output().contains("no browser tabs"));
+        // A missing required arg is caught before any engine work.
+        check("browser: click without target -> fail",
+                !new BrowserTools.Click().run(Map.of()).ok());
+
+        // ---- FastRouter routing into the driving surface (execution-model aware) ----
+        // A bare "browse to <site>" opener is one-shot + complete -> web.goto (a drivable page).
+        check("route: 'browse to <url>' -> web.goto",
+                firstIs(FastRouter.fastPlan("browse to example.com"), "web.goto", "url", "https://example.com"));
+        check("route: 'go to <url>' -> web.goto",
+                tool(FastRouter.fastPlan("go to example.com")).equals("web.goto"));
+        // Multi-step interactive tasks MUST reach the planner (fast plans don't loop) -> fastPlan defers (null).
+        check("route: 'go to <url> and log in' defers to planner",
+                FastRouter.fastPlan("go to example.com and log in") == null);
+        check("route: 'log into <url> and post…' defers to planner",
+                FastRouter.fastPlan("log into example.com and post a tweet") == null);
+        check("route: '…and click…' defers to planner",
+                FastRouter.fastPlan("open example.com and click the login button") == null);
+        // Reading: static by default (web.fetch), but a live/SPA cue routes to the rendered reader (web.read).
+        check("route: 'read <url>' -> web.fetch (static)",
+                tool(FastRouter.fastPlan("read example.com")).equals("web.fetch"));
+        check("route: 'read the live page <url>' -> web.read (rendered)",
+                tool(FastRouter.fastPlan("read the live rendered page at example.com")).equals("web.read"));
+    }
+
+    // ---- DocText: read text out of DOCUMENT BYTES (the web.fetch path for PDF/Office links). This is the
+    //      fix for "unable to provide the syllabus PDF": web.fetch used to decode a PDF's binary bytes as
+    //      HTML text and get garbage, so Vyom could cite a PDF's link but never read it. ----
+    private static void docText_readsPdfBytes() {
+        check("doctext: isDoc recognises documents, not text/html",
+                DocText.isDoc("syllabus.pdf") && DocText.isDoc("report.DOCX") && DocText.isDoc("xlsx")
+                && !DocText.isDoc("index.html") && !DocText.isDoc("notes.txt") && !DocText.isDoc(null));
+
+        String marker = "IoT Syllabus Module 3 Sensors";
+        byte[] pdf;
+        try (org.apache.pdfbox.pdmodel.PDDocument doc = new org.apache.pdfbox.pdmodel.PDDocument()) {
+            org.apache.pdfbox.pdmodel.PDPage page = new org.apache.pdfbox.pdmodel.PDPage();
+            doc.addPage(page);
+            try (org.apache.pdfbox.pdmodel.PDPageContentStream cs =
+                     new org.apache.pdfbox.pdmodel.PDPageContentStream(doc, page)) {
+                cs.beginText();
+                cs.setFont(org.apache.pdfbox.pdmodel.font.PDType1Font.HELVETICA, 12);
+                cs.newLineAtOffset(72, 700);
+                cs.showText(marker);
+                cs.endText();
+            }
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            doc.save(bos);
+            pdf = bos.toByteArray();
+        } catch (Exception e) {
+            check("doctext: (could not build test PDF: " + e.getMessage() + ")", false);
+            return;
+        }
+        check("doctext: a real PDF starts with the %PDF magic (web.fetch's definitive signal)",
+                pdf.length > 4 && pdf[0]=='%' && pdf[1]=='P' && pdf[2]=='D' && pdf[3]=='F');
+        try {
+            String text = DocText.extractBytes(pdf, "pdf");
+            check("doctext: extractBytes recovers the PDF's real text", text != null && text.contains(marker));
+        } catch (Exception e) {
+            check("doctext: extractBytes threw: " + e.getMessage(), false);
+        }
     }
 
     // ---- Vaani (ultimate voice module): lex + VAD, no mic / no models ----
