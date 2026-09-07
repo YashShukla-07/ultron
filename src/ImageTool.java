@@ -19,7 +19,7 @@ public class ImageTool implements Tool {
             .connectTimeout(Duration.ofSeconds(10)).build();
 
     public String name() { return "image.generate"; }
-    public String description() { return "Generate an image from a text description and save it. Args: prompt, optional quality (best/quick)."; }
+    public String description() { return "Generate a NEW, AI-created/artificial image (art, a design, an imagined scene) from a text description, and save it. NOT for real photos: if the user wants a REAL or actual picture/photo of something that exists (a place, animal, person, event, 'real images of mars'), use photo.show instead - it finds and displays a genuine one. Args: prompt, optional quality (best/quick)."; }
     public List<String> argNames() { return List.of("prompt", "quality"); }
     public List<String> requiredArgs() { return List.of("prompt"); }
     public Risk risk() { return Risk.WRITE; }

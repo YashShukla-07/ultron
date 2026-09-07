@@ -223,6 +223,9 @@ public class AiPlanner {
         if (SpeakStream.cancelled()) return null;
         boolean online = router.online() && !router.clouds().isEmpty();
         String prompt = "You are executing a goal ONE step at a time for a tool-running system.\n"
+                + "If the goal is a short/vague FOLLOW-UP, first resolve it against the recent conversation below "
+                + "into a self-contained request (e.g. after ISRO, 'about mission mars' -> search 'ISRO Mars "
+                + "mission Mangalyaan', not a bare 'mars mission'). Put the specific subject into your tool args.\n"
                 + "Available tools:\n" + catalog() + "\n"
                 + memory.forPrompt(goal, 8)
                 + lessons.forPrompt(goal, 6)
@@ -263,6 +266,14 @@ public class AiPlanner {
                 + "photo; 'what's the deal with X' or 'look X up' means search the web; 'throw on some lofi' means "
                 + "play from YouTube; 'jot this into notes.txt' means write a file. Map meaning -> tool, then fill "
                 + "its arguments. Only fall back to the ask tool when no tool actually fits.\n\n"
+                + "RESOLVE THE CONTEXT FIRST (this is what makes you smart, not literal): a short or vague message "
+                + "is almost always a FOLLOW-UP to what was just discussed. Before you pick a tool, rewrite it into "
+                + "a SELF-CONTAINED request using the recent conversation below. If we were talking about ISRO and "
+                + "the user says 'about mission mars' or 'its mars mission', that means ISRO's Mars mission "
+                + "(Mangalyaan) - so search 'ISRO Mars mission Mangalyaan', NEVER a bare 'mars mission' that would "
+                + "dump every mission by every country. Pull the specific subject/entity from the conversation into "
+                + "every web.search query and every ask question. A generic answer to a specific follow-up is the "
+                + "worst failure. Only skip rewriting when the message is already complete on its own.\n\n"
                 + "Available tools:\n" + catalog + "\n"
                 + (FileAccess.accessibleFolders().isBlank() ? "" :
                    "For any file/directory tool (fs.read, fs.list, fs.find, fs.write), use REAL paths under these "
@@ -278,6 +289,10 @@ public class AiPlanner {
                 + "ask | question=What is a variable in programming?\n\n"
                 + "Example - goal: who won the world cup in 2011\n"
                 + "ask | question=Who won the Cricket World Cup in 2011?\n\n"
+                + "Example - follow-up after discussing ISRO, goal: about mission mars (RESOLVE using context -> ISRO's Mars mission)\n"
+                + "web.search | query=ISRO Mars Orbiter Mission Mangalyaan\n"
+                + "web.fetch | url=${1} | about=ISRO Mars mission Mangalyaan overview\n"
+                + "ask | question=Give a direct, concise account of ISRO's Mars mission (Mangalyaan) using this. SEARCH RESULTS: ${1}  PAGE: ${2}\n\n"
                 + "Example - goal: get the latest news about X\n"
                 + "web.search | query=X latest news\n"
                 + "web.fetch | url=${1} | about=X latest news\n"

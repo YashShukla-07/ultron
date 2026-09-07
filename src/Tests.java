@@ -681,6 +681,23 @@ public class Tests {
                 FastRouter.fastPlan("compare the gdp of india and china in 2011") == null);
         check("ctx: referent is contextual", FastRouter.isContextual("open it") && FastRouter.isContextual("do that again"));
         check("ctx: plain request not contextual", !FastRouter.isContextual("open safari"));
+        // SMARTER context: a bare topic-fragment or a follow-up opener leans on what was just said, so it carries
+        // the recent conversation (this is the fix for the ISRO->"about mission mars" generic-dump donkey-work).
+        check("ctx: topic fragment is contextual", FastRouter.isContextual("mission mars"));
+        check("ctx: 'about X' opener is contextual", FastRouter.isContextual("about mission mars"));
+        check("ctx: 'tell me about X' short follow-up is contextual", FastRouter.isContextual("tell me about mission mars"));
+        check("ctx: possessive reference is contextual", FastRouter.isContextual("what's its budget"));
+        // ...but a self-contained command or a full standalone question is NOT a follow-up
+        check("ctx: short command is not contextual", !FastRouter.isContextual("play some lofi music"));
+        check("ctx: greeting is not contextual", !FastRouter.isContextual("hii"));
+        check("ctx: full standalone question is not contextual", !FastRouter.isContextual("what is the capital of france"));
+        // real-vs-generated images: "real/actual photo of X" SHOWS a genuine one even if phrased as "generate"
+        check("router: 'get me a real photo of the moon' -> photo.show (real one, not generated)",
+                firstIs(FastRouter.fastPlan("get me a real photo of the moon"), "photo.show", "query", "moon"));
+        check("router: 'generate a real image of mars' -> photo.show (real beats generate)",
+                firstIs(FastRouter.fastPlan("generate a real image of mars"), "photo.show", "query", "mars"));
+        check("router: 'generate a photo of a cat' stays image.generate (no 'real' cue)",
+                !tool(FastRouter.fastPlan("generate a photo of a cat")).equals("photo.show"));
         // conversational / advice questions must go straight to a VERBATIM ask (no lossy planner rewrite) -
         // this is the fix for "what language did I say?" -> echo and "which should I build first?" -> fs crawl
         check("router: 'what language did i say' -> verbatim ask",

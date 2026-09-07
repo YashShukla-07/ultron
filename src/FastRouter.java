@@ -158,7 +158,10 @@ public final class FastRouter {
             // it (photo.show downloads + displays); only a real other-op (generate/edit/delete/send/analyse) or a
             // personal "my/your" reference (that's a LOCAL file) does. This is the fix for Vyom refusing with
             // "I can't download files, here are some links" instead of actually showing the picture.
-            if (photoWord && !HARD_MEDIA_OP.matcher(g).find() && !POSSESSIVE.matcher(g).find()) {
+            // route to a web SHOW when: no real other-op (delete/send/edit/analyse), and it isn't a make-an-image
+            // request (unless the user explicitly wants a REAL one), and it isn't about his own files ("my/your").
+            boolean genVeto = GEN_OP.matcher(g).find() && !REAL_PHOTO.matcher(g).find();
+            if (photoWord && !OTHER_MEDIA_OP.matcher(g).find() && !genVeto && !POSSESSIVE.matcher(g).find()) {
                 java.util.regex.Matcher sub = PHOTO_SUBJECT.matcher(goalRaw.strip());
                 if (sub.find()) {
                     String subj = sub.group(1).strip().replaceFirst("(?i)^(the|a|an|some)\\s+", "").strip();
@@ -370,13 +373,22 @@ public final class FastRouter {
     private static final java.util.regex.Pattern PHOTO_SUBJECT = java.util.regex.Pattern.compile(
         "\\b(?:photos?|images?|pictures?|pics?)\\s+of\\s+(.+?)(?:\\s+(?:please|now|for me|online|from the web))?[.!?]*$",
         java.util.regex.Pattern.CASE_INSENSITIVE);
-    // operations that are NOT "just show it" - these DO belong to another tool (generate/edit/delete/send/
-    // analyse/count), so they veto the show-a-subject shortcut. Deliberately excludes get/download/find/search/
-    // save, which are compatible with "show me one from the web".
-    private static final java.util.regex.Pattern HARD_MEDIA_OP = java.util.regex.Pattern.compile(
-        "\\b(generate|create|make|draw|render|produce|design|delete|remove|trash|erase|move|rename|copy"
-      + "|send|email|e-mail|share|upload|post|attach|analy[sz]e|describe|identify|caption|edit|crop|resize"
-      + "|rotate|compress|convert|how many|count|list|where (?:is|are)|read the text|what(?:'s| is|s)? in)\\b",
+    // MAKE-an-image ops -> image.generate, not photo.show ("generate/draw a picture of a dragon").
+    private static final java.util.regex.Pattern GEN_OP = java.util.regex.Pattern.compile(
+        "\\b(generate|create|make|draw|render|produce|design|imagine|paint|sketch)\\b",
+        java.util.regex.Pattern.CASE_INSENSITIVE);
+    // other operations that are NOT "just show it" - these DO belong to another tool (delete/send/edit/analyse/
+    // count), so they always veto the show-a-subject shortcut. Excludes get/download/find/search/save (those are
+    // compatible with "show me one from the web").
+    private static final java.util.regex.Pattern OTHER_MEDIA_OP = java.util.regex.Pattern.compile(
+        "\\b(delete|remove|trash|erase|move|rename|copy|send|email|e-mail|share|upload|post|attach"
+      + "|analy[sz]e|describe|identify|caption|edit|crop|resize|rotate|compress|convert"
+      + "|how many|count|list|where (?:is|are)|read the text|what(?:'s| is|s)? in)\\b",
+        java.util.regex.Pattern.CASE_INSENSITIVE);
+    // an explicit "I want a REAL one" signal - beats the make-an-image veto ("get me a real photo of mars" shows
+    // a genuine one, never generates). Bare "photo"/"picture" are NOT signals (they're neutral photo-words).
+    private static final java.util.regex.Pattern REAL_PHOTO = java.util.regex.Pattern.compile(
+        "\\b(real|actual|genuine|authentic|true|real-life|reallife|photograph|photographs)\\b",
         java.util.regex.Pattern.CASE_INSENSITIVE);
     private static final java.util.regex.Pattern POSSESSIVE = java.util.regex.Pattern.compile(
         "\\b(my|mine|our|your|yours)\\b", java.util.regex.Pattern.CASE_INSENSITIVE);
@@ -654,13 +666,42 @@ public final class FastRouter {
         "last one", "before", "again", "continue", "same", "the code", "the file",
         "the design", "the plan", "we discussed", "we decided", "you said", "make it",
         "change it", "fix it", "improve", "instead", "rewrite", "redo", "as above",
-        "more", "another", "next", "go on", "keep going", "what did we", "what was"};
+        "more", "another", "next", "go on", "keep going", "what did we", "what was",
+        " its ", " their ", " his ", " her "};   // possessive references to the thing under discussion
 
-    /** true if the goal actually leans on the recent dialogue (pronouns/references). */
+    // Phrases that OPEN a follow-up even without a pronoun - "about its budget", "what about the cost",
+    // "tell me about the mars one", "and the crew?". These lean on the topic just discussed.
+    private static final String[] FOLLOWUP_LEADS = {
+        "about ", "what about", "how about", "and ", "also ", "then ", "what of ", "more on ",
+        "tell me about", "tell me more", "elaborate", "expand", "explain that", "what else",
+        "which one", "why ", "how so", "for example", "such as", "in that case", "same for",
+        "same with", "do it for", "its ", "their "};
+
+    // verbs that START a self-contained COMMAND ("open safari", "play lofi", "scan the port") - a short message
+    // led by one of these is a fresh instruction, NOT a topic-fragment follow-up.
+    private static final java.util.Set<String> COMMAND_VERBS = java.util.Set.of(
+        "open", "close", "launch", "start", "quit", "kill", "run", "exec", "execute", "play", "show", "display",
+        "find", "locate", "search", "look", "read", "write", "save", "create", "make", "generate", "draw",
+        "render", "take", "scan", "crack", "connect", "set", "turn", "delete", "remove", "send", "email", "call",
+        "text", "list", "count", "check", "download", "install", "update", "build", "compile", "deploy",
+        "restart", "reboot", "mute", "pause", "stop", "click", "type", "add", "remind", "schedule", "translate");
+
+    /**
+     * true if the goal leans on the recent dialogue - so the planner/answerer should get the conversation to
+     * RESOLVE it (coreference / query rewriting) instead of answering a fragment generically. Signals: an explicit
+     * reference word/possessive, a follow-up opener, or a short topic-fragment (≤5 words) that is NOT a
+     * self-contained command and not a greeting - a bare subject like "mission mars" leans on what was just said.
+     */
     public static boolean isContextual(String goalRaw) {
-        String g = goalRaw == null ? "" : (" " + goalRaw.toLowerCase().trim() + " ");
+        String raw = goalRaw == null ? "" : goalRaw.trim();
+        if (raw.isEmpty()) return false;
+        String t = raw.toLowerCase();
+        String g = " " + t + " ";
         for (String w : REFERENCE_WORDS) if (g.contains(w)) return true;
-        return false;
+        for (String lead : FOLLOWUP_LEADS) if (t.startsWith(lead)) return true;
+        String[] words = t.split("\\s+");
+        String first = words[0].replaceAll("[^a-z]", "");
+        return words.length <= 5 && !COMMAND_VERBS.contains(first) && !Habits.trivial(raw);
     }
 
     // ======================================================================
