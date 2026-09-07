@@ -650,6 +650,22 @@ public class Tests {
                 && !cut.flowContext().contains("Want a reminder"));
         cut.replaceLastOutcome("nope", "some other script entirely");
         check("conv: truncate no-op on mismatch", cut.flowContext().contains("It is three"));
+
+        // contextFor now ALWAYS carries the recent thread (like a mind that holds the conversation), not only
+        // when a keyword heuristic fires - this is the "understand context like you" fix.
+        Conversation cc = new Conversation();
+        cc.add("tell me about ISRO", "ISRO is India's space agency...");
+        cc.add("what's the weather", "Looked it up: 30C and clear.");
+        // a fresh-looking goal STILL gets the last few turns (was: empty before)
+        String fresh = cc.contextFor("give me a fact about jupiter", 20);
+        check("conv: contextFor carries recent thread even for a fresh goal",
+                fresh.contains("tell me about ISRO") && fresh.contains("weather"));
+        // a clear follow-up gets the full window + the resolution instruction
+        String follow = cc.contextFor("about its budget", 20);
+        check("conv: contextFor resolves follow-ups (carry the subject forward)",
+                follow.contains("ISRO") && follow.toLowerCase().contains("carrying the specific subject")
+                        || follow.contains("ISRO") && follow.contains("Mars mission"));
+        check("conv: empty conversation -> no context", new Conversation().contextFor("hi", 20).isEmpty());
     }
 
     // ---- EditTool pure core ----

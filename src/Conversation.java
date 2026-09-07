@@ -117,19 +117,24 @@ public class Conversation {
     }
 
     /**
-     * CONTEXT BUDGET: the memory a model actually needs for THIS goal.
-     * Sends nothing when the goal doesn't reference the dialogue (a fresh question or an
-     * action needs no history), else only the last {@code maxTurns} turns (a fast recency
-     * relevance filter) - never the whole 20-turn buffer.
+     * CONTEXT the planner gets for THIS goal. Vyom used to send NOTHING unless a keyword heuristic judged the
+     * goal "contextual" - so it often planned blind and answered a follow-up generically. Now it ALWAYS carries
+     * the recent thread (like a mind that never forgets what you were just saying): the FULL {@code maxTurns}
+     * window plus the condensed older summary when the goal clearly leans on the dialogue, and a short recency
+     * window (the last few turns) otherwise. The model is still told to answer the NEW request, not restate it.
      */
     public synchronized String contextFor(String goal, int maxTurns) {
-        if (turns.isEmpty() || !FastRouter.isContextual(goal)) return "";
+        if (turns.isEmpty()) return "";
+        boolean strong = FastRouter.isContextual(goal);
+        int window = strong ? Math.max(1, maxTurns) : Math.min(6, turns.size());
         java.util.List<Turn> recent = new java.util.ArrayList<>(turns);
-        int from = Math.max(0, recent.size() - Math.max(1, maxTurns));
-        StringBuilder sb = new StringBuilder(summaryBlock());   // #5: older context, condensed
+        int from = Math.max(0, recent.size() - window);
+        StringBuilder sb = new StringBuilder(strong ? summaryBlock() : "");   // older summary only when it matters
         sb.append(
-            "\n\nRecent conversation (oldest first) - use it only to resolve references like "
-          + "'it', 'that', 'the last one', 'more'. Answer the NEW request; do not restate this:\n");
+            "\n\nRecent conversation (oldest first) - this is the thread you're in. UNDERSTAND the new message "
+          + "as part of it: resolve references ('it', 'that', 'the last one') AND terse topic follow-ups (after "
+          + "ISRO, 'about mission mars' means ISRO's Mars mission) by carrying the specific subject forward into "
+          + "your tool args and answer. Answer the NEW request; do not restate this history:\n");
         for (int i = from; i < recent.size(); i++)
             sb.append("User: ").append(recent.get(i).user())
               .append("\nVyom: ").append(recent.get(i).outcome()).append("\n");
