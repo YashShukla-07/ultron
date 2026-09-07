@@ -894,6 +894,14 @@ public class Tests {
                         == FastRouter.Complexity.COMPLEX);
         check("14b: simple action stays light (not COMPLEX)",
                 FastRouter.complexity("open downloads") != FastRouter.Complexity.COMPLEX);
+        // The 3B is for greetings only; understanding-work gets a real brain. A terse follow-up used to fall to
+        // the 3B (words<=4) - the worst possible model for the case that needs the most understanding.
+        check("tier: greeting -> SIMPLE (3B, fast)", FastRouter.complexity("hey there") == FastRouter.Complexity.SIMPLE);
+        check("tier: 'thanks' -> SIMPLE", FastRouter.complexity("thanks") == FastRouter.Complexity.SIMPLE);
+        check("tier: terse follow-up -> NORMAL (never the 3B)",
+                FastRouter.complexity("about mission mars") == FastRouter.Complexity.NORMAL);
+        check("tier: a real short question -> NORMAL (7B), not the 3B",
+                FastRouter.complexity("what is a monad") == FastRouter.Complexity.NORMAL);
     }
 
     // ---- offline-only 14B guard ----

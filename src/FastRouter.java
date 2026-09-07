@@ -652,9 +652,16 @@ public final class FastRouter {
         int words = g.isEmpty() ? 0 : g.split("\\s+").length;
         if (contains(g, CODE_WORDS)) return Complexity.CODE;
         if (words > 12 || contains(g, HEAVY_WORDS)) return Complexity.COMPLEX;
+        // The tiny 3B is for SPEED, not thought - reserve it for greetings/acknowledgements only.
+        if (Habits.trivial(g) || startsWithAny(g, GREET)) return Complexity.SIMPLE;
+        // A follow-up needs MORE understanding, not less - it must be resolved against the conversation, so it
+        // must NEVER fall to the 3B. This is the fix for a terse "about mission mars" being answered dumbly.
+        if (isContextual(goalRaw)) return Complexity.NORMAL;
+        // Otherwise: a 1-2 word non-question fragment is light chit-chat (3B); anything with real content that
+        // asks or tells something gets the 7B brain. (Old rule sent every <=4-word message to the 3B.)
         boolean factual = startsWithAny(g, FACTUAL_STARTS);
-        boolean trivial = !factual && (words <= 4 || startsWithAny(g, GREET));
-        return trivial ? Complexity.SIMPLE : Complexity.NORMAL;
+        boolean trivialShort = !factual && words <= 2;
+        return trivialShort ? Complexity.SIMPLE : Complexity.NORMAL;
     }
 
     // ======================================================================
