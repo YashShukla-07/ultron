@@ -36,14 +36,13 @@ public class Ai {
 
     /** @param onPartial accumulated answer so far (TTS can start on the first sentence). */
     public String ask(String prompt, String goalHint, java.util.function.Consumer<String> onPartial) {
-        // ONLINE: stream the first OpenAI-compatible cloud (Groq etc.) so TTS can start early.
+        // ONLINE: stream in GOAL-AWARE priority order (CloudPicker.order) so the model that answers is the
+        // BEST one for THIS question - a strong reasoner for a hard/understanding goal, a fast one for chit-chat -
+        // not just whichever cloud happened to be first. Reasoners that can't stream degrade to a whole answer.
         if (router != null) {
             if (onPartial != null) {
-                for (CloudModel c : router.clouds()) {
-                    if (!c.available() || !c.supportsOpenAiStream()) continue;
-                    String cloud = c.askStream(prompt, onPartial);
-                    if (cloud != null && !cloud.isBlank()) return cloud.strip();
-                }
+                String streamed = router.askCloudsStream(prompt, CloudPicker.order(goalHint), onPartial);
+                if (streamed != null && !streamed.isBlank()) return streamed.strip();
             }
             String cloud = router.askBest(prompt, goalHint);
             if (cloud != null && !cloud.isBlank()) {

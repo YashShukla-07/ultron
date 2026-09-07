@@ -1,0 +1,6 @@
+# training build artifacts - regenerable, large; never committed
+data/
+adapters/
+fused/
+*.gguf
+Modelfile.trained
