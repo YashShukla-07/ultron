@@ -296,7 +296,7 @@ public final class FastRouter {
     };
     private static final String[] GREET = {
         "hi", "hey", "hello", "yo", "sup", "hiya", "howdy", "namaste",
-        "good morning", "good evening", "good afternoon", "good night",
+        "good morning", "good evening", "good afternoon", "good night", "goodnight", "gnight", "nite", "gn",
         "thanks", "thank you", "thx", "how are you", "who are you", "what are you",
         "your name", "how's it going", "hows it going", "what's up", "whats up"
     };
