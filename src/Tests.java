@@ -117,6 +117,10 @@ public class Tests {
         check("kalpana: riskLine is null when nothing to worry about",
             Kalpana.riskLine("1) LIKELY OUTCOME - fine.\n2) RISKS - none obvious\n3) BETTER - n/a") == null);
         check("kalpana: riskLine null on empty", Kalpana.riskLine(null) == null && Kalpana.riskLine("") == null);
+        // header/markdown style (the live-probe bug: risk as bold header + bullets on the FOLLOWING lines)
+        check("kalpana: riskLine reads markdown-header + bullet risks (not the leftover '**')",
+            "Deletes the build dir permanently. Removes all the logs.".equals(
+                Kalpana.riskLine("**1) LIKELY OUTCOME**\n- reset.\n\n**2) RISKS**\n- Deletes the build dir permanently.\n- Removes all the logs.\n\n**3) BETTER**\n- stash first")));
     }
 
     // ---- Kaal (prospective memory): "remind me … when" parsed, stored, and fired when due ----

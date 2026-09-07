@@ -59,18 +59,44 @@ public class Kalpana {
      */
     public static String riskLine(String foresight) {
         if (foresight == null || foresight.isBlank()) return null;
-        for (String raw : foresight.split("\\r?\\n")) {
-            String line = raw.strip();
-            String low = line.toLowerCase();
-            if (low.contains("risk")) {                                   // the "2) RISKS - …" line
-                String after = line.replaceFirst("(?i).*risks?\\b[\\s:)\\-]*", "").strip();
-                if (after.isEmpty()) continue;
-                if (after.toLowerCase().matches("(none|none obvious|no obvious risks?)[.!]?")) return null;
-                return trimTo(after, 240);
+        String[] lines = foresight.split("\\r?\\n");
+        for (int i = 0; i < lines.length; i++) {
+            if (!lines[i].toLowerCase().contains("risk")) continue;
+            // the risk may be inline on the "RISKS -" line, OR (markdown header style, e.g. "**2) RISKS**") on the
+            // FOLLOWING bullet lines. Take the inline remainder if it's real; otherwise gather the next lines.
+            String after = clean(lines[i].replaceFirst("(?i).*risks?\\b", ""));
+            if (isNone(after)) return null;
+            if (isMeaningful(after)) return trimTo(after, 240);
+            StringBuilder sb = new StringBuilder();                       // header style -> collect following lines
+            for (int j = i + 1; j < lines.length; j++) {
+                String t = clean(lines[j]);
+                if (t.isEmpty()) { if (sb.length() > 0) break; else continue; }
+                if (t.toLowerCase().matches("^(better|likely outcome|outcome|adjust|suggestion|recommendation)\\b.*")) break;
+                if (t.matches("^\\d+[.)].*")) break;                      // hit the next numbered section
+                if (isNone(t) && sb.length() == 0) return null;
+                if (sb.length() > 0) sb.append(" ");
+                sb.append(t);
+                if (sb.length() > 240) break;
             }
+            String risk = sb.toString().strip();
+            return isMeaningful(risk) ? trimTo(risk, 240) : null;
         }
         return null;
     }
+
+    /** strip leading markdown/list punctuation ("**", "-", "*", "1)", ":") and surrounding bold markers. */
+    private static String clean(String s) {
+        if (s == null) return "";
+        return s.strip()
+                .replaceFirst("^[\\s:)*_.\\-]+", "")     // leading bullets/colons/markdown
+                .replaceFirst("^\\d+[.)]\\s*", "")        // leading "2) " / "2. "
+                .replace("**", "").replace("`", "")
+                .strip();
+    }
+    private static boolean isNone(String s) {
+        return s != null && s.toLowerCase().matches("(none|none obvious|no obvious risks?|n/?a)[.!]?");
+    }
+    private static boolean isMeaningful(String s) { return s != null && s.strip().length() >= 6 && !isNone(s); }
 
     private static String trimTo(String s, int max) {
         s = s.replaceAll("\\s+", " ").strip();
