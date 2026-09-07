@@ -618,6 +618,14 @@ public final class FastRouter {
             if (!about.isBlank()) a.put("about", about);
             List<Step> s = new ArrayList<>();
             s.add(new Step(LIVE_RENDER.matcher(g).find() ? "web.read" : "web.fetch", a));
+            // SYNTHESIZE, don't dump: without this the fast-path returned only the fetched step, so "summarize
+            // <url>" spat raw page text / infobox tables back at the user. Add an ask step that turns the fetched
+            // content (${1}) into a clean answer in Vyom's words.
+            Map<String, Object> ask = new LinkedHashMap<>();
+            String req = about.isBlank() ? "summarize this page clearly" : about;
+            ask.put("question", "From this page content, answer the user's request in your own words - clear and "
+                    + "concise. Do NOT paste raw text, tables, HTML, or URLs back. Request: " + req + "  PAGE: ${1}");
+            s.add(new Step("ask", ask));
             return s;
         }
 

@@ -1082,6 +1082,11 @@ public class Tests {
                 tool(FastRouter.fastPlan("read example.com")).equals("web.fetch"));
         check("route: 'read the live page <url>' -> web.read (rendered)",
                 tool(FastRouter.fastPlan("read the live rendered page at example.com")).equals("web.read"));
+        // read/summarize a URL must SYNTHESIZE (fetch + ask), not dump raw page/table content - the fix for
+        // "summarize <wikipedia url>" spitting back an infobox table.
+        List<Step> sum = FastRouter.fastPlan("summarize https://en.wikipedia.org/wiki/Mars");
+        check("route: 'summarize <url>' is fetch THEN ask (synthesize, don't dump)",
+                sum != null && sum.size() == 2 && sum.get(0).tool().equals("web.fetch") && sum.get(1).tool().equals("ask"));
     }
 
     // ---- DocText: read text out of DOCUMENT BYTES (the web.fetch path for PDF/Office links). This is the

@@ -180,7 +180,7 @@ public class PhotoShowTool implements Tool {
         if (direct != null && isImage(direct.toString()) && Files.isRegularFile(direct)) return direct.toFile();
 
         // 2) fuzzy find by the whole query
-        File f = firstImageFrom(find.run(Map.of("name", qy)));
+        File f = firstImageFrom(find.run(Map.of("name", qy)), qy);
         if (f != null) return f;
 
         // 3) retry on each significant word (handles "the beach photo" -> beach)
@@ -188,22 +188,30 @@ public class PhotoShowTool implements Tool {
         for (String w : qy.toLowerCase().split("[^a-z0-9]+")) {
             if (w.length() < 3 || STOP.contains(w) || tries >= 4) continue;
             tries++;
-            f = firstImageFrom(find.run(Map.of("name", w)));
+            f = firstImageFrom(find.run(Map.of("name", w)), w);
             if (f != null) return f;
         }
         return null;
     }
 
-    /** first existing IMAGE path in a FindTool result (skips its "  (close match)" suffix), or null. */
-    private File firstImageFrom(ToolResult r) {
+    /** first existing IMAGE in a FindTool result whose NAME actually contains the search term - so a loose fuzzy
+     *  "(close match)" on an unrelated file (e.g. a stray Downloads icon for "taj mahal") is rejected, letting the
+     *  caller fall through to a web image search instead of showing the wrong picture. */
+    private File firstImageFrom(ToolResult r, String term) {
         if (r == null || !r.ok()) return null;
         String out = r.output();
         if (out == null || out.startsWith("no files matching")) return null;
+        String needle = term == null ? "" : term.toLowerCase().replaceAll("[^a-z0-9]", "");
         for (String line : out.split("\n")) {
             String path = line.replaceAll("\\s*\\(close match\\)\\s*$", "").strip();
             if (path.isEmpty() || !isImage(path)) continue;
-            File f = new File(path);
-            if (f.isFile()) return f;
+            File file = new File(path);
+            if (!file.isFile()) continue;
+            String base = file.getName().toLowerCase().replaceAll("[^a-z0-9]", "");
+            // accept only if the filename genuinely contains the term (or the term contains the filename stem),
+            // never a distant fuzzy match. Empty term (shouldn't happen) is permissive.
+            if (needle.isEmpty() || base.contains(needle) || needle.contains(base.replaceAll("(jpe?g|png|gif|webp)$", "")))
+                return file;
         }
         return null;
     }
