@@ -154,6 +154,17 @@ public final class FastRouter {
             boolean photoWord = g.contains("photo") || g.contains("image") || g.contains("picture")
                     || g.matches(".*\\bpic\\b.*") || g.contains("screenshot") || g.contains("selfie")
                     || g.contains("wallpaper");
+            // "show/get/download me images of <subject>" -> SHOW one from the web. Acquisition verbs don't veto
+            // it (photo.show downloads + displays); only a real other-op (generate/edit/delete/send/analyse) or a
+            // personal "my/your" reference (that's a LOCAL file) does. This is the fix for Vyom refusing with
+            // "I can't download files, here are some links" instead of actually showing the picture.
+            if (photoWord && !HARD_MEDIA_OP.matcher(g).find() && !POSSESSIVE.matcher(g).find()) {
+                java.util.regex.Matcher sub = PHOTO_SUBJECT.matcher(goalRaw.strip());
+                if (sub.find()) {
+                    String subj = sub.group(1).strip().replaceFirst("(?i)^(the|a|an|some)\\s+", "").strip();
+                    if (subj.length() >= 2) return one("photo.show", "query", subj);
+                }
+            }
             if ((hasImgExt || (photoWord && SHOW_VERB.matcher(g).find())) && !hasCompetingMediaIntent(g)) {
                 String query = photoQuery(goalRaw.strip());
                 if (!query.isEmpty()) return one("photo.show", "query", query);
@@ -353,6 +364,22 @@ public final class FastRouter {
     private static final java.util.regex.Pattern SHOW_VERB = java.util.regex.Pattern.compile(
         "\\b(show|see|view|display|open|preview|pull up|bring up|put up|lemme see|let me see)\\b",
         java.util.regex.Pattern.CASE_INSENSITIVE);
+    // "<photoword> of <subject>" - an explicit request to SEE a real-world subject ("images of mars",
+    // "a picture of the eiffel tower"). photo.show finds one on the web and displays it, so acquisition verbs
+    // (get/download/find/search/save) must NOT veto this - only a genuinely different operation does.
+    private static final java.util.regex.Pattern PHOTO_SUBJECT = java.util.regex.Pattern.compile(
+        "\\b(?:photos?|images?|pictures?|pics?)\\s+of\\s+(.+?)(?:\\s+(?:please|now|for me|online|from the web))?[.!?]*$",
+        java.util.regex.Pattern.CASE_INSENSITIVE);
+    // operations that are NOT "just show it" - these DO belong to another tool (generate/edit/delete/send/
+    // analyse/count), so they veto the show-a-subject shortcut. Deliberately excludes get/download/find/search/
+    // save, which are compatible with "show me one from the web".
+    private static final java.util.regex.Pattern HARD_MEDIA_OP = java.util.regex.Pattern.compile(
+        "\\b(generate|create|make|draw|render|produce|design|delete|remove|trash|erase|move|rename|copy"
+      + "|send|email|e-mail|share|upload|post|attach|analy[sz]e|describe|identify|caption|edit|crop|resize"
+      + "|rotate|compress|convert|how many|count|list|where (?:is|are)|read the text|what(?:'s| is|s)? in)\\b",
+        java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern POSSESSIVE = java.util.regex.Pattern.compile(
+        "\\b(my|mine|our|your|yours)\\b", java.util.regex.Pattern.CASE_INSENSITIVE);
     private static final java.util.regex.Pattern PLAY_VERB = java.util.regex.Pattern.compile(
         "\\b(play|watch|show|see|view|display|open|preview|pull up|bring up|put up|lemme see|let me see)\\b",
         java.util.regex.Pattern.CASE_INSENSITIVE);

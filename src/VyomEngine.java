@@ -146,6 +146,7 @@ public class VyomEngine {
 
     private boolean lastFastPath = false;      // did the last run skip planning via the fast path?
     private volatile boolean lastTurnCloud = false;
+    private String lastIcchaOffer = "";        // the Iccha offer appended last turn - so it never repeats back-to-back
 
     /** true if the most recent run answered via a cloud model (vs local ollama). */
     public boolean lastUsedCloud(){ return lastTurnCloud; }
@@ -320,8 +321,12 @@ public class VyomEngine {
         } else {
             // Iccha (will): the reactive->proactive lean, in its safe form - he forms a wish about the useful
             // next step and OFFERS it, phrased as a question. He never acts on it; Yash's yes is what runs it.
+            // Don't tack the SAME offer on two turns running - a line that repeats every reply reads as a bug,
+            // not initiative. A turn with no offer breaks the streak, so a genuine habit can resurface later.
             String offer = icchaOffer(ctx, lastOutput);
-            if (offer != null && !lastOutput.isBlank()) lastOutput = lastOutput + "\n\n" + offer;
+            if (offer != null && !lastOutput.isBlank() && !offer.equals(lastIcchaOffer))
+                lastOutput = lastOutput + "\n\n" + offer;
+            lastIcchaOffer = offer == null ? "" : offer;
         }
 
         // Self-learning: let this run's outcome shape the remembered-plan store (JARVIS-ROADMAP - learn

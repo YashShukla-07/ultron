@@ -49,9 +49,16 @@ public class Iccha {
         if (grounded != null) return grounded;
         if (!turnSucceeded || habits == null || habits.isEmpty()) return null;
         // a single habit-grounded offer: lean on the strongest recurring thing, phrased as a wish, not a claim.
+        // Habits.detect returns "User often <goal> (Nx…)" - peel BOTH the "User often " prefix and the "(count)"
+        // suffix down to the bare goal, so we say "You often <goal>", never "You often User often <goal>".
         String h = habits.get(0);
-        String what = h.contains(" (") ? h.substring(0, h.indexOf(" (")).strip() : h.strip();
-        if (what.isEmpty()) return null;
+        String what = h;
+        if (what.regionMatches(true, 0, "User often ", 0, 11)) what = what.substring(11);
+        int paren = what.indexOf(" (");
+        if (paren >= 0) what = what.substring(0, paren);
+        what = what.strip();
+        // don't offer to repeat a greeting/acknowledgement/filler - "you often hii, want me to?" is nonsense.
+        if (what.isEmpty() || Habits.trivial(what)) return null;
         // conscience vet: his own initiative must sit right with who he is - never lean forward into something
         // that cuts against his values (Dharma is the gate on his WILL, exactly as it is on his actions).
         if (Dharma.conflicts(what)) return null;

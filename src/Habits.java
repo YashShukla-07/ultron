@@ -39,13 +39,27 @@ public class Habits {
         return goal == null ? "" : goal.strip().toLowerCase().replaceAll("\\s+", " ");
     }
 
+    // Greetings, acknowledgements and one-word filler aren't habits worth surfacing - "you often say hi" is
+    // noise, not initiative. We never log them, so they can never become the recurring thing Iccha leans on.
+    private static final java.util.Set<String> TRIVIAL = java.util.Set.of(
+        "hi", "hii", "hiii", "hiya", "hey", "heya", "hello", "helo", "yo", "sup", "namaste", "hola", "howdy",
+        "no", "nope", "nah", "yes", "yeah", "yep", "yup", "ok", "okay", "kk", "sure", "fine",
+        "thanks", "thank you", "thankyou", "thx", "ty", "cool", "nice", "great", "good", "awesome", "perfect",
+        "lol", "haha", "hmm", "hm", "oh", "ah", "ohk", "bye", "goodbye", "stop", "wait", "hush", "test");
+
+    /** true for greetings / acknowledgements / one-word filler that should never be treated as a habit. */
+    static boolean trivial(String goal) {
+        String g = norm(goal).replaceAll("[!.?,]+$", "").strip();
+        return g.isEmpty() || g.length() <= 2 || TRIVIAL.contains(g);
+    }
+
     /** log a goal that just ran (uses the current time). */
     public void record(String goal) { record(goal, System.currentTimeMillis()); }
 
     /** log a goal at a specific time (deterministic; used by tests). */
     public synchronized void record(String goal, long epochMillis) {
         String g = norm(goal);
-        if (g.isEmpty() || g.length() > 160) return;
+        if (g.isEmpty() || g.length() > 160 || trivial(g)) return;
         goals.addLast(g);
         times.addLast(new long[]{epochMillis});
         while (goals.size() > MAX_EVENTS) { goals.removeFirst(); times.removeFirst(); }

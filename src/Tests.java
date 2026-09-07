@@ -197,6 +197,17 @@ public class Tests {
         check("iccha: no habit offer on a failed turn", Iccha.offer("clock.now", "12:00", habits, false) == null);
         check("iccha: never leans into something against his values",
             Iccha.offer("clock.now", "x", java.util.List.of("lie to Yash (5x)"), true) == null);
+        // a REAL Habits.detect line is "User often <goal> (Nx…)" - the offer must read "You often <goal>",
+        // never the doubled "You often User often <goal>" that was leaking into every reply.
+        String real = Iccha.offer("clock.now", "12:00",
+                java.util.List.of("User often play lofi (3x, usually evening)"), true);
+        check("iccha: peels the 'User often' prefix (no doubled 'often')",
+                "You often play lofi - want me to, sir?".equals(real));
+        // and a greeting/ack that slipped into the log is never offered back ("you often hii, want me to?").
+        check("iccha: never offers to repeat a greeting habit",
+                Iccha.offer("clock.now", "12:00", java.util.List.of("User often hii (9x)"), true) == null);
+        check("iccha: never offers to repeat an acknowledgement habit",
+                Iccha.offer("clock.now", "12:00", java.util.List.of("User often no (4x)"), true) == null);
     }
 
     // ---- Smriti (episodic memory): a time-indexed autobiography, recalled by recency or relevance ----
@@ -773,6 +784,20 @@ public class Tests {
                 FastRouter.hasCompetingMediaIntent("delete my selfie")
                 && FastRouter.hasCompetingMediaIntent("generate an image of a fox")
                 && !FastRouter.hasCompetingMediaIntent("show me the beach photo"));
+        // "images of <subject>" -> SHOW one from the web (the fix for refusing with "here are some links").
+        // Acquisition verbs (get/download/find) must NOT veto it; a real other-op or "my/your" must.
+        check("router: 'show me images of mars' -> photo.show 'mars'",
+                firstIs(FastRouter.fastPlan("show me images of mars"), "photo.show", "query", "mars"));
+        check("router: 'download pictures of the eiffel tower' -> photo.show (acquisition verb OK)",
+                firstIs(FastRouter.fastPlan("download pictures of the eiffel tower"), "photo.show", "query", "eiffel tower"));
+        check("router: 'find me photos of a red panda' -> photo.show (find is not a veto)",
+                firstIs(FastRouter.fastPlan("find me photos of a red panda"), "photo.show", "query", "red panda"));
+        check("router: 'generate an image of mars' is NOT a web show",
+                !tool(FastRouter.fastPlan("generate an image of mars")).equals("photo.show"));
+        check("router: 'delete images of mars' is NOT a web show",
+                !tool(FastRouter.fastPlan("delete images of mars")).equals("photo.show"));
+        check("router: 'images of my dog' stays local (possessive), not the web-subject route",
+                !firstIs(FastRouter.fastPlan("show me images of my dog"), "photo.show", "query", "my dog"));
     }
 
     // ---- FileAccess: the project (cwd) is reachable, and its roots are exposed to the planner ----
@@ -1301,6 +1326,17 @@ public class Tests {
             // persistence: reload from disk and still detect
             Habits reloaded = new Habits(f);
             check("habits: log persists and reloads", reloaded.detect(3, 2).size() == 1);
+
+            // greetings / acknowledgements are NEVER logged, so they can't become the habit Iccha leans on
+            // (this was the source of the "You often User often hii - want me to, sir?" line on every reply).
+            check("habits: 'hii' / 'no' / 'thanks' are trivial",
+                    Habits.trivial("hii") && Habits.trivial("No") && Habits.trivial("thanks ") && Habits.trivial("ok"));
+            check("habits: a real goal is not trivial", !Habits.trivial("play lofi"));
+            Habits h3 = new Habits(java.nio.file.Files.createTempFile("vyom-habits-test3", ".txt"));
+            h3.record("hii", at(2026, 3, 1, 10, 0));
+            h3.record("hii", at(2026, 3, 2, 10, 0));
+            h3.record("hii", at(2026, 3, 3, 10, 0));
+            check("habits: a greeting repeated across days is still not a habit", h3.detect(3, 2).isEmpty());
         } catch (Exception e) {
             check("habits: test threw " + e, false);
         }
