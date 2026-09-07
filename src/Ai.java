@@ -19,7 +19,10 @@ public class Ai {
             // model - shared blob), so each falls back to the general qwen2.5:7b, never a base.
             case CODE:    return java.util.List.of("vyom-code:7b",   "qwen2.5:7b");
             case COMPLEX: return java.util.List.of("vyom-think:14b", "qwen2.5:7b");   // heavy offline -> big model
-            case SIMPLE:  return java.util.List.of("vyom-fast:3b",   "qwen2.5:7b");
+            // SIMPLE = greetings / quick chit-chat, where VOICE is everything and no tool recall is needed:
+            // use the LoRA-fine-tuned Vyom 3B (models/train/) - it speaks in his voice natively. Falls back to
+            // the prompt-wrapped vyom-fast:3b, then the 7B, if the trained model isn't built on this machine.
+            case SIMPLE:  return java.util.List.of("vyom-fast-trained:3b", "vyom-fast:3b", "qwen2.5:7b");
             default:      return java.util.List.of("qwen2.5:7b", "qwen2.5:7b");
         }
     }
