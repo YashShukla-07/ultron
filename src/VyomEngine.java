@@ -67,6 +67,46 @@ public class VyomEngine {
         java.io.File dir = f.isDirectory() ? f : f.getParentFile();
         if (dir != null) core.access.allow(dir.getAbsolutePath());
     }
+
+    // The UI folds attachments into the goal as an "Attached file(s):" block of absolute paths (see
+    // VyomUI.withAttachments). This pattern pulls those paths back out so the engine can act on the
+    // file directly instead of hoping the planner reads the intent from prose.
+    private static final java.util.regex.Pattern ATTACH_PATH =
+        java.util.regex.Pattern.compile("(?m)^-\\s+(/.+?)\\s*$");
+
+    /**
+     * Deterministic plan for explicitly attached files, or null if the goal carries none. Each file is
+     * routed by extension: images to image.look (which actually SEES the picture), everything else to
+     * fs.read (text/PDF/Office extraction). The user's own words (the text before the attachment block)
+     * ride along to image.look as the question so "what's in it" is answered, not ignored.
+     */
+    private List<Step> attachmentPlan(String goal) {
+        if (goal == null || !goal.contains("Attached file")) return null;
+        int cut = goal.indexOf("\n\nAttached file");
+        String question = (cut > 0 ? goal.substring(0, cut) : "").strip();
+
+        java.util.regex.Matcher m = ATTACH_PATH.matcher(goal);
+        List<Step> plan = new java.util.ArrayList<>();
+        while (m.find()) {
+            String path = m.group(1).strip();
+            if (isImage(path)) {
+                java.util.Map<String, Object> a = new java.util.LinkedHashMap<>();
+                a.put("path", path);
+                if (!question.isEmpty()) a.put("question", question);
+                plan.add(new Step("image.look", a));
+            } else {
+                plan.add(new Step("fs.read", java.util.Map.of("path", path)));
+            }
+        }
+        return plan.isEmpty() ? null : plan;
+    }
+
+    private static boolean isImage(String path) {
+        String s = path.toLowerCase();
+        return s.endsWith(".png") || s.endsWith(".jpg") || s.endsWith(".jpeg") || s.endsWith(".gif")
+            || s.endsWith(".bmp") || s.endsWith(".webp") || s.endsWith(".heic")
+            || s.endsWith(".tif") || s.endsWith(".tiff");
+    }
     private void status(String s){ if (listener!=null) listener.onStatus(s); }
     private void phase(String p){ if (listener!=null) listener.onPhase(p); }
 
@@ -237,21 +277,31 @@ public class VyomEngine {
         // ULTRA-FAST PATH: obvious requests (open/close an app, time/date, a greeting or a
         // simple concept question) become steps deterministically - NO planning LLM round-trip.
         // Validated against the live registry so a rule can never run an unknown tool.
-        List<Step> plan = FastRouter.fastPlan(goal);
+        // ATTACHMENTS FIRST: a file the user explicitly attached is routed deterministically by TYPE -
+        // an image -> image.look (vision), anything else -> fs.read. This runs before FastRouter and the
+        // plan cache, so a fuzzy plan can never send a screenshot to photo.show ("show it") + ask ("answer
+        // from thin air") - the bug where Vyom displayed the image but said it couldn't see it.
+        List<Step> plan = attachmentPlan(goal);
         boolean fromCache = false;   // did this plan come from the remembered-plan store? (drives learning)
-        if (plan != null && registry.get(plan.get(0).tool()) != null) {
-            status("fast path (" + plan.get(0).tool() + ") - no planning needed");
-            lastFastPath = true;
+        if (plan != null) {
+            lastFastPath = true;     // deterministic: run the steps as-is, no agentic wandering, no cache
+            status("reading attachment (" + plan.get(0).tool() + ")");
         } else {
-            lastFastPath = false;
-            plan = planCache.get(goal);
-            if (plan == null) {
-                // don't cache yet: a plan is only worth remembering once it actually works. It's
-                // reinforced after a successful run below (learn-from-success), never before.
-                plan = planner.plan(goal);
+            plan = FastRouter.fastPlan(goal);
+            if (plan != null && registry.get(plan.get(0).tool()) != null) {
+                status("fast path (" + plan.get(0).tool() + ") - no planning needed");
+                lastFastPath = true;
             } else {
-                fromCache = true;
-                status("(using remembered plan)");
+                lastFastPath = false;
+                plan = planCache.get(goal);
+                if (plan == null) {
+                    // don't cache yet: a plan is only worth remembering once it actually works. It's
+                    // reinforced after a successful run below (learn-from-success), never before.
+                    plan = planner.plan(goal);
+                } else {
+                    fromCache = true;
+                    status("(using remembered plan)");
+                }
             }
         }
 
