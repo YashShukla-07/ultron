@@ -1,8 +1,12 @@
+import java.io.File;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.ServiceLoader;
 
 public class PluginLoader {
 
@@ -17,6 +21,37 @@ public class PluginLoader {
             }
         } catch (Exception e) {
             System.out.println("  plugin load failed: " + e.getMessage());
+        }
+        return tools;
+    }
+
+    /**
+     * Hot-load third-party tools from jars in ~/vyom-workspace/plugins/ without rebuilding the app.
+     * Each jar declares its {@link Tool} implementations as a service (META-INF/services/Tool), which
+     * ServiceLoader discovers through a URLClassLoader over the jars. Fills the "cannot load external
+     * Java libraries at runtime" gap. A broken jar is skipped with a note, never aborting startup.
+     */
+    public static List<Tool> loadJars() {
+        List<Tool> tools = new ArrayList<>();
+        Path dir = Paths.get(AppDirs.workspace(), "plugins");
+        if (!Files.isDirectory(dir)) return tools;
+        try {
+            File[] jars = dir.toFile().listFiles((d, n) -> n.endsWith(".jar"));
+            if (jars == null || jars.length == 0) return tools;
+            List<URL> urls = new ArrayList<>();
+            for (File j : jars) urls.add(j.toURI().toURL());
+            URLClassLoader cl = new URLClassLoader(urls.toArray(new URL[0]), PluginLoader.class.getClassLoader());
+            ServiceLoader<Tool> services = ServiceLoader.load(Tool.class, cl);
+            for (var it = services.iterator(); it.hasNext(); ) {
+                try {
+                    Tool t = it.next();
+                    tools.add(t);
+                } catch (Throwable t) {   // ServiceConfigurationError from one bad entry shouldn't kill the rest
+                    System.out.println("  jar plugin skipped: " + t.getMessage());
+                }
+            }
+        } catch (Exception e) {
+            System.out.println("  jar plugin load failed: " + e.getMessage());
         }
         return tools;
     }

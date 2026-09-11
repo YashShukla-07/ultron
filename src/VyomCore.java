@@ -206,9 +206,37 @@ public class VyomCore {
         registry.register(vision);            // still registered as image.look (planner/Gate unchanged)
         registry.register(new ScreenReadTool(vision, backends));   // capture screen -> reuse the vision pipeline
 
+        // --- Capability gaps closed: system, dev, comms, scheduling, security, network, a11y, sync ---
+        registry.register(new SysStatTool());                 // CPU / RAM / disk / heap snapshot
+        registry.register(new MediaEditTool(access));         // ffmpeg crop/resize/rotate/trim/convert
+        registry.register(new CryptoTool(access, false));     // crypto.encrypt (AES-256-GCM)
+        registry.register(new CryptoTool(access, true));      // crypto.decrypt
+        registry.register(new GitTool());                     // native version control
+        registry.register(new DockerTool());                  // container lifecycle mgmt
+        registry.register(new NotifyTool());                  // macOS notification banners
+        registry.register(new CalendarTool());                // Calendar.app events
+        registry.register(new EmailTool());                   // send mail via Mail.app
+        Scheduler scheduler = new Scheduler();                // user-defined cron (persists + ticks)
+        registry.register(new ScheduleTool(scheduler));
+        registry.register(new WatchTool(access));             // filesystem change watchers
+        registry.register(new MacTool());                     // defaults / keychain / automator / applescript
+        registry.register(new TlsTool());                     // TLS cert + VPN inspection
+        registry.register(new WebSocketTool());               // persistent WebSocket client
+        registry.register(new OAuthTool());                   // OAuth 2.0 token acquisition
+        registry.register(new HttpTool());                    // authenticated REST / cloud API calls
+        registry.register(new A11yTool());                    // screen-reader speech + VoiceOver
+        registry.register(new BackupTool(access));            // workspace snapshot / restore
+        registry.register(new SyncTool(access));              // cross-device rsync
+        registry.register(new VideoGenTool());                // text-to-video generation
+        scheduler.start();
+
         for (PluginTool p : PluginLoader.load(backends)) {
             registry.register(p);
             if (pluginNotice != null) pluginNotice.accept(p.name());
+        }
+        for (Tool t : PluginLoader.loadJars()) {              // hot-loaded jar plugins (no rebuild)
+            registry.register(t);
+            if (pluginNotice != null) pluginNotice.accept(t.name());
         }
 
         gate = new Gate(in);
