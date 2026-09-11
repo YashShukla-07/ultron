@@ -92,13 +92,36 @@ public class VyomEngine {
             if (isImage(path)) {
                 java.util.Map<String, Object> a = new java.util.LinkedHashMap<>();
                 a.put("path", path);
-                if (!question.isEmpty()) a.put("question", question);
+                String vq = visionQuestion(question);   // generic "what's in it" -> let vision use its full describe
+                if (vq != null) a.put("question", vq);
                 plan.add(new Step("image.look", a));
             } else {
                 plan.add(new Step("fs.read", java.util.Map.of("path", path)));
             }
         }
         return plan.isEmpty() ? null : plan;
+    }
+
+    /**
+     * The vision question to send for an attached image. A generic "open the attached file and tell me
+     * what's in it" (the UI's default when you attach without typing) makes the model hunt for a file
+     * INSIDE the picture and reply "no attached file visible" - so for those we return null, letting
+     * VisionTool use its thorough default ("describe everything, read all text word-for-word"). A real,
+     * specific question ("what does the error say?", "how much is the total?") is passed through as-is.
+     */
+    private static String visionQuestion(String q) {
+        if (q == null) return null;
+        String s = q.toLowerCase().strip().replaceAll("[.!?\\s]+$", "");
+        if (s.isEmpty()) return null;
+        if (s.contains("attached") || s.contains("attachment")
+            || s.equals("what's in it") || s.equals("whats in it") || s.equals("what is in it")
+            || s.equals("what's in this") || s.equals("what is in this")
+            || s.equals("what is this") || s.equals("what's this")
+            || s.equals("describe it") || s.equals("describe this") || s.equals("read it")
+            || s.equals("open it") || s.equals("open this") || s.equals("tell me what's in it")
+            || s.equals("tell me what is in it") || s.equals("what do you see"))
+            return null;
+        return q;
     }
 
     private static boolean isImage(String path) {
