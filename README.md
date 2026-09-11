@@ -56,7 +56,7 @@ That's it — no internet or maven needed for the build (JavaFX is vendored in `
 
 | Path | What it is |
 |---|---|
-| `src/` | All Java source (the app; main class `VyomUI`). |
+| `src/` | All Java source (the app; main class `VyomUI`), grouped into folders — `core/ ai/ backends/ mind/ knowledge/ voice/ browser/ ui/ security/ tools/ test/`. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full map. |
 | `lib/` | Bundled jars — PDFBox (`pdfbox`/`fontbox`/`commons-logging`) + `fx/` (JavaFX arm64). |
 | `scripts/` | Runtime helpers: `checklink.py` (link checker), `sandbox_render.py` (link vault), and the WiFi-crack pipeline. |
 | `package.sh` | Builds the self-contained `Vyom.app` with `jpackage` and installs it to `/Applications`. |
@@ -85,4 +85,5 @@ any of them just resets that part of what it has learned. The file tools cannot 
 ## How it fits together
 
 `VyomUI` (HUD) → `AiPlanner`/`FastRouter` (plan) → validate → `Gate` (approval) → `Registry` → `Tool` → `Journal`.
-Local vs cloud model selection is in `AiRouter`/`Ai`; offline model tiers are in `src/Ai.java`.
+Local vs cloud model selection is in `AiRouter`/`Ai`; offline model tiers are in `src/ai/Ai.java`.
+For the folder-by-folder breakdown and the design rules for adding code, see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).

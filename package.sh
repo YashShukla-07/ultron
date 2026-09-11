@@ -37,9 +37,11 @@ rm -rf "$BUILD" "$DIST"
 mkdir -p "$BUILD/classes" "$BUILD/input" "$DIST"
 
 echo "==> compile"
+# Sources are organised into subfolders under src/ (core, ai, tools, mind, voice, ...) but ALL remain
+# in Java's default package, so the compiler just needs every .java handed to it. See docs/ARCHITECTURE.md.
 javac --module-path "$FXMP" --add-modules javafx.controls,javafx.graphics,javafx.media,javafx.web,javafx.swing \
       --add-exports java.desktop/com.apple.eawt=ALL-UNNAMED --add-exports java.desktop/com.apple.eawt.event=ALL-UNNAMED -cp "$LIBCP" \
-      -d "$BUILD/classes" src/*.java
+      -d "$BUILD/classes" $(find src -name '*.java')
 
 echo "==> test (gate the build on the unit suite)"
 java -cp "$BUILD/classes:$LIBCP" Tests || { echo "!! tests failed - aborting build"; exit 1; }
