@@ -27,6 +27,7 @@ public class VyomCore {
     public final Prahari prahari;   // background health watchdog; advises the router (body-wide sentinel, outside the head)
     public final Mastak mastak;     // मस्तक - the head: Kavach (skull) around Buddhi (mind) + Netra (eyes) + Vaani (voice)
     public final Gate gate;
+    public final FileAccess access;   // file sandbox; UI grants it any file the user explicitly attaches
 
     /**
      * @param in           shared Scanner used by the approval Gate
@@ -34,7 +35,7 @@ public class VyomCore {
      *                     stdout (terminal) or the HUD (GUI) as they see fit
      */
     public VyomCore(Scanner in, Consumer<String> pluginNotice) {
-        FileAccess access = new FileAccess();       // internal: only tools use it
+        access = new FileAccess();       // internal: tools use it; UI widens it per attachment
         memory   = new Memory();
         lessons  = new Lessons();
         playbook = new Playbook();
@@ -165,6 +166,7 @@ public class VyomCore {
         Buddhi buddhi = new Buddhi(router, registry, memory, habits, playbook);
         registry.register(new ClockTool());
         registry.register(new WriteTool(access));
+        registry.register(new DocMakeTool(access)); // real PDF/RTF/CSV documents (never a fake-extension text dump)
         registry.register(new EditTool(access));   // surgical file edit (patch part of a file, not overwrite)
         registry.register(new ReadTool(access));
         registry.register(new ListTool(access));

@@ -56,6 +56,17 @@ public class VyomEngine {
 
     /** Route approval prompts for risky tools to a custom handler (e.g. a GUI dialog). */
     public void setApprover(Gate.Approver a) { core.gate.setApprover(a); }
+
+    /**
+     * Grant read access to a file the user explicitly attached (via the + picker or drag-drop).
+     * Picking a file is consent to read it, so its folder is added to the sandbox - otherwise a
+     * photo from ~/Pictures or an iCloud doc would be refused as "path not allowed". Idempotent.
+     */
+    public void allowAttachment(java.io.File f) {
+        if (f == null) return;
+        java.io.File dir = f.isDirectory() ? f : f.getParentFile();
+        if (dir != null) core.access.allow(dir.getAbsolutePath());
+    }
     private void status(String s){ if (listener!=null) listener.onStatus(s); }
     private void phase(String p){ if (listener!=null) listener.onPhase(p); }
 
