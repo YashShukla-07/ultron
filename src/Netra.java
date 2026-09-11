@@ -64,7 +64,7 @@ public final class Netra {
                 long t0 = System.nanoTime();
                 String ans = executor.callModel(m, b64, dataUri, question);   // executor does the API call (Kavach)
                 long ms = (System.nanoTime() - t0) / 1_000_000;
-                boolean ok = ans != null && !ans.isBlank();
+                boolean ok = isRealDescription(ans);   // reject junk/refusals so a fast free model can't win with garbage
                 observe(m, ok, ms);
                 if (ok) winner.complete(new String[]{ shortName(m), ans, m });
                 if (left.decrementAndGet() == 0) winner.complete(null);       // all done, none valid
@@ -77,6 +77,27 @@ public final class Netra {
 
         recordResult(res == null ? null : res[2]);
         return res == null ? null : new Result(res[0], res[1]);
+    }
+
+    /**
+     * Is this a genuine image description, not a flaky free model's junk? The race accepts the first
+     * "ok" answer, and some free vision models return a moderation verdict ("User Safety: safe") or a
+     * boilerplate refusal in milliseconds - which would otherwise beat Gemini's real, slower answer.
+     * A true description is not three words and doesn't open with an apology/refusal, so those lose the
+     * race and, if EVERY model returns junk, see() returns null -> an honest "couldn't read it".
+     */
+    static boolean isRealDescription(String ans) {
+        if (ans == null) return false;
+        String s = ans.strip();
+        if (s.length() < 25) return false;                 // "User Safety: safe" and friends
+        String low = s.toLowerCase();
+        if (low.contains("user safety") || low.contains("safety:")) return false;
+        String[] refusals = {
+            "i cannot", "i can't", "i'm unable", "i am unable", "unable to assist",
+            "as an ai", "i'm sorry", "i am sorry", "cannot assist", "can't help with", "content policy"
+        };
+        for (String r : refusals) if (low.startsWith(r)) return false;
+        return true;
     }
 
     // ---- ownership: which models, health-filtered (skip a model Prahari marks DOWN) ----
