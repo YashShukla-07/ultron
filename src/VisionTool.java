@@ -111,7 +111,7 @@ public class VisionTool implements Tool {
                     .POST(HttpRequest.BodyPublishers.ofString(body)).build();
             HttpResponse<String> res = Kavach.I.callApi(http, req, HttpResponse.BodyHandlers.ofString());
             if (res.statusCode() != 200) return "";
-            return field(res.body(), "\"content\":\"");
+            return field(res.body(), "content");
         } catch (Exception e) { return ""; }
     }
 
@@ -130,15 +130,24 @@ public class VisionTool implements Tool {
                     .POST(HttpRequest.BodyPublishers.ofString(body)).build();
             HttpResponse<String> res = Kavach.I.callApi(http, req, HttpResponse.BodyHandlers.ofString());
             if (res.statusCode() != 200) return "";
-            return field(res.body(), "\"text\":\"");
+            return field(res.body(), "text");
         } catch (Exception e) { return ""; }
     }
 
-    private String field(String json, String key) {
-        int i = json.indexOf(key);
-        if (i < 0) return "";
+    /**
+     * Extract a JSON string value by field name, tolerant of whitespace after the colon. Google's
+     * Gemini REST API returns PRETTY-PRINTED JSON ("text": "...") - the old parser searched for the
+     * compact "text":" and so never found Gemini's answer, silently dropping every Gemini vision
+     * result (which then looked like a failure and marked the model degraded). OpenRouter returns
+     * compact JSON; this handles both.
+     */
+    private String field(String json, String fieldName) {
+        java.util.regex.Matcher mm = java.util.regex.Pattern
+            .compile("\"" + java.util.regex.Pattern.quote(fieldName) + "\"\\s*:\\s*\"")
+            .matcher(json);
+        if (!mm.find()) return "";
         StringBuilder b = new StringBuilder();
-        for (int j = i + key.length(); j < json.length(); j++) {
+        for (int j = mm.end(); j < json.length(); j++) {
             char c = json.charAt(j);
             if (c == '\\') {
                 char n = json.charAt(++j);

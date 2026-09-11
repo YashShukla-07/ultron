@@ -106,7 +106,12 @@ public final class Netra {
         if (p == null) return POOL;
         List<String> healthy = new ArrayList<>();
         for (String m : POOL) if (p.usable(m)) healthy.add(m);   // usable() is true for unknown -> optimistic
-        return healthy.isEmpty() ? POOL : healthy;               // safe default: never leave it empty
+        // ALWAYS keep the preferred vision model (gemini) in the race, even if Prahari marks it degraded.
+        // The actual vision call is the real health test, and its outcome (observe) corrects Prahari - so a
+        // false DEGRADED can't silently exclude the one model that actually works and strand us at "no vision"
+        // while the flaky free bench returns junk. This is the fix for image.look failing with a good key.
+        if (!healthy.contains(PREFERRED)) healthy.add(0, PREFERRED);
+        return healthy;
     }
 
     // ---- feed Prahari the vision outcome for the model it also tracks (gemini) ----
