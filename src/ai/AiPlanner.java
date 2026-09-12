@@ -384,6 +384,8 @@ public class AiPlanner {
                 + "- To open GOLDEN EYE (the Golden Gods Eye cockpit in Chromium), run: web.open | url=http://127.0.0.1:4000  Do NOT web.search for the James Bond film.\n"
                 + "- To crack a wifi password (goal starts with 'crack'), run: console.run | command=" + scripts + "/vyom-crack.sh '<name>' <method> | title=wifi crack <name>  (method = wordlist, rules, hybrid, brute, or both). This runs in a live console INSIDE Vyom that you can type into (for the adapter/ENTER prompts). Do NOT use crack-launch.sh or where=kali.\n"
                 + "- For the current time or date, always use clock.now, never ask.\n"
+                + "- To DOWNLOAD/SAVE a file from the web (goal like 'download this PDF/zip/dataset', 'save that file from <url>'), use download with url (and optional path). This saves the actual file; web.fetch only reads a page's text.\n"
+                + "- To READ or SET the clipboard (goal like 'what's on my clipboard', 'copy this to clipboard', 'paste that'), use clip: op=paste to read it, op=copy | text=... to write it.\n"
                 + "- To look back at your OWN past runs (goal like 'what did you just do', 'why did that fail', 'show the last run', 'how often does X work'), use journal: op=list (recent runs), op=show | id=<id> (one run's steps), or op=stats (success/failure rates across runs).\n"
                 + "- To locate a file by name, use fs.find with a plain name (no wildcards like *).\n"
                 + "- To CHANGE PART of an existing file, use fs.edit with path, old (the exact snippet to find - must be unique), and new (the replacement). Use fs.write ONLY to create a new file or replace one entirely - never fs.write to make a small change.\n"

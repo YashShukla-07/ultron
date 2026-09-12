@@ -58,6 +58,12 @@
 > - **Computer-use** (`input` tool): coordinate mouse/keyboard control (click/doubleclick/rightclick/move/
 >   drag/type/key) via `cliclick`, gated (WRITE) and paired with `screen.read` to find where to act; honest
 >   install/permission messages. Gated by `Tests.input_wiringAndGuards` (failure paths only — never a real click).
+> - **Clipboard** (`clip` tool): `op=paste` reads the clipboard, `op=copy text=` writes it (pbcopy/pbpaste).
+>   The everyday person↔tool hand-off channel Vyom had no access to. Gated by `Tests.clipboard_roundTrip`
+>   (a real round-trip that saves + restores the user's clipboard).
+> - **Web download** (`download` tool): save a URL (PDF/zip/dataset/…) to a file, routed through Kavach's
+>   SSRF-guarded, size-capped browse path; WRITE-gated, writes inside an allowed folder only. Gated by
+>   `Tests.download_guards` (deterministic guards, no network in tests).
 > - **Latent fix uncovered on the way:** `AiPlanner.parse()` gated planner output against a stale hardcoded
 >   `KNOWN_TOOLS` set, silently dropping ~27 registered tools (git, email, backup, calendar, checkpoint, code, …).
 >   It now also accepts any tool actually in the `Registry`, so every catalogued tool is reachable from a plan.

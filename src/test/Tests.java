@@ -63,6 +63,8 @@ public class Tests {
         journal_readsRunsAndStats();
         transcribe_wiringAndGuards();
         input_wiringAndGuards();
+        clipboard_roundTrip();
+        download_guards();
         appdirs_atomicWrite();
         fileaccess_rootsAndPlannerHint();
         mcp_parsesConfigAndWireFormat();
@@ -1501,6 +1503,44 @@ public class Tests {
         check("input: type needs text", !in.run(Map.of("op", "type")).ok());
         check("input: key needs a key", !in.run(Map.of("op", "key")).ok());
         check("input: unknown op fails", !in.run(Map.of("op", "teleport")).ok());
+    }
+
+    // ---- ClipboardTool (read/write the clipboard) - real round-trip, restoring the user's clipboard ----
+    private static void clipboard_roundTrip() {
+        Tool clip = new ClipboardTool();
+        check("clip: name + SAFE risk", clip.name().equals("clip") && clip.risk() == Tool.Risk.SAFE);
+        check("clip: op required", !clip.run(Map.of()).ok());
+        check("clip: copy needs text", !clip.run(Map.of("op", "copy")).ok());
+        check("clip: unknown op fails", !clip.run(Map.of("op", "spin")).ok());
+        // real round-trip only where pbcopy/pbpaste exist (macOS); saves + restores the real clipboard so
+        // running the tests never clobbers what the user had copied.
+        boolean mac = Proc.has("pbcopy") && Proc.has("pbpaste");
+        if (mac) {
+            String saved = clip.run(Map.of("op", "paste")).output();
+            String probe = "vyom-clip-probe-" + System.nanoTime();
+            check("clip: copy succeeds", clip.run(Map.of("op", "copy", "text", probe)).ok());
+            check("clip: paste returns what was copied", probe.equals(clip.run(Map.of("op", "paste")).output()));
+            // restore (skip if the original was the "empty" sentinel)
+            if (saved != null && !saved.equals("(clipboard is empty)")) clip.run(Map.of("op", "copy", "text", saved));
+        }
+    }
+
+    // ---- DownloadTool (save a URL to disk) - deterministic guards, no network in tests ----
+    private static void download_guards() {
+        try {
+            java.nio.file.Path work = java.nio.file.Files.createTempDirectory("vyom-dl");
+            FileAccess access = new FileAccess();
+            access.allow(work.toString());
+            Tool dl = new DownloadTool(access);
+            check("download: name + WRITE risk (gated)", dl.name().equals("download") && dl.risk() == Tool.Risk.WRITE);
+            check("download: url required", !dl.run(Map.of()).ok());
+            check("download: rejects non-http scheme (before any network)",
+                !dl.run(Map.of("url", "ftp://example.com/x")).ok());
+            // a valid http url but a save path outside every allowed root is refused before touching the network
+            ToolResult outside = dl.run(Map.of("url", "https://example.com/a.pdf", "path", "/etc/vyom-should-not-write"));
+            check("download: refuses a save path outside allowed folders",
+                !outside.ok() && outside.error().toLowerCase().contains("allowed folders"));
+        } catch (Exception e) { check("download: no exception (" + e + ")", false); }
     }
 
     // ---- Embeddings (semantic memory math) ----

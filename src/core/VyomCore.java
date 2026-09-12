@@ -230,6 +230,8 @@ public class VyomCore {
         registry.register(new WebSocketTool());               // persistent WebSocket client
         registry.register(new OAuthTool());                   // OAuth 2.0 token acquisition
         registry.register(new HttpTool());                    // authenticated REST / cloud API calls
+        registry.register(new DownloadTool(access));          // save a URL to a file (Kavach-guarded)
+        registry.register(new ClipboardTool());               // read/write the macOS clipboard
         registry.register(new A11yTool());                    // screen-reader speech + VoiceOver
         registry.register(new BackupTool(access));            // workspace snapshot / restore
         registry.register(new SyncTool(access));              // cross-device rsync
