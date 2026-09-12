@@ -47,12 +47,20 @@ public class LinkCheckTool implements Tool {
             Process p = new ProcessBuilder(py, script.getPath(), "--html", url)
                     .redirectErrorStream(false)
                     .start();
-            String out = new String(p.getInputStream().readAllBytes()).strip();
-            String err = new String(p.getErrorStream().readAllBytes()).strip();
+            // Drain BOTH pipes concurrently on daemon threads, and wait with a bound BEFORE reading the
+            // results. The old code read stdout to completion then stderr, then waited: if the child filled
+            // its stderr pipe (~64 KB) before closing stdout it deadlocked, and a hung checker blocked the
+            // stdout read forever — the 90 s waitFor came too late to ever apply. Separation is preserved.
+            final StringBuilder outBuf = new StringBuilder(), errBuf = new StringBuilder();
+            Thread outT = drain(p.getInputStream(), outBuf, "linkcheck-stdout");
+            Thread errT = drain(p.getErrorStream(), errBuf, "linkcheck-stderr");
             if (!p.waitFor(90, TimeUnit.SECONDS)) {
                 p.destroyForcibly();
                 return ToolResult.fail("link check timed out after 90s");
             }
+            outT.join(1000); errT.join(1000);   // let the drains flush the last bytes after exit
+            String out = outBuf.toString().strip();
+            String err = errBuf.toString().strip();
             if (out.contains("VYOM_LINKREPORT")) return ToolResult.ok(out);
             // no marker -> surface whatever we got so the user isn't left blind
             String msg = out.isBlank() ? err : out;
@@ -60,5 +68,17 @@ public class LinkCheckTool implements Tool {
         } catch (Exception e) {
             return ToolResult.fail("link check error: " + e.getMessage());
         }
+    }
+
+    /** Fully read {@code in} into {@code sink} on a daemon thread, so both process pipes are drained at
+     *  once (a chatty stderr can't fill its buffer and wedge the stdout read). */
+    private static Thread drain(java.io.InputStream in, StringBuilder sink, String name) {
+        Thread t = new Thread(() -> {
+            try { sink.append(new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)); }
+            catch (Exception ignored) {}
+        }, name);
+        t.setDaemon(true);
+        t.start();
+        return t;
     }
 }

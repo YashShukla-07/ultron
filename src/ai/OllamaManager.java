@@ -62,8 +62,11 @@ public class OllamaManager {
     /** Stop ollama ONLY if we started it. Call on app exit. */
     public void shutdown() {
         if (started != null) {
-            started.destroy();
-            try { started.waitFor(); } catch (InterruptedException ignored) {}
+            started.destroy();   // SIGTERM: ollama serve normally exits promptly
+            // …but this runs on the quit path BEFORE the JVM halt, so a serve that ignores SIGTERM must
+            // not hang the whole app on exit — force-kill it if it hasn't gone in a few seconds.
+            try { if (!started.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) started.destroyForcibly(); }
+            catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
             started = null;
         }
     }
