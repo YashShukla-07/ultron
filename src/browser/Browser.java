@@ -169,8 +169,12 @@ public final class Browser {
             final java.awt.Component ui = browser.getUIComponent();
             runEdtAndWait(() -> holder[0] = hostFrame(label, ui, headless));
             Session s = new Session(browser.getIdentifier(), label, headless, browser, holder[0]);
+            // Register BEFORE awaiting: the load handler only completes the gate once the session is
+            // in the map. The gate was armed in the constructor, so DON'T reset it here — a reset
+            // after put() races the initial load-complete event (handler finishes the old gate, we
+            // then wait on a fresh empty one → a full 30 s stall on a fast page). navigate() arms
+            // before loadURL for the same reason.
             sessions.put(s.id, s);
-            s.loadGate = new CompletableFuture<>();
             awaitLoad(s, 30_000);
             settle(s);                                        // let late XHR/JS paint the SPA in
             s.lastUrl = safeUrl(browser);
@@ -227,7 +231,11 @@ public final class Browser {
     // ----------------------------------------------------------------- JS round-trip
 
     /** Run {@code code} as a function body in the page and return its value (JSON-stringified), or "ERR:...". */
-    Result eval(Session s, String code) {
+    Result eval(Session s, String code) { return eval(s, code, 15_000); }
+
+    /** As {@link #eval(Session, String)} but with an explicit round-trip cap — used for fast internal
+     *  probes (e.g. the readyState poll in {@link #settle}) so a wedged cefQuery can't cost the full 15 s. */
+    Result eval(Session s, String code, long timeoutMs) {
         String token = "vq" + tokenSeq.incrementAndGet();
         CompletableFuture<String> f = new CompletableFuture<>();
         pending.put(token, f);
@@ -240,7 +248,7 @@ public final class Browser {
             "}catch(e){window.cefQuery({request:__t+'" + SOH + "ERR:'+((e&&e.message)?e.message:e),persistent:false,onSuccess:function(){},onFailure:function(){}});}})();";
         try {
             s.browser.executeJavaScript(js, safeUrl(s.browser), 0);
-            String payload = f.get(15, TimeUnit.SECONDS);
+            String payload = f.get(timeoutMs, TimeUnit.MILLISECONDS);
             return Result.ok(payload, s);
         } catch (Throwable t) {
             return Result.fail("eval timed out or failed: " + rootMsg(t));
@@ -349,7 +357,9 @@ public final class Browser {
     private void settle(Session s) {
         for (int i = 0; i < 6; i++) {
             settleMs(180);
-            Result r = eval(s, "return document.readyState;");
+            // short cap: readyState comes back in tens of ms; a wedged round-trip must not turn this
+            // best-effort settle into a 6×15 s = 90 s stall inside open()/navigate().
+            Result r = eval(s, "return document.readyState;", 3_000);
             if (r.ok && r.text.contains("complete")) { settleMs(120); return; }
         }
     }
