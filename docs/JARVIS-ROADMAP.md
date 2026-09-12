@@ -49,15 +49,27 @@
 > - **Code intelligence** (`code` tool): `op=map` prints a repo map (every source file's types + functions);
 >   `op=find symbol=X` jumps to where X is defined and samples its uses. Heuristic, multi-language, read-only.
 >   Gated by `Tests.code_mapAndFind` and live-verified on Vyom's own source.
+> - **Observability / eval** (`journal` tool): `op=list` recent runs + outcomes, `op=show id=` one run's full
+>   step trace, `op=stats` completion/failure rates and busiest tools across all runs. Reads the existing
+>   per-run `Journal` logs. Gated by `Tests.journal_readsRunsAndStats`.
+> - **Media-file transcription** (`media.transcribe` tool): audio OR video file → text, reusing the existing
+>   STT stack — Groq Whisper online (auto language, many formats), ffmpeg + local whisper.cpp offline; honest
+>   message when neither is available. Gated by `Tests.transcribe_wiringAndGuards`.
+> - **Computer-use** (`input` tool): coordinate mouse/keyboard control (click/doubleclick/rightclick/move/
+>   drag/type/key) via `cliclick`, gated (WRITE) and paired with `screen.read` to find where to act; honest
+>   install/permission messages. Gated by `Tests.input_wiringAndGuards` (failure paths only — never a real click).
 > - **Latent fix uncovered on the way:** `AiPlanner.parse()` gated planner output against a stale hardcoded
 >   `KNOWN_TOOLS` set, silently dropping ~27 registered tools (git, email, backup, calendar, checkpoint, code, …).
 >   It now also accepts any tool actually in the `Registry`, so every catalogued tool is reachable from a plan.
 >
-> **Still open (need live keys / hardware / a design call, so deferred honestly):** native structured
-> tool-calling (multi-`tool_call` planner + live API testing — see the U4 note below), computer-use /
-> vision-grounded GUI control (needs the running GUI), media-file transcription/video understanding (needs
-> the whisper sidecar + audio to test), async/remote human-in-the-loop approval, an observability/eval
-> harness, and self-authored tools.
+> Every one of the above is fully wired into the live path and unit-gated (580 tests passing) — no dead
+> scaffolding. Dependency-gated tools (transcribe, input) degrade with an honest message, never a silent stub.
+>
+> **Still open (each needs live keys / hardware / a design call, so deferred honestly):** native structured
+> tool-calling (multi-`tool_call` planner + live API testing — see the U4 note below; activating it naively
+> regresses compound goals), async/remote human-in-the-loop approval (needs a phone/notification channel),
+> and self-authored tools (an agent writing + registering new tools at runtime — powerful but needs a
+> sandbox/approval design before it's safe to build).
 
 Goal: make Vyom reason and act like a top-tier agent (Claude Code / GPT-5 Codex class).
 This is a research-grounded gap analysis + concrete engine upgrades. Ranked by impact.

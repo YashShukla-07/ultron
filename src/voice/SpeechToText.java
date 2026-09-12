@@ -189,6 +189,56 @@ public class SpeechToText {
         return vaani().hear(wav);   // Vaani owns provider order/health/fallback; executes via callModel
     }
 
+    // ---- General media-file transcription (backs the media.transcribe tool) --------------------------
+    // Not the voice path: this is for arbitrary audio/video files a user hands Vyom. Groq Whisper when a
+    // key is set (auto-detects language, accepts mp3/m4a/mp4/wav/webm/...), else local whisper.cpp on a WAV.
+
+    /** true if the local whisper.cpp binary + model are both present (offline transcription of a 16k WAV). */
+    public boolean localWhisperReady() { return bin != null && model != null && Files.exists(model); }
+
+    /** local whisper.cpp transcription of a prepared WAV (English model); "" if unavailable. */
+    public String transcribeLocalWav(Path wav) { return transcribe(wav, null, false); }
+
+    /** Groq Whisper transcription of a media file (any supported format, optional language hint). "" on failure. */
+    public String transcribeFileCloud(Path file, String lang) { return groqFile(file, lang).text; }
+
+    private SttHit groqFile(Path file, String lang) {
+        String key = Env.get("GROQ_API_KEY");
+        if (key == null || key.isBlank() || file == null || Abort.stopped()) return SttHit.NONE;
+        try {
+            byte[] audio = Files.readAllBytes(file);
+            String name = file.getFileName().toString();
+            String boundary = "----vyom" + System.currentTimeMillis();
+            ByteArrayOutputStream b = new ByteArrayOutputStream();
+            b.write(("--" + boundary + "\r\n"
+                   + "Content-Disposition: form-data; name=\"file\"; filename=\"" + name + "\"\r\n"
+                   + "Content-Type: application/octet-stream\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+            b.write(audio);
+            StringBuilder tail = new StringBuilder("\r\n--" + boundary + "\r\n"
+                   + "Content-Disposition: form-data; name=\"model\"\r\n\r\n" + GROQ_STT_MODEL + "\r\n");
+            if (lang != null && !lang.isBlank())
+                tail.append("--").append(boundary).append("\r\n")
+                    .append("Content-Disposition: form-data; name=\"language\"\r\n\r\n").append(lang.strip()).append("\r\n");
+            tail.append("--").append(boundary).append("\r\n")
+                .append("Content-Disposition: form-data; name=\"response_format\"\r\n\r\nverbose_json\r\n")
+                .append("--").append(boundary).append("--\r\n");
+            b.write(tail.toString().getBytes(StandardCharsets.UTF_8));
+
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(GROQ_STT_URL))
+                    .timeout(Duration.ofSeconds(120))   // whole files, not a short utterance
+                    .header("Authorization", "Bearer " + key)
+                    .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(b.toByteArray()))
+                    .build();
+            HttpResponse<String> res = Kavach.I.callApi(http, req, HttpResponse.BodyHandlers.ofString());
+            if (res.statusCode() != 200) return SttHit.NONE;
+            return parseGroq(res.body());
+        } catch (Exception e) {
+            return SttHit.NONE;
+        }
+    }
+
     /** Groq Whisper transcription via a hand-built multipart POST. "" on any failure. */
     private String groqTranscribe(Path wav) { return groqHit(wav).text; }
 

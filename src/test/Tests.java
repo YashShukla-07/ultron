@@ -60,6 +60,9 @@ public class Tests {
         embeddings_cosine();
         checkpoints_snapshotAndRestore();
         code_mapAndFind();
+        journal_readsRunsAndStats();
+        transcribe_wiringAndGuards();
+        input_wiringAndGuards();
         appdirs_atomicWrite();
         fileaccess_rootsAndPlannerHint();
         mcp_parsesConfigAndWireFormat();
@@ -1435,6 +1438,69 @@ public class Tests {
             ToolResult miss = code.run(Map.of("op", "find", "path", work.toString(), "symbol", "nonexistentZzz"));
             check("code find: unknown symbol reports cleanly", miss.ok() && miss.output().contains("no sign of"));
         } catch (Exception e) { check("code: no exception (" + e + ")", false); }
+    }
+
+    // ---- JournalTool (observability over past runs) ----
+    private static void journal_readsRunsAndStats() {
+        try {
+            java.nio.file.Path runs = java.nio.file.Files.createTempDirectory("vyom-journal");
+            // a completed run and a failed run, in the on-disk format Journal.record writes
+            java.nio.file.Files.writeString(runs.resolve("run-A.log"),
+                "1|DONE|web.search|found stuff\n2|DONE|ask|here is the answer\n");
+            java.nio.file.Files.writeString(runs.resolve("run-B.log"),
+                "1|DONE|fs.find|/x/y.txt\n2|FAILED|fs.read|no such file\n");
+            Tool j = new JournalTool(runs);
+            check("journal: name + SAFE risk", j.name().equals("journal") && j.risk() == Tool.Risk.SAFE);
+            check("journal: needs an op", !j.run(Map.of()).ok());
+
+            ToolResult list = j.run(Map.of("op", "list"));
+            check("journal list: shows both runs", list.ok() && list.output().contains("run-A") && list.output().contains("run-B"));
+            check("journal list: marks the failed run", list.output().contains("FAILED"));
+            check("journal list: marks the completed run ok", list.output().contains("ok"));
+
+            ToolResult show = j.run(Map.of("op", "show", "id", "run-B"));
+            check("journal show: renders the failing step", show.ok() && show.output().contains("fs.read") && show.output().contains("no such file"));
+            check("journal show: unknown id fails", !j.run(Map.of("op", "show", "id", "nope")).ok());
+
+            ToolResult stats = j.run(Map.of("op", "stats"));
+            check("journal stats: counts runs", stats.ok() && stats.output().contains("2 runs"));
+            check("journal stats: reports a completion + failure split", stats.output().contains("50% completed") && stats.output().contains("50% failed"));
+            check("journal stats: lists busiest tools", stats.output().contains("busiest tools"));
+
+            check("journal: empty dir reads cleanly", new JournalTool(java.nio.file.Files.createTempDirectory("vyom-journal-empty")).run(Map.of("op", "list")).output().contains("no runs"));
+        } catch (Exception e) { check("journal: no exception (" + e + ")", false); }
+    }
+
+    // ---- TranscribeTool (audio/video file -> text) wiring + guards ----
+    private static void transcribe_wiringAndGuards() {
+        try {
+            java.nio.file.Path work = java.nio.file.Files.createTempDirectory("vyom-stt");
+            FileAccess access = new FileAccess();
+            access.allow(work.toString());
+            Tool t = new TranscribeTool(access);
+            check("transcribe: name + SAFE risk", t.name().equals("media.transcribe") && t.risk() == Tool.Risk.SAFE);
+            check("transcribe: path is required", t.requiredArgs().equals(List.of("path")) && !t.run(Map.of()).ok());
+            check("transcribe: a missing file fails cleanly",
+                !t.run(Map.of("path", work.resolve("nope.mp3").toString())).ok());
+            // an absolute path outside every allowed root is refused (sandbox), even if it exists
+            ToolResult outside = t.run(Map.of("path", "/etc/hosts"));
+            check("transcribe: a path outside allowed folders is refused",
+                !outside.ok() && outside.error().toLowerCase().contains("allowed folders"));
+        } catch (Exception e) { check("transcribe: no exception (" + e + ")", false); }
+    }
+
+    // ---- InputTool (computer-use: coordinate mouse/keyboard) - failure paths only, never a real click ----
+    private static void input_wiringAndGuards() {
+        Tool in = new InputTool();
+        check("input: name + WRITE risk (gated)", in.name().equals("input") && in.risk() == Tool.Risk.WRITE);
+        check("input: op is required", in.requiredArgs().equals(List.of("op")) && !in.run(Map.of()).ok());
+        // each op validates ITS args BEFORE touching cliclick, so these are deterministic + never execute
+        check("input: click needs x and y", !in.run(Map.of("op", "click")).ok());
+        check("input: click rejects non-numeric coords", !in.run(Map.of("op", "click", "x", "left", "y", "top")).ok());
+        check("input: drag needs all four coords", !in.run(Map.of("op", "drag", "x", "1", "y", "2")).ok());
+        check("input: type needs text", !in.run(Map.of("op", "type")).ok());
+        check("input: key needs a key", !in.run(Map.of("op", "key")).ok());
+        check("input: unknown op fails", !in.run(Map.of("op", "teleport")).ok());
     }
 
     // ---- Embeddings (semantic memory math) ----

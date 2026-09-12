@@ -210,7 +210,9 @@ public class VyomCore {
 
         // --- Capability gaps closed: system, dev, comms, scheduling, security, network, a11y, sync ---
         registry.register(new SysStatTool());                 // CPU / RAM / disk / heap snapshot
+        registry.register(new JournalTool());                 // observability: read past runs + eval stats
         registry.register(new MediaEditTool(access));         // ffmpeg crop/resize/rotate/trim/convert
+        registry.register(new TranscribeTool(access));        // audio/video file -> text (Groq Whisper / local)
         registry.register(new CryptoTool(access, false));     // crypto.encrypt (AES-256-GCM)
         registry.register(new CryptoTool(access, true));      // crypto.decrypt
         registry.register(new GitTool());                     // native version control
@@ -223,6 +225,7 @@ public class VyomCore {
         registry.register(new ScheduleTool(scheduler));
         registry.register(new WatchTool(access));             // filesystem change watchers
         registry.register(new MacTool());                     // defaults / keychain / automator / applescript
+        registry.register(new InputTool());                   // computer-use: coordinate mouse/keyboard control
         registry.register(new TlsTool());                     // TLS cert + VPN inspection
         registry.register(new WebSocketTool());               // persistent WebSocket client
         registry.register(new OAuthTool());                   // OAuth 2.0 token acquisition
