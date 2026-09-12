@@ -284,6 +284,30 @@ public class AiPlanner {
         return s;
     }
 
+    /**
+     * DIRECT TOOL SYNTAX (no model): if {@code goal} is an exact tool step - a bare no-arg tool name
+     * ("clock.now") or a piped step ("web.search | query=mars") - return it as a fully-validated plan;
+     * otherwise null, so ordinary natural language falls through to the planning LLM. Deliberately
+     * conservative: the first token must resolve to a REAL registered tool AND every parsed step must pass
+     * validation, so a sentence that merely starts with a tool word ("ask me later") is NOT hijacked. This
+     * powers the native Tools menu (which prefills a runnable template) and precise power-user invocation.
+     * Risky tools still pass through the Gate downstream exactly as always.
+     */
+    public List<Step> directSteps(String goal) {
+        if (goal == null || goal.isBlank()) return null;
+        syncVocab();
+        String g = goal.strip();
+        if (g.indexOf('\n') >= 0) return null;                          // this path is a single step only
+        String firstTok = g.split("\\|", 2)[0].strip();
+        boolean single = resolveTool(g) != null;                         // whole input is one tool name
+        boolean piped  = g.contains("|") && resolveTool(firstTok) != null;
+        if (!single && !piped) return null;                              // not tool syntax -> planner handles it
+        List<Step> steps = parse(g);
+        if (steps.isEmpty()) return null;
+        if (!validator.check(steps).isEmpty()) return null;              // incomplete/invalid -> planner
+        return steps;
+    }
+
     private String catalog() {
         StringBuilder c = new StringBuilder();
         for (Tool t : registry.all()) {

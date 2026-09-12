@@ -3476,8 +3476,66 @@ public class VyomUI extends Application {
             serverMenuItem("Restart Ollama",     () -> { ollama.shutdown(); ollama.ensureUp(); }),
             serverMenuItem("Restart Golden Eye", () -> { GoldenEye.shutdown(); GoldenEye.ensureUp(); }));
 
-        bar.getMenus().addAll(help, servers);
+        // ----- Tools menu: EVERY capability, straight from the live registry, grouped into submenus. -----
+        // Selecting a tool drops a ready-to-run template into the input box (and, for a no-arg tool, it runs
+        // as-is on Enter via the engine's direct-syntax path). Rebuilt on open so plugins / self-authored
+        // tools added at runtime always appear.
+        javafx.scene.control.Menu tools = new javafx.scene.control.Menu("Tools");
+        tools.setOnShowing(e -> rebuildToolsMenu(tools));
+        rebuildToolsMenu(tools);
+
+        bar.getMenus().addAll(help, tools, servers);
         return bar;
+    }
+
+    /** (Re)populate the native Tools menu from the live registry: a "Browse all…" item, then one submenu per
+     *  category with every tool in it. Called on each open so runtime-added tools are never missing. */
+    private void rebuildToolsMenu(javafx.scene.control.Menu tools){
+        tools.getItems().clear();
+        javafx.scene.control.MenuItem browse = new javafx.scene.control.MenuItem("Browse All Tools…");
+        browse.setOnAction(e -> Platform.runLater(() -> { if (helpPanel == null) showHelp(); }));
+        tools.getItems().add(browse);
+
+        var grouped = groupedTools();
+        if (grouped.isEmpty()){
+            javafx.scene.control.MenuItem loading = new javafx.scene.control.MenuItem("(engine still starting…)");
+            loading.setDisable(true);
+            tools.getItems().add(loading);
+            return;
+        }
+        int total = grouped.values().stream().mapToInt(java.util.List::size).sum();
+        tools.getItems().add(new javafx.scene.control.SeparatorMenuItem());
+        for (var entry : grouped.entrySet()){
+            javafx.scene.control.Menu sub = new javafx.scene.control.Menu(entry.getKey() + "  (" + entry.getValue().size() + ")");
+            for (Tool t : entry.getValue()) sub.getItems().add(toolMenuItem(t));
+            tools.getItems().add(sub);
+        }
+        tools.getItems().add(new javafx.scene.control.SeparatorMenuItem());
+        javafx.scene.control.MenuItem count = new javafx.scene.control.MenuItem(total + " tools · pick one to prefill the command box");
+        count.setDisable(true);
+        tools.getItems().add(count);
+    }
+
+    /** A native menu item for one tool: "name — description"; selecting it prefills a runnable template. */
+    private javafx.scene.control.MenuItem toolMenuItem(Tool t){
+        String desc = t.description() == null ? "" : t.description().replace('\n', ' ').strip();
+        if (desc.length() > 60) desc = desc.substring(0, 58) + "…";
+        String label = t.name() + (desc.isBlank() ? "" : "  —  " + desc);
+        javafx.scene.control.MenuItem mi = new javafx.scene.control.MenuItem(label);
+        mi.setOnAction(e -> Platform.runLater(() -> insertToolTemplate(t)));
+        return mi;
+    }
+
+    /** Drop a ready-to-edit invocation of {@code t} into the command box: "name" for a no-arg tool, or
+     *  "name | arg= | arg=" for one with required args. The user fills the values and presses Enter; the
+     *  engine's direct-syntax path then runs exactly that tool (still gated if it's WRITE/DANGEROUS). */
+    private void insertToolTemplate(Tool t){
+        StringBuilder tpl = new StringBuilder(t.name());
+        java.util.List<String> req = t.requiredArgs() == null ? java.util.List.of() : t.requiredArgs();
+        for (String a : req) tpl.append(" | ").append(a).append("=");
+        String s = tpl.toString();
+        if (cmdBox != null){ cmdBox.setText(s); cmdBox.requestFocus(); cmdBox.positionCaret(s.length()); }
+        log("tool: " + t.name() + (t.description() == null || t.description().isBlank() ? "" : " — " + t.description()));
     }
 
     /** A menu item whose action runs on a background thread (start/stop can block for seconds). */
@@ -3590,9 +3648,10 @@ public class VyomUI extends Application {
      *  hidden from the user. Grouped for readability; a colored dot encodes each tool's permission level. */
     private Node helpAllToolsSection(){
         VBox box = new VBox(6);
-        java.util.List<Tool> tools = (vyom != null) ? vyom.tools() : java.util.List.of();
-        box.getChildren().add(helpSectionTitle("ALL TOOLS  (" + tools.size() + " — everything Vyom can do)"));
-        if (tools.isEmpty()){
+        java.util.LinkedHashMap<String, java.util.List<Tool>> grouped = groupedTools();
+        int count = grouped.values().stream().mapToInt(java.util.List::size).sum();
+        box.getChildren().add(helpSectionTitle("ALL TOOLS  (" + count + " — everything Vyom can do)"));
+        if (count == 0){
             box.getChildren().add(helpLine("engine still starting… reopen this panel in a moment."));
             return box;
         }
@@ -3600,10 +3659,20 @@ public class VyomUI extends Application {
         HBox legend = new HBox(14, riskKey(OKGRN, "safe"), riskKey(AMBER, "writes / changes"), riskKey(OFFRED, "powerful · asks first"));
         legend.setAlignment(Pos.CENTER_LEFT); legend.setPadding(new Insets(0,0,2,4));
         box.getChildren().add(legend);
+        for (var e : grouped.entrySet()){
+            box.getChildren().add(helpSubhead(e.getKey()));
+            for (Tool t : e.getValue()) box.getChildren().add(toolLine(t));
+        }
+        return box;
+    }
 
-        // ordered categories: label -> the name prefixes ("web.") / exact names ("git") it captures. A tool
-        // lands in the FIRST category it matches; anything unmatched falls into "More", so a future or plugin
-        // tool is still listed rather than silently dropped from the help.
+    /**
+     * Group EVERY live tool into ordered, readable categories - the single source of truth shared by the HUD
+     * HELP panel and the native macOS Tools menu, so both always show the same complete set. A tool lands in
+     * the FIRST category whose prefix ("web.") or exact name ("git") it matches; anything unmatched falls into
+     * "More", so a future or plugin tool is always surfaced, never silently dropped. Empty groups are removed.
+     */
+    private java.util.LinkedHashMap<String, java.util.List<Tool>> groupedTools(){
         String[][] cats = {
             {"Files & data",      "fs.", "doc.create", "download", "backup", "sync", "disk.free", "sys.stat", "checkpoint", "clip"},
             {"Web & network",     "web.", "link.check", "http.request", "ws", "tls", "oauth"},
@@ -3614,9 +3683,10 @@ public class VyomUI extends Application {
             {"Security & crypto", "crypto."},
             {"AI & extend",       "ask", "agent.run", "mcp.", "skill.", "tool.create", "echo.say"},
         };
-        java.util.Map<String, java.util.List<Tool>> byCat = new java.util.LinkedHashMap<>();
+        java.util.LinkedHashMap<String, java.util.List<Tool>> byCat = new java.util.LinkedHashMap<>();
         for (String[] c : cats) byCat.put(c[0], new java.util.ArrayList<>());
         byCat.put("More", new java.util.ArrayList<>());
+        java.util.List<Tool> tools = (vyom != null) ? vyom.tools() : java.util.List.of();
         java.util.List<Tool> sorted = new java.util.ArrayList<>(tools);
         sorted.sort(java.util.Comparator.comparing(Tool::name));
         for (Tool t : sorted){
@@ -3627,12 +3697,8 @@ public class VyomUI extends Application {
                     if (name.equals(c[i]) || (c[i].endsWith(".") && name.startsWith(c[i]))) { bucket = c[0]; break outer; }
             byCat.get(bucket).add(t);
         }
-        for (var e : byCat.entrySet()){
-            if (e.getValue().isEmpty()) continue;
-            box.getChildren().add(helpSubhead(e.getKey()));
-            for (Tool t : e.getValue()) box.getChildren().add(toolLine(t));
-        }
-        return box;
+        byCat.values().removeIf(java.util.List::isEmpty);
+        return byCat;
     }
 
     /** one tool row in the ALL TOOLS list: [permission dot] name … plain-English description. */

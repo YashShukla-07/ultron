@@ -70,6 +70,7 @@ public class Tests {
         download_guards();
         screenshot_and_reminders_guards();
         toolVocab_registeredToolsAreParseable();
+        directSteps_exactSyntaxOnly();
         selfTool_safety();
         appdirs_atomicWrite();
         fileaccess_rootsAndPlannerHint();
@@ -1645,6 +1646,27 @@ public class Tests {
         planner.syncVocab();
         check("vocab: a tool registered AFTER the planner is parseable once vocab is synced",
             firstIs(AiPlanner.parse("yy-late | y=2"), "yy-late", "y", "2"));
+    }
+
+    // ---- Direct tool syntax: exact "tool | k=v" runs verbatim; natural language is NOT hijacked ----
+    private static void directSteps_exactSyntaxOnly() {
+        Backends be = new Backends(); be.add(new LocalBackend());
+        Registry reg = new Registry();
+        reg.register(new ClockTool());                                   // a no-arg tool
+        reg.register(new WebSearchTool());                               // requires: query
+        AiPlanner p = new AiPlanner(reg, null, null, null, null, null);
+
+        check("direct: a bare no-arg tool runs verbatim",
+            p.directSteps("clock.now") != null && p.directSteps("clock.now").get(0).tool().equals("clock.now"));
+        check("direct: a complete piped step runs verbatim",
+            firstIs(p.directSteps("web.search | query=mars"), "web.search", "query", "mars"));
+        check("direct: a near-miss tool name still resolves",
+            p.directSteps("web_search | query=mars") != null);
+        check("direct: natural language is NOT treated as tool syntax", p.directSteps("open safari please") == null);
+        check("direct: a tool word inside prose is NOT hijacked", p.directSteps("ask me about the weather later") == null);
+        check("direct: an incomplete step (missing required arg) falls through", p.directSteps("web.search") == null);
+        check("direct: unknown tool falls through", p.directSteps("frobnicate | x=1") == null);
+        check("direct: null/blank is safe", p.directSteps(null) == null && p.directSteps("  ") == null);
     }
 
     // ---- SelfTool (self-authored tools): the FULL safety contract, incl. a real injection test ----

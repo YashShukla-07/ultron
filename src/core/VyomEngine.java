@@ -310,9 +310,16 @@ public class VyomEngine {
         // from thin air") - the bug where Vyom displayed the image but said it couldn't see it.
         List<Step> plan = attachmentPlan(goal);
         boolean fromCache = false;   // did this plan come from the remembered-plan store? (drives learning)
+        List<Step> direct;
         if (plan != null) {
             lastFastPath = true;     // deterministic: run the steps as-is, no agentic wandering, no cache
             status("reading attachment (" + plan.get(0).tool() + ")");
+        } else if ((direct = planner.directSteps(goal)) != null) {
+            // the user typed an EXACT tool step (e.g. from the native Tools menu, or a power user): run it
+            // verbatim, no LLM planning, no guessing. Still validated + gated like any step.
+            plan = direct;
+            lastFastPath = true;
+            status("direct tool (" + plan.get(0).tool() + ") - exact syntax, no planning");
         } else {
             plan = FastRouter.fastPlan(goal);
             if (plan != null && registry.get(plan.get(0).tool()) != null) {
