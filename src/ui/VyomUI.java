@@ -3678,7 +3678,7 @@ public class VyomUI extends Application {
             {"Web & network",     "web.", "link.check", "http.request", "ws", "tls", "oauth"},
             {"Media & screen",    "image.", "photo.", "video.", "youtube.", "media.", "screenshot", "screen.read"},
             {"Dev & code",        "code", "git", "docker", "shell.run", "console.run", "gh."},
-            {"System & Mac",      "app.", "mac", "clock.now", "notify.send", "a11y", "input", "schedule", "watch", "calendar", "reminders"},
+            {"System & Mac",      "app.", "ui", "mac", "clock.now", "notify.send", "a11y", "input", "schedule", "watch", "calendar", "reminders"},
             {"Comms",             "email."},
             {"Security & crypto", "crypto."},
             {"AI & extend",       "ask", "agent.run", "mcp.", "skill.", "tool.create", "echo.say"},

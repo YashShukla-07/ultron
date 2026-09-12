@@ -69,6 +69,7 @@ public class Tests {
         clipboard_roundTrip();
         download_guards();
         screenshot_and_reminders_guards();
+        uiTool_automationGuards();
         toolVocab_registeredToolsAreParseable();
         directSteps_exactSyntaxOnly();
         selfTool_safety();
@@ -1626,6 +1627,50 @@ public class Tests {
                 !rem.run(Map.of("op", "add", "text", "pay rent", "due", "next tuesday")).ok());
             check("reminders: unknown op fails", !rem.run(Map.of("op", "snooze")).ok());
         } catch (Exception e) { check("screenshot/reminders: no exception (" + e + ")", false); }
+    }
+
+    // ---- ui (general macOS app automation): metadata, arg guards, key parsing, menu shape, injection-safety ----
+    private static void uiTool_automationGuards() {
+        UiTool ui = new UiTool();
+        check("ui: name + WRITE risk (gated)", ui.name().equals("ui") && ui.risk() == Tool.Risk.WRITE);
+        check("ui: op required", !ui.run(Map.of()).ok());
+        check("ui: unknown op fails", !ui.run(Map.of("op", "levitate")).ok());
+        check("ui: click needs app + target", !ui.run(Map.of("op", "click", "app", "WhatsApp")).ok());
+        check("ui: type needs text", !ui.run(Map.of("op", "type")).ok());
+        check("ui: key needs key", !ui.run(Map.of("op", "key")).ok());
+        check("ui: menu needs app + path", !ui.run(Map.of("op", "menu", "app", "Mail")).ok());
+        check("ui: setvalue needs app+target+value", !ui.run(Map.of("op", "setvalue", "app", "Mail", "target", "To")).ok());
+        check("ui: unsupported key refused before running", !ui.run(Map.of("op", "key", "key", "florble")).ok());
+
+        // key parsing
+        check("ui: return -> keystroke return", "keystroke return".equals(UiTool.keystrokeCmd("return")));
+        check("ui: enter alias", "keystroke return".equals(UiTool.keystrokeCmd("Enter")));
+        check("ui: esc -> key code 53", "key code 53".equals(UiTool.keystrokeCmd("esc")));
+        check("ui: cmd+f has command modifier", UiTool.keystrokeCmd("cmd+f").contains("command down")
+            && UiTool.keystrokeCmd("cmd+f").contains("\"f\""));
+        check("ui: cmd+shift+n has both modifiers",
+            UiTool.keystrokeCmd("cmd+shift+n").contains("command down")
+            && UiTool.keystrokeCmd("cmd+shift+n").contains("shift down"));
+        check("ui: bare letter types it", "keystroke \"a\"".equals(UiTool.keystrokeCmd("a")));
+        check("ui: unknown key -> null", UiTool.keystrokeCmd("florb") == null);
+        check("ui: modifier with no base -> null", UiTool.keystrokeCmd("cmd+") == null);
+        check("ui: null key -> null", UiTool.keystrokeCmd(null) == null);
+
+        // menu path shape
+        String m = UiTool.menuScript("Mail", "File>New Message");
+        check("ui: menuScript builds the menu-bar item", m != null && m.contains("menu bar item \"File\""));
+        check("ui: menuScript clicks the leaf item", m != null && m.contains("click menu item \"New Message\""));
+        check("ui: single-segment path rejected", UiTool.menuScript("Mail", "File") == null);
+        String m3 = UiTool.menuScript("App", "Edit>Find>Find Next");
+        check("ui: 3-level path walks the submenu", m3 != null && m3.contains("tell menu item \"Find\""));
+
+        // injection-safety: a quote in user text must be ESCAPED inside the AppleScript literal, never break out
+        String click = UiTool.clickScript("WhatsApp", "he\"llo");
+        check("ui: click target quote is escaped", click.contains("he\\\"llo") && !click.contains("\"he\"llo\""));
+        String type = UiTool.typeScript("WhatsApp", "hi \"there\"; do evil");
+        check("ui: typed text quotes are escaped", type.contains("hi \\\"there\\\"; do evil"));
+        String setv = UiTool.setValueScript("Notes", "Body", "a\"b");
+        check("ui: setvalue value quote escaped", setv.contains("a\\\"b"));
     }
 
     // ---- Tool reachability: registered => parseable, for tools built AFTER the planner too (the drop-bug class) ----
