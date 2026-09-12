@@ -12,10 +12,11 @@ public class DelegateTool implements Tool {
     private final AiPlanner planner;
     private final Registry registry;
     private final Gate gate;
+    private final Checkpoints checkpoints;   // shared undo net, so a worker's file edits are snapshotted too
     private static final ThreadLocal<Boolean> INSIDE = ThreadLocal.withInitial(() -> false);
 
-    public DelegateTool(AiPlanner planner, Registry registry, Gate gate) {
-        this.planner = planner; this.registry = registry; this.gate = gate;
+    public DelegateTool(AiPlanner planner, Registry registry, Gate gate, Checkpoints checkpoints) {
+        this.planner = planner; this.registry = registry; this.gate = gate; this.checkpoints = checkpoints;
     }
 
     public String name() { return "agent.run"; }
@@ -39,6 +40,7 @@ public class DelegateTool implements Tool {
             List<Step> plan = planner.plan(task);
             if (plan.isEmpty()) return ToolResult.fail("the worker couldn't plan that sub-task");
             WorkflowEngine sub = new WorkflowEngine(registry, gate);   // isolated: its own lastError
+            sub.setCheckpoints(checkpoints);                           // but the same undo net
             String runId = "sub-" + System.currentTimeMillis();
             Journal journal = new Journal(runId);
             journal.savePlan(plan);

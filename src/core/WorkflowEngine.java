@@ -19,6 +19,11 @@ public class WorkflowEngine {
         this.gate = gate;
     }
 
+    /** Automatic pre-mutation snapshots (docs/JARVIS-ROADMAP.md, "Frontier gaps closed"). Optional: null = no checkpointing,
+     *  so the classic path and the unit tests construct an engine without one and behave exactly as before. */
+    private Checkpoints checkpoints;
+    public void setCheckpoints(Checkpoints c) { this.checkpoints = c; }
+
     private String lastError = "";
     /** why the most recent step stopped (empty if it completed). */
     public String lastError() { return lastError; }
@@ -86,6 +91,7 @@ public class WorkflowEngine {
         }
 
         ctx.budget().tick();
+        if (checkpoints != null) checkpoints.snapshotBefore(tool.name(), filled.args());   // undo net before a WRITE
         ToolResult result = tool.run(filled.args());
 
         if (SpeakStream.cancelled()) {
@@ -114,6 +120,7 @@ public class WorkflowEngine {
                     System.out.println("  step " + n + " failed - trying recovery: " + alt.tool());
                     if (gate.approve(altTool, altFilled)) {
                         ctx.budget().tick();
+                        if (checkpoints != null) checkpoints.snapshotBefore(altTool.name(), altFilled.args());
                         ToolResult r2 = altTool.run(altFilled.args());
                         if (r2.ok()) {
                             results.put(n, r2.output());

@@ -58,6 +58,8 @@ public class Tests {
         grounding_freshGate();
         habits_detectsRecurringGoals();
         embeddings_cosine();
+        checkpoints_snapshotAndRestore();
+        code_mapAndFind();
         appdirs_atomicWrite();
         fileaccess_rootsAndPlannerHint();
         mcp_parsesConfigAndWireFormat();
@@ -1342,6 +1344,97 @@ public class Tests {
         } catch (Exception e) {
             check("atomic: test threw " + e, false);
         }
+    }
+
+    // ---- Checkpoints (automatic pre-mutation snapshots + rewind) ----
+    private static void checkpoints_snapshotAndRestore() {
+        try {
+            java.nio.file.Path store = java.nio.file.Files.createTempDirectory("vyom-ckpt");
+            java.nio.file.Path work  = java.nio.file.Files.createTempDirectory("vyom-ckpt-work");
+            FileAccess access = new FileAccess();
+            access.allow(work.toString());              // temp dir isn't a default root - allow it
+            Checkpoints ck = new Checkpoints(access, store);
+
+            check("checkpoints: empty store reads cleanly", ck.list(10).equals("no checkpoints yet"));
+
+            // a read-only tool is never snapshotted
+            java.nio.file.Path f = work.resolve("note.txt");
+            java.nio.file.Files.writeString(f, "original");
+            ck.snapshotBefore("fs.read", Map.of("path", f.toString()));
+            check("checkpoints: read-only tool takes no snapshot", ck.list(10).equals("no checkpoints yet"));
+
+            // simulate an fs.edit: snapshot current bytes, THEN the tool changes the file
+            ck.snapshotBefore("fs.edit", Map.of("path", f.toString()));
+            java.nio.file.Files.writeString(f, "changed");
+            String editId = firstToken(ck.list(10));
+            check("checkpoints: a mutation is snapshotted", editId != null && !editId.isBlank());
+            check("checkpoints: diff reports a difference",
+                ck.diff(editId).ok() && !ck.diff(editId).output().equals("no differences"));
+
+            // restore rolls the file back to its pre-edit bytes
+            ToolResult r = ck.restore(editId);
+            check("checkpoints: restore succeeds", r.ok());
+            check("checkpoints: file is rolled back to the saved state",
+                java.nio.file.Files.readString(f).equals("original"));
+
+            // a brand-new file: snapshot records a 'create', and restore UNDOES the creation by deleting it
+            java.nio.file.Path made = work.resolve("made.txt");
+            ck.snapshotBefore("fs.write", Map.of("path", made.toString()));
+            java.nio.file.Files.writeString(made, "vyom made this");   // the tool creates it
+            String createId = firstToken(ck.list(10));                 // newest entry is the create
+            check("checkpoints: creating a new file is recorded as a create",
+                ck.list(10).lines().findFirst().orElse("").contains("create"));
+            check("checkpoints: restoring a create deletes the file Vyom made",
+                ck.restore(createId).ok() && !java.nio.file.Files.exists(made));
+
+            // a bad id is refused, not a crash
+            check("checkpoints: unknown id fails cleanly", !ck.restore("nope-123").ok());
+
+            // the tool surface: WRITE (restore mutates -> gated), needs an op
+            Tool tool = new CheckpointTool(ck);
+            check("checkpoint tool: name + WRITE risk", tool.name().equals("checkpoint") && tool.risk() == Tool.Risk.WRITE);
+            check("checkpoint tool: needs op", !tool.run(Map.of()).ok());
+            check("checkpoint tool: list op works", tool.run(Map.of("op", "list")).ok());
+        } catch (Exception e) { check("checkpoints: no exception (" + e + ")", false); }
+    }
+    /** the id is the first whitespace-delimited token of a `checkpoint list` line. */
+    private static String firstToken(String listOutput) {
+        String first = listOutput.lines().findFirst().orElse("");
+        String[] parts = first.trim().split("\\s+");
+        return parts.length == 0 ? null : parts[0];
+    }
+
+    // ---- CodeTool (code intelligence: repo map + symbol find) ----
+    private static void code_mapAndFind() {
+        try {
+            java.nio.file.Path work = java.nio.file.Files.createTempDirectory("vyom-code");
+            FileAccess access = new FileAccess();
+            access.allow(work.toString());
+            // a small polyglot tree with known landmarks + a noise dir that must be skipped
+            java.nio.file.Files.writeString(work.resolve("Foo.java"),
+                "public class Foo {\n  public int bar(int x) {\n    return x + 1;\n  }\n}\n");
+            java.nio.file.Files.writeString(work.resolve("util.py"),
+                "def helper(a, b):\n    return a + b\n\nclass Widget:\n    pass\n");
+            java.nio.file.Files.createDirectories(work.resolve("node_modules"));
+            java.nio.file.Files.writeString(work.resolve("node_modules/junk.js"), "function shouldBeSkipped(){}\n");
+
+            Tool code = new CodeTool(access);
+            check("code: name + SAFE risk", code.name().equals("code") && code.risk() == Tool.Risk.SAFE);
+            check("code: needs an op", !code.run(Map.of()).ok());
+
+            ToolResult map = code.run(Map.of("op", "map", "path", work.toString()));
+            check("code map: succeeds", map.ok());
+            check("code map: finds the Java class", map.output().contains("type class Foo"));
+            check("code map: finds the Java method", map.output().contains("fn bar"));
+            check("code map: finds the Python def + class", map.output().contains("fn helper") && map.output().contains("type class Widget"));
+            check("code map: skips node_modules", !map.output().contains("shouldBeSkipped"));
+
+            ToolResult find = code.run(Map.of("op", "find", "path", work.toString(), "symbol", "bar"));
+            check("code find: locates the definition", find.ok() && find.output().contains("Foo.java:2"));
+            check("code find: labels it DEFINED", find.output().contains("DEFINED"));
+            ToolResult miss = code.run(Map.of("op", "find", "path", work.toString(), "symbol", "nonexistentZzz"));
+            check("code find: unknown symbol reports cleanly", miss.ok() && miss.output().contains("no sign of"));
+        } catch (Exception e) { check("code: no exception (" + e + ")", false); }
     }
 
     // ---- Embeddings (semantic memory math) ----

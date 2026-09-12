@@ -39,6 +39,26 @@
 > per-tool thread-safety review; the sequential loop is the correct default for this app.
 
 
+> **FRONTIER GAPS CLOSED (this session):** a fresh gap-analysis vs. 2026 top agents surfaced capabilities
+> Vyom still lacked; two are now built, tested, and live-verified:
+> - **Checkpoint / rewind** (`checkpoint` tool + `Checkpoints` + a `WorkflowEngine` hook): the engine
+>   automatically snapshots a file's bytes just before any `fs.write`/`fs.edit`/`fs.delete`/`fs.move`, and
+>   `checkpoint op=list|diff|restore` rolls a wrong change back (a fresh-file create is undone by deleting it).
+>   Bounded store under `<workspace>/checkpoints/`, restore is sandbox-scoped via `FileAccess`, delegated
+>   sub-agents share the same undo net. Gated by `Tests.checkpoints_snapshotAndRestore`.
+> - **Code intelligence** (`code` tool): `op=map` prints a repo map (every source file's types + functions);
+>   `op=find symbol=X` jumps to where X is defined and samples its uses. Heuristic, multi-language, read-only.
+>   Gated by `Tests.code_mapAndFind` and live-verified on Vyom's own source.
+> - **Latent fix uncovered on the way:** `AiPlanner.parse()` gated planner output against a stale hardcoded
+>   `KNOWN_TOOLS` set, silently dropping ~27 registered tools (git, email, backup, calendar, checkpoint, code, …).
+>   It now also accepts any tool actually in the `Registry`, so every catalogued tool is reachable from a plan.
+>
+> **Still open (need live keys / hardware / a design call, so deferred honestly):** native structured
+> tool-calling (multi-`tool_call` planner + live API testing — see the U4 note below), computer-use /
+> vision-grounded GUI control (needs the running GUI), media-file transcription/video understanding (needs
+> the whisper sidecar + audio to test), async/remote human-in-the-loop approval, an observability/eval
+> harness, and self-authored tools.
+
 Goal: make Vyom reason and act like a top-tier agent (Claude Code / GPT-5 Codex class).
 This is a research-grounded gap analysis + concrete engine upgrades. Ranked by impact.
 

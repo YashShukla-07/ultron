@@ -30,6 +30,12 @@ public class AiPlanner {
         this.playbook = playbook;
         this.router = router;
         this.conversation = conversation;
+        // Let parse() recognise EVERY registered tool, not just the static seed list. The seed (KNOWN_TOOLS)
+        // is kept for the static/test parse path; this folds in the rest (git, email, backup, checkpoint, ...)
+        // so the planner's steps for those tools are no longer silently dropped as "stray lines".
+        java.util.Set<String> reg = new java.util.HashSet<>();
+        for (Tool t : registry.all()) reg.add(t.name());
+        REGISTERED = java.util.Set.copyOf(reg);
     }
 
     private static final List<String> LOCAL_ACTIONS = List.of(
@@ -371,6 +377,7 @@ public class AiPlanner {
                 + "- CLARIFY WITH EVIDENCE, don't stall: act on the best reading of the request plus context. Only when the target is genuinely unknowable, use ask to pose ONE short question - and state your assumption and why (e.g. 'I think you mean the report in Downloads since that's the one we just opened - is that right?'), not a bare 'which file?'.\n"
                 + "- STAY IN SCOPE: do exactly what was asked - do not add extra destructive or far-reaching steps (deleting more, closing other apps, changing settings) that the request did not call for. If finishing the goal seems to need such a step, do the asked part and SAY what the bigger step would be, rather than doing it unasked.\n"
                 + "- WRITING & FIXING CODE: write the file (fs.write) or edit it (fs.edit), then RUN it (shell.run / console.run) to see if it works; if it errors, read the error, fix with fs.edit, and run again. Verify by running - don't assume code works.\n"
+                + "- UNDERSTANDING CODE: to see a project's shape (goal like 'map the codebase', 'what's in this project', 'overview of the code'), use code | op=map (optional path=subdir). To find where something is defined (goal like 'where is X defined', 'find the function/class X', 'jump to X'), use code | op=find | symbol=X. Read-only; prefer this over fs.find for CODE navigation.\n"
                 + "- DELEGATE a big self-contained sub-task with agent.run (task=…) when it deserves its own focused mini-plan (e.g. 'research X and summarise'); don't use it for simple one-tool actions, and it can't be nested.\n"
                 + "- To run a security tool or ANY command inside Kali Linux (nmap, aircrack-ng, airodump-ng, tshark, gobuster, etc.), use shell.run with where=kali.\n"
                 + "- To check if a link/URL is a scam or safe (goal has 'checklink', 'check this link', 'is this link safe', 'scan link'), run: link.check | url=<url>  Pass the actual URL. This analyzes the link safely WITHOUT opening it and opens a visual safety report inside Vyom.\n"
@@ -380,6 +387,7 @@ public class AiPlanner {
                 + "- To locate a file by name, use fs.find with a plain name (no wildcards like *).\n"
                 + "- To CHANGE PART of an existing file, use fs.edit with path, old (the exact snippet to find - must be unique), and new (the replacement). Use fs.write ONLY to create a new file or replace one entirely - never fs.write to make a small change.\n"
                 + "- To move or rename a file, use fs.move with from and to. To delete a file, use fs.delete with a path.\n"
+                + "- To UNDO a file change you just made (goal like 'undo that', 'revert the file', 'roll back that edit', 'restore the previous version'), use checkpoint: first checkpoint | op=list to see recent snapshots, then checkpoint | op=restore | id=<id> to roll the file back. Snapshots are taken automatically before every write/edit/delete/move.\n"
                 + "- To open a Mac app, use app.open with a name argument, e.g. name=Safari.\n"
                 + "- To close/quit a Mac app, use app.close with a name argument, e.g. name=Spotify.\n"
                 + "- To look at or read an image, use image.look with a path and a question.\n"
@@ -400,6 +408,14 @@ public class AiPlanner {
         "clock.now","fs.read","fs.write","fs.edit","fs.list","fs.find","fs.move","fs.delete",
         "ask","shell.run","app.open","app.close","web.search","web.fetch","disk.free","echo.say",
         "image.generate","image.look","screen.read","photo.show","video.show","youtube.play","console.run","link.check","web.open","agent.run");
+
+    /** the names actually registered this run - folded into parse()'s allowlist alongside the static seed above,
+     *  so every real tool the planner can see in the catalog can also survive parsing. Empty until an AiPlanner
+     *  is built (the static test path relies on KNOWN_TOOLS only). */
+    static volatile java.util.Set<String> REGISTERED = java.util.Set.of();
+
+    /** a tool name parse() will accept: the static seed OR anything registered this run. */
+    private static boolean known(String tool) { return KNOWN_TOOLS.contains(tool) || REGISTERED.contains(tool); }
 
     /**
      * U4 - build the native-tool-calling seed the way a future multi-tool_call planner would: ask an OpenAI-shaped
@@ -424,8 +440,10 @@ public class AiPlanner {
     }
 
     static List<Step> parse(String reply) {
+        java.util.Set<String> vocab = new java.util.HashSet<>(KNOWN_TOOLS);
+        vocab.addAll(REGISTERED);
         StringBuilder alt = new StringBuilder();
-        for (String t : KNOWN_TOOLS) alt.append(java.util.regex.Pattern.quote(t)).append("|");
+        for (String t : vocab) alt.append(java.util.regex.Pattern.quote(t)).append("|");
         String toolAlt = alt.substring(0, alt.length() - 1);
         reply = reply.replaceAll("\\\\n(?=\\s*(" + toolAlt + ")\\b)", "\n");
 
@@ -436,7 +454,7 @@ public class AiPlanner {
             if (line.isEmpty() || line.startsWith("```") || line.equalsIgnoreCase("NONE")) continue;
             String[] parts = line.split("\\|");
             String tool = parts[0].strip();
-            if (tool.isEmpty() || !KNOWN_TOOLS.contains(tool)) continue;   // skip prose / stray lines
+            if (tool.isEmpty() || !known(tool)) continue;   // skip prose / stray lines (real tools only)
             Map<String, Object> args = new LinkedHashMap<>();
             for (int i = 1; i < parts.length; i++) {
                 String piece = parts[i].strip();

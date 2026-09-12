@@ -214,6 +214,7 @@ public class VyomCore {
         registry.register(new CryptoTool(access, false));     // crypto.encrypt (AES-256-GCM)
         registry.register(new CryptoTool(access, true));      // crypto.decrypt
         registry.register(new GitTool());                     // native version control
+        registry.register(new CodeTool(access));              // code intelligence: repo map + symbol find
         registry.register(new DockerTool());                  // container lifecycle mgmt
         registry.register(new NotifyTool());                  // macOS notification banners
         registry.register(new CalendarTool());                // Calendar.app events
@@ -250,7 +251,12 @@ public class VyomCore {
         }
 
         gate = new Gate(in);
+        // Automatic checkpoint / rewind: snapshot a file's bytes before any WRITE step touches it, so a wrong
+        // edit/overwrite/delete is one `checkpoint restore <id>` away from being undone (JARVIS-ROADMAP #5).
+        Checkpoints checkpoints = new Checkpoints(access);
         engine = new WorkflowEngine(registry, gate);
+        engine.setCheckpoints(checkpoints);
+        registry.register(new CheckpointTool(checkpoints));
 
         planner   = new AiPlanner(registry, memory, lessons, playbook, router, conversation);
         planCache = new PlanCache();
@@ -260,6 +266,7 @@ public class VyomCore {
         buddhi.start();
 
         // Sub-agent delegation - registered last because it needs the planner (which is built above).
-        registry.register(new DelegateTool(planner, registry, gate));
+        // It gets the same Checkpoints so a delegated worker's file edits are snapshotted too.
+        registry.register(new DelegateTool(planner, registry, gate, checkpoints));
     }
 }
