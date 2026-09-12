@@ -83,7 +83,7 @@ public final class VoiceDsp {
             agc(near);
         }
         for (int i = 0; i < samples; i++) {
-            int v = (int) Math.round(Math.max(-1, Math.min(1, near[i])) * 32767);
+            int v = Math.round(Math.max(-1, Math.min(1, near[i])) * 32767);
             buf[i * 2] = (byte) (v & 0xFF);
             buf[i * 2 + 1] = (byte) ((v >> 8) & 0xFF);
         }
@@ -96,7 +96,7 @@ public final class VoiceDsp {
             int idx = start + i;
             while (idx < 0) idx += FAR;
             idx = idx % FAR;
-            int v = (int) Math.round(Math.max(-1, Math.min(1, far[idx])) * 32767);
+            int v = Math.round(Math.max(-1, Math.min(1, far[idx])) * 32767);
             out[i * 2] = (byte) (v & 0xFF);
             out[i * 2 + 1] = (byte) ((v >> 8) & 0xFF);
         }
@@ -233,7 +233,7 @@ public final class VoiceDsp {
             mono[f] = (float) (acc / ch);
         }
         if (Math.abs(src - RATE) < 1) return mono;
-        int outN = Math.max(1, (int) Math.round(frames * (RATE / src)));
+        int outN = Math.max(1, Math.round(frames * (RATE / src)));
         float[] out = new float[outN];
         double step = src / RATE;
         for (int i = 0; i < outN; i++) {

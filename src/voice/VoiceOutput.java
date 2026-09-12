@@ -681,7 +681,12 @@ public class VoiceOutput {
         currentPartMs = 1;
         DataLine.Info info = new DataLine.Info(SourceDataLine.class, fmt);
         SourceDataLine line = (SourceDataLine) AudioSystem.getLine(info);
-        int bufBytes = Math.max(fmt.getFrameSize() * 256, 1024);
+        // Kokoro streams ONE frame per phoneme batch and infers each batch lazily mid-stream,
+        // so the gap between batches is a whole inference. A 21 ms line buffer underruns in that
+        // gap -> audible stall inside a word. Give playback ~0.5 s of headroom to ride through it;
+        // barge-in still cuts instantly because cutPlayback() flushes the line (flush is O(1),
+        // independent of buffer size). Playback still begins immediately (start() before write).
+        int bufBytes = playbackBufBytes(fmt, 0.5);
         line.open(fmt, bufBytes); line.start();
         playLine = line;
         applyDuck(line);
@@ -699,7 +704,10 @@ public class VoiceOutput {
             VoiceDsp.I.pushPlayback(buf, buf.length, fmt);
             line.write(buf, 0, buf.length);
             total += buf.length;
-            if (bytesPerMs > 0) currentPartPlayedMs += buf.length / bytesPerMs;
+            // measure what has actually been HEARD from the mixer, not what we've queued — with a
+            // half-second buffer the two diverge, and barge-in resume keys off the heard prefix.
+            if (fmt.getFrameRate() > 0)
+                currentPartPlayedMs = line.getLongFramePosition() * 1000.0 / fmt.getFrameRate();
         }
         if (total > 0 && bytesPerMs > 0) currentPartMs = Math.max(currentPartMs, total / bytesPerMs);
         if (playLine == line && finished && !cancel) { line.drain(); playLine = null; }
@@ -730,6 +738,20 @@ public class VoiceOutput {
 
     /** Sanity bound on one streamed PCM frame (~87 s at 24 kHz). Beyond this the stream is desynced. */
     private static final int MAX_PCM_CHUNK = 4 << 20;
+
+    /**
+     * Line buffer sized to hold {@code seconds} of audio, so playback can ride through the gap
+     * between Kokoro's per-batch inference (or a GC pause) without underrunning mid-word. Clamped
+     * to a sane floor; barge-in cuts are unaffected because stop paths flush the line (O(1)).
+     */
+    private static int playbackBufBytes(AudioFormat fmt, double seconds) {
+        int frame = Math.max(1, fmt.getFrameSize());
+        double rate = fmt.getFrameRate() > 0 ? fmt.getFrameRate() : fmt.getSampleRate();
+        if (rate <= 0) rate = 24000;
+        long bytes = Math.round(rate * frame * seconds);
+        bytes -= bytes % frame;                       // whole frames only
+        return (int) Math.max(bytes, frame * 256L);   // never smaller than the old ~21 ms floor
+    }
 
     private static int readU32(InputStream in) throws Exception {
         int b0 = in.read(), b1 = in.read(), b2 = in.read(), b3 = in.read();
@@ -871,11 +893,12 @@ public class VoiceOutput {
                 currentPartMs = frames * 1000.0 / fmt.getFrameRate();
             DataLine.Info info = new DataLine.Info(SourceDataLine.class, fmt);
             SourceDataLine line = (SourceDataLine) AudioSystem.getLine(info);
-            int bufBytes = Math.max(fmt.getFrameSize() * 256, 1024);   // ~5–15 ms — flush under 20 ms
+            // ~0.3 s of headroom so a GC pause or clause boundary can't starve the line mid-word.
+            // Barge-in stays instant: cutPlayback() flushes the line, which is O(1) regardless of size.
+            int bufBytes = playbackBufBytes(fmt, 0.3);
             line.open(fmt, bufBytes); line.start();
             playLine = line;
             applyDuck(line);
-            double bytesPerMs = fmt.getFrameRate() * fmt.getFrameSize() / 1000.0;
             byte[] buf = new byte[1024]; int n;
             boolean finished = true;
             while ((n = in.read(buf)) != -1) {
@@ -886,7 +909,9 @@ public class VoiceOutput {
                 }
                 VoiceDsp.I.pushPlayback(buf, n, fmt);
                 line.write(buf, 0, n);
-                if (bytesPerMs > 0) currentPartPlayedMs += n / bytesPerMs;
+                // heard-so-far from the mixer position, not bytes queued (see playPcmStream).
+                if (fmt.getFrameRate() > 0)
+                    currentPartPlayedMs = line.getLongFramePosition() * 1000.0 / fmt.getFrameRate();
             }
             if (playLine == line && finished && !cancel) { line.drain(); playLine = null; }
             else { try { line.flush(); } catch (Exception ignored) {} }

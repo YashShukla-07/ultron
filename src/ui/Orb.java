@@ -146,6 +146,7 @@ public class Orb extends Canvas {
     public Orb(double w,double h){ this(w,h,1000,7,5,null); }   // 5 cage loops (was 7) - cleaner, less tangle
 
     /** parameterized orb: particle / bolt / cage-loop counts + an optional RGB tint on the fire palette. */
+    @SuppressWarnings("this-escape")   // JavaFX Canvas.getGraphicsContext2D() in the ctor; Orb is not subclassed further
     public Orb(double w,double h,int particles,int boltCount,int loops,double[] rgbTint){
         super(w,h);
         this.g=getGraphicsContext2D();

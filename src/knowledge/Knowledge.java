@@ -117,7 +117,7 @@ public class Knowledge {
         save(field);
     }
 
-    /**
+    /*
      * Learn from a real answer: file its essence into the right field so EVERY question Vyom answers (and
      * every web lookup that produced it) grows his knowledge. Guarded so the pool stays true: only HIGH-
      * confidence answers (no hedges, via {@link Ahamkara#assess}), only durable facts (volatile things like

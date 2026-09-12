@@ -230,6 +230,14 @@ public class VyomCore {
         registry.register(new BackupTool(access));            // workspace snapshot / restore
         registry.register(new SyncTool(access));              // cross-device rsync
         registry.register(new VideoGenTool());                // text-to-video generation
+
+        // --- Ecosystem parity with top-tier agents (Claude Code): MCP, Skills, GitHub PR/CI ---
+        registry.register(new McpTool.ListTool());            // discover Model Context Protocol servers + their tools
+        registry.register(new McpTool.CallTool());            // borrow any MCP tool (filesystem/GitHub/Slack/db/...) - gated
+        registry.register(new SkillTool.ListTool());          // authored capability packs (progressive disclosure)
+        registry.register(new SkillTool.LoadTool());          // load one skill's instructions on demand
+        registry.register(new GitHubTool.Read());             // read PRs / issues / CI check status
+        registry.register(new GitHubTool.Pr());               // open / comment / merge / close a PR - gated
         scheduler.start();
 
         for (PluginTool p : PluginLoader.load(backends)) {

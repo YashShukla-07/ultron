@@ -106,11 +106,17 @@ public final class DocText {
 
     // ---- legacy Word/RTF/ODT via macOS textutil (fallback for older formats) ----
     private static String word(Path file) throws Exception {
+        // textutil runs on an untrusted file during a turn: drain on a daemon thread with a hard timeout (via
+        // Abort.drain) so a stuck or huge conversion can never freeze the turn, and the process is always
+        // destroyed on the way out - never leaked - even if the read throws.
         Process p = new ProcessBuilder("/usr/bin/textutil", "-convert", "txt", "-stdout", file.toString())
                 .redirectError(ProcessBuilder.Redirect.DISCARD).start();
-        String text = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        p.waitFor();
-        return text;
+        try {
+            String text = Abort.drain(p, 30);
+            return text == null ? "" : text;   // null == voice barge-in cancel
+        } finally {
+            if (p.isAlive()) p.destroyForcibly();
+        }
     }
 
     private static final Pattern T_TAG = Pattern.compile("<(?:a:t|t)(?:\\s[^>]*)?>(.*?)</(?:a:t|t)>", Pattern.DOTALL);

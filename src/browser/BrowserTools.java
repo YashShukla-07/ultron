@@ -47,7 +47,7 @@ final class BrowserTools {
     static boolean truthy(Map<String, Object> a, String k) { String v = str(a, k).toLowerCase(); return v.equals("true") || v.equals("yes") || v.equals("1") || v.equals("submit"); }
 
     /** Tiny checked carrier so need() can bail with a message the tool turns into ToolResult.fail. */
-    static final class ToolFail extends Exception { ToolFail(String m) { super(m); } }
+    static final class ToolFail extends Exception { private static final long serialVersionUID = 1L; ToolFail(String m) { super(m); } }
 
     // ================================================================= navigation
 

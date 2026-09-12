@@ -108,6 +108,10 @@ public class VyomUI extends Application {
     private int histIdx = 0;                                    // cursor into history; == size() means the fresh line
     private String histDraft = "";                             // the half-typed line, stashed while arrowing through history
     private Label kaliChip, phoneChip;
+    // ---- composer attachments: files staged (via the + button or drag-drop) to hand Vyom next turn ----
+    private final java.util.List<File> attachments = new java.util.ArrayList<>();   // pending files for the next submit
+    private FlowPane attachBar;    // the chip tray above the input row (hidden when empty)
+    private StackPane dropHint;    // full-window "drop files to attach" overlay, shown only while dragging
     private StackPane rootStack;   // scene root, for the full-image overlay
     private Pane fxLayer;          // absolute-positioned overlay for the image animation
     private Region voiceGlow;      // Siri-style bottom-edge glow while taking voice input
@@ -492,8 +496,16 @@ public class VyomUI extends Application {
 
         voiceState = new Label("TAP TO SPEAK");
         voiceState.setStyle("-fx-font-size:12px;-fx-text-fill:"+AMBER+";-fx-font-family:"+MONO+";");
+
+        // One shared height for EVERY control in the input row (textbox, SPEAK, WAKE, the round
+        // + / ? buttons) so they line up on a single axis and read as one bar. The round buttons
+        // are exactly this tall and wide, so they match the pills instead of floating small.
+        final double ctrlH = 44;
+        final int fabR = (int) Math.round(ctrlH / 2);   // radius that keeps the fabs perfectly circular
+
         Label mic = new Label("◉  SPEAK");
         mic.setStyle(micStyle(false));
+        mic.setMinHeight(ctrlH); mic.setPrefHeight(ctrlH);
         mic.setOnMouseEntered(e -> mic.setStyle(micStyle(true)));
         mic.setOnMouseExited(e -> mic.setStyle(micStyle(wake != null && wake.isTap())));
         mic.setOnMouseClicked(e -> { toggleVoice(); mic.setStyle(micStyle(wake != null && wake.isTap())); });
@@ -502,30 +514,45 @@ public class VyomUI extends Application {
         // media state) so Vyom never activates on hearing its name. Tap SPEAK still works.
         wakeToggle = new Label();
         wakeToggle.setCursor(Cursor.HAND);
+        wakeToggle.setMinHeight(ctrlH); wakeToggle.setPrefHeight(ctrlH);
         wakeToggle.setOnMouseClicked(e -> setMicMuted(!micMuted));
         updateWakeToggle();   // paint initial state (wake on)
 
         // circular "?" help button - lives at the END of the input row (bottom-right of the
         // controls) so it never overlaps the WAKE button. Amber glass to match the theme.
-        helpFab = new Label("?");
-        helpFab.setAlignment(Pos.CENTER);
-        helpFab.setPrefSize(40, 40); helpFab.setMinSize(40, 40); helpFab.setMaxSize(40, 40);
-        String fabIdle = "-fx-font-size:17px;-fx-font-family:"+MONO+";-fx-font-weight:bold;-fx-text-fill:"+BRIGHT+";"
-            + "-fx-alignment:center;-fx-background-radius:20;-fx-border-radius:20,19;-fx-cursor:hand;"
-            + "-fx-background-color: linear-gradient(to bottom, rgba(130,90,50,0.44) 0%, rgba(90,58,30,0.48) 100%);"
-            + "-fx-border-color: rgba(240,144,46,0.5), rgba(255,232,200,0.16);-fx-border-width:1,1;-fx-border-insets:0,1;";
-        String fabHot = fabIdle.replace("rgba(130,90,50,0.44)", "rgba(180,120,70,0.60)")
-                               .replace("rgba(90,58,30,0.48)",  "rgba(140,90,50,0.62)");
-        helpFab.setStyle(fabIdle);
-        helpFab.setOnMouseEntered(e -> helpFab.setStyle(fabHot));
-        helpFab.setOnMouseExited (e -> helpFab.setStyle(fabIdle));
+        helpFab = roundFab(ctrlH, fabR);
+        helpFab.setText("?");   // light-weight glyph; roundFab sets a non-bold font
         helpFab.setOnMouseClicked(e -> { e.consume(); toggleHelp(); });
+
+        // circular "+" attach button - lives at the START of the input row. Opens a native file
+        // picker; the chosen files stage as chips above the row and ride the next command to Vyom
+        // (fs.read for docs, image.look for pictures). Same amber glass as the "?" fab.
+        Label attachFab = roundFab(ctrlH, fabR);
+        // a THIN vector "+" (two rounded bars) instead of a heavy bold glyph — perfectly centered
+        // because a StackPane crosses the two bars on its own midpoint, not the font's baseline box.
+        attachFab.setGraphic(plusGlyph(15, 2.2));
+        javafx.scene.control.Tooltip.install(attachFab, new javafx.scene.control.Tooltip("Attach files (or drag them onto the window)"));
+        attachFab.setOnMouseClicked(e -> {
+            e.consume();
+            javafx.stage.FileChooser fc = new javafx.stage.FileChooser();
+            fc.setTitle("Attach files for Vyom");
+            java.util.List<File> chosen = fc.showOpenMultipleDialog(stage);
+            if (chosen != null) addAttachments(chosen);
+        });
+
+        // the chip tray: one pill per staged file, wraps to multiple rows; collapses when empty.
+        attachBar = new FlowPane(8, 8);
+        attachBar.setAlignment(Pos.CENTER);
+        attachBar.setPadding(new Insets(0, 8, 0, 8));
+        attachBar.setVisible(false);
+        attachBar.setManaged(false);
 
         TextField cmd = new TextField();
         cmd.setPromptText("type command…");
         cmd.setMaxWidth(680);
         cmd.setPrefWidth(680);
         cmd.setMinWidth(220);   // shrinks on narrow windows so the row's buttons never clip
+        cmd.setMinHeight(ctrlH); cmd.setPrefHeight(ctrlH);   // same height as SPEAK / WAKE / the round buttons
         cmd.setStyle("-fx-background-color: linear-gradient(to bottom,"
             +" rgba(130,90,50,0.22) 0%,"
             +" rgba(90,58,30,0.26) 100%);"
@@ -533,7 +560,14 @@ public class VyomUI extends Application {
             +"-fx-prompt-text-fill:#7a481a;-fx-background-radius:22;-fx-padding:10 16;"
             +"-fx-border-color: rgba(255,232,200,0.24), rgba(255,220,180,0.12);"
             +"-fx-border-width:1, 1;-fx-border-insets:0, 1;-fx-border-radius:22, 21;");
-        cmd.setOnAction(e -> { String t=cmd.getText().strip(); if(!t.isEmpty()){ lastInputVoice = false; submit(t); cmd.clear(); } });
+        cmd.setOnAction(e -> {
+            String t = cmd.getText().strip();
+            if (t.isEmpty() && attachments.isEmpty()) return;   // nothing to send
+            lastInputVoice = false;
+            String[] gd = withAttachments(t);   // folds staged files into the goal + a clean display line
+            submit(gd[0], gd[1]);
+            cmd.clear();
+        });
         cmdBox = cmd;
         // terminal-style history: ↑ walks back through previous commands, ↓ forward (and back to your draft).
         cmd.setOnKeyPressed(e -> {
@@ -567,10 +601,10 @@ public class VyomUI extends Application {
 
         // input row: text box, then SPEAK, WAKE toggle, and the "?" help button - laid out
         // in sequence so nothing overlaps. cmd grows/shrinks; the buttons keep their size.
-        HBox inputRow = new HBox(12, cmd, mic, wakeToggle, helpFab);
+        HBox inputRow = new HBox(12, attachFab, cmd, mic, wakeToggle, helpFab);
         inputRow.setAlignment(Pos.CENTER);
         HBox.setHgrow(cmd, Priority.NEVER);
-        VBox voice = new VBox(10, voiceState, inputRow);
+        VBox voice = new VBox(10, voiceState, attachBar, inputRow);
         voice.setAlignment(Pos.CENTER);
         voice.setPadding(new Insets(0,0,22,0));
 
@@ -668,9 +702,36 @@ public class VyomUI extends Application {
         voiceGlow.setOpacity(0);
         StackPane.setAlignment(voiceGlow, Pos.BOTTOM_CENTER);
 
+        // full-window hint shown only while a file drag hovers the window (see the drag handlers below)
+        Label dropLabel = new Label("＋   Drop files to attach");
+        dropLabel.setStyle("-fx-font-family:"+MONO+";-fx-font-size:24px;-fx-font-weight:bold;-fx-text-fill:"+BRIGHT+";");
+        dropHint = new StackPane(dropLabel);
+        dropHint.setStyle("-fx-background-color: rgba(20,10,4,0.62);"
+            + "-fx-border-color:"+BRIGHT+";-fx-border-width:3;-fx-border-radius:18;-fx-border-insets:14;");
+        dropHint.setVisible(false);
+        dropHint.setMouseTransparent(true);   // never intercept clicks or the drag itself
+
         // glow sits behind the HUD so the controls stay crisp on top of it
-        rootStack = new StackPane(orbHost, voiceGlow, hud, fxLayer);
+        rootStack = new StackPane(orbHost, voiceGlow, hud, fxLayer, dropHint);
         rootStack.setMinHeight(0); rootStack.setMinWidth(0);   // shrink to the window; children clip before the bottom bar
+
+        // drag-and-drop files anywhere on the window -> stage them as attachments for the next command.
+        rootStack.setOnDragOver(e -> {
+            if (e.getDragboard().hasFiles()) {
+                e.acceptTransferModes(javafx.scene.input.TransferMode.COPY);
+                dropHint.setVisible(true);
+            }
+            e.consume();
+        });
+        rootStack.setOnDragExited(e -> { dropHint.setVisible(false); e.consume(); });
+        rootStack.setOnDragDropped(e -> {
+            javafx.scene.input.Dragboard db = e.getDragboard();
+            boolean ok = db.hasFiles();
+            if (ok) addAttachments(db.getFiles());
+            dropHint.setVisible(false);
+            e.setDropCompleted(ok);
+            e.consume();
+        });
 
         // Shrink the orb as the rail widens OR the window narrows. Canvas isn't a
         // Region so it ignores maxWidth - bind its width DIRECTLY. Clamp to 300 so
@@ -1028,6 +1089,93 @@ public class VyomUI extends Application {
         }
         voiceOut.speak(say, d -> Platform.runLater(() ->
             typeMsg("VYOM", shown, d > 0 ? d : speechDurationMs(shown))));
+    }
+
+    // ---------- composer attachments ----------
+
+    /** Stage files (from the + picker or a drag-drop) as pending attachments, de-duped by path. */
+    private void addAttachments(java.util.List<File> files) {
+        if (files == null) return;
+        for (File f : files) {
+            if (f == null || !f.isFile()) continue;   // skip folders / vanished paths
+            boolean dup = attachments.stream().anyMatch(a -> a.getAbsolutePath().equals(f.getAbsolutePath()));
+            if (!dup && attachments.size() < 20) {
+                attachments.add(f);
+                if (vyom != null) vyom.allowAttachment(f);   // picking a file is consent to read it, wherever it lives
+            }
+        }
+        refreshAttachBar();
+        if (cmdBox != null) cmdBox.requestFocus();   // land back in the text box, ready to type
+    }
+
+    private void clearAttachments() { attachments.clear(); refreshAttachBar(); }
+
+    /** Rebuild the chip tray from the pending list; collapse it when nothing is staged. */
+    private void refreshAttachBar() {
+        if (attachBar == null) return;
+        attachBar.getChildren().clear();
+        boolean has = !attachments.isEmpty();
+        attachBar.setVisible(has);
+        attachBar.setManaged(has);
+        for (File f : new java.util.ArrayList<>(attachments)) attachBar.getChildren().add(attachChip(f));
+    }
+
+    /** One removable pill for a staged file: glyph + name + ✕. */
+    private Node attachChip(File f) {
+        Label name = new Label(fileGlyph(f) + "  " + f.getName());
+        name.setStyle("-fx-text-fill:"+INK+";-fx-font-family:"+MONO+";-fx-font-size:11px;");
+        Label x = new Label("✕");
+        x.setStyle("-fx-text-fill:"+DIM+";-fx-font-family:"+MONO+";-fx-font-size:11px;-fx-cursor:hand;-fx-padding:0 2 0 4;");
+        x.setOnMouseEntered(e -> x.setStyle(x.getStyle().replace(DIM, BRIGHT)));
+        x.setOnMouseExited (e -> x.setStyle(x.getStyle().replace(BRIGHT, DIM)));
+        x.setOnMouseClicked(e -> { attachments.remove(f); refreshAttachBar(); });
+        HBox chip = new HBox(2, name, x);
+        chip.setAlignment(Pos.CENTER_LEFT);
+        chip.setPadding(new Insets(4, 8, 4, 10));
+        javafx.scene.control.Tooltip.install(chip, new javafx.scene.control.Tooltip(f.getAbsolutePath()));
+        chip.setStyle("-fx-background-color: linear-gradient(to bottom, rgba(130,90,50,0.30) 0%, rgba(90,58,30,0.34) 100%);"
+            + "-fx-background-radius:14;-fx-border-color: rgba(240,144,46,0.40);-fx-border-radius:14;-fx-border-width:1;");
+        return chip;
+    }
+
+    /** A tiny type glyph for a chip, by extension. */
+    private String fileGlyph(File f) {
+        String n = f.getName().toLowerCase();
+        int dot = n.lastIndexOf('.');
+        String ext = dot >= 0 ? n.substring(dot + 1) : "";
+        switch (ext) {
+            case "png": case "jpg": case "jpeg": case "gif": case "webp": case "bmp": case "heic": case "svg": return "🖼";
+            case "pdf": return "📕";
+            case "doc": case "docx": case "rtf": case "odt": return "📄";
+            case "xls": case "xlsx": case "csv": return "📊";
+            case "ppt": case "pptx": return "📑";
+            case "mp4": case "mov": case "mkv": case "webm": case "avi": return "🎞";
+            case "mp3": case "wav": case "m4a": case "aac": case "flac": return "🎵";
+            case "zip": case "tar": case "gz": return "🗜";
+            default: return "📎";
+        }
+    }
+
+    /**
+     * Fold any staged attachments into the goal handed to the engine and a clean line shown in
+     * the transcript, then clear the tray. Returns {goalForEngine, displayForChat}. When nothing
+     * is staged both are just the typed text. The engine's planner routes each path itself
+     * (fs.read for documents, image.look for pictures).
+     */
+    private String[] withAttachments(String text) {
+        String t = text == null ? "" : text.strip();
+        if (attachments.isEmpty()) return new String[]{ t, t };
+        java.util.List<File> files = new java.util.ArrayList<>(attachments);
+        clearAttachments();
+        if (t.isEmpty())
+            t = files.size() == 1 ? "Open the attached file and tell me what's in it."
+                                  : "Open the attached files and tell me what's in them.";
+        StringBuilder goal = new StringBuilder(t);
+        goal.append("\n\nAttached file").append(files.size() > 1 ? "s" : "").append(":");
+        for (File f : files) goal.append("\n- ").append(f.getAbsolutePath());
+        StringBuilder disp = new StringBuilder(t).append("   ");
+        for (int i = 0; i < files.size(); i++) disp.append(i == 0 ? "📎 " : ", ").append(files.get(i).getName());
+        return new String[]{ goal.toString(), disp.toString() };
     }
 
     private void submit(String goal){ submit(goal, goal); }
@@ -3008,8 +3156,8 @@ public class VyomUI extends Application {
         else { pendingFsFrame = mf; stage.setFullScreen(true); }    // -> global listener runs enterFsLayout(mf)
     }
 
-    /** Minimize a media frame to a small player parked in the bottom-left (keeps playing);
-     *  click the frame or the minimize button again to restore. No-op in fullscreen. */
+    /* Minimize a media frame to a small player parked in the bottom-left (keeps playing);
+       click the frame or the minimize button again to restore. No-op in fullscreen. */
     /** Minimize the media frame to a compact control chip (bottom-left) that keeps the
      *  audio playing and drives play/pause, +-5s, seek and volume. Toggling restores the
      *  full frame. Works for local video (MediaPlayer) and YouTube (YT IFrame API). */
@@ -3679,7 +3827,7 @@ public class VyomUI extends Application {
         addMsg("VYOM", "Couldn't play that video (" + why + ").");
     }
 
-    /** animate the orb node (Canvas) - shift and scale, eased. */
+    /* animate the orb node (Canvas) - shift and scale, eased. */
     /** Orb transition when media opens/closes. The horizontal shift is DISABLED (always
      *  re-centers to 0): the old tx=-W*0.30 was tuned for the old centered-orb layout and,
      *  with the current fluid layout, threw the orb half off-screen and got stranded there
@@ -3692,12 +3840,12 @@ public class VyomUI extends Application {
         sc.setToX(scale); sc.setToY(scale); sc.setInterpolator(Interpolator.EASE_BOTH); sc.play();
     }
 
-    /**
+    /*
      * Geometry for the shown image, staged in the open area LEFT of the transcript/activity rail,
      * ABOVE the bottom voice bar, and BELOW the top telemetry bar. It may overlap the orb (which
      * lives in that open area) but never the HUD panels. Returns [contentW, contentH, cx, cy, pad].
      */
-    /** [stageL, stageR, stageT, stageB] - the open area between the HUD panels, clamped to the window. */
+    /* [stageL, stageR, stageT, stageB] - the open area between the HUD panels, clamped to the window. */
     /** The orb's actual bright-core center in fxLayer coordinates. The orb is inset from
      *  the left (LEFT_RESERVE) and shifted between the agent column and the rail, so it is
      *  NOT at W/2 - compute it from the orb Canvas's real scene bounds (also picks up any
@@ -3889,7 +4037,7 @@ public class VyomUI extends Application {
         mf.node.setLayoutY(Math.max(0, Math.min(mf.node.getLayoutY(), Math.max(0, H - fh))));
     }
 
-    /** collapse a frame and scatter particles; one flies back into the orb. */
+    /* collapse a frame and scatter particles; one flies back into the orb. */
     /**
      * Open an AGENT DETAIL panel in the SAME frame the image display uses: reuse fxLayer + imageStage
      * for position/size, the same styling, and dismissImage() for dismissal. Content is plain text
@@ -4260,6 +4408,40 @@ public class VyomUI extends Application {
         d.setRadius(radius); d.setSpread(0.2);
         return d;
     }
+    /** A round glass button for the input row. Its fill matches the command box's dark glass
+     *  (same rgba as the textbox) so it reads as part of the same bar, not a brighter chip.
+     *  Non-bold glyph; hover warms the fill slightly. Caller sets the glyph (text or graphic). */
+    private Label roundFab(double size, int r){
+        Label f = new Label();
+        f.setAlignment(Pos.CENTER);
+        f.setContentDisplay(javafx.scene.control.ContentDisplay.CENTER);
+        f.setPrefSize(size, size); f.setMinSize(size, size); f.setMaxSize(size, size);
+        String idle = "-fx-font-size:19px;-fx-font-family:"+MONO+";-fx-text-fill:"+BRIGHT+";"
+            + "-fx-background-radius:"+r+";-fx-border-radius:"+r+","+(r-1)+";-fx-cursor:hand;"
+            // identical dark glass to the command box (rgba 0.22 -> 0.26) so tones match exactly
+            + "-fx-background-color: linear-gradient(to bottom, rgba(130,90,50,0.22) 0%, rgba(90,58,30,0.26) 100%);"
+            + "-fx-border-color: rgba(255,232,200,0.24), rgba(255,220,180,0.12);-fx-border-width:1,1;-fx-border-insets:0,1;";
+        String hot = idle.replace("0.22)", "0.34)").replace("0.26)", "0.38)")
+                         .replace("rgba(255,232,200,0.24)", "rgba(240,144,46,0.42)");
+        f.setStyle(idle);
+        f.setOnMouseEntered(e -> f.setStyle(hot));
+        f.setOnMouseExited (e -> f.setStyle(idle));
+        return f;
+    }
+
+    /** A crisp "+" built from two rounded bars, centered on the node's own midpoint. Thickness is
+     *  {@code thick} px (thin, unlike a bold font glyph) and it never inherits font baseline skew. */
+    private javafx.scene.Node plusGlyph(double arm, double thick){
+        javafx.scene.shape.Rectangle h = new javafx.scene.shape.Rectangle(arm, thick);
+        javafx.scene.shape.Rectangle v = new javafx.scene.shape.Rectangle(thick, arm);
+        h.setArcWidth(thick); h.setArcHeight(thick);
+        v.setArcWidth(thick); v.setArcHeight(thick);
+        h.setFill(Color.web(BRIGHT)); v.setFill(Color.web(BRIGHT));
+        StackPane g = new StackPane(h, v);   // StackPane centers both bars -> they cross dead-center
+        g.setMouseTransparent(true);
+        return g;
+    }
+
     private String micStyle(boolean active){
         String outer = active ? "rgba(255,178,90,0.65)" : "rgba(255,232,200,0.28)";
         String bg = active

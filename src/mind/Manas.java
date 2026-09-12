@@ -46,7 +46,7 @@ public class Manas {
         "awesome", "great job", "love it", "amazing", "perfect", "yay", "excellent", "well done",
         "nice work", "brilliant", "fantastic", "haha", "lol", "let's go", "lets go", "so good");
 
-    /**
+    /*
      * Read the user's emotional state from their message. Pure + static. Priority runs strongest-signal first:
      * urgency, then the negative feelings (frustration, anxiety, sadness), then the positive ones (gratitude,
      * happiness); anything else is NEUTRAL. Deterministic, so it's fully unit-testable.

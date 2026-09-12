@@ -232,7 +232,7 @@ public final class FastRouter {
         return null;   // not obvious -> let the real planner handle it
     }
 
-    /** the app name after an "open/launch " prefix, or null if the goal isn't that shape. */
+    /* the app name after an "open/launch " prefix, or null if the goal isn't that shape. */
     /** Pull the first URL / domain out of a goal (for link.check). Returns null if none found. */
     private static String extractUrl(String s) {
         java.util.List<String> all = extractUrls(s);

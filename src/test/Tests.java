@@ -60,6 +60,9 @@ public class Tests {
         embeddings_cosine();
         appdirs_atomicWrite();
         fileaccess_rootsAndPlannerHint();
+        mcp_parsesConfigAndWireFormat();
+        skills_parseFrontmatter();
+        ecosystem_toolsWiredWithRightRisk();
 
         System.out.println("\n" + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
@@ -1452,6 +1455,88 @@ public class Tests {
     private static String tool(List<Step> p) { return (p == null || p.isEmpty()) ? "" : p.get(0).tool(); }
     private static boolean firstIs(List<Step> p, String t, String k, String v) {
         return p != null && !p.isEmpty() && p.get(0).tool().equals(t) && v.equals(p.get(0).args().get(k));
+    }
+
+    // ---- MCP client: config parsing + JSON-RPC wire decoding (pure, no live server) ----
+    private static void mcp_parsesConfigAndWireFormat() {
+        String cfg = "{\"mcpServers\":{\"fs\":{\"command\":\"npx\",\"args\":[\"-y\",\"srv\",\"/tmp\"],"
+                   + "\"env\":{\"TOKEN\":\"x\"}}}}";
+        var servers = McpClient.parseConfig(cfg);
+        check("mcp: parses one server from mcpServers wrapper", servers.size() == 1 && servers.containsKey("fs"));
+        var fs = servers.get("fs");
+        check("mcp: command + args + env parsed",
+                fs.command().equals("npx") && fs.args().equals(java.util.List.of("-y", "srv", "/tmp"))
+                        && "x".equals(fs.env().get("TOKEN")));
+        check("mcp: a bare map (no wrapper) also parses",
+                McpClient.parseConfig("{\"g\":{\"command\":\"gh-mcp\"}}").containsKey("g"));
+        check("mcp: entries without a command are skipped",
+                McpClient.parseConfig("{\"note\":\"hi\",\"s\":{\"command\":\"x\"}}").size() == 1);
+        check("mcp: empty/garbage config -> no servers, no throw",
+                McpClient.parseConfig("").isEmpty() && McpClient.parseConfig("not json").isEmpty());
+
+        String listResp = "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":["
+                + "{\"name\":\"read_file\",\"description\":\"Read a file\"},"
+                + "{\"name\":\"write_file\"}]}}";
+        var tools = McpClient.toolsFrom(listResp);
+        check("mcp: tools/list decodes both tools", tools.size() == 2 && tools.get(0).name().equals("read_file"));
+        check("mcp: missing description tolerated", tools.get(1).description().isEmpty());
+
+        String callOk = "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"hello\"}]}}";
+        check("mcp: tools/call text extracted", McpClient.textFrom(callOk).equals("hello"));
+        String callErr = "{\"jsonrpc\":\"2.0\",\"id\":4,\"error\":{\"code\":-32602,\"message\":\"bad args\"}}";
+        check("mcp: JSON-RPC error surfaced", McpClient.textFrom(callErr).equals("ERROR: bad args"));
+        String toolErr = "{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{\"isError\":true,\"content\":[{\"type\":\"text\",\"text\":\"nope\"}]}}";
+        check("mcp: isError result surfaced as error", McpClient.textFrom(toolErr).startsWith("ERROR: nope"));
+        // Hardening: non-text content parts don't crash; multi-part text is joined.
+        String multi = "{\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"a\"},{\"type\":\"image\"},{\"type\":\"text\",\"text\":\"b\"}]}}";
+        String flat = McpClient.textFrom(multi);
+        check("mcp: mixed content parts handled", flat.contains("a") && flat.contains("b") && flat.contains("[image]"));
+        check("mcp: garbage response body doesn't throw", McpClient.textFrom("not json").equals("not json"));
+        check("mcp: tools/list on garbage -> empty, no throw", McpClient.toolsFrom("nope").isEmpty());
+    }
+
+    // ---- Skills: frontmatter parsing (pure, no disk) ----
+    private static void skills_parseFrontmatter() {
+        String md = "---\nname: release-notes\ndescription: \"Draft notes in house style\"\n---\nStep 1. do X\nStep 2. do Y";
+        var s = SkillLoader.parse(md, "fallback");
+        check("skill: name from frontmatter", s.name().equals("release-notes"));
+        check("skill: quoted description unwrapped", s.description().equals("Draft notes in house style"));
+        check("skill: body is everything after frontmatter", s.body().startsWith("Step 1. do X"));
+        var noFront = SkillLoader.parse("just a body, no frontmatter", "mySkill");
+        check("skill: no frontmatter -> fallback name + whole text as body",
+                noFront.name().equals("mySkill") && noFront.body().startsWith("just a body"));
+        var single = SkillLoader.parse("---\nname: solo\n---\nbody here", "fb");
+        check("skill: description optional", single.name().equals("solo") && single.description().isEmpty());
+        // Hardening: empty frontmatter used to throw StringIndexOutOfBounds; must not.
+        var empty = SkillLoader.parse("---\n---\njust body", "fb");
+        check("skill: empty frontmatter doesn't crash", empty.name().equals("fb") && empty.body().contains("just body"));
+        // Hardening: an unclosed opening fence is treated as plain body, not a crash.
+        var unclosed = SkillLoader.parse("---\nname: x\nno closing fence here", "fb");
+        check("skill: unclosed frontmatter -> whole text is body", unclosed.name().equals("fb"));
+        // Hardening: Windows CRLF line endings parse the same as LF.
+        var crlf = SkillLoader.parse("---\r\nname: winskill\r\ndescription: CRLF ok\r\n---\r\ndo the thing", "fb");
+        check("skill: CRLF frontmatter parses", crlf.name().equals("winskill") && crlf.description().equals("CRLF ok"));
+        check("skill: null text is safe", SkillLoader.parse(null, "fb").body().isEmpty());
+    }
+
+    // ---- The new ecosystem tools are wired with correct identity + risk (gating) ----
+    private static void ecosystem_toolsWiredWithRightRisk() {
+        Tool mcpList = new McpTool.ListTool(), mcpCall = new McpTool.CallTool();
+        check("mcp.list is SAFE (discovery never gated)", mcpList.name().equals("mcp.list") && mcpList.risk() == Tool.Risk.SAFE);
+        check("mcp.call is WRITE (external side effects gated)", mcpCall.name().equals("mcp.call") && mcpCall.risk() == Tool.Risk.WRITE);
+        check("mcp.call requires server + tool",
+                mcpCall.requiredArgs().equals(java.util.List.of("server", "tool")));
+        check("mcp.call with no args fails cleanly", !mcpCall.run(java.util.Map.of()).ok());
+
+        Tool skList = new SkillTool.ListTool(), skLoad = new SkillTool.LoadTool();
+        check("skill.list / skill.load are SAFE", skList.risk() == Tool.Risk.SAFE && skLoad.risk() == Tool.Risk.SAFE);
+        check("skill.load needs a name", !skLoad.run(java.util.Map.of()).ok());
+        check("skill.load unknown skill fails", !skLoad.run(java.util.Map.of("name", "no-such-skill-zzz")).ok());
+
+        Tool ghRead = new GitHubTool.Read(), ghPr = new GitHubTool.Pr();
+        check("gh.read is SAFE (read-only queries)", ghRead.name().equals("gh.read") && ghRead.risk() == Tool.Risk.SAFE);
+        check("gh.pr is WRITE (mutates the remote)", ghPr.name().equals("gh.pr") && ghPr.risk() == Tool.Risk.WRITE);
+        check("gh.read needs an action", !ghRead.run(java.util.Map.of()).ok());
     }
 
     private static void check(String name, boolean ok) {

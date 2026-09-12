@@ -1,0 +1,21 @@
+// Vyom MCP (Model Context Protocol) config — copy to <workspace>/mcp.json and edit.
+// Workspace default: ~/ALPHAP/ultron/runtime/vyom-workspace/mcp.json  (override with VYOM_WORKSPACE).
+//
+// Same shape Claude Desktop / Cursor use, so an existing config drops in unchanged. Each server is a
+// child process Vyom talks to over stdio (JSON-RPC 2.0). Discover a server's tools with the `mcp.list`
+// tool, then invoke one with `mcp.call` (gated, since an MCP tool can touch files / the network).
+//
+// NOTE: real JSON has no comments — strip these // lines before saving as mcp.json.
+{
+  "mcpServers": {
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/Users/your-user/ALPHAP"]
+    },
+    "github": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-github"],
+      "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": "ghp_xxx" }
+    }
+  }
+}

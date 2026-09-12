@@ -159,7 +159,7 @@ public class VaaniEar implements Wake {
                     nbytes = m.length * 2;
                     frame = new byte[nbytes];
                     for (int i = 0; i < m.length; i++) {
-                        int v = (int) Math.round(Math.max(-1, Math.min(1, m[i])) * 32767);
+                        int v = Math.round(Math.max(-1, Math.min(1, m[i])) * 32767);
                         frame[i * 2] = (byte) (v & 0xFF);
                         frame[i * 2 + 1] = (byte) ((v >> 8) & 0xFF);
                     }

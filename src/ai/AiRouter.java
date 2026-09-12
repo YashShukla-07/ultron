@@ -124,7 +124,7 @@ public class AiRouter {
         return "";
     }
 
-    /**
+    /*
      * Race the keyed cloud models from `order` in PARALLEL - fire them all at once
      * and return the first valid (non-blank) reply, then stop waiting on the rest.
      * Cuts latency to the fastest responder instead of trying them one by one.

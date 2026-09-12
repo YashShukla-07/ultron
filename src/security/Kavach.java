@@ -88,6 +88,7 @@ public final class Kavach {
 
     /** thrown to DENY a request. Unchecked so callers' existing catch(Exception) handles it as a normal failure. */
     public static final class KavachException extends RuntimeException {
+        private static final long serialVersionUID = 1L;
         public KavachException(String m) { super(m); }
     }
 

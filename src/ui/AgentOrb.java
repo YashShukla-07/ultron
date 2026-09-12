@@ -46,6 +46,7 @@ public class AgentOrb extends Canvas {
     // last pointer position in scene coords (shared - one scene); NaN until the first mouse move.
     private static volatile double ptrSceneX = Double.NaN, ptrSceneY = Double.NaN;
 
+    @SuppressWarnings("this-escape")   // JavaFX Canvas.getGraphicsContext2D() in the ctor; AgentOrb is not subclassed further
     public AgentOrb(double size, Kind kind){
         super(size, size);
         this.kind = kind;
