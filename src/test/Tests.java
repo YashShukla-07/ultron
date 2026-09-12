@@ -70,6 +70,7 @@ public class Tests {
         download_guards();
         screenshot_and_reminders_guards();
         uiTool_automationGuards();
+        conversation_exportImportRoundTrip();
         toolVocab_registeredToolsAreParseable();
         directSteps_exactSyntaxOnly();
         selfTool_safety();
@@ -1627,6 +1628,23 @@ public class Tests {
                 !rem.run(Map.of("op", "add", "text", "pay rent", "due", "next tuesday")).ok());
             check("reminders: unknown op fails", !rem.run(Map.of("op", "snooze")).ok());
         } catch (Exception e) { check("screenshot/reminders: no exception (" + e + ")", false); }
+    }
+
+    // ---- Conversation export/import: a session's context survives save + resume ----
+    private static void conversation_exportImportRoundTrip() {
+        Conversation a = new Conversation();
+        a.add("send hello to yash on whatsapp", "Sent hello to Yash");
+        a.add("what time is it", "It's 5pm");
+        String data = a.export();
+        Conversation b = new Conversation();
+        b.importState(data);
+        check("convo: round-trips the recent thread", b.forPrompt().equals(a.forPrompt()));
+        check("convo: not empty after import", !b.isEmpty());
+        Conversation c = new Conversation();
+        c.importState(null);
+        check("convo: null import is safe + empty", c.isEmpty());
+        c.importState("");
+        check("convo: blank import is safe + empty", c.isEmpty());
     }
 
     // ---- ui (general macOS app automation): metadata, arg guards, key parsing, menu shape, injection-safety ----

@@ -228,6 +228,12 @@ public class VyomEngine {
     /** Start a fresh session: wipe the running conversation context so the next turn has no carry-over. */
     public void newSession(){ conversation.clear(); }
 
+    /** Snapshot the current session's conversation context (to persist it when switching sessions). */
+    public String exportConversation(){ return conversation.export(); }
+
+    /** Resume a saved session: replace the running context with the one that was persisted for it. */
+    public void loadConversation(String data){ conversation.importState(data); }
+
     private boolean lastFastPath = false;      // did the last run skip planning via the fast path?
     private volatile boolean lastTurnCloud = false;
     private String lastIcchaOffer = "";        // the Iccha offer appended last turn - so it never repeats back-to-back

@@ -67,6 +67,43 @@ public class Conversation {
 
     public synchronized void clear() { turns.clear(); older.setLength(0); }
 
+    /** Serialize the whole context (older summary + every turn) so a session's memory can be saved to disk. */
+    public synchronized String export() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("OLDER\t").append(esc(older.toString())).append('\n');
+        for (Turn t : turns)
+            sb.append("TURN\t").append(esc(t.user())).append('\t').append(esc(t.outcome())).append('\n');
+        return sb.toString();
+    }
+
+    /** Replace the current context with a previously {@link #export()}ed one - resuming a saved session. */
+    public synchronized void importState(String data) {
+        clear();
+        if (data == null || data.isBlank()) return;
+        for (String line : data.split("\n")) {
+            if (line.isEmpty()) continue;
+            String[] p = line.split("\t", -1);
+            if (p[0].equals("OLDER") && p.length >= 2) older.append(unesc(p[1]));
+            else if (p[0].equals("TURN") && p.length >= 3) turns.addLast(new Turn(unesc(p[1]), unesc(p[2])));
+        }
+        while (turns.size() > MAX_TURNS) foldIntoSummary(turns.removeFirst());
+    }
+
+    private static String esc(String s) {
+        return s == null ? "" : s.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n");
+    }
+    private static String unesc(String s) {
+        StringBuilder o = new StringBuilder();
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '\\' && i + 1 < s.length()) {
+                char n = s.charAt(++i);
+                o.append(n == 't' ? '\t' : n == 'n' ? '\n' : n);
+            } else o.append(c);
+        }
+        return o.toString();
+    }
+
     /** Drop the most recent turn - used when the UI "rewinds" the last command so the model forgets it too. */
     public synchronized void removeLast() { if (!turns.isEmpty()) turns.removeLast(); }
 

@@ -105,7 +105,8 @@ public class VyomUI extends Application {
     private ScrollPane chatScroll, activityScroll;
     private TextField cmdBox;                                   // the command input (for history + "reuse")
     private final java.util.List<String> cmdHistory = new java.util.ArrayList<>();   // typed/spoken commands, oldest first
-    private final java.util.List<Object[]> sessionMsgs = new java.util.ArrayList<>();  // {who, Label} for the current session, to save on "new session"
+    private final java.util.List<Object[]> sessionMsgs = new java.util.ArrayList<>();  // {who, Label} for the current session, persisted on switch/new
+    private String currentSessionId;   // id of the session now open; null until the first message is saved
     private int histIdx = 0;                                    // cursor into history; == size() means the fresh line
     private String histDraft = "";                             // the half-typed line, stashed while arrowing through history
     private Label kaliChip, phoneChip;
@@ -3634,78 +3635,140 @@ public class VyomUI extends Application {
         });
     }
 
-    // ============================ Sessions (new session, list, view) ============================
+    // ============================ Sessions (multiple, switchable, resumable) ============================
+    //
+    // Each session is a folder <workspace>/sessions/<id>/ with:
+    //   transcript.tsv - one "who \t escaped-text" line per bubble, to rebuild the chat on resume
+    //   convo.dat      - the engine's conversation context (Conversation.export()), so resuming CONTINUES it
+    // The current session's id is tracked in currentSessionId; switching saves the current one first.
 
-    /** Start a fresh session: save the current transcript, clear the chat + context, and greet. */
+    private static java.nio.file.Path sessionsDir(){ return java.nio.file.Path.of(AppDirs.workspace(), "sessions"); }
+
+    /** Start a brand-new session: save the current one, clear the chat + engine context, begin fresh. */
     private void newSession(){
         saveCurrentSession();
         chat.getChildren().clear();
         sessionMsgs.clear();
         cmdHistory.clear(); histIdx = 0; histDraft = "";
+        currentSessionId = newSessionId();
         if (vyom != null) new Thread(() -> { try { vyom.newSession(); } catch (Exception ignored) {} }, "new-session").start();
         log("— new session —");
         addMsg("VYOM", "New session started.");
     }
 
-    /** Persist the current transcript to <workspace>/sessions/<timestamp · title>.txt (no-op if empty). */
+    private static String newSessionId(){
+        return java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
+             + "-" + Integer.toHexString((int) (System.nanoTime() & 0xffff));
+    }
+
+    /** Persist the current transcript AND the engine's conversation context under the current session id. */
     private void saveCurrentSession(){
-        StringBuilder sb = new StringBuilder();
-        String title = null;
+        // gather the transcript (skip empty/streaming-blank bubbles)
+        StringBuilder tsv = new StringBuilder();
+        boolean any = false;
         for (Object[] m : sessionMsgs){
             String who = (String) m[0];
             String text = ((Label) m[1]).getText();
             if (text == null || text.isBlank()) continue;
-            if (title == null && "YASH".equals(who)) title = text.strip();
-            sb.append(who).append(": ").append(text.replace("\n", " ")).append("\n\n");
+            tsv.append(who).append('\t').append(escTsv(text)).append('\n');
+            any = true;
         }
-        if (sb.length() == 0) return;   // nothing worth saving
+        if (!any) return;   // nothing worth saving
+        if (currentSessionId == null) currentSessionId = newSessionId();
         try {
-            java.nio.file.Path dir = java.nio.file.Path.of(AppDirs.workspace(), "sessions");
+            java.nio.file.Path dir = sessionsDir().resolve(currentSessionId);
             java.nio.file.Files.createDirectories(dir);
-            String ts = java.time.LocalDateTime.now()
-                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss"));
-            String safe = (title == null ? "" : title).replaceAll("[^a-zA-Z0-9 _-]", "").strip();
-            if (safe.length() > 40) safe = safe.substring(0, 40).strip();
-            java.nio.file.Path f = dir.resolve(ts + (safe.isEmpty() ? "" : " · " + safe) + ".txt");
-            java.nio.file.Files.writeString(f, "SESSION " + ts + "\n\n" + sb);
-            log("saved session: " + f.getFileName());
+            java.nio.file.Files.writeString(dir.resolve("transcript.tsv"), tsv.toString());
+            if (vyom != null)
+                java.nio.file.Files.writeString(dir.resolve("convo.dat"), vyom.exportConversation());
         } catch (Exception e){ log("couldn't save session: " + e.getMessage()); }
     }
 
-    /** SESSIONS panel: list saved transcripts (newest first); click one to view it. */
+    /** SESSIONS panel: every saved session, newest first; click one to RESUME it (transcript + context). */
     private void showSessions(){
+        saveCurrentSession();   // so the live session shows up and is up to date in the list
         VBox body = new VBox(6);
-        body.getChildren().add(helpSectionTitle("SESSIONS  (saved transcripts)"));
-        java.util.List<java.io.File> files = new java.util.ArrayList<>();
-        java.io.File[] arr = java.nio.file.Path.of(AppDirs.workspace(), "sessions").toFile()
-            .listFiles((d, n) -> n.endsWith(".txt"));
+        body.getChildren().add(helpSectionTitle("SESSIONS  (click one to resume)"));
+
+        java.util.List<java.io.File> dirs = new java.util.ArrayList<>();
+        java.io.File[] arr = sessionsDir().toFile().listFiles(java.io.File::isDirectory);
         if (arr != null){
-            files.addAll(java.util.Arrays.asList(arr));
-            files.sort((a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+            dirs.addAll(java.util.Arrays.asList(arr));
+            dirs.sort((a, b) -> Long.compare(sessionUpdated(b), sessionUpdated(a)));
         }
-        if (files.isEmpty())
-            body.getChildren().add(helpLine("No saved sessions yet. Press + above the transcript to start a new one — the current chat is saved automatically when you do."));
-        for (java.io.File f : files){
-            Label row = helpLine("• " + f.getName().replaceFirst("\\.txt$", ""));
+        if (dirs.isEmpty())
+            body.getChildren().add(helpLine("No sessions yet. Chat, then press + above the transcript to start another — each is saved and can be resumed here."));
+        for (java.io.File d : dirs){
+            String id = d.getName();
+            boolean current = id.equals(currentSessionId);
+            String title = sessionTitle(d);
+            String when = new java.text.SimpleDateFormat("MMM d, HH:mm").format(new java.util.Date(sessionUpdated(d)));
+            Label row = helpLine((current ? "● " : "• ") + title + "   —   " + when + (current ? "   (current)" : ""));
             row.setCursor(Cursor.HAND);
-            row.setOnMouseClicked(e -> { e.consume(); viewSession(f); });
+            row.setOnMouseClicked(e -> { e.consume(); if (!current) openSession(id); else dismissHelp(); });
             body.getChildren().add(row);
         }
-        openPanel("VYOM · SESSIONS", files.size() + " saved · click one to view · Esc to close", body);
+        openPanel("VYOM · SESSIONS", dirs.size() + " session" + (dirs.size() == 1 ? "" : "s") + " · click to resume · Esc to close", body);
     }
 
-    /** Show a saved session's transcript in the overlay. */
-    private void viewSession(java.io.File f){
+    /** RESUME a session: save the current one, rebuild its transcript, and load its context into the engine. */
+    private void openSession(String id){
+        saveCurrentSession();
         try {
-            String txt = java.nio.file.Files.readString(f.toPath());
-            VBox body = new VBox(8);
-            body.getChildren().add(helpSectionTitle(f.getName().replaceFirst("\\.txt$", "")));
-            Label content = new Label(txt);
-            content.setWrapText(true); content.setMaxWidth(520);
-            content.setStyle("-fx-font-size:11px;-fx-font-family:"+MONO+";-fx-text-fill:"+INK+";");
-            body.getChildren().add(content);
-            openPanel("VYOM · SESSION", "a saved transcript · Esc to close", body);
-        } catch (Exception e){ log("couldn't open session: " + e.getMessage()); }
+            java.nio.file.Path dir = sessionsDir().resolve(id);
+            java.util.List<String> lines = java.nio.file.Files.exists(dir.resolve("transcript.tsv"))
+                ? java.nio.file.Files.readAllLines(dir.resolve("transcript.tsv")) : java.util.List.of();
+            String convo = java.nio.file.Files.exists(dir.resolve("convo.dat"))
+                ? java.nio.file.Files.readString(dir.resolve("convo.dat")) : "";
+
+            chat.getChildren().clear();
+            sessionMsgs.clear();
+            cmdHistory.clear(); histIdx = 0; histDraft = "";
+            for (String line : lines){
+                int t = line.indexOf('\t');
+                if (t <= 0) continue;
+                String who = line.substring(0, t);
+                String text = unescTsv(line.substring(t + 1));
+                addMsg(who, text);
+                if ("YASH".equals(who)) cmdHistory.add(text);
+            }
+            histIdx = cmdHistory.size();
+            currentSessionId = id;
+            final String cv = convo;
+            if (vyom != null) new Thread(() -> { try { vyom.loadConversation(cv); } catch (Exception ignored) {} }, "load-session").start();
+            log("resumed session: " + sessionTitle(dir.toFile()));
+            dismissHelp();
+        } catch (Exception e){ log("couldn't resume session: " + e.getMessage()); }
+    }
+
+    /** the first user line of a session, as its display title (falls back to the id). */
+    private static String sessionTitle(java.io.File dir){
+        try {
+            for (String line : java.nio.file.Files.readAllLines(dir.toPath().resolve("transcript.tsv"))){
+                int t = line.indexOf('\t');
+                if (t > 0 && "YASH".equals(line.substring(0, t))){
+                    String s = unescTsv(line.substring(t + 1)).replace('\n', ' ').strip();
+                    return s.length() > 48 ? s.substring(0, 46) + "…" : s;
+                }
+            }
+        } catch (Exception ignored) {}
+        return dir.getName();
+    }
+
+    private static long sessionUpdated(java.io.File dir){
+        java.io.File tsv = new java.io.File(dir, "transcript.tsv");
+        return tsv.exists() ? tsv.lastModified() : dir.lastModified();
+    }
+
+    private static String escTsv(String s){ return s.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n"); }
+    private static String unescTsv(String s){
+        StringBuilder o = new StringBuilder();
+        for (int i = 0; i < s.length(); i++){
+            char c = s.charAt(i);
+            if (c == '\\' && i + 1 < s.length()){ char n = s.charAt(++i); o.append(n == 't' ? '\t' : n == 'n' ? '\n' : n); }
+            else o.append(c);
+        }
+        return o.toString();
     }
 
     /** PLUGINS panel: list the plugins loaded this run (self-authored, script, jar). */
@@ -4793,6 +4856,7 @@ public class VyomUI extends Application {
         // Runtime.halt(0) (to dodge JCEF's crashing dispose hook) which skips every JVM
         // shutdown hook - so the daemons + Golden Eye would otherwise leak whenever a web
         // window was opened this session. Each kill is idempotent.
+        try { saveCurrentSession(); } catch (Throwable ignore) {}   // persist the open session before we tear down
         try { if (wake != null) wake.stop(); } catch (Throwable ignore) {}
         try { if (vyom != null) vyom.shutdown(); } catch (Throwable ignore) {}   // stop self-learning daemons (Manthan)
         try { ollama.shutdown(); } catch (Throwable ignore) {}
