@@ -18,6 +18,8 @@ public class VyomCore {
     public final Playbook playbook; // success-driven learning: approaches that worked, reused on similar goals
     public final Habits habits;     // temporal learning: recurring goals -> habits folded into memory
     public final Registry registry;
+    /** Names of tools loaded as plugins this run (self-authored "self:x", script plugins, "jar:x"), for the HUD. */
+    public final java.util.List<String> pluginNames = new java.util.ArrayList<>();
     public final WorkflowEngine engine;
     public final Conversation conversation;
     public final AiPlanner planner;
@@ -260,15 +262,18 @@ public class VyomCore {
                 continue;
             }
             registry.register(st);
+            pluginNames.add("self:" + st.name());
             if (pluginNotice != null) pluginNotice.accept(st.name());
         }
 
         for (PluginTool p : PluginLoader.load(backends)) {
             registry.register(p);
+            pluginNames.add(p.name());
             if (pluginNotice != null) pluginNotice.accept(p.name());
         }
         for (Tool t : PluginLoader.loadJars()) {              // hot-loaded jar plugins (no rebuild)
             registry.register(t);
+            pluginNames.add("jar:" + t.name());
             if (pluginNotice != null) pluginNotice.accept(t.name());
         }
 

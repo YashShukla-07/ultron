@@ -222,6 +222,12 @@ public class VyomEngine {
      *  reflects the LIVE registry, so tools added later (plugins, self-authored) appear with no UI edit. */
     public java.util.List<Tool> tools(){ return new java.util.ArrayList<>(registry.all()); }
 
+    /** Plugin tool names loaded this run (self-authored, script, jar), for the HUD's Plugins panel. */
+    public java.util.List<String> plugins(){ return new java.util.ArrayList<>(core.pluginNames); }
+
+    /** Start a fresh session: wipe the running conversation context so the next turn has no carry-over. */
+    public void newSession(){ conversation.clear(); }
+
     private boolean lastFastPath = false;      // did the last run skip planning via the fast path?
     private volatile boolean lastTurnCloud = false;
     private String lastIcchaOffer = "";        // the Iccha offer appended last turn - so it never repeats back-to-back

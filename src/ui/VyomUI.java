@@ -105,6 +105,7 @@ public class VyomUI extends Application {
     private ScrollPane chatScroll, activityScroll;
     private TextField cmdBox;                                   // the command input (for history + "reuse")
     private final java.util.List<String> cmdHistory = new java.util.ArrayList<>();   // typed/spoken commands, oldest first
+    private final java.util.List<Object[]> sessionMsgs = new java.util.ArrayList<>();  // {who, Label} for the current session, to save on "new session"
     private int histIdx = 0;                                    // cursor into history; == size() means the fresh line
     private String histDraft = "";                             // the half-typed line, stashed while arrowing through history
     private Label kaliChip, phoneChip;
@@ -403,7 +404,19 @@ public class VyomUI extends Application {
         // (covers new bubbles and the letter-by-letter typing which keeps growing the height)
         chat.heightProperty().addListener((o, old, h) -> chatScroll.setVvalue(1.0));
         VBox.setVgrow(chatScroll, Priority.ALWAYS);
-        VBox chatCard = titledCard("TRANSCRIPT", chatScroll);
+        // transcript header controls: [Sessions] [Plugins] pills + a circular (+) new-session button
+        Label sessionsBtn = miniPill("Sessions");
+        javafx.scene.control.Tooltip.install(sessionsBtn, new javafx.scene.control.Tooltip("List all saved sessions"));
+        sessionsBtn.setOnMouseClicked(e -> { e.consume(); showSessions(); });
+        Label pluginsBtn = miniPill("Plugins");
+        javafx.scene.control.Tooltip.install(pluginsBtn, new javafx.scene.control.Tooltip("List loaded plugins"));
+        pluginsBtn.setOnMouseClicked(e -> { e.consume(); showPlugins(); });
+        Label newSessionFab = miniFab("+", 26);
+        javafx.scene.control.Tooltip.install(newSessionFab, new javafx.scene.control.Tooltip("New session (saves the current one)"));
+        newSessionFab.setOnMouseClicked(e -> { e.consume(); newSession(); });
+        HBox chatControls = new HBox(8, sessionsBtn, pluginsBtn, newSessionFab);
+        chatControls.setAlignment(Pos.CENTER_RIGHT);
+        VBox chatCard = titledCardControls("TRANSCRIPT", chatScroll, chatControls);
         VBox.setVgrow(chatCard, Priority.ALWAYS);
 
         // ---------- ACTIVITY feed card ----------
@@ -1354,6 +1367,7 @@ public class VyomUI extends Application {
         row.setOnMouseEntered(ev -> { actions.setVisible(true);  actions.setManaged(true); });
         row.setOnMouseExited(ev  -> { actions.setVisible(false); actions.setManaged(false); });
         chat.getChildren().add(row);
+        sessionMsgs.add(new Object[]{ who, body });   // remember for "new session" save (Label grows if streamed)
         fadeIn(row);
         if (chatScroll!=null) Platform.runLater(() -> chatScroll.setVvalue(1.0));
         return body;
@@ -3555,22 +3569,30 @@ public class VyomUI extends Application {
     /** The HELP overlay: a scrollable panel listing every key command + Start/Stop controls
      *  for the background servers (Ollama, Golden Eye). Opens centered in the stage. */
     private void showHelp(){
-        if (fxLayer == null || fxLayer.getWidth() <= 0) return;
-        dismissDetail();
-        if (helpPanel != null) { dismissHelp(); return; }
-
-        Label title = new Label("VYOM · HELP");
-        title.setStyle("-fx-font-size:14px;-fx-font-family:"+MONO+";-fx-text-fill:"+BRIGHT+";-fx-font-weight:bold;");
-        Label sub = mono("commands · tools · servers · click ✕ or press Esc to close", 9, DIM);
-        Label close = mono("✕", 14, BRIGHT);
-        close.setCursor(Cursor.HAND); close.setOnMouseClicked(e -> { e.consume(); dismissHelp(); });
-        HBox head = new HBox(10, new VBox(1, title, sub), spacer(), close);
-        head.setAlignment(Pos.CENTER_LEFT);
-
+        if (helpPanel != null) { dismissHelp(); return; }   // '?' toggles
         VBox body = new VBox(14);
         body.getChildren().add(helpCommandsSection());
         body.getChildren().add(helpAllToolsSection());
         body.getChildren().add(helpServersSection());
+        openPanel("VYOM · HELP", "commands · tools · servers · click ✕ or press Esc to close", body);
+    }
+
+    /**
+     * Generic centered overlay (same amber glass frame as HELP), reused by Help, Sessions and Plugins. Stores
+     * into {@code helpPanel} so Esc and dismissHelp() close whichever panel is open (only one at a time).
+     */
+    private void openPanel(String titleText, String subText, VBox body){
+        if (fxLayer == null || fxLayer.getWidth() <= 0) return;
+        dismissDetail();
+        if (helpPanel != null) dismissHelp();
+
+        Label title = new Label(titleText);
+        title.setStyle("-fx-font-size:14px;-fx-font-family:"+MONO+";-fx-text-fill:"+BRIGHT+";-fx-font-weight:bold;");
+        Label sub = mono(subText, 9, DIM);
+        Label close = mono("✕", 14, BRIGHT);
+        close.setCursor(Cursor.HAND); close.setOnMouseClicked(e -> { e.consume(); dismissHelp(); });
+        HBox head = new HBox(10, new VBox(1, title, sub), spacer(), close);
+        head.setAlignment(Pos.CENTER_LEFT);
 
         ScrollPane sp = new ScrollPane(body);
         sp.setFitToWidth(true);
@@ -3610,6 +3632,98 @@ public class VyomUI extends Application {
                 new KeyValue(frame.opacityProperty(), 1, Interpolator.EASE_BOTH)));
             expand.play();
         });
+    }
+
+    // ============================ Sessions (new session, list, view) ============================
+
+    /** Start a fresh session: save the current transcript, clear the chat + context, and greet. */
+    private void newSession(){
+        saveCurrentSession();
+        chat.getChildren().clear();
+        sessionMsgs.clear();
+        cmdHistory.clear(); histIdx = 0; histDraft = "";
+        if (vyom != null) new Thread(() -> { try { vyom.newSession(); } catch (Exception ignored) {} }, "new-session").start();
+        log("— new session —");
+        addMsg("VYOM", "New session started.");
+    }
+
+    /** Persist the current transcript to <workspace>/sessions/<timestamp · title>.txt (no-op if empty). */
+    private void saveCurrentSession(){
+        StringBuilder sb = new StringBuilder();
+        String title = null;
+        for (Object[] m : sessionMsgs){
+            String who = (String) m[0];
+            String text = ((Label) m[1]).getText();
+            if (text == null || text.isBlank()) continue;
+            if (title == null && "YASH".equals(who)) title = text.strip();
+            sb.append(who).append(": ").append(text.replace("\n", " ")).append("\n\n");
+        }
+        if (sb.length() == 0) return;   // nothing worth saving
+        try {
+            java.nio.file.Path dir = java.nio.file.Path.of(AppDirs.workspace(), "sessions");
+            java.nio.file.Files.createDirectories(dir);
+            String ts = java.time.LocalDateTime.now()
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss"));
+            String safe = (title == null ? "" : title).replaceAll("[^a-zA-Z0-9 _-]", "").strip();
+            if (safe.length() > 40) safe = safe.substring(0, 40).strip();
+            java.nio.file.Path f = dir.resolve(ts + (safe.isEmpty() ? "" : " · " + safe) + ".txt");
+            java.nio.file.Files.writeString(f, "SESSION " + ts + "\n\n" + sb);
+            log("saved session: " + f.getFileName());
+        } catch (Exception e){ log("couldn't save session: " + e.getMessage()); }
+    }
+
+    /** SESSIONS panel: list saved transcripts (newest first); click one to view it. */
+    private void showSessions(){
+        VBox body = new VBox(6);
+        body.getChildren().add(helpSectionTitle("SESSIONS  (saved transcripts)"));
+        java.util.List<java.io.File> files = new java.util.ArrayList<>();
+        java.io.File[] arr = java.nio.file.Path.of(AppDirs.workspace(), "sessions").toFile()
+            .listFiles((d, n) -> n.endsWith(".txt"));
+        if (arr != null){
+            files.addAll(java.util.Arrays.asList(arr));
+            files.sort((a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+        }
+        if (files.isEmpty())
+            body.getChildren().add(helpLine("No saved sessions yet. Press + above the transcript to start a new one — the current chat is saved automatically when you do."));
+        for (java.io.File f : files){
+            Label row = helpLine("• " + f.getName().replaceFirst("\\.txt$", ""));
+            row.setCursor(Cursor.HAND);
+            row.setOnMouseClicked(e -> { e.consume(); viewSession(f); });
+            body.getChildren().add(row);
+        }
+        openPanel("VYOM · SESSIONS", files.size() + " saved · click one to view · Esc to close", body);
+    }
+
+    /** Show a saved session's transcript in the overlay. */
+    private void viewSession(java.io.File f){
+        try {
+            String txt = java.nio.file.Files.readString(f.toPath());
+            VBox body = new VBox(8);
+            body.getChildren().add(helpSectionTitle(f.getName().replaceFirst("\\.txt$", "")));
+            Label content = new Label(txt);
+            content.setWrapText(true); content.setMaxWidth(520);
+            content.setStyle("-fx-font-size:11px;-fx-font-family:"+MONO+";-fx-text-fill:"+INK+";");
+            body.getChildren().add(content);
+            openPanel("VYOM · SESSION", "a saved transcript · Esc to close", body);
+        } catch (Exception e){ log("couldn't open session: " + e.getMessage()); }
+    }
+
+    /** PLUGINS panel: list the plugins loaded this run (self-authored, script, jar). */
+    private void showPlugins(){
+        VBox body = new VBox(6);
+        java.util.List<String> pl = (vyom != null) ? vyom.plugins() : java.util.List.of();
+        body.getChildren().add(helpSectionTitle("PLUGINS  (" + pl.size() + " loaded)"));
+        if (pl.isEmpty()){
+            body.getChildren().add(helpLine("No plugins loaded. Drop a plugin in the plugins folder, or ask Vyom to make a tool for itself (tool.create)."));
+        } else {
+            for (String p : pl){
+                String kind = "plugin", nm = p;
+                if (p.startsWith("self:")) { kind = "self-authored"; nm = p.substring(5); }
+                else if (p.startsWith("jar:")) { kind = "jar"; nm = p.substring(4); }
+                body.getChildren().add(helpLine("• " + nm + "   (" + kind + ")"));
+            }
+        }
+        openPanel("VYOM · PLUGINS", pl.size() + " loaded · Esc to close", body);
     }
 
     /** COMMANDS section: curated groups of the key voice/text commands Vyom understands. */
@@ -4505,6 +4619,47 @@ public class VyomUI extends Application {
         box.setStyle(cardStyle());
         box.setEffect(bubbleFloat());       // soft raised-bubble shadow
         return box;
+    }
+    /** A titled card whose header carries controls on the right (e.g. the transcript's session buttons). */
+    private VBox titledCardControls(String title, Node content, Node controls){
+        Label t = mono(title, 9, DIM);
+        t.setStyle(t.getStyle()+"-fx-padding:0 0 2 2;");
+        HBox header = new HBox(8, t, spacer(), controls);
+        header.setAlignment(Pos.CENTER_LEFT);
+        VBox box = new VBox(6, header, content);
+        box.setPadding(new Insets(12));
+        box.setStyle(cardStyle());
+        box.setEffect(bubbleFloat());
+        return box;
+    }
+    /** a small circular glass button (e.g. the "+" new-session control above the transcript). */
+    private Label miniFab(String glyph, double size){
+        Label f = new Label(glyph);
+        f.setAlignment(Pos.CENTER);
+        f.setPrefSize(size, size); f.setMinSize(size, size); f.setMaxSize(size, size);
+        double r = size / 2;
+        String idle = "-fx-font-size:15px;-fx-font-family:"+MONO+";-fx-text-fill:"+BRIGHT+";"
+            + "-fx-background-radius:"+r+";-fx-border-radius:"+r+";-fx-cursor:hand;"
+            + "-fx-background-color: linear-gradient(to bottom, rgba(130,90,50,0.22) 0%, rgba(90,58,30,0.26) 100%);"
+            + "-fx-border-color: rgba(255,232,200,0.24);-fx-border-width:1;";
+        String hot = idle.replace("0.22)", "0.34)").replace("0.26)", "0.38)")
+                         .replace("rgba(255,232,200,0.24)", "rgba(240,144,46,0.42)");
+        f.setStyle(idle);
+        f.setOnMouseEntered(e -> f.setStyle(hot));
+        f.setOnMouseExited (e -> f.setStyle(idle));
+        return f;
+    }
+    /** a small rounded (non-circular) pill button for the transcript header (Sessions / Plugins). */
+    private Label miniPill(String text){
+        Label b = new Label(text);
+        String idle = "-fx-background-color:rgba(240,144,46,0.12);-fx-text-fill:"+AMBER+";-fx-font-family:"+MONO+";"
+            + "-fx-font-size:10px;-fx-background-radius:12;-fx-border-color:"+STROKE+";-fx-border-radius:12;"
+            + "-fx-padding:4 12;-fx-cursor:hand;";
+        String hot = idle.replace("rgba(240,144,46,0.12)", "rgba(240,144,46,0.24)");
+        b.setStyle(idle);
+        b.setOnMouseEntered(e -> b.setStyle(hot));
+        b.setOnMouseExited (e -> b.setStyle(idle));
+        return b;
     }
     private ScrollPane transparentScroll(Node content){
         ScrollPane sp = new ScrollPane(content);
