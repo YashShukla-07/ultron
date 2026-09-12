@@ -3503,7 +3503,7 @@ public class VyomUI extends Application {
 
         Label title = new Label("VYOM · HELP");
         title.setStyle("-fx-font-size:14px;-fx-font-family:"+MONO+";-fx-text-fill:"+BRIGHT+";-fx-font-weight:bold;");
-        Label sub = mono("commands & servers · click ✕ or press Esc to close", 9, DIM);
+        Label sub = mono("commands · tools · servers · click ✕ or press Esc to close", 9, DIM);
         Label close = mono("✕", 14, BRIGHT);
         close.setCursor(Cursor.HAND); close.setOnMouseClicked(e -> { e.consume(); dismissHelp(); });
         HBox head = new HBox(10, new VBox(1, title, sub), spacer(), close);
@@ -3511,6 +3511,7 @@ public class VyomUI extends Application {
 
         VBox body = new VBox(14);
         body.getChildren().add(helpCommandsSection());
+        body.getChildren().add(helpAllToolsSection());
         body.getChildren().add(helpServersSection());
 
         ScrollPane sp = new ScrollPane(body);
@@ -3582,6 +3583,78 @@ public class VyomUI extends Application {
             for (int i = 1; i < g.length; i++) box.getChildren().add(helpLine(g[i]));
         }
         return box;
+    }
+
+    /** ALL TOOLS section: the COMPLETE, auto-generated capability list, straight from the live registry, so
+     *  every tool - including plugins and self-authored tools added later - is always shown and nothing is
+     *  hidden from the user. Grouped for readability; a colored dot encodes each tool's permission level. */
+    private Node helpAllToolsSection(){
+        VBox box = new VBox(6);
+        java.util.List<Tool> tools = (vyom != null) ? vyom.tools() : java.util.List.of();
+        box.getChildren().add(helpSectionTitle("ALL TOOLS  (" + tools.size() + " — everything Vyom can do)"));
+        if (tools.isEmpty()){
+            box.getChildren().add(helpLine("engine still starting… reopen this panel in a moment."));
+            return box;
+        }
+        // legend for the permission dots
+        HBox legend = new HBox(14, riskKey(OKGRN, "safe"), riskKey(AMBER, "writes / changes"), riskKey(OFFRED, "powerful · asks first"));
+        legend.setAlignment(Pos.CENTER_LEFT); legend.setPadding(new Insets(0,0,2,4));
+        box.getChildren().add(legend);
+
+        // ordered categories: label -> the name prefixes ("web.") / exact names ("git") it captures. A tool
+        // lands in the FIRST category it matches; anything unmatched falls into "More", so a future or plugin
+        // tool is still listed rather than silently dropped from the help.
+        String[][] cats = {
+            {"Files & data",      "fs.", "doc.create", "download", "backup", "sync", "disk.free", "sys.stat", "checkpoint", "clip"},
+            {"Web & network",     "web.", "link.check", "http.request", "ws", "tls", "oauth"},
+            {"Media & screen",    "image.", "photo.", "video.", "youtube.", "media.", "screenshot", "screen.read"},
+            {"Dev & code",        "code", "git", "docker", "shell.run", "console.run", "gh."},
+            {"System & Mac",      "app.", "mac", "clock.now", "notify.send", "a11y", "input", "schedule", "watch", "calendar", "reminders"},
+            {"Comms",             "email."},
+            {"Security & crypto", "crypto."},
+            {"AI & extend",       "ask", "agent.run", "mcp.", "skill.", "tool.create", "echo.say"},
+        };
+        java.util.Map<String, java.util.List<Tool>> byCat = new java.util.LinkedHashMap<>();
+        for (String[] c : cats) byCat.put(c[0], new java.util.ArrayList<>());
+        byCat.put("More", new java.util.ArrayList<>());
+        java.util.List<Tool> sorted = new java.util.ArrayList<>(tools);
+        sorted.sort(java.util.Comparator.comparing(Tool::name));
+        for (Tool t : sorted){
+            String name = t.name(); String bucket = "More";
+            outer:
+            for (String[] c : cats)
+                for (int i = 1; i < c.length; i++)
+                    if (name.equals(c[i]) || (c[i].endsWith(".") && name.startsWith(c[i]))) { bucket = c[0]; break outer; }
+            byCat.get(bucket).add(t);
+        }
+        for (var e : byCat.entrySet()){
+            if (e.getValue().isEmpty()) continue;
+            box.getChildren().add(helpSubhead(e.getKey()));
+            for (Tool t : e.getValue()) box.getChildren().add(toolLine(t));
+        }
+        return box;
+    }
+
+    /** one tool row in the ALL TOOLS list: [permission dot] name … plain-English description. */
+    private Node toolLine(Tool t){
+        String rc = t.risk() == Tool.Risk.SAFE ? OKGRN : t.risk() == Tool.Risk.WRITE ? AMBER : OFFRED;
+        Circle dot = new Circle(3.5); dot.setFill(Color.web(rc)); dot.setEffect(glow(6, 0.7));
+        Label name = mono(t.name(), 10, BRIGHT);
+        HBox namebox = new HBox(6, dot, name);
+        namebox.setAlignment(Pos.CENTER_LEFT); namebox.setMinWidth(148); namebox.setPrefWidth(148);
+        Label d = new Label(t.description() == null ? "" : t.description());
+        d.setWrapText(true); d.setMaxWidth(378);
+        d.setStyle("-fx-font-size:10px;-fx-font-family:"+MONO+";-fx-text-fill:"+INK+";");
+        HBox row = new HBox(8, namebox, d);
+        row.setAlignment(Pos.CENTER_LEFT); row.setPadding(new Insets(2, 0, 2, 4));
+        return row;
+    }
+
+    /** a small "[dot] label" chip for the permission-level legend. */
+    private HBox riskKey(String color, String label){
+        Circle c = new Circle(3.5); c.setFill(Color.web(color)); c.setEffect(glow(6, 0.7));
+        HBox h = new HBox(5, c, mono(label, 9, DIM)); h.setAlignment(Pos.CENTER_LEFT);
+        return h;
     }
 
     /** SERVERS section: live status + Start/Stop for each background server. */

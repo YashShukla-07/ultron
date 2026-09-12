@@ -218,6 +218,10 @@ public class VyomEngine {
 
     public int toolCount(){ return registry.all().size(); }
 
+    /** A snapshot of every registered tool, for the HELP panel's auto-generated capability list. Read-only;
+     *  reflects the LIVE registry, so tools added later (plugins, self-authored) appear with no UI edit. */
+    public java.util.List<Tool> tools(){ return new java.util.ArrayList<>(registry.all()); }
+
     private boolean lastFastPath = false;      // did the last run skip planning via the fast path?
     private volatile boolean lastTurnCloud = false;
     private String lastIcchaOffer = "";        // the Iccha offer appended last turn - so it never repeats back-to-back
