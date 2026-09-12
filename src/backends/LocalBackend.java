@@ -4,7 +4,7 @@ import java.nio.file.Paths;
 public class LocalBackend implements Backend {
 
     private final File workdir =
-            Paths.get(System.getProperty("user.home"), "vyom-workspace").toFile();
+            Paths.get(AppDirs.workspace()).toFile();
 
     public String name() { return "local"; }
 

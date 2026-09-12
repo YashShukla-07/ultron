@@ -15,7 +15,7 @@ import soundfile as sf
 from kokoro_onnx import Kokoro
 
 here = os.path.dirname(os.path.abspath(__file__))
-home = os.path.join(os.path.expanduser("~"), "vyom-kokoro")
+home = os.environ.get("VYOM_KOKORO") or os.path.join(os.path.expanduser("~"), "ALPHAP", "ultron", "runtime", "vyom-kokoro")
 
 
 def find(name):

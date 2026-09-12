@@ -163,7 +163,7 @@ public final class GoldenEye {
     private static Path root() {
         String e = Env.get("VYOM_GOLDEN_DIR");
         if (e != null && !e.isBlank()) return Paths.get(e.strip());
-        return Paths.get(System.getProperty("user.home"), "Desktop", "golden_gods_eye");
+        return Paths.get(System.getProperty("user.home"), "ALPHAP", "ultron", "runtime", "golden_gods_eye");
     }
 
     private static boolean portUp(int port) {

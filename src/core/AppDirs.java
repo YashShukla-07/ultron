@@ -18,7 +18,7 @@ public final class AppDirs {
     /** Vyom's read/write workspace (memory, lessons, runs, keys). Override with VYOM_WORKSPACE. */
     public static String workspace() {
         String e = Env.get("VYOM_WORKSPACE");
-        return (e != null && !e.isBlank()) ? e.strip() : home() + "/vyom-workspace";
+        return (e != null && !e.isBlank()) ? e.strip() : home() + "/ALPHAP/ultron/runtime/vyom-workspace";
     }
 
     /**

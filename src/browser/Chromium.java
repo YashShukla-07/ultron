@@ -53,8 +53,7 @@ public final class Chromium {
         new Thread(() -> {
             try {
                 CefAppBuilder b = new CefAppBuilder();
-                String home = System.getProperty("user.home");
-                b.setInstallDir(new File(home, "vyom-workspace/jcef-bundle"));   // download once, reuse forever
+                b.setInstallDir(new File(AppDirs.workspace(), "jcef-bundle"));   // download once, reuse forever
                 b.getCefSettings().windowless_rendering_enabled = false;         // windowed -> hosted in a real native window
                 b.setProgressHandler((state, percent) -> {
                     String msg = String.valueOf(state) + (percent >= 0 ? " " + (int) percent + "%" : "");

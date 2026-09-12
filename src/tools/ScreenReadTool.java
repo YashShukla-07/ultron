@@ -56,7 +56,7 @@ public class ScreenReadTool implements Tool {
 
         Path temp;
         try {
-            Path dir = Paths.get(System.getProperty("user.home"), "vyom-workspace", "images");
+            Path dir = Paths.get(AppDirs.workspace(), "images");
             Files.createDirectories(dir);
             temp = dir.resolve(".screen-" + System.currentTimeMillis() + ".png");
         } catch (Exception e) {

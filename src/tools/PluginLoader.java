@@ -12,7 +12,7 @@ public class PluginLoader {
 
     public static List<PluginTool> load(Backends backends) {
         List<PluginTool> tools = new ArrayList<>();
-        Path file = Paths.get(System.getProperty("user.home"), "vyom-workspace", "plugins.txt");
+        Path file = Paths.get(AppDirs.workspace(), "plugins.txt");
         if (!Files.exists(file)) return tools;
         try {
             for (String line : Files.readAllLines(file)) {

@@ -70,7 +70,7 @@ final class VaaniAec {
 
     private void boot() {
         try {
-            Path home = Paths.get(System.getProperty("user.home"), "vyom-aec");
+            Path home = Paths.get(System.getProperty("user.home"), "ALPHAP", "ultron", "runtime", "vyom-aec");
             String envHome = Env.get("VYOM_AEC_HOME");
             if (envHome != null && !envHome.isBlank()) home = Paths.get(envHome);
             Files.createDirectories(home);

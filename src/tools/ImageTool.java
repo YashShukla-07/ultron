@@ -56,7 +56,7 @@ public class ImageTool implements Tool {
             return ToolResult.fail("all image providers failed or returned nothing");
 
         try {
-            Path dir = Paths.get(System.getProperty("user.home"), "vyom-workspace", "images");
+            Path dir = Paths.get(AppDirs.workspace(), "images");
             Files.createDirectories(dir);
             String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
             Path out = dir.resolve("img-" + stamp + ".jpg");

@@ -37,7 +37,7 @@ public class PlanCache {
     }
 
     public PlanCache() {
-        this(Paths.get(System.getProperty("user.home"), "vyom-workspace", "plancache.txt"));
+        this(Paths.get(AppDirs.workspace(), "plancache.txt"));
     }
 
     /** test seam: back the cache with an explicit file so unit tests never touch the real store. */

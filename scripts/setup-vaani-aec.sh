@@ -2,7 +2,7 @@
 # WebRTC AEC for Vaani — required, not optional. Installs ~/vyom-aec.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-DEST="${VYOM_AEC_HOME:-$HOME/vyom-aec}"
+DEST="${VYOM_AEC_HOME:-$HOME/ALPHAP/ultron/runtime/vyom-aec}"
 PY="${PYTHON:-python3}"
 
 echo "==> venv $DEST"

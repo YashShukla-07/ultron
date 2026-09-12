@@ -46,6 +46,7 @@ public final class Env {
         String override = System.getenv("VYOM_ENV_FILE");
         return new Path[]{
             (override != null && !override.isBlank()) ? Paths.get(override) : null,
+            Paths.get(home, "ALPHAP", "ultron", "runtime", "vyom-workspace", "keys.env"),
             Paths.get(home, "vyom-workspace", "keys.env"),
             Paths.get(home, ".vyom", "keys.env"),
         };

@@ -30,7 +30,7 @@ public class WebOpenTool implements Tool {
                 return ToolResult.fail(
                     "Golden Eye dev server didn't come up. Check " + GoldenEye.LOG
                     + " for npm errors, or start it manually: "
-                    + "cd ~/Desktop/golden_gods_eye && npm run dev");
+                    + "cd ~/ALPHAP/ultron/runtime/golden_gods_eye && npm run dev");
             }
             // Rewrite the request to use the port the server actually bound to.
             raw = GoldenEye.url();

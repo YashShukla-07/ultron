@@ -88,7 +88,7 @@ public class VideoGenTool implements Tool {
             byte[] data = Kavach.I.callApi(http, dl, HttpResponse.BodyHandlers.ofByteArray()).body();
             if (data == null || data.length < 1000) return ToolResult.fail("downloaded video was empty");
 
-            Path dir = Paths.get(System.getProperty("user.home"), "vyom-workspace", "videos");
+            Path dir = Paths.get(AppDirs.workspace(), "videos");
             Files.createDirectories(dir);
             String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
             Path out = dir.resolve("vid-" + stamp + ".mp4");

@@ -379,7 +379,7 @@ public final class Browser {
     }
 
     private static File cacheDir() {
-        File d = new File(System.getProperty("user.home"), "vyom-workspace/cache");
+        File d = new File(AppDirs.workspace(), "cache");
         if (!d.exists()) d.mkdirs();
         return d;
     }

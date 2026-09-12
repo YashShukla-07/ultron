@@ -1,6 +1,8 @@
 out/
 build/
 dist/
+# runtime deps + workspace consolidated here (models, venvs, secrets, learned state, captures) - never committed
+runtime/
 native/vyom-listener
 .DS_Store
 vyom

@@ -84,11 +84,11 @@ public class SpeechToText {
         String m = System.getenv("WHISPER_MODEL");
         this.model = (m != null && !m.isBlank())
                 ? Paths.get(m)
-                : Paths.get(System.getProperty("user.home"), "whisper", "models", "ggml-base.en.bin");
+                : Paths.get(System.getProperty("user.home"), "ALPHAP", "ultron", "runtime", "whisper", "models", "ggml-base.en.bin");
         String wm = System.getenv("WHISPER_WAKE_MODEL");
         this.wakeModel = (wm != null && !wm.isBlank())
                 ? Paths.get(wm)
-                : Paths.get(System.getProperty("user.home"), "whisper", "models", "ggml-tiny.en.bin");
+                : Paths.get(System.getProperty("user.home"), "ALPHAP", "ultron", "runtime", "whisper", "models", "ggml-tiny.en.bin");
         if (ear != null) Runtime.getRuntime().addShutdownHook(new Thread(ear::kill));
     }
 

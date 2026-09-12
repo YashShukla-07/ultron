@@ -936,7 +936,7 @@ public class VoiceOutput {
     }
 
     private static String[] resolveKokoro() {
-        String home = System.getProperty("user.home");
+        String home = System.getProperty("user.home") + "/ALPHAP/ultron/runtime";
         File py = new File(home, "vyom-kokoro/bin/python");
         File model = new File(home, "vyom-kokoro/kokoro-v1.0.onnx");
         File voices = new File(home, "vyom-kokoro/voices-v1.0.bin");
@@ -969,7 +969,7 @@ public class VoiceOutput {
     }
 
     private static String[] resolvePiper() {
-        String home = System.getProperty("user.home");
+        String home = System.getProperty("user.home") + "/ALPHAP/ultron/runtime";
         File py = new File(home, "vyom-piper/bin/python");
         if (!py.canExecute()) return null;
         File[] onnx = new File(home, "vyom-piper/voices").listFiles((d, n) -> n.endsWith(".onnx"));
