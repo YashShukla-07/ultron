@@ -1312,6 +1312,18 @@ public class Tests {
             PlanCache reloaded = new PlanCache(f);
             check("plancache: legacy 2-column line loads trusted",
                     firstIs(reloaded.get("old goal"), "app.open", "name", "Notes"));
+
+            // bounded growth: a never-demoted store must not grow forever. Reinforcing 600 distinct goals
+            // caps at 500 and evicts the least-recently-reinforced (the earliest ones), keeping the newest.
+            java.nio.file.Path fc = java.nio.file.Files.createTempFile("vyom-plancache-cap", ".txt");
+            fc.toFile().deleteOnExit();
+            java.nio.file.Files.delete(fc);
+            PlanCache cap = new PlanCache(fc);
+            for (int i = 0; i < 600; i++)
+                cap.reinforce("goal " + i, List.of(new Step("app.open", Map.<String, Object>of("name", "n" + i))));
+            check("plancache: store is capped (<= 500 after 600 inserts)", cap.size() <= 500);
+            check("plancache: oldest goal evicted under cap", cap.get("goal 0") == null);
+            check("plancache: newest goal survives under cap", cap.get("goal 599") != null);
         } catch (Exception e) {
             check("plancache: test threw " + e, false);
         }

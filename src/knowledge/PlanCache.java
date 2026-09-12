@@ -24,6 +24,12 @@ public class PlanCache {
     private final Path file;
     private final Map<String, Entry> cache = new LinkedHashMap<>();
 
+    // Cap the learned-plan store so it can't grow without bound over the app's lifetime. A successful
+    // plan is never demoted, so without this the map — and its persisted file — would keep one entry per
+    // distinct goal forever. 500 is far above real use; when over it, drop the least-recently-replayed
+    // entry (lowest lastUsed), which is exactly the plan we've gone longest without needing.
+    private static final int MAX_ENTRIES = 500;
+
     /** one learned plan and how it has fared. score = wins - losses; kept only while score >= 0. */
     private static final class Entry {
         List<Step> plan;
@@ -66,6 +72,7 @@ public class PlanCache {
         Entry e = cache.get(k);
         if (e == null) {
             cache.put(k, new Entry(plan, 1, 0, System.currentTimeMillis()));
+            evictIfOverCap();
         } else {
             e.plan = plan;
             if (e.wins < 1) e.wins = 1;
@@ -87,6 +94,7 @@ public class PlanCache {
         long now = System.currentTimeMillis();
         if (e == null) {
             cache.put(k, new Entry(plan, 1, 0, now));
+            evictIfOverCap();
         } else if (samePlan(e.plan, plan)) {
             e.wins++;
             e.lastUsed = now;
@@ -115,6 +123,20 @@ public class PlanCache {
     }
 
     public int size() { return cache.size(); }
+
+    /** Drop least-recently-replayed entries until the store is within {@link #MAX_ENTRIES}. O(n) per
+     *  eviction, but only runs when actually over the cap (i.e. after a fresh insert, or a legacy file). */
+    private void evictIfOverCap() {
+        while (cache.size() > MAX_ENTRIES) {
+            String lruKey = null; long oldest = Long.MAX_VALUE;
+            for (Map.Entry<String, Entry> me : cache.entrySet()) {
+                long u = me.getValue().lastUsed;
+                if (u < oldest) { oldest = u; lruKey = me.getKey(); }
+            }
+            if (lruKey == null) break;
+            cache.remove(lruKey);
+        }
+    }
 
     private static boolean samePlan(List<Step> a, List<Step> b) {
         if (a == b) return true;
@@ -159,6 +181,7 @@ public class PlanCache {
                 if (wins - losses < 0) continue;   // never load an already-demoted plan
                 cache.put(g, new Entry(steps, wins, losses, used));
             }
+            evictIfOverCap();   // a legacy file from before the cap could be over it
         } catch (Exception e) {
             System.out.println("  plancache load failed: " + e.getMessage());
         }
