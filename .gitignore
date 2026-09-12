@@ -6,9 +6,11 @@ runtime/
 native/vyom-listener
 .DS_Store
 vyom
+!/vyom
 .checklink-keys
 scripts/*
 !scripts/setup-signing.sh
+!scripts/checklink.py
 # voice daemons are app code (not secrets) - track them so the stack travels to a clone
 !scripts/vaani_ear.py
 !scripts/kokoro_daemon.py

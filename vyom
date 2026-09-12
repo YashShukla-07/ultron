@@ -1,0 +1,26 @@
+#!/bin/bash
+# vyom - launch the Vyom app.
+#
+# NO SECRETS IN THIS FILE. All API keys and host config live in ~/ALPHAP/ultron/runtime/vyom-workspace/keys.env
+# (see keys.env.example in this folder). The app reads keys.env directly at runtime; this
+# launcher also sources it so host config (KALI_VMX, PHONE_HOST, ...) is available to any
+# shell steps the app runs.
+set -e
+
+KEYS="$HOME/ALPHAP/ultron/runtime/vyom-workspace/keys.env"
+if [ -f "$KEYS" ]; then
+    set -a; . "$KEYS"; set +a
+else
+    echo "!! $KEYS not found."
+    echo "   Copy keys.env.example there and fill it in:  mkdir -p ~/ALPHAP/ultron/runtime/vyom-workspace && cp keys.env.example ~/ALPHAP/ultron/runtime/vyom-workspace/keys.env"
+fi
+
+cd "$HOME/ALPHAP/ultron" || { echo "Vyom must live at ~/ALPHAP/ultron"; exit 1; }
+
+# build + install the app the first time (package.sh installs to /Applications and is idempotent)
+if [ ! -d /Applications/Vyom.app ]; then
+    echo "First run - building Vyom (takes a minute)…"
+    ./package.sh
+fi
+
+open -n /Applications/Vyom.app
