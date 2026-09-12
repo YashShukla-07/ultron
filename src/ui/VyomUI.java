@@ -1617,13 +1617,31 @@ public class VyomUI extends Application {
      * Falls back to a plain chat thumbnail if anything goes wrong.
      */
     private void revealImage(File f){
+        double W = fxLayer.getWidth(), H = fxLayer.getHeight();
+        if (W <= 0 || H <= 0) { showThumbnail(f); return; }
+        // We need the image's real dimensions to stage the frame, but decoding a large image on the FX
+        // thread would freeze the whole UI (orb, input, animations) for the whole decode — right when
+        // we're showing media. A JavaFX Image is safe to build off-thread and then use in an ImageView
+        // on FX, so decode on a worker and hop back to stage it.
+        new Thread(() -> {
+            Image img;
+            try { img = new Image(f.toURI().toString()); }
+            catch (Throwable t) { Platform.runLater(() -> showThumbnail(f)); return; }
+            if (img.isError() || img.getWidth() <= 0 || img.getHeight() <= 0) {
+                Platform.runLater(() -> showThumbnail(f)); return;
+            }
+            Platform.runLater(() -> revealImageStaged(f, img));
+        }, "vyom-image-decode").start();
+    }
+
+    /** Stage a fully-decoded image into an orb-emitted frame. Runs on the FX thread; {@code img} is loaded. */
+    private void revealImageStaged(File f, Image img){
         try {
             double W = fxLayer.getWidth(), H = fxLayer.getHeight();
             if (W <= 0 || H <= 0) { showThumbnail(f); return; }
             enforceCaps(false);
             boolean first = frames.isEmpty();
 
-            Image img = new Image(f.toURI().toString());        // sync load: we need its real dimensions now
             double ar = (img.getWidth() > 0 && img.getHeight() > 0) ? img.getWidth() / img.getHeight() : 1.0;
             double[] g = imageStage(ar);
             double cw = g[0], ch = g[1], frameCX = g[2], frameCY = g[3], pad = g[4];
@@ -2250,10 +2268,26 @@ public class VyomUI extends Application {
             if (new java.io.File(cand).canExecute()) { py = cand; break; }
         try {
             Process p = new ProcessBuilder(py, script.getPath(), url).redirectErrorStream(false).start();
-            String out = new String(p.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            // Drain stdout on a daemon thread and enforce the 45 s bound BEFORE reading it. Reading
+            // stdout-to-completion first (as before) would block past the timeout if the render hung, and
+            // could deadlock if the child filled its stderr pipe (~64 KB) before closing stdout. stderr is
+            // drained-and-discarded so it can't wedge us — we only want the inlined HTML on stdout.
+            final StringBuilder outBuf = new StringBuilder();
+            final java.io.InputStream stdout = p.getInputStream();
+            Thread drain = new Thread(() -> {
+                try { outBuf.append(new String(stdout.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)); }
+                catch (Exception ignored) {}
+            }, "vyom-sandbox-stdout");
+            drain.setDaemon(true); drain.start();
+            Thread errDrain = new Thread(() -> {
+                try (java.io.InputStream es = p.getErrorStream()) { es.readAllBytes(); } catch (Exception ignored) {}
+            }, "vyom-sandbox-stderr");
+            errDrain.setDaemon(true); errDrain.start();
             if (!p.waitFor(45, java.util.concurrent.TimeUnit.SECONDS)) { p.destroyForcibly();
                 return "<html><body style='color:#ff9a92;font:14px monospace;padding:20px'>"
                      + "Sandbox render timed out.</body></html>"; }
+            drain.join(1000);
+            String out = outBuf.toString();
             if (out.isBlank())
                 return "<html><body style='color:#ff9a92;font:14px monospace;padding:20px'>"
                      + "Could not build a safe snapshot of the page.</body></html>";
