@@ -81,11 +81,21 @@
 >   the tuned text planner fails to produce any valid plan, so it can't regress the primary path or the
 >   compound-goal synthesis — a single schema-validated `tool_call` beats dumping the goal into a bare `ask`.
 >
-> **Still open (each needs live keys / hardware / a design call, so deferred honestly):** native tool-calling
-> as the PRIMARY planner (needs the multi-`tool_call` design + live API A/B so it doesn't regress compound
-> goals — the fallback above is the safe first step), async/remote human-in-the-loop approval (needs a
-> phone/notification channel; won't ship a dead stub), and self-authored tools (an agent writing + registering
-> new tools at runtime — powerful but needs a sandbox/approval design before it's safe to build).
+> - **Self-authored tools — BUILT, defence-in-depth** (`tool.create`, `SelfTool`, `SelfToolLoader`): Vyom can
+>   author a new tool for himself at runtime and use it the same session. Because a self-tool runs via `sh -c`,
+>   the safety contract is enforced at BOTH create and load: (1) plain lowercase name, no dots, can't shadow a
+>   core tool; (2) the executable must be in a conservative read-only allowlist (`SelfTool.SAFE_CMDS` — no
+>   awk/sed/find/interpreters/network/fs-mutation/privilege); (3) no shell plumbing at all (`; | & $ \` < > \ ( )`
+>   and newlines rejected — one command only); (4) denylist of dangerous words + secret paths; (5) placeholders
+>   must stand alone; (6) every arg VALUE is POSIX single-quote escaped at run time → inert data, proven by a
+>   real end-to-end injection test that shows `; touch <sentinel>` never fires; (7) arg values naming a secret
+>   path are refused; (8) risk floored to WRITE so every use is gated, and `tool.create` itself is DANGEROUS so
+>   the user approves the new capability. 24 safety checks in `Tests.selfTool_safety`.
+>
+> **Still open (each needs live keys / hardware, so deferred honestly):** native tool-calling as the PRIMARY
+> planner (needs the multi-`tool_call` design + live API A/B so it doesn't regress compound goals — the
+> fallback above is the safe first step), and async/remote human-in-the-loop approval (needs a
+> phone/notification channel; won't ship a dead stub).
 
 Goal: make Vyom reason and act like a top-tier agent (Claude Code / GPT-5 Codex class).
 This is a research-grounded gap analysis + concrete engine upgrades. Ranked by impact.

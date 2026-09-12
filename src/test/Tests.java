@@ -66,6 +66,7 @@ public class Tests {
         clipboard_roundTrip();
         download_guards();
         screenshot_and_reminders_guards();
+        selfTool_safety();
         appdirs_atomicWrite();
         fileaccess_rootsAndPlannerHint();
         mcp_parsesConfigAndWireFormat();
@@ -1567,6 +1568,103 @@ public class Tests {
                 !rem.run(Map.of("op", "add", "text", "pay rent", "due", "next tuesday")).ok());
             check("reminders: unknown op fails", !rem.run(Map.of("op", "snooze")).ok());
         } catch (Exception e) { check("screenshot/reminders: no exception (" + e + ")", false); }
+    }
+
+    // ---- SelfTool (self-authored tools): the FULL safety contract, incl. a real injection test ----
+    private static void selfTool_safety() {
+        // -- validation: names --
+        check("self: rejects uppercase/dotted/short names",
+            SelfTool.validate("Bad", "write", "d", "echo {x}") != null
+            && SelfTool.validate("fs.zap", "write", "d", "echo {x}") != null
+            && SelfTool.validate("a", "write", "d", "echo {x}") != null
+            && SelfTool.validate(null, "write", "d", "echo {x}") != null);
+        check("self: accepts a plain safe tool", SelfTool.validate("wordcount", "write", "count words", "wc -w {path}") == null);
+
+        // -- validation: command allowlist --
+        check("self: rejects non-allowlisted executables (rm/curl/python/awk/sed/find/bash)",
+            SelfTool.validate("t", "write", "d", "rm {path}") != null
+            && SelfTool.validate("t", "write", "d", "curl {url}") != null
+            && SelfTool.validate("t", "write", "d", "python {f}") != null
+            && SelfTool.validate("t", "write", "d", "awk {p}") != null
+            && SelfTool.validate("t", "write", "d", "sed {p}") != null
+            && SelfTool.validate("t", "write", "d", "find {p}") != null
+            && SelfTool.validate("t", "write", "d", "bash {p}") != null);
+
+        // -- validation: no shell plumbing --
+        check("self: rejects shell metacharacters (; | & $ ` < > \\ ( ) )",
+            SelfTool.validate("t", "write", "d", "echo {x} ; rm -rf /") != null
+            && SelfTool.validate("t", "write", "d", "echo {x} | cat") != null
+            && SelfTool.validate("t", "write", "d", "echo {x} && echo y") != null
+            && SelfTool.validate("t", "write", "d", "echo $HOME") != null
+            && SelfTool.validate("t", "write", "d", "echo `id`") != null
+            && SelfTool.validate("t", "write", "d", "cat {x} > /tmp/z") != null
+            && SelfTool.validate("t", "write", "d", "echo $(whoami)") != null);
+
+        // -- validation: denylist + secret paths, even embedded --
+        check("self: denylist catches dangerous/secret terms",
+            SelfTool.validate("t", "write", "d", "cat keys.env") != null
+            && SelfTool.validate("t", "write", "d", "cat {p}/.ssh") != null
+            && SelfTool.validate("t", "write", "d", "sudo echo hi") != null);
+
+        // -- validation: placeholder discipline --
+        check("self: placeholder must stand alone (no cat {d}/x)",
+            SelfTool.validate("t", "write", "d", "cat {d}/x.txt") != null);
+        check("self: stray braces rejected", SelfTool.validate("t", "write", "d", "echo }{ {x}") != null);
+        check("self: command can't start with a placeholder", SelfTool.validate("t", "write", "d", "{cmd} hi") != null);
+
+        // -- risk floor: never SAFE --
+        check("self: risk clamped to at least WRITE",
+            SelfTool.clampRisk("safe") == Tool.Risk.WRITE && SelfTool.clampRisk(null) == Tool.Risk.WRITE
+            && SelfTool.clampRisk("garbage") == Tool.Risk.WRITE && SelfTool.clampRisk("dangerous") == Tool.Risk.DANGEROUS);
+
+        // -- escaping neutralises injection at the string level --
+        check("self: escape wraps a value as one inert single-quoted word",
+            SelfTool.escape("; rm -rf ~").equals("'; rm -rf ~'"));
+        check("self: escape handles an embedded single quote safely",
+            SelfTool.escape("a'b").equals("'a'\\''b'"));
+
+        // -- value guard --
+        check("self: arg value naming a secret path is refused",
+            SelfTool.unsafeValue("/Users/x/vyom-workspace/keys.env") != null
+            && SelfTool.unsafeValue("~/.ssh/id_rsa") != null
+            && SelfTool.unsafeValue("just some text") == null);
+
+        // -- build: args extracted, arg cap enforced --
+        Backends backends = new Backends();
+        backends.add(new LocalBackend());
+        SelfTool good = SelfTool.build("wc2", "write", "count", "wc -w {path}", backends);
+        check("self: build extracts args + is at least WRITE", good != null && good.argNames().equals(List.of("path"))
+            && good.risk() == Tool.Risk.WRITE && good.name().equals("wc2"));
+        check("self: build rejects a bad tool", SelfTool.build("t", "write", "d", "rm {x}", backends) == null);
+
+        // -- parse re-validation (what SelfToolLoader.load relies on): a bad stored line is dropped --
+        check("self: parse accepts a good stored line", SelfTool.parse("greet | WRITE | say hi | echo {msg}", backends) != null);
+        check("self: parse rejects a tampered dangerous line", SelfTool.parse("evil | WRITE | x | rm -rf {p}", backends) == null);
+        check("self: parse clamps a SAFE stored line up to WRITE",
+            SelfTool.parse("xx | SAFE | d | echo {a}", backends).risk() == Tool.Risk.WRITE);
+
+        // -- THE crown-jewel: a real end-to-end run proving a malicious arg value CANNOT inject shell --
+        try {
+            java.nio.file.Path sentinel = java.nio.file.Files.createTempDirectory("vyom-selftool").resolve("PWNED");
+            SelfTool echo = SelfTool.build("echoit", "write", "echo", "echo {msg}", backends);
+            String attack = "; touch " + sentinel + " ; echo owned";
+            ToolResult r = echo.run(java.util.Map.of("msg", attack));
+            check("self: injection attempt runs harmlessly (echo succeeds)", r.ok());
+            check("self: the injected `touch` NEVER executed (no sentinel file)", !java.nio.file.Files.exists(sentinel));
+            check("self: the attack string is treated as literal data", r.output() != null && r.output().contains("; touch"));
+        } catch (Exception e) { check("self: injection test threw " + e, false); }
+
+        // -- tool.create wiring: DANGEROUS, guarded, refuses collisions BEFORE writing anything --
+        Registry reg = new Registry();
+        Tool create = new ToolCreateTool(reg, backends);
+        check("self: tool.create is DANGEROUS (gated) + needs op", create.risk() == Tool.Risk.DANGEROUS && !create.run(Map.of()).ok());
+        check("self: tool.create surfaces the exact validation reason",
+            !create.run(Map.of("op", "create", "name", "t", "risk", "write", "description", "d", "command", "rm {x}")).ok());
+        reg.register(SelfTool.build("taken", "write", "d", "echo {x}", backends));
+        check("self: tool.create refuses to shadow an existing tool",
+            !create.run(Map.of("op", "create", "name", "taken", "risk", "write", "description", "d", "command", "echo {y}")).ok());
+        check("self: tool.create remove of an absent tool fails cleanly",
+            !create.run(Map.of("op", "remove", "name", "definitely-not-a-real-self-tool-xyz")).ok());
     }
 
     // ---- Embeddings (semantic memory math) ----

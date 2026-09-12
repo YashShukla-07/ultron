@@ -248,6 +248,20 @@ public class VyomCore {
         registry.register(new GitHubTool.Pr());               // open / comment / merge / close a PR - gated
         scheduler.start();
 
+        // Self-authored tools: capabilities Vyom created for himself in a past session, reloaded and
+        // RE-VALIDATED (a line that no longer passes the safety checks is dropped). tool.create adds more.
+        registry.register(new ToolCreateTool(registry, backends));
+        for (SelfTool st : SelfToolLoader.load(backends)) {
+            // Safety: a self-tool (loaded from a file that could be hand-edited) must NEVER shadow a core
+            // tool. Self-tools load AFTER every built-in, so an already-registered name means "core wins".
+            if (registry.get(st.name()) != null) {
+                System.out.println("  self-tool skipped (would shadow an existing tool): " + st.name());
+                continue;
+            }
+            registry.register(st);
+            if (pluginNotice != null) pluginNotice.accept(st.name());
+        }
+
         for (PluginTool p : PluginLoader.load(backends)) {
             registry.register(p);
             if (pluginNotice != null) pluginNotice.accept(p.name());

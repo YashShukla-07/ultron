@@ -14,6 +14,11 @@ public class Registry {
         return tools.get(name);
     }
 
+    /** Remove a tool by name (used to retire a self-authored tool live); returns it, or null if absent. */
+    public Tool unregister(String name) {
+        return tools.remove(name);
+    }
+
     public Collection<Tool> all() {
         return tools.values();
     }
