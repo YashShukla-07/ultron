@@ -26,6 +26,24 @@ final class VaaniDaemon {
     private String engines = "";
     private final Object lock = new Object();
 
+    // A sidecar that CRASHES is handled by EOF (readLine -> null). A sidecar that stays alive but
+    // stops answering (stalled model load, GIL wedge, half-dead OOM) would otherwise block readLine
+    // forever while holding `lock`, killing STT for the whole session — the fail/cooldown breaker in
+    // Vaani never trips because the call never returns. So every read is deadline-bounded: on timeout
+    // we give up, kill the process (respawned next call), and return NONE so the breaker can degrade
+    // to Groq/whisper.cpp. Defaults are generous — models are pre-fetched by setup-vaani-ear.sh, so
+    // READY is a load (seconds) not a download, and requests run on short utterances. Overridable for
+    // unusually slow hosts.
+    private static final long READY_TIMEOUT_MS = envMs("VYOM_EAR_READY_MS", 90_000);
+    private static final long REQ_TIMEOUT_MS   = envMs("VYOM_EAR_REQ_MS",   45_000);
+
+    private static long envMs(String key, long dflt) {
+        String v = Env.get(key);
+        if (v == null || v.isBlank()) return dflt;
+        try { long n = Long.parseLong(v.trim()); return n > 0 ? n : dflt; }
+        catch (Exception e) { return dflt; }
+    }
+
     private VaaniDaemon(String py, String script) {
         this.py = py; this.script = script;
     }
@@ -100,12 +118,13 @@ final class VaaniDaemon {
                 if (reset) req.append(",\"reset\":true");
                 req.append('}');
                 in.write(req.toString()); in.write("\n"); in.flush();
+                long deadline = System.currentTimeMillis() + REQ_TIMEOUT_MS;
                 String line;
-                while ((line = out.readLine()) != null) {
+                while ((line = readLineTimed(out, deadline)) != null) {
                     if (line.startsWith("OK")) return parseOk(line);
                     if (line.startsWith("ERR")) return SttHit.NONE;
                 }
-                kill();
+                kill();   // EOF (crash) or timeout (wedge): drop the process, degrade, retry next call
                 return SttHit.NONE;
             } catch (Exception e) {
                 kill();
@@ -134,9 +153,10 @@ final class VaaniDaemon {
                     .redirectError(ProcessBuilder.Redirect.DISCARD).start();
             BufferedReader o = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8));
             BufferedWriter i = new BufferedWriter(new OutputStreamWriter(p.getOutputStream(), StandardCharsets.UTF_8));
+            long deadline = System.currentTimeMillis() + READY_TIMEOUT_MS;
             String line;
-            while ((line = o.readLine()) != null) { if (line.startsWith("READY")) break; }
-            if (line == null) { p.destroy(); return false; }
+            while ((line = readLineTimed(o, deadline)) != null) { if (line.startsWith("READY")) break; }
+            if (line == null) { p.destroyForcibly(); return false; }   // never announced READY (crash or hang)
             String listed = line.length() > 5 ? line.substring(5).strip() : "";
             if (listed.isEmpty() || "none".equalsIgnoreCase(listed)) { p.destroy(); return false; }
             proc = p; in = i; out = o; engines = listed;
@@ -150,6 +170,28 @@ final class VaaniDaemon {
     void kill() {
         if (proc != null) { try { proc.destroyForcibly(); } catch (Exception ignored) {} }
         proc = null; in = null; out = null;
+    }
+
+    /**
+     * Read one '\n'-terminated line, giving up at {@code deadlineMs}. Returns null on EOF (the
+     * child died) OR timeout (the child is alive but wedged) — the caller treats both the same:
+     * kill and degrade. Reads a char only when the stream is ready, so it never blocks past the
+     * deadline; the char-at-a-time loop leaves any trailing bytes untouched for the next read.
+     */
+    private static String readLineTimed(BufferedReader r, long deadlineMs) throws java.io.IOException {
+        StringBuilder sb = new StringBuilder();
+        while (true) {
+            if (r.ready()) {
+                int c = r.read();
+                if (c < 0) return sb.length() == 0 ? null : sb.toString();   // EOF
+                if (c == '\n') return sb.toString();
+                if (c != '\r') sb.append((char) c);
+            } else {
+                if (System.currentTimeMillis() > deadlineMs) return null;    // wedged
+                try { Thread.sleep(5); }
+                catch (InterruptedException ie) { Thread.currentThread().interrupt(); return null; }
+            }
+        }
     }
 
     private static String esc(String s) {

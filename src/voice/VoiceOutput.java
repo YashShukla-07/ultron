@@ -632,12 +632,13 @@ public class VoiceOutput {
                    + "\",\"speed\":" + kokoroSpeed + ",\"out\":\"" + jsonEsc(wav.getPath()) + "\""
                    + (stream ? ",\"stream\":true" : "") + "}";
         in.write(req); in.write("\n"); in.flush();
+        long deadline = System.currentTimeMillis() + TTS_REQ_TIMEOUT_MS;
         String line;
-        while ((line = readLine(raw)) != null) {
+        while ((line = readLine(raw, deadline)) != null) {
             if (line.startsWith("OK")) return wav.length() > 0;
             if (line.startsWith("ERR")) return false;
         }
-        return false;
+        return false;   // EOF (crash) or timeout (wedge): caller kills + degrades
     }
 
     /** stream first-clause PCM from Kokoro; false = use WAV synth instead (old daemon / fail). */
@@ -653,7 +654,7 @@ public class VoiceOutput {
                            + "\",\"speed\":" + kokoroSpeed + ",\"out\":\"" + jsonEsc(wav.getPath())
                            + "\",\"stream\":true}";
                 kokoroIn.write(req); kokoroIn.write("\n"); kokoroIn.flush();
-                String line = readLine(kokoroRaw);
+                String line = readLine(kokoroRaw, System.currentTimeMillis() + TTS_REQ_TIMEOUT_MS);
                 if (line != null && line.startsWith("PCM")) {
                     int sr = 24000;
                     try {
@@ -739,6 +740,23 @@ public class VoiceOutput {
     /** Sanity bound on one streamed PCM frame (~87 s at 24 kHz). Beyond this the stream is desynced. */
     private static final int MAX_PCM_CHUNK = 4 << 20;
 
+    // A TTS sidecar that crashes hits EOF and readLine returns null; one that stays alive but stops
+    // answering (stalled load, GIL wedge, half-dead OOM) would block readLine forever under the
+    // engine lock, freezing all speech and defeating Vaani's fail/cooldown breaker (which only trips
+    // on a returned failure). So every control-line read is deadline-bounded: on timeout we drop the
+    // process (respawned next call) and return failure, letting the breaker degrade to the next
+    // engine (Kokoro→Qwen→piper→espeak). Defaults are generous — models are pre-fetched by setup, so
+    // READY is a load and a clause synth is well under a second. Overridable for slow hosts.
+    private static final long TTS_READY_TIMEOUT_MS = ttsEnvMs("VYOM_TTS_READY_MS", 90_000);
+    private static final long TTS_REQ_TIMEOUT_MS   = ttsEnvMs("VYOM_TTS_REQ_MS",   45_000);
+
+    private static long ttsEnvMs(String key, long dflt) {
+        String v = Env.get(key);
+        if (v == null || v.isBlank()) return dflt;
+        try { long n = Long.parseLong(v.trim()); return n > 0 ? n : dflt; }
+        catch (Exception e) { return dflt; }
+    }
+
     /**
      * Line buffer sized to hold {@code seconds} of audio, so playback can ride through the gap
      * between Kokoro's per-batch inference (or a GC pause) without underrunning mid-word. Clamped
@@ -759,15 +777,44 @@ public class VoiceOutput {
         return (b0 & 0xff) | ((b1 & 0xff) << 8) | ((b2 & 0xff) << 16) | ((b3 & 0xff) << 24);
     }
 
-    private static String readLine(InputStream in) throws Exception {
+    /**
+     * Deadline-bounded line read: returns null on EOF (child died) OR timeout (child wedged) so a
+     * hung sidecar can't block speech forever. Reads a byte only when one is available, so trailing
+     * bytes (e.g. the PCM stream after a header line) are left untouched for the next read.
+     */
+    private static String readLine(InputStream in, long deadlineMs) throws Exception {
         if (in == null) return null;
         StringBuilder sb = new StringBuilder();
-        int c;
-        while ((c = in.read()) >= 0) {
-            if (c == '\n') break;
-            if (c != '\r') sb.append((char) c);
+        while (true) {
+            if (in.available() > 0) {
+                int c = in.read();
+                if (c < 0) return sb.length() == 0 ? null : sb.toString();   // EOF
+                if (c == '\n') return sb.toString();
+                if (c != '\r') sb.append((char) c);
+            } else {
+                if (System.currentTimeMillis() > deadlineMs) return null;    // wedged
+                try { Thread.sleep(5); }
+                catch (InterruptedException ie) { Thread.currentThread().interrupt(); return null; }
+            }
         }
-        return sb.length() == 0 && c < 0 ? null : sb.toString();
+    }
+
+    /** Deadline-bounded {@link BufferedReader} line read (Qwen daemon). See {@link #readLine(InputStream, long)}. */
+    private static String readLine(BufferedReader r, long deadlineMs) throws Exception {
+        if (r == null) return null;
+        StringBuilder sb = new StringBuilder();
+        while (true) {
+            if (r.ready()) {
+                int c = r.read();
+                if (c < 0) return sb.length() == 0 ? null : sb.toString();   // EOF
+                if (c == '\n') return sb.toString();
+                if (c != '\r') sb.append((char) c);
+            } else {
+                if (System.currentTimeMillis() > deadlineMs) return null;    // wedged
+                try { Thread.sleep(5); }
+                catch (InterruptedException ie) { Thread.currentThread().interrupt(); return null; }
+            }
+        }
     }
 
     /** ensure the daemon is up and has loaded its model (waits for READY). Call under kokoroLock. */
@@ -780,8 +827,9 @@ public class VoiceOutput {
             InputStream raw = p.getInputStream();
             BufferedWriter in = new BufferedWriter(new OutputStreamWriter(p.getOutputStream(), StandardCharsets.UTF_8));
             String line;
-            while ((line = readLine(raw)) != null) { if (line.startsWith("READY")) break; }
-            if (line == null) { p.destroy(); return false; }
+            long deadline = System.currentTimeMillis() + TTS_READY_TIMEOUT_MS;
+            while ((line = readLine(raw, deadline)) != null) { if (line.startsWith("READY")) break; }
+            if (line == null) { p.destroyForcibly(); return false; }   // never announced READY
             kokoroProc = p; kokoroIn = in; kokoroRaw = raw;
             return true;
         } catch (Exception e) {
@@ -805,8 +853,9 @@ public class VoiceOutput {
             InputStream raw = p.getInputStream();
             BufferedWriter in = new BufferedWriter(new OutputStreamWriter(p.getOutputStream(), StandardCharsets.UTF_8));
             String line;
-            while ((line = readLine(raw)) != null) { if (line.startsWith("READY")) break; }
-            if (line == null) { p.destroy(); return false; }
+            long deadline = System.currentTimeMillis() + TTS_READY_TIMEOUT_MS;
+            while ((line = readLine(raw, deadline)) != null) { if (line.startsWith("READY")) break; }
+            if (line == null) { p.destroyForcibly(); return false; }   // never announced READY
             kokoroPreProc = p; kokoroPreIn = in; kokoroPreRaw = raw;
             return true;
         } catch (Exception e) {
@@ -826,12 +875,13 @@ public class VoiceOutput {
                 if (!ensureQwen()) return false;
                 String req = "{\"text\":\"" + jsonEsc(text) + "\",\"out\":\"" + jsonEsc(wav.getPath()) + "\"}";
                 qwenIn.write(req); qwenIn.write("\n"); qwenIn.flush();
+                long deadline = System.currentTimeMillis() + TTS_REQ_TIMEOUT_MS;
                 String line;
-                while ((line = qwenOut.readLine()) != null) {
+                while ((line = readLine(qwenOut, deadline)) != null) {
                     if (line.startsWith("OK"))  return wav.length() > 0;
                     if (line.startsWith("ERR")) return false;
                 }
-                return false;
+                return false;   // EOF (crash) or timeout (wedge): caller kills + degrades
             } catch (Exception e) {
                 killQwen();
                 return false;
@@ -848,8 +898,9 @@ public class VoiceOutput {
             BufferedReader out = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8));
             BufferedWriter in = new BufferedWriter(new OutputStreamWriter(p.getOutputStream(), StandardCharsets.UTF_8));
             String line;
-            while ((line = out.readLine()) != null) { if (line.startsWith("READY")) break; }
-            if (line == null) { p.destroy(); return false; }
+            long deadline = System.currentTimeMillis() + TTS_READY_TIMEOUT_MS;
+            while ((line = readLine(out, deadline)) != null) { if (line.startsWith("READY")) break; }
+            if (line == null) { p.destroyForcibly(); return false; }   // never announced READY
             qwenProc = p; qwenIn = in; qwenOut = out;
             return true;
         } catch (Exception e) {
