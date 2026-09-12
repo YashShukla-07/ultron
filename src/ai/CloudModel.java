@@ -28,6 +28,11 @@ public class CloudModel {
     private volatile long cooldownUntil = 0;
     private static final long DEFAULT_COOLDOWN_MS = 15_000;   // when the provider gives no Retry-After
     private static final long MAX_COOLDOWN_MS     = 60_000;   // never bench a model longer than this
+    // Idle-gap cap for a streaming response. The request .timeout() only bounds time-to-headers; once we're
+    // reading the SSE body a server that stalls the connection open would block readLine() forever (the answer
+    // freezes mid-sentence, un-cancellable). If no data arrives for this long, close the stream and return what
+    // streamed so far. Generous: a thinking model may pause before the first token; between tokens it's ms.
+    private static final long STREAM_IDLE_MS = 60_000;
 
     // Multi-key rotation: the same provider can be given SEVERAL keys - envKey plus envKey+"2", "3", … "40"
     // (e.g. MISTRAL_API_KEY, MISTRAL_API_KEY2, … MISTRAL_API_KEY40) - so the same model gets N× the free quota.
@@ -348,11 +353,30 @@ public class CloudModel {
             }
             if (res.statusCode() != 200) return "";
             StringBuilder acc = new StringBuilder();
+            final long gen = SpeakStream.epoch();
+            final java.io.InputStream bodyStream = res.body();
+            final long[] lastProgress = { System.currentTimeMillis() };
+            // Watchdog: unblock a stalled or barged-in stream by closing the body from the side — a blocked
+            // readLine() then throws (caught below) and we return whatever streamed so far, instead of hanging.
+            Thread watchdog = new Thread(() -> {
+                try {
+                    while (true) {
+                        Thread.sleep(1000);
+                        if (!SpeakStream.live(gen)
+                                || System.currentTimeMillis() - lastProgress[0] > STREAM_IDLE_MS) {
+                            try { bodyStream.close(); } catch (Exception ignored) {}
+                            return;
+                        }
+                    }
+                } catch (InterruptedException ignored) {}
+            }, "cloud-stream-watchdog");
+            watchdog.setDaemon(true);
+            watchdog.start();
             try (java.io.BufferedReader r = new java.io.BufferedReader(
-                    new java.io.InputStreamReader(res.body(), java.nio.charset.StandardCharsets.UTF_8))) {
+                    new java.io.InputStreamReader(bodyStream, java.nio.charset.StandardCharsets.UTF_8))) {
                 String line;
-                long gen = SpeakStream.epoch();
                 while ((line = r.readLine()) != null) {
+                    lastProgress[0] = System.currentTimeMillis();
                     if (!line.startsWith("data:")) continue;
                     String data = line.substring(5).strip();
                     if (data.isEmpty() || "[DONE]".equals(data)) continue;
@@ -362,6 +386,8 @@ public class CloudModel {
                     if (!SpeakStream.live(gen)) break;
                     if (onPartial != null) onPartial.accept(acc.toString());
                 }
+            } finally {
+                watchdog.interrupt();   // normal finish: stop the watchdog so it can't close a reused connection
             }
             return acc.toString();
         } catch (Exception e) {

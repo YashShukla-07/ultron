@@ -167,7 +167,13 @@ public class WorkflowEngine {
             StepStatus agg = StepStatus.OK;
             for (int i = 0; i < group.size(); i++) {
                 Step s = group.get(i); int n = idx[i];
-                ToolResult r; try { r = futs.get(i).get(); } catch (Exception e) { r = ToolResult.fail(String.valueOf(e)); }
+                // Backstop: tools self-bound (Proc/HTTP/browser all have timeouts), but one that somehow hangs
+                // must not wedge the whole turn. The cap is deliberately generous — far above any real read-only
+                // tool — so it only ever fires on a genuine hang, never on a slow-but-working call.
+                ToolResult r;
+                try { r = futs.get(i).get(300, java.util.concurrent.TimeUnit.SECONDS); }
+                catch (java.util.concurrent.TimeoutException te) { futs.get(i).cancel(true); r = ToolResult.fail("tool timed out: " + s.tool()); }
+                catch (Exception e) { r = ToolResult.fail(String.valueOf(e)); }
                 if (r != null && r.ok()) {
                     results.put(n, r.output());
                     journal.record(n, s.tool(), "DONE", r.output());
