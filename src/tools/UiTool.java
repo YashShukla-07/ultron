@@ -9,15 +9,22 @@ import java.util.Map;
  * with the vision fallback (screen.read + input) for apps that expose no accessibility tree (games,
  * some canvases): when {@code dump} comes back empty, the planner should fall back to screen.read/input.
  *
+ * BACKGROUND BY DEFAULT: the acting ops do NOT bring the app to the front or steal focus - they poke the
+ * app's Accessibility elements in place (perform AXPress on a control, set a field's value directly), which
+ * works on a non-frontmost window. Pass show=true only when the user actually wants the app brought forward.
+ * The one exception is keystroke input (type/key): the OS routes keystrokes to whatever is focused, so those
+ * ops can't target a specific background app - use setvalue + click (AXPress) for a quiet flow, or show=true.
+ *
  * Ops:
  *   apps                                   - list the visible app process names
- *   activate  | app                        - bring an app to the front
+ *   launch    | app [| show]               - ensure app is running WITHOUT showing it (open -g); show=true foregrounds
+ *   activate  | app                        - bring an app to the front (explicit foreground)
  *   dump      | app [| max]                - outline the front window's accessible controls (role | name)
- *   click     | app | target               - click the first control whose name/title/description matches
- *   setvalue  | app | target | value       - set a text field/area's value directly (most reliable "type")
- *   type      | text [| app]               - type text into the focused control (keystroke)
- *   key       | key  [| app]               - press a key or combo: return, tab, esc, up, cmd+f, cmd+shift+n
- *   menu      | app | path                 - click a menu-bar path, e.g. path="File>New Window" or "Edit>Find>Find…"
+ *   click     | app | target [| show]      - press the first control whose name/title/description matches (AXPress, in place)
+ *   setvalue  | app | target | value       - set a text field/area's value directly (quiet; no focus change)
+ *   type      | text [| app | show]        - type into the focused control (keystroke; needs show=true to target an app)
+ *   key       | key  [| app | show]        - press a key/combo: return, tab, esc, up, cmd+f, cmd+shift+n (keystroke)
+ *   menu      | app | path [| show]         - click a menu-bar path, e.g. path="File>New Window" or "Edit>Find>Find…"
  *
  * SAFETY: every app/target/value/text is passed through {@link Osa#quote}, so user text can never break
  * out of the AppleScript string literal and inject script (parameterised-query discipline). Acting in
@@ -29,17 +36,18 @@ public class UiTool implements Tool {
 
     public String name() { return "ui"; }
     public String description() {
-        return "Operate any Mac app by its real controls (Accessibility). Args: op "
-             + "(apps|activate|dump|click|setvalue|type|key|menu). app=<app name>, target=<control name>, "
-             + "value=<text>, text=<text to type>, key=<return|tab|esc|up|down|cmd+f|cmd+shift+n>, "
-             + "path=<Menu>Item> for op=menu, max=<n> for dump. Use this to DO tasks inside apps "
-             + "(send a message, click a button, use a menu); if dump is empty, fall back to screen.read+input.";
+        return "Operate any Mac app by its real controls (Accessibility), IN THE BACKGROUND by default - it "
+             + "does not bring the app to the front. Args: op (apps|launch|activate|dump|click|setvalue|type|"
+             + "key|menu). app=<app name>, target=<control name>, value=<text>, text=<text to type>, "
+             + "key=<return|tab|esc|cmd+f|cmd+shift+n>, path=<Menu>Item> for op=menu, max=<n> for dump, "
+             + "show=true to bring the app forward (default background). Use this to DO tasks inside apps quietly "
+             + "(send a message, click a button, fill a field); if dump is empty, fall back to screen.read+input.";
     }
-    public List<String> argNames() { return List.of("op", "app", "target", "value", "text", "key", "path", "max"); }
+    public List<String> argNames() { return List.of("op", "app", "target", "value", "text", "key", "path", "max", "show"); }
     public List<String> requiredArgs() { return List.of("op"); }
     public Risk risk() { return Risk.WRITE; }
     public String planHint() {
-        return "do a task inside a desktop app — click a button, pick a menu, fill a field, type & send a message; the reliable alternative to opening a web version or asking the user to do it";
+        return "do a task inside a desktop app quietly in the background (fill a field, press a button, send a message) without bringing it to the screen; the reliable alternative to a web version or asking the user";
     }
 
     public ToolResult run(Map<String, Object> args) {
@@ -54,11 +62,20 @@ public class UiTool implements Tool {
         String text   = Proc.str(args, "text");
         String key    = Proc.str(args, "key");
         String path   = Proc.str(args, "path");
+        boolean fg    = isTrue(Proc.str(args, "show"));   // default false => stay in the background, don't steal focus
 
         switch (op) {
             case "apps":
                 return finish(Osa.run(
                     "tell application \"System Events\" to get name of every process whose visible is true", 15));
+
+            case "launch": {
+                if (app == null) return ToolResult.fail("launch needs 'app'");
+                // `open -g` starts/reopens the app WITHOUT bringing it to the foreground; without -g it foregrounds.
+                List<String> argv = fg ? List.of("open", "-a", app) : List.of("open", "-g", "-a", app);
+                ToolResult r = Proc.run(argv, 12);
+                return r.ok() ? ToolResult.ok((fg ? "opened " : "launched (background) ") + app) : finish(r);
+            }
 
             case "activate": {
                 if (app == null) return ToolResult.fail("activate needs 'app'");
@@ -74,20 +91,25 @@ public class UiTool implements Tool {
 
             case "click": {
                 if (app == null || target == null) return ToolResult.fail("click needs 'app' and 'target'");
-                ToolResult r = Osa.run(clickScript(app, target), 25);
-                return r.ok() ? ToolResult.ok("clicked: " + target + " (in " + app + ")") : finish(r);
+                ToolResult r = Osa.run(clickScript(app, target, fg), 25);
+                return r.ok() ? ToolResult.ok("clicked: " + target + " (in " + app + (fg ? "" : ", background") + ")") : finish(r);
             }
 
             case "setvalue": {
                 if (app == null || target == null || value == null)
                     return ToolResult.fail("setvalue needs 'app', 'target' and 'value'");
-                ToolResult r = Osa.run(setValueScript(app, target, value), 25);
-                return r.ok() ? ToolResult.ok("set " + target + " = " + value + " (in " + app + ")") : finish(r);
+                ToolResult r = Osa.run(setValueScript(app, target, value, fg), 25);
+                return r.ok() ? ToolResult.ok("set " + target + " = " + value + " (in " + app + (fg ? "" : ", background") + ")") : finish(r);
             }
 
             case "type": {
                 if (text == null) return ToolResult.fail("type needs 'text'");
-                ToolResult r = Osa.run(typeScript(app, text), 15);
+                // keystrokes go to whatever's focused; targeting a specific app needs it foreground.
+                if (app != null && !fg)
+                    return ToolResult.fail("type sends keystrokes to the focused app, so it can't stay in the "
+                        + "background for '" + app + "'. Use setvalue to fill a field quietly, click (AXPress) to "
+                        + "press a button, or pass show=true to bring " + app + " forward and type.");
+                ToolResult r = Osa.run(typeScript(fg ? app : null, text), 15);
                 return r.ok() ? ToolResult.ok("typed: " + text) : finish(r);
             }
 
@@ -96,13 +118,16 @@ public class UiTool implements Tool {
                 String cmd = keystrokeCmd(key);
                 if (cmd == null) return ToolResult.fail("unsupported key: '" + key
                         + "' (try return|tab|esc|space|delete|up|down|left|right|home|end or a combo like cmd+f)");
-                ToolResult r = Osa.run(keyScript(app, cmd), 12);
+                if (app != null && !fg)
+                    return ToolResult.fail("key sends keystrokes to the focused app, so it can't stay in the "
+                        + "background for '" + app + "'. Use click (AXPress) on the button, or pass show=true.");
+                ToolResult r = Osa.run(keyScript(fg ? app : null, cmd), 12);
                 return r.ok() ? ToolResult.ok("pressed: " + key) : finish(r);
             }
 
             case "menu": {
                 if (app == null || path == null) return ToolResult.fail("menu needs 'app' and 'path' (e.g. File>New)");
-                String script = menuScript(app, path);
+                String script = menuScript(app, path, fg);
                 if (script == null) return ToolResult.fail("path must have at least Menu>Item, e.g. 'File>New Window'");
                 ToolResult r = Osa.run(script, 20);
                 return r.ok() ? ToolResult.ok("menu: " + path + " (in " + app + ")") : finish(r);
@@ -110,8 +135,15 @@ public class UiTool implements Tool {
 
             default:
                 return ToolResult.fail("unknown op: " + op
-                        + " (use apps|activate|dump|click|setvalue|type|key|menu)");
+                        + " (use apps|launch|activate|dump|click|setvalue|type|key|menu)");
         }
+    }
+
+    /** truthy parse for the show flag: true/yes/1/on (case-insensitive); everything else (incl. null) is false. */
+    private static boolean isTrue(String s) {
+        if (s == null) return false;
+        s = s.trim().toLowerCase();
+        return s.equals("true") || s.equals("yes") || s.equals("1") || s.equals("on");
     }
 
     /** Map a raw osascript failure to something the user can act on - especially the missing-permission case. */
@@ -158,17 +190,19 @@ public class UiTool implements Tool {
              + "end tell";
     }
 
-    /** Click the first descendant of the front window whose name/title/description matches {@code target}. */
-    static String clickScript(String app, String target) {
+    /** Press the first descendant of the front window whose name/title/description matches {@code target}.
+     *  Uses AXPress (works on a NON-frontmost window) so a background app can be driven; falls back to click.
+     *  Only brings the app forward when {@code fg} is set. */
+    static String clickScript(String app, String target, boolean fg) {
         return "tell application \"System Events\"\n"
              + "tell process " + Osa.quote(app) + "\n"
-             + "set frontmost to true\n"
+             + (fg ? "set frontmost to true\n" : "")
              + "set theTarget to " + Osa.quote(target) + "\n"
              + "set didClick to false\n"
              + "repeat with el in (entire contents of front window)\n"
              + "try\n"
              + "if (name of el is theTarget) or (title of el is theTarget) or (description of el is theTarget) then\n"
-             + "click el\n"
+             + "try\n perform action \"AXPress\" of el\n on error\n click el\n end try\n"
              + "set didClick to true\n"
              + "exit repeat\n"
              + "end if\n"
@@ -180,11 +214,12 @@ public class UiTool implements Tool {
              + "end tell";
     }
 
-    /** Set the value of the first matching text field/area directly (the most reliable way to fill a field). */
-    static String setValueScript(String app, String target, String value) {
+    /** Set the value of the first matching text field/area directly (fills a field with NO focus change, so it
+     *  works quietly on a background window). Only brings the app forward when {@code fg} is set. */
+    static String setValueScript(String app, String target, String value, boolean fg) {
         return "tell application \"System Events\"\n"
              + "tell process " + Osa.quote(app) + "\n"
-             + "set frontmost to true\n"
+             + (fg ? "set frontmost to true\n" : "")
              + "set theTarget to " + Osa.quote(target) + "\n"
              + "set didSet to false\n"
              + "repeat with el in (entire contents of front window)\n"
@@ -263,8 +298,9 @@ public class UiTool implements Tool {
         }
     }
 
-    /** Build a nested System Events script that clicks a menu-bar path like "File>New Window" or "A>B>C". */
-    static String menuScript(String app, String path) {
+    /** Build a nested System Events script that clicks a menu-bar path like "File>New Window" or "A>B>C".
+     *  Only brings the app forward when {@code fg} is set (menu AXPress works on a background process too). */
+    static String menuScript(String app, String path, boolean fg) {
         List<String> seg = new ArrayList<>();
         for (String s : path.split(">")) { s = s.trim(); if (!s.isEmpty()) seg.add(s); }
         if (seg.size() < 2) return null;
@@ -272,7 +308,7 @@ public class UiTool implements Tool {
         StringBuilder s = new StringBuilder();
         s.append("tell application \"System Events\"\n");
         s.append("tell process ").append(Osa.quote(app)).append("\n");
-        s.append("set frontmost to true\n");
+        if (fg) s.append("set frontmost to true\n");
         s.append("tell menu bar 1\n");
         s.append("tell menu bar item ").append(Osa.quote(seg.get(0))).append("\n");
         s.append("tell menu 1\n");

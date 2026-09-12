@@ -1641,6 +1641,22 @@ public class Tests {
         check("ui: menu needs app + path", !ui.run(Map.of("op", "menu", "app", "Mail")).ok());
         check("ui: setvalue needs app+target+value", !ui.run(Map.of("op", "setvalue", "app", "Mail", "target", "To")).ok());
         check("ui: unsupported key refused before running", !ui.run(Map.of("op", "key", "key", "florble")).ok());
+        check("ui: launch needs app", !ui.run(Map.of("op", "launch")).ok());
+
+        // background discipline: keystroke ops can't target a background app (deterministic, no osascript run)
+        check("ui: type to a specific app in background is refused",
+            !ui.run(Map.of("op", "type", "app", "WhatsApp", "text", "hi")).ok());
+        check("ui: key to a specific app in background is refused",
+            !ui.run(Map.of("op", "key", "app", "WhatsApp", "key", "return")).ok());
+        // acting scripts do NOT foreground unless show=true; click uses AXPress so a background window works
+        check("ui: click stays background by default (no frontmost)",
+            !UiTool.clickScript("WhatsApp", "Send", false).contains("set frontmost to true"));
+        check("ui: click foregrounds only when show=true",
+            UiTool.clickScript("WhatsApp", "Send", true).contains("set frontmost to true"));
+        check("ui: click presses via AXPress (works on a background window)",
+            UiTool.clickScript("WhatsApp", "Send", false).contains("AXPress"));
+        check("ui: setvalue stays background by default",
+            !UiTool.setValueScript("Notes", "Body", "hi", false).contains("set frontmost to true"));
 
         // key parsing
         check("ui: return -> keystroke return", "keystroke return".equals(UiTool.keystrokeCmd("return")));
@@ -1657,19 +1673,19 @@ public class Tests {
         check("ui: null key -> null", UiTool.keystrokeCmd(null) == null);
 
         // menu path shape
-        String m = UiTool.menuScript("Mail", "File>New Message");
+        String m = UiTool.menuScript("Mail", "File>New Message", false);
         check("ui: menuScript builds the menu-bar item", m != null && m.contains("menu bar item \"File\""));
         check("ui: menuScript clicks the leaf item", m != null && m.contains("click menu item \"New Message\""));
-        check("ui: single-segment path rejected", UiTool.menuScript("Mail", "File") == null);
-        String m3 = UiTool.menuScript("App", "Edit>Find>Find Next");
+        check("ui: single-segment path rejected", UiTool.menuScript("Mail", "File", false) == null);
+        String m3 = UiTool.menuScript("App", "Edit>Find>Find Next", false);
         check("ui: 3-level path walks the submenu", m3 != null && m3.contains("tell menu item \"Find\""));
 
         // injection-safety: a quote in user text must be ESCAPED inside the AppleScript literal, never break out
-        String click = UiTool.clickScript("WhatsApp", "he\"llo");
+        String click = UiTool.clickScript("WhatsApp", "he\"llo", false);
         check("ui: click target quote is escaped", click.contains("he\\\"llo") && !click.contains("\"he\"llo\""));
         String type = UiTool.typeScript("WhatsApp", "hi \"there\"; do evil");
         check("ui: typed text quotes are escaped", type.contains("hi \\\"there\\\"; do evil"));
-        String setv = UiTool.setValueScript("Notes", "Body", "a\"b");
+        String setv = UiTool.setValueScript("Notes", "Body", "a\"b", false);
         check("ui: setvalue value quote escaped", setv.contains("a\\\"b"));
     }
 
