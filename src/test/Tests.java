@@ -15,6 +15,9 @@ public class Tests {
         parse_singleStep();
         parse_multiStep_and_refs();
         parse_ignoresProseAndFences();
+        parse_fuzzyToolRecovery();
+        parse_dedupAndNullSafe();
+        planHint_flowsIntoRegistryGuidance();
         relevance_tokensAndScore();
         stepBudget_stepCap();
         runContext_traceIndexAndRender();
@@ -622,6 +625,59 @@ public class Tests {
     private static void parse_ignoresProseAndFences() {
         List<Step> s = AiPlanner.parse("```\nHere is the plan:\nclock.now\n```");
         check("parse: skips prose + fences, keeps tool", s.size() == 1 && s.get(0).tool().equals("clock.now"));
+    }
+    // foolproofing: a tool named ALMOST right must be RESCUED, not silently dropped (the #1 cause of a lost plan)
+    private static void parse_fuzzyToolRecovery() {
+        check("parse: web_search -> web.search",
+            firstIs(AiPlanner.parse("web_search | query=hi"), "web.search", "query", "hi"));
+        check("parse: websearch -> web.search",
+            firstIs(AiPlanner.parse("websearch | query=hi"), "web.search", "query", "hi"));
+        check("parse: Web.Search (mixed case) -> web.search",
+            firstIs(AiPlanner.parse("Web.Search | query=hi"), "web.search", "query", "hi"));
+        check("parse: FS.Read -> fs.read",
+            firstIs(AiPlanner.parse("FS.Read | path=/x"), "fs.read", "path", "/x"));
+        check("parse: genuine gibberish is still dropped", AiPlanner.parse("frobnicate | x=1").isEmpty());
+        check("parse: resolveTool exact match wins", "web.search".equals(AiPlanner.resolveTool("web.search")));
+        check("parse: resolveTool is null-safe", AiPlanner.resolveTool(null) == null);
+        check("parse: resolveTool rejects the unknowable", AiPlanner.resolveTool("zzqqxx") == null);
+    }
+    // foolproofing: null/blank input never throws; a repeated line is de-duplicated; inline backticks stripped
+    private static void parse_dedupAndNullSafe() {
+        check("parse: null reply is empty (no throw)", AiPlanner.parse(null).isEmpty());
+        check("parse: blank reply is empty", AiPlanner.parse("   ").isEmpty());
+        check("parse: consecutive identical steps collapse to one",
+            AiPlanner.parse("clock.now\nclock.now").size() == 1);
+        check("parse: identical steps separated by another are BOTH kept",
+            AiPlanner.parse("clock.now\napp.open | name=Safari\nclock.now").size() == 3);
+        List<Step> f = AiPlanner.parse("`clock.now`");
+        check("parse: inline backticks stripped", f.size() == 1 && f.get(0).tool().equals("clock.now"));
+    }
+    // adapt-to-future-tools: a tool's own planHint() flows into the planner prompt with no edit to AiPlanner
+    private static void planHint_flowsIntoRegistryGuidance() {
+        Tool noHint = new Tool() {
+            public String name() { return "nh-tool"; }
+            public String description() { return "d"; }
+            public Tool.Risk risk() { return Tool.Risk.SAFE; }
+            public List<String> argNames() { return List.of(); }
+            public ToolResult run(java.util.Map<String, Object> a) { return ToolResult.ok(""); }
+        };
+        check("planHint: default is empty (existing tools unaffected)", noHint.planHint().isEmpty());
+        Tool hinted = new Tool() {
+            public String name() { return "widget.frob"; }
+            public String description() { return "frobs a widget"; }
+            public Tool.Risk risk() { return Tool.Risk.SAFE; }
+            public List<String> argNames() { return List.of("x"); }
+            public ToolResult run(java.util.Map<String, Object> a) { return ToolResult.ok(""); }
+            public String planHint() { return "use when the user wants to frob a widget"; }
+        };
+        Registry reg = new Registry();
+        reg.register(hinted);
+        reg.register(noHint);
+        AiPlanner planner = new AiPlanner(reg, null, null, null, null, null);
+        String g = planner.registeredGuidance();
+        check("planHint: a hinted tool appears in the auto guidance block",
+            g.contains("widget.frob") && g.contains("frob a widget"));
+        check("planHint: an unhinted tool is omitted from the guidance block", !g.contains("nh-tool"));
     }
 
     // ---- Relevance ----

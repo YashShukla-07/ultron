@@ -287,11 +287,43 @@ public class AiPlanner {
     private String catalog() {
         StringBuilder c = new StringBuilder();
         for (Tool t : registry.all()) {
-            String a = t.argNames().isEmpty() ? "no arguments" : String.join(", ", t.argNames());
-            c.append("- ").append(t.name()).append(" (").append(a).append("): ")
-             .append(t.description()).append("\n");
+            if (t == null || t.name() == null || t.name().isBlank()) continue;   // never let a malformed tool break the catalog
+            List<String> names = t.argNames() == null ? List.of() : t.argNames();
+            String a = names.isEmpty() ? "no arguments" : String.join(", ", names);
+            String desc = t.description() == null ? "" : t.description();
+            c.append("- ").append(t.name()).append(" (").append(a).append("): ").append(desc);
+            String hint = safeHint(t);
+            if (!hint.isEmpty()) c.append("  [WHEN: ").append(hint).append("]");
+            c.append("\n");
         }
         return c.toString();
+    }
+
+    /** A tool's planner hint, made bulletproof: never null, single line, never allowed to throw from a plugin. */
+    private static String safeHint(Tool t) {
+        try {
+            String h = t.planHint();
+            if (h == null) return "";
+            h = h.replace('\n', ' ').replace('\r', ' ').strip();
+            return h;
+        } catch (Throwable ignored) { return ""; }   // a misbehaving third-party tool must not break planning
+    }
+
+    /**
+     * Auto-generated guidance sourced from the LIVE registry: every tool that supplies a planHint() contributes
+     * one "- when to use <tool>" line. This is the adapt-to-future-tools seam - a plugin or self-authored tool
+     * registered at runtime gets first-class rule real estate in the prompt with no edit to this planner. The
+     * hand-tuned Rules block below still covers the core tools; this block carries everything registered later.
+     */
+    String registeredGuidance() {
+        StringBuilder g = new StringBuilder();
+        for (Tool t : registry.all()) {
+            if (t == null || t.name() == null) continue;
+            String hint = safeHint(t);
+            if (!hint.isEmpty()) g.append("- ").append(t.name()).append(": ").append(hint).append("\n");
+        }
+        return g.length() == 0 ? "" :
+            "Guidance for additional/registered tools (choose these when the situation matches):\n" + g;
     }
 
     private String buildPrompt(String catalog, String goal, String errorNote) {
@@ -439,6 +471,7 @@ public class AiPlanner {
                 + "- Do not number your lines. Do not use $(...) or backticks.\n"
                 + "- For shell.run, omit 'where' to run locally, where=docker for the container, where=kali for Kali Linux over SSH.\n"
                 + "- Only reply NONE if the goal is genuinely impossible with these tools.\n"
+                + registeredGuidance()
                 + errorNote
                 + "\nGoal: " + goal + "\n";
     }
@@ -455,6 +488,43 @@ public class AiPlanner {
 
     /** a tool name parse() will accept: the static seed OR anything registered this run. */
     private static boolean known(String tool) { return KNOWN_TOOLS.contains(tool) || REGISTERED.contains(tool); }
+
+    /** the current vocabulary parse() recognises: the static seed plus every tool registered this run. */
+    private static java.util.Set<String> vocab() {
+        java.util.Set<String> v = new java.util.HashSet<>(KNOWN_TOOLS);
+        v.addAll(REGISTERED);
+        return v;
+    }
+
+    /** collapse a tool name to its bare form for near-miss matching: lowercase, letters+digits only.
+     *  web.search / Web_Search / websearch / WEB-SEARCH all fold to "websearch". */
+    private static String normTool(String s) {
+        return s == null ? "" : s.toLowerCase().replaceAll("[^a-z0-9]", "");
+    }
+
+    /**
+     * Resolve the tool token a model actually wrote to a REAL registered tool name, foolproofing the parser
+     * against the single most common cause of a silently-dropped plan: a tool named ALMOST right (web_search,
+     * websearch, Web.Search, fs_read). Exact match wins; otherwise a normalized match to exactly ONE known tool
+     * is accepted. If a normalized form is ambiguous (two real tools collapse to it) we refuse rather than guess,
+     * so recovery can never mis-route to the wrong tool. Returns the canonical name, or null if unrecognisable.
+     */
+    static String resolveTool(String tool) {
+        if (tool == null) return null;
+        tool = tool.strip();
+        if (tool.isEmpty()) return null;
+        if (known(tool)) return tool;                                 // exact - the overwhelmingly common path
+        String key = normTool(tool);
+        if (key.isEmpty()) return null;
+        String hit = null;
+        for (String real : vocab()) {
+            if (normTool(real).equals(key)) {
+                if (hit != null) return null;                         // ambiguous near-miss -> never guess
+                hit = real;
+            }
+        }
+        return hit;
+    }
 
     /**
      * U4 - build the native-tool-calling seed the way a future multi-tool_call planner would: ask an OpenAI-shaped
@@ -479,21 +549,25 @@ public class AiPlanner {
     }
 
     static List<Step> parse(String reply) {
-        java.util.Set<String> vocab = new java.util.HashSet<>(KNOWN_TOOLS);
-        vocab.addAll(REGISTERED);
-        StringBuilder alt = new StringBuilder();
-        for (String t : vocab) alt.append(java.util.regex.Pattern.quote(t)).append("|");
-        String toolAlt = alt.substring(0, alt.length() - 1);
-        reply = reply.replaceAll("\\\\n(?=\\s*(" + toolAlt + ")\\b)", "\n");
+        if (reply == null || reply.isBlank()) return new ArrayList<>();
+        java.util.Set<String> vocab = vocab();
+        if (!vocab.isEmpty()) {   // rejoin a step wrongly emitted on one line as literal "\n toolname ..."
+            StringBuilder alt = new StringBuilder();
+            for (String t : vocab) alt.append(java.util.regex.Pattern.quote(t)).append("|");
+            String toolAlt = alt.substring(0, alt.length() - 1);
+            reply = reply.replaceAll("\\\\n(?=\\s*(" + toolAlt + ")\\b)", "\n");
+        }
 
         List<Step> steps = new ArrayList<>();
-        for (String line : reply.split("\n")) {
-            line = line.strip();
-            line = line.replaceFirst("^\\s*\\d+[.)]\\s*", "").replaceFirst("^\\s*[-*]\\s*", "").strip();
-            if (line.isEmpty() || line.startsWith("```") || line.equalsIgnoreCase("NONE")) continue;
+        for (String rawLine : reply.split("\n")) {
+            String line = rawLine.strip();
+            // strip list numbering/bullets and any code-fence backticks that share the line
+            line = line.replaceFirst("^\\s*\\d+[.)]\\s*", "").replaceFirst("^\\s*[-*]\\s*", "");
+            line = line.replaceAll("`+", "").strip();
+            if (line.isEmpty() || line.equalsIgnoreCase("NONE")) continue;
             String[] parts = line.split("\\|");
-            String tool = parts[0].strip();
-            if (tool.isEmpty() || !known(tool)) continue;   // skip prose / stray lines (real tools only)
+            String tool = resolveTool(parts[0].strip());       // exact OR a safe near-miss (web_search -> web.search)
+            if (tool == null) continue;                          // skip prose / stray lines (real tools only)
             Map<String, Object> args = new LinkedHashMap<>();
             for (int i = 1; i < parts.length; i++) {
                 String piece = parts[i].strip();
@@ -503,7 +577,14 @@ public class AiPlanner {
                 String val = piece.substring(eq + 1).strip().replace("\\n", "\n");
                 args.put(key, val);
             }
-            steps.add(new Step(tool, args));
+            Step step = new Step(tool, args);
+            // drop an exact duplicate of the step just before it (models sometimes repeat a line); keeps a
+            // legitimately-repeated action elsewhere in the plan.
+            if (!steps.isEmpty()) {
+                Step prev = steps.get(steps.size() - 1);
+                if (prev.tool().equals(step.tool()) && prev.args().equals(step.args())) continue;
+            }
+            steps.add(step);
         }
         return steps;
     }
