@@ -220,6 +220,8 @@ public class VyomCore {
         registry.register(new DockerTool());                  // container lifecycle mgmt
         registry.register(new NotifyTool());                  // macOS notification banners
         registry.register(new CalendarTool());                // Calendar.app events
+        registry.register(new RemindersTool());               // Apple Reminders (syncs to iPhone)
+        registry.register(new ScreenshotTool(access));        // capture the screen to a PNG file
         registry.register(new EmailTool());                   // send mail via Mail.app
         Scheduler scheduler = new Scheduler();                // user-defined cron (persists + ticks)
         registry.register(new ScheduleTool(scheduler));

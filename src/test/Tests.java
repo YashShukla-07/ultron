@@ -65,6 +65,7 @@ public class Tests {
         input_wiringAndGuards();
         clipboard_roundTrip();
         download_guards();
+        screenshot_and_reminders_guards();
         appdirs_atomicWrite();
         fileaccess_rootsAndPlannerHint();
         mcp_parsesConfigAndWireFormat();
@@ -1541,6 +1542,31 @@ public class Tests {
             check("download: refuses a save path outside allowed folders",
                 !outside.ok() && outside.error().toLowerCase().contains("allowed folders"));
         } catch (Exception e) { check("download: no exception (" + e + ")", false); }
+    }
+
+    // ---- ScreenshotTool + RemindersTool (wiring + guards; no real capture / no Reminders write in tests) ----
+    private static void screenshot_and_reminders_guards() {
+        try {
+            java.nio.file.Path work = java.nio.file.Files.createTempDirectory("vyom-shot");
+            FileAccess access = new FileAccess();
+            access.allow(work.toString());
+            Tool shot = new ScreenshotTool(access);
+            check("screenshot: name + WRITE risk", shot.name().equals("screenshot") && shot.risk() == Tool.Risk.WRITE);
+            check("screenshot: path outside allowed folders refused",
+                !shot.run(Map.of("path", "/etc/vyom-shot.png")).ok());
+            check("screenshot: bad region shape rejected (before capture)",
+                !shot.run(Map.of("path", work.resolve("a.png").toString(), "region", "1,2,3")).ok());
+            check("screenshot: non-integer region rejected",
+                !shot.run(Map.of("path", work.resolve("a.png").toString(), "region", "a,b,c,d")).ok());
+
+            Tool rem = new RemindersTool();
+            check("reminders: name + WRITE risk", rem.name().equals("reminders") && rem.risk() == Tool.Risk.WRITE);
+            check("reminders: op required", !rem.run(Map.of()).ok());
+            check("reminders: add needs text", !rem.run(Map.of("op", "add")).ok());
+            check("reminders: bad due format rejected",
+                !rem.run(Map.of("op", "add", "text", "pay rent", "due", "next tuesday")).ok());
+            check("reminders: unknown op fails", !rem.run(Map.of("op", "snooze")).ok());
+        } catch (Exception e) { check("screenshot/reminders: no exception (" + e + ")", false); }
     }
 
     // ---- Embeddings (semantic memory math) ----

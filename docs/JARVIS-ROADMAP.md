@@ -64,6 +64,11 @@
 > - **Web download** (`download` tool): save a URL (PDF/zip/dataset/…) to a file, routed through Kavach's
 >   SSRF-guarded, size-capped browse path; WRITE-gated, writes inside an allowed folder only. Gated by
 >   `Tests.download_guards` (deterministic guards, no network in tests).
+> - **Screenshot** (`screenshot` tool): capture the screen (or a region) to a PNG file via `screencapture`
+>   — distinct from `screen.read` which describes the screen. WRITE-gated, writes inside an allowed folder.
+> - **Apple Reminders** (`reminders` tool): create/list system reminders that sync to iPhone via iCloud
+>   (locale-safe date build, like `calendar`) — the synced "put it on my list", distinct from in-process Kaal.
+>   Both gated by `Tests.screenshot_and_reminders_guards`.
 > - **Latent fix uncovered on the way:** `AiPlanner.parse()` gated planner output against a stale hardcoded
 >   `KNOWN_TOOLS` set, silently dropping ~27 registered tools (git, email, backup, calendar, checkpoint, code, …).
 >   It now also accepts any tool actually in the `Registry`, so every catalogued tool is reachable from a plan.
