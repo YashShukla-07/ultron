@@ -76,11 +76,16 @@
 > Every one of the above is fully wired into the live path and unit-gated (580 tests passing) — no dead
 > scaffolding. Dependency-gated tools (transcribe, input) degrade with an honest message, never a silent stub.
 >
-> **Still open (each needs live keys / hardware / a design call, so deferred honestly):** native structured
-> tool-calling (multi-`tool_call` planner + live API testing — see the U4 note below; activating it naively
-> regresses compound goals), async/remote human-in-the-loop approval (needs a phone/notification channel),
-> and self-authored tools (an agent writing + registering new tools at runtime — powerful but needs a
-> sandbox/approval design before it's safe to build).
+> - **Native tool-calling — now live as a SAFE fallback:** `tryNativePlan()` (previously built+tested but
+>   deliberately never called) is now wired as the LAST-RESORT rung in `AiPlanner.plan()`. It fires only after
+>   the tuned text planner fails to produce any valid plan, so it can't regress the primary path or the
+>   compound-goal synthesis — a single schema-validated `tool_call` beats dumping the goal into a bare `ask`.
+>
+> **Still open (each needs live keys / hardware / a design call, so deferred honestly):** native tool-calling
+> as the PRIMARY planner (needs the multi-`tool_call` design + live API A/B so it doesn't regress compound
+> goals — the fallback above is the safe first step), async/remote human-in-the-loop approval (needs a
+> phone/notification channel; won't ship a dead stub), and self-authored tools (an agent writing + registering
+> new tools at runtime — powerful but needs a sandbox/approval design before it's safe to build).
 
 Goal: make Vyom reason and act like a top-tier agent (Claude Code / GPT-5 Codex class).
 This is a research-grounded gap analysis + concrete engine upgrades. Ranked by impact.

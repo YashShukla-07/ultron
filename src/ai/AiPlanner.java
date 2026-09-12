@@ -67,7 +67,9 @@ public class AiPlanner {
         // tool_call makes a WORSE seed for compound "do X and tell me" goals - it returns just [web.search] and
         // drops the synthesis step the text planner adds as [web.search, ask], dumping raw results. So native is
         // NOT the primary planner: the proven text path below stays in charge until a multi-tool_call planning
-        // design lands. tryNativePlan() remains available (see below) for that follow-up, deliberately not called.
+        // design lands. tryNativePlan() IS now wired as the LAST-RESORT fallback (see the end of this method) -
+        // it runs only after the text planner fails to produce any valid plan, where a single tool_call can only
+        // help and can't touch the compound-goal path it deliberately doesn't own.
 
         List<String> order = new ArrayList<>();
         if (localAction) {
@@ -145,6 +147,21 @@ public class AiPlanner {
         }
 
         System.out.println("  no model could produce a valid plan");
+
+        // Native structured tool-calling as a LAST-RESORT rung (JARVIS-ROADMAP #2 / U4): only reached once the
+        // tuned text planner above has ALREADY failed to produce a valid plan, so activating it here cannot
+        // regress the primary path or the compound-goal synthesis it deliberately owns. A single schema-validated
+        // tool_call is a better final fallback than dumping the raw goal into a conversational ask - so the
+        // previously-dormant tryNativePlan() is now live exactly where it can only help. No-op offline.
+        if (online && !SpeakStream.cancelled()) {
+            Step nat = tryNativePlan(goal);
+            if (nat != null && validator.check(List.of(nat)).isEmpty()) {
+                System.out.println("  native tool-calling produced a fallback step: " + nat.tool());
+                lastPlanUsedCloud = true;
+                return List.of(nat);
+            }
+        }
+
         // last resort: answer conversationally instead of dead-ending or loading a heavy local
         // model. AskTool routes to the cloud and has the recent flow, so follow-ups still work.
         List<Step> ask = parse("ask | question=" + goal.replace("\n", " "));
