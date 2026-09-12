@@ -33,6 +33,17 @@ public class AiPlanner {
         // Let parse() recognise EVERY registered tool, not just the static seed list. The seed (KNOWN_TOOLS)
         // is kept for the static/test parse path; this folds in the rest (git, email, backup, checkpoint, ...)
         // so the planner's steps for those tools are no longer silently dropped as "stray lines".
+        syncVocab();
+    }
+
+    /**
+     * Refresh parse()'s allowlist from the LIVE registry. Called at construction AND at the top of every
+     * entry point that parses fresh model output, so a tool registered AFTER the planner was built - notably
+     * a self-tool created this session via tool.create - is recognised too, and never silently dropped. This
+     * is the structural guarantee that "registered => parseable" holds for present and FUTURE tools alike.
+     * Package-private so the test suite can prove a runtime-registered tool becomes parseable after a sync.
+     */
+    void syncVocab() {
         java.util.Set<String> reg = new java.util.HashSet<>();
         for (Tool t : registry.all()) reg.add(t.name());
         REGISTERED = java.util.Set.copyOf(reg);
@@ -58,6 +69,7 @@ public class AiPlanner {
     public List<Step> plan(String goal) {
 
         lastPlanUsedCloud = false;
+        syncVocab();   // recognise any tool registered since construction (e.g. a runtime self-tool)
         String catalog = catalog();
         boolean online = router.online() && !router.clouds().isEmpty();
         boolean localAction = isLocalAction(goal);
@@ -176,6 +188,7 @@ public class AiPlanner {
      */
     public Step recoverStep(String goal, String failedTool, Map<String, Object> failedArgs, String error) {
         if (SpeakStream.cancelled()) return null;
+        syncVocab();
         boolean online = router.online() && !router.clouds().isEmpty();
         String argsStr = failedArgs == null ? "" : failedArgs.toString();
         String prompt = "You fix ONE failed step in a tool-running system.\n"
@@ -244,6 +257,7 @@ public class AiPlanner {
      */
     public Step nextAction(String goal, RunContext ctx) {
         if (SpeakStream.cancelled()) return null;
+        syncVocab();
         boolean online = router.online() && !router.clouds().isEmpty();
         String prompt = "You are executing a goal ONE step at a time for a tool-running system.\n"
                 + "If the goal is a short/vague FOLLOW-UP, first resolve it against the recent conversation below "

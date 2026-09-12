@@ -66,6 +66,7 @@ public class Tests {
         clipboard_roundTrip();
         download_guards();
         screenshot_and_reminders_guards();
+        toolVocab_registeredToolsAreParseable();
         selfTool_safety();
         appdirs_atomicWrite();
         fileaccess_rootsAndPlannerHint();
@@ -1568,6 +1569,26 @@ public class Tests {
                 !rem.run(Map.of("op", "add", "text", "pay rent", "due", "next tuesday")).ok());
             check("reminders: unknown op fails", !rem.run(Map.of("op", "snooze")).ok());
         } catch (Exception e) { check("screenshot/reminders: no exception (" + e + ")", false); }
+    }
+
+    // ---- Tool reachability: registered => parseable, for tools built AFTER the planner too (the drop-bug class) ----
+    private static void toolVocab_registeredToolsAreParseable() {
+        Backends be = new Backends(); be.add(new LocalBackend());
+        Registry reg = new Registry();
+        // a tool whose name is NOT in the static KNOWN_TOOLS seed - the exact case that used to be dropped
+        reg.register(SelfTool.build("zz-custom", "write", "d", "echo {x}", be));
+        // constructing the planner syncs parse()'s vocab to the live registry
+        AiPlanner planner = new AiPlanner(reg, null, null, null, null, null);
+        check("vocab: a non-seed registered tool is parseable after construction",
+            firstIs(AiPlanner.parse("zz-custom | x=1"), "zz-custom", "x", "1"));
+
+        // now register a tool AFTER the planner was built (this is what tool.create does at runtime) ...
+        reg.register(SelfTool.build("yy-late", "write", "d", "echo {y}", be));
+        // ... and after the sync that every live parse entry point (plan/nextAction/recoverStep) performs,
+        // the runtime tool is recognised - it is no longer silently dropped.
+        planner.syncVocab();
+        check("vocab: a tool registered AFTER the planner is parseable once vocab is synced",
+            firstIs(AiPlanner.parse("yy-late | y=2"), "yy-late", "y", "2"));
     }
 
     // ---- SelfTool (self-authored tools): the FULL safety contract, incl. a real injection test ----
