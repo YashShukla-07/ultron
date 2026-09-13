@@ -3703,12 +3703,45 @@ public class VyomUI extends Application {
             boolean current = id.equals(currentSessionId);
             String title = sessionTitle(d);
             String when = new java.text.SimpleDateFormat("MMM d, HH:mm").format(new java.util.Date(sessionUpdated(d)));
-            Label row = helpLine((current ? "● " : "• ") + title + "   —   " + when + (current ? "   (current)" : ""));
-            row.setCursor(Cursor.HAND);
-            row.setOnMouseClicked(e -> { e.consume(); if (!current) openSession(id); else dismissHelp(); });
+            Label name = helpLine((current ? "● " : "• ") + title + "   —   " + when + (current ? "   (current)" : ""));
+            name.setCursor(Cursor.HAND);
+            name.setOnMouseClicked(e -> { e.consume(); if (!current) openSession(id); else dismissHelp(); });
+            HBox.setHgrow(name, Priority.ALWAYS);
+            Label del = mono("✕", 11, DIM);
+            del.setCursor(Cursor.HAND);
+            del.setStyle(del.getStyle() + "-fx-padding:2 6;");
+            javafx.scene.control.Tooltip.install(del, new javafx.scene.control.Tooltip("Delete this session"));
+            del.setOnMouseEntered(e -> del.setTextFill(Color.web(OFFRED)));
+            del.setOnMouseExited (e -> del.setTextFill(Color.web(DIM)));
+            del.setOnMouseClicked(e -> { e.consume(); deleteSession(id, current); });
+            HBox row = new HBox(8, name, spacer(), del);
+            row.setAlignment(Pos.CENTER_LEFT);
             body.getChildren().add(row);
         }
-        openPanel("VYOM · SESSIONS", dirs.size() + " session" + (dirs.size() == 1 ? "" : "s") + " · click to resume · Esc to close", body);
+        openPanel("VYOM · SESSIONS", dirs.size() + " session" + (dirs.size() == 1 ? "" : "s") + " · click to resume · ✕ to delete · Esc to close", body);
+    }
+
+    /** Delete a saved session (its folder). If it's the one open now, detach so it isn't re-saved. */
+    private void deleteSession(String id, boolean current){
+        try {
+            java.nio.file.Path dir = sessionsDir().resolve(id);
+            if (java.nio.file.Files.exists(dir)){
+                try (java.util.stream.Stream<java.nio.file.Path> walk = java.nio.file.Files.walk(dir)){
+                    walk.sorted(java.util.Comparator.reverseOrder())
+                        .forEach(p -> { try { java.nio.file.Files.deleteIfExists(p); } catch (Exception ignore) {} });
+                }
+            }
+            if (current){
+                // deleting the OPEN session = close it: clear the chat + engine context so it isn't re-saved.
+                currentSessionId = null;
+                chat.getChildren().clear();
+                sessionMsgs.clear();
+                cmdHistory.clear(); histIdx = 0; histDraft = "";
+                if (vyom != null) new Thread(() -> { try { vyom.newSession(); } catch (Exception ignored) {} }, "close-session").start();
+            }
+            log("deleted session: " + id);
+        } catch (Exception e){ log("couldn't delete session: " + e.getMessage()); }
+        showSessions();   // refresh the list in place
     }
 
     /** RESUME a session: save the current one, rebuild its transcript, and load its context into the engine. */
