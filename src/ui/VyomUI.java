@@ -3701,24 +3701,63 @@ public class VyomUI extends Application {
         for (java.io.File d : dirs){
             String id = d.getName();
             boolean current = id.equals(currentSessionId);
-            String title = sessionTitle(d);
-            String when = new java.text.SimpleDateFormat("MMM d, HH:mm").format(new java.util.Date(sessionUpdated(d)));
-            Label name = helpLine((current ? "● " : "• ") + title + "   —   " + when + (current ? "   (current)" : ""));
-            name.setCursor(Cursor.HAND);
-            name.setOnMouseClicked(e -> { e.consume(); if (!current) openSession(id); else dismissHelp(); });
-            HBox.setHgrow(name, Priority.ALWAYS);
-            Label del = mono("✕", 11, DIM);
+            String[] meta = sessionMeta(d);   // {title, msgCount, preview}
+            String when = new java.text.SimpleDateFormat("MMM d · HH:mm").format(new java.util.Date(sessionUpdated(d)));
+
+            Label title = new Label(meta[0]);
+            title.setStyle("-fx-font-size:12px;-fx-font-family:"+MONO+";-fx-text-fill:"+BRIGHT+";-fx-font-weight:bold;");
+            title.setMaxWidth(360);
+            Label sub = mono(meta[1] + " msg" + (meta[1].equals("1") ? "" : "s") + "  ·  " + when, 9, DIM);
+            VBox mid = new VBox(2, title, sub);
+            if (!meta[2].isEmpty()){
+                Label prev = new Label(meta[2]);
+                prev.setWrapText(true); prev.setMaxWidth(360);
+                prev.setStyle("-fx-font-size:9.5px;-fx-font-family:"+MONO+";-fx-text-fill:"+INK+";-fx-opacity:0.8;");
+                mid.getChildren().add(prev);
+            }
+            HBox.setHgrow(mid, Priority.ALWAYS);
+
+            VBox right = new VBox(6);
+            right.setAlignment(Pos.CENTER_RIGHT);
+            if (current) right.getChildren().add(panelChip("current", OKGRN));
+            Label del = mono("✕", 12, DIM);
             del.setCursor(Cursor.HAND);
-            del.setStyle(del.getStyle() + "-fx-padding:2 6;");
             javafx.scene.control.Tooltip.install(del, new javafx.scene.control.Tooltip("Delete this session"));
             del.setOnMouseEntered(e -> del.setTextFill(Color.web(OFFRED)));
             del.setOnMouseExited (e -> del.setTextFill(Color.web(DIM)));
             del.setOnMouseClicked(e -> { e.consume(); deleteSession(id, current); });
-            HBox row = new HBox(8, name, spacer(), del);
-            row.setAlignment(Pos.CENTER_LEFT);
-            body.getChildren().add(row);
+            right.getChildren().add(del);
+
+            HBox card = glassRow(current);
+            card.getChildren().addAll(panelBadge("💬"), mid, spacer(), right);
+            card.setCursor(Cursor.HAND);
+            javafx.scene.control.Tooltip.install(card, new javafx.scene.control.Tooltip(current ? "Current session" : "Click to resume this session"));
+            card.setOnMouseClicked(e -> { e.consume(); if (!current) openSession(id); else dismissHelp(); });
+            body.getChildren().add(card);
         }
         openPanel("VYOM · SESSIONS", dirs.size() + " session" + (dirs.size() == 1 ? "" : "s") + " · click to resume · ✕ to delete · Esc to close", body);
+    }
+
+    /** {title, message-count, last-message preview} for a session folder, read from its transcript. */
+    private static String[] sessionMeta(java.io.File dir){
+        String title = dir.getName(), preview = ""; int count = 0;
+        try {
+            String firstUser = null, last = null;
+            for (String line : java.nio.file.Files.readAllLines(dir.toPath().resolve("transcript.tsv"))){
+                int t = line.indexOf('\t'); if (t <= 0) continue;
+                String who = line.substring(0, t);
+                String text = unescTsv(line.substring(t + 1)).replace('\n', ' ').strip();
+                if (text.isEmpty()) continue;
+                count++;
+                if (firstUser == null && "YASH".equals(who)) firstUser = text;
+                last = ("YASH".equals(who) ? "You: " : "Vyom: ") + text;
+            }
+            if (firstUser != null) title = firstUser;
+            if (last != null) preview = last;
+        } catch (Exception ignored) {}
+        if (title.length() > 46) title = title.substring(0, 44) + "…";
+        if (preview.length() > 72) preview = preview.substring(0, 70) + "…";
+        return new String[]{ title, String.valueOf(count), preview };
     }
 
     /** Delete a saved session (its folder). If it's the one open now, detach so it isn't re-saved. */
@@ -3804,22 +3843,51 @@ public class VyomUI extends Application {
         return o.toString();
     }
 
-    /** PLUGINS panel: list the plugins loaded this run (self-authored, script, jar). */
+    /** PLUGINS panel: cards for every plugin loaded this run (self-authored, script, jar). */
     private void showPlugins(){
         VBox body = new VBox(6);
         java.util.List<String> pl = (vyom != null) ? vyom.plugins() : java.util.List.of();
+        // look up each plugin's live Tool for its description + risk
+        java.util.Map<String, Tool> byName = new java.util.HashMap<>();
+        if (vyom != null) for (Tool t : vyom.tools()) byName.put(t.name(), t);
+
         body.getChildren().add(helpSectionTitle("PLUGINS  (" + pl.size() + " loaded)"));
         if (pl.isEmpty()){
-            body.getChildren().add(helpLine("No plugins loaded. Drop a plugin in the plugins folder, or ask Vyom to make a tool for itself (tool.create)."));
-        } else {
-            for (String p : pl){
-                String kind = "plugin", nm = p;
-                if (p.startsWith("self:")) { kind = "self-authored"; nm = p.substring(5); }
-                else if (p.startsWith("jar:")) { kind = "jar"; nm = p.substring(4); }
-                body.getChildren().add(helpLine("• " + nm + "   (" + kind + ")"));
-            }
+            body.getChildren().add(helpLine("No plugins loaded yet. Drop a plugin in the plugins folder, or just ask Vyom to make a tool for itself — e.g. \"make yourself a tool that…\" (tool.create)."));
+            body.getChildren().add(helpLine("Self-authored tools you create appear here, tagged SELF."));
         }
-        openPanel("VYOM · PLUGINS", pl.size() + " loaded · Esc to close", body);
+        for (String p : pl){
+            String kind = "PLUGIN", glyph = "🧩", nm = p, chipColor = AMBER;
+            if (p.startsWith("self:")) { kind = "SELF"; glyph = "🛠"; nm = p.substring(5); chipColor = OKGRN; }
+            else if (p.startsWith("jar:")) { kind = "JAR"; glyph = "📦"; nm = p.substring(4); chipColor = BRIGHT; }
+
+            Tool t = byName.get(nm);
+            Label name = new Label(nm);
+            name.setStyle("-fx-font-size:12px;-fx-font-family:"+MONO+";-fx-text-fill:"+BRIGHT+";-fx-font-weight:bold;");
+            HBox titleRow = new HBox(8, name, panelChip(kind, chipColor));
+            titleRow.setAlignment(Pos.CENTER_LEFT);
+            VBox mid = new VBox(2, titleRow);
+            String desc = (t != null && t.description() != null) ? t.description() : "a loaded plugin tool";
+            Label d = new Label(desc);
+            d.setWrapText(true); d.setMaxWidth(370);
+            d.setStyle("-fx-font-size:9.5px;-fx-font-family:"+MONO+";-fx-text-fill:"+INK+";-fx-opacity:0.85;");
+            mid.getChildren().add(d);
+            HBox.setHgrow(mid, Priority.ALWAYS);
+
+            HBox card = glassRow(false);
+            card.getChildren().add(panelBadge(glyph));
+            card.getChildren().add(mid);
+            if (t != null){
+                card.getChildren().add(spacer());
+                String rc = t.risk() == Tool.Risk.SAFE ? OKGRN : t.risk() == Tool.Risk.WRITE ? AMBER : OFFRED;
+                Circle dot = new Circle(4); dot.setFill(Color.web(rc)); dot.setEffect(glow(6, 0.7));
+                VBox dotBox = new VBox(dot); dotBox.setAlignment(Pos.CENTER);
+                javafx.scene.control.Tooltip.install(dotBox, new javafx.scene.control.Tooltip(t.risk().toString().toLowerCase()));
+                card.getChildren().add(dotBox);
+            }
+            body.getChildren().add(card);
+        }
+        openPanel("VYOM · PLUGINS", pl.size() + " plugin" + (pl.size() == 1 ? "" : "s") + " loaded · Esc to close", body);
     }
 
     /** COMMANDS section: curated groups of the key voice/text commands Vyom understands. */
@@ -4745,6 +4813,41 @@ public class VyomUI extends Application {
         f.setOnMouseExited (e -> f.setStyle(idle));
         return f;
     }
+    /** a round glyph badge (chat/plugin icon) for the list cards in the Sessions/Plugins panels. */
+    private Label panelBadge(String glyph){
+        Label b = new Label(glyph);
+        b.setAlignment(Pos.CENTER);
+        b.setMinSize(30, 30); b.setPrefSize(30, 30); b.setMaxSize(30, 30);
+        b.setStyle("-fx-font-size:14px;-fx-background-radius:15;-fx-border-radius:15;-fx-border-width:1;"
+            + "-fx-background-color: radial-gradient(center 50% 35%, radius 75%, rgba(240,144,46,0.30), rgba(80,50,26,0.32));"
+            + "-fx-border-color: rgba(255,220,180,0.28);");
+        b.setEffect(glow(8, 0.35));
+        return b;
+    }
+    /** a tiny outlined tag chip (e.g. "SELF-AUTHORED", "CURRENT") in the given accent color. */
+    private Label panelChip(String text, String color){
+        Label c = new Label(text.toUpperCase());
+        c.setStyle("-fx-font-size:8px;-fx-font-family:"+MONO+";-fx-text-fill:"+color+";-fx-padding:2 7;"
+            + "-fx-background-radius:8;-fx-border-radius:8;-fx-border-width:1;-fx-border-color:"+color+";"
+            + "-fx-background-color:rgba(240,144,46,0.06);");
+        return c;
+    }
+    /** a hoverable glass list-row card, used by the Sessions and Plugins panels. */
+    private HBox glassRow(boolean accent){
+        HBox row = new HBox(10);
+        row.setAlignment(Pos.CENTER_LEFT);
+        row.setPadding(new Insets(9, 11, 9, 11));
+        String base = "-fx-background-radius:12;-fx-border-radius:12;-fx-border-width:1;"
+            + "-fx-border-color:" + (accent ? "rgba(240,144,46,0.55)" : "rgba(255,220,180,0.14)") + ";"
+            + "-fx-background-color:" + (accent ? "rgba(240,144,46,0.10)" : "rgba(255,255,255,0.03)") + ";";
+        String hot = "-fx-background-radius:12;-fx-border-radius:12;-fx-border-width:1;"
+            + "-fx-border-color:rgba(240,144,46,0.55);-fx-background-color:rgba(240,144,46,0.14);";
+        row.setStyle(base);
+        row.setOnMouseEntered(e -> row.setStyle(hot));
+        row.setOnMouseExited (e -> row.setStyle(base));
+        return row;
+    }
+
     /** a small rounded (non-circular) pill button for the transcript header (Sessions / Plugins). */
     private Label miniPill(String text){
         Label b = new Label(text);
