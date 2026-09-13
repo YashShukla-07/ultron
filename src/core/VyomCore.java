@@ -231,6 +231,7 @@ public class VyomCore {
         registry.register(new MacTool());                     // defaults / keychain / automator / applescript
         registry.register(new InputTool());                   // computer-use: coordinate mouse/keyboard control
         registry.register(new UiTool());                      // app automation via Accessibility (click/menu/type by name)
+        registry.register(new WhatsAppTool());                // reliable WhatsApp send via its own deep link + Contacts
         registry.register(new TlsTool());                     // TLS cert + VPN inspection
         registry.register(new WebSocketTool());               // persistent WebSocket client
         registry.register(new OAuthTool());                   // OAuth 2.0 token acquisition

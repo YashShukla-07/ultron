@@ -71,6 +71,7 @@ public class Tests {
         screenshot_and_reminders_guards();
         uiTool_automationGuards();
         conversation_exportImportRoundTrip();
+        whatsapp_sendGuardsAndHelpers();
         toolVocab_registeredToolsAreParseable();
         directSteps_exactSyntaxOnly();
         selfTool_safety();
@@ -1643,6 +1644,32 @@ public class Tests {
                 !rem.run(Map.of("op", "add", "text", "pay rent", "due", "next tuesday")).ok());
             check("reminders: unknown op fails", !rem.run(Map.of("op", "snooze")).ok());
         } catch (Exception e) { check("screenshot/reminders: no exception (" + e + ")", false); }
+    }
+
+    // ---- whatsapp: arg guards + pure helpers (phone parse, deep-link build, Contacts script) ----
+    private static void whatsapp_sendGuardsAndHelpers() {
+        WhatsAppTool w = new WhatsAppTool();
+        check("whatsapp: name + WRITE risk (gated)", w.name().equals("whatsapp") && w.risk() == Tool.Risk.WRITE);
+        check("whatsapp: needs 'to'", !w.run(Map.of("op", "send", "text", "hi")).ok());
+        check("whatsapp: needs 'text'", !w.run(Map.of("op", "send", "to", "Yash")).ok());
+        check("whatsapp: unknown op fails", !w.run(Map.of("op", "call", "to", "Yash", "text", "hi")).ok());
+
+        // number detection
+        check("whatsapp: a real number is detected", WhatsAppTool.looksLikeNumber("+91 98765 43210"));
+        check("whatsapp: a name is not a number", !WhatsAppTool.looksLikeNumber("Yash Boss"));
+        check("whatsapp: too-few digits is not a number", !WhatsAppTool.looksLikeNumber("12345"));
+        check("whatsapp: normalizePhone keeps digits only", "919876543210".equals(WhatsAppTool.normalizePhone("+91 98765-43210")));
+
+        // deep-link build: spaces as %20, phone carried, text encoded
+        String url = WhatsAppTool.buildUrl("919876543210", "hi there & bye");
+        check("whatsapp: url has phone", url.startsWith("whatsapp://send?phone=919876543210&text="));
+        check("whatsapp: url encodes spaces as %20 (not +)", url.contains("hi%20there") && !url.contains("+"));
+        check("whatsapp: url encodes special chars", url.contains("%26"));   // '&' -> %26, not a param break
+
+        // Contacts lookup script is well-formed + injection-safe
+        String cs = WhatsAppTool.contactsScript("Yash \"boss\"");
+        check("whatsapp: contacts script queries Contacts", cs.contains("tell application \"Contacts\""));
+        check("whatsapp: contacts name is escaped", cs.contains("Yash \\\"boss\\\""));
     }
 
     // ---- Conversation export/import: a session's context survives save + resume ----
