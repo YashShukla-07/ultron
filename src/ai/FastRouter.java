@@ -83,6 +83,17 @@ public final class FastRouter {
         List<Step> wr = webUrlPlan(g, goalRaw);
         if (wr != null) return wr;
 
+        // ---- "send <msg> to <name> on whatsapp" -> the dedicated whatsapp tool, deterministically, so the
+        //      planner can't wander into a cliclick/ui flow that needs an uninstalled utility. ----
+        if (g.contains("whatsapp") || g.contains("whatsap")) {
+            String[] wa = WhatsAppTool.parseGoal(goalRaw);
+            if (wa != null) {
+                Map<String, Object> a = new LinkedHashMap<>();
+                a.put("op", "send"); a.put("to", wa[0]); a.put("text", wa[1]);
+                List<Step> s = new ArrayList<>(); s.add(new Step("whatsapp", a)); return s;
+            }
+        }
+
         // ---- "lab portal <ssid>" -> run the SAFE captive-portal lab on Kali in a live console ----
         if (g.startsWith("lab portal") || g.startsWith("portal ") || g.startsWith("captive portal")) {
             String rest = goalRaw.strip().replaceFirst("(?i)^(lab portal|captive portal|portal)\\s*", "").strip();

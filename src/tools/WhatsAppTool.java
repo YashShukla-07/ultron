@@ -179,6 +179,61 @@ public class WhatsAppTool implements Tool {
              + "return outp";
     }
 
+    /**
+     * Parse a natural WhatsApp request into {recipient, message}, or null if it isn't clearly one. Used by
+     * FastRouter to route straight to this tool (so the planner can't wander off into a cliclick/ui flow).
+     * Handles "send <msg> to <name> on whatsapp", "whatsapp <name> saying <msg>", "message <name> on whatsapp: <msg>".
+     */
+    static String[] parseGoal(String goal) {
+        if (goal == null) return null;
+        String g = goal.trim();
+        String lo = g.toLowerCase();
+        if (!lo.contains("whatsapp") && !lo.contains("whatsap") && !lo.matches(".*\\bwa\\b.*")) return null;
+
+        String name = null, text = null;
+
+        java.util.regex.Matcher mA = java.util.regex.Pattern.compile(
+            "(?i)\\b(?:send|text|msg|message|shoot|drop|ping)\\s+(.+?)\\s+to\\s+(.+?)"
+          + "(?:\\s+(?:on|via|through|in|using)\\s+whats?app?\\b.*)?$").matcher(g);
+        if (mA.find()) { text = mA.group(1); name = mA.group(2); }
+
+        // an explicit "saying …" / ": …" body always wins for the message
+        java.util.regex.Matcher mSay = java.util.regex.Pattern.compile(
+            "(?i)(?:\\bsaying\\b|\\bsays\\b|:|\\bthat says\\b)\\s*(.+)$").matcher(g);
+        if (mSay.find()) { String s = mSay.group(1).trim(); if (!s.isEmpty()) text = s; }
+
+        if (name == null) {   // "whatsapp <name> [on whatsapp] [saying <msg>]"
+            java.util.regex.Matcher mB = java.util.regex.Pattern.compile(
+                "(?i)\\b(?:whats?app?|wa|message|msg|text)\\s+(.+?)(?:\\s+(?:on|via)\\s+whats?app?)?"
+              + "(?:\\s*(?:saying|says|:|-)\\s+(.+))?$").matcher(g);
+            if (mB.find()) {
+                name = mB.group(1);
+                if (mB.group(2) != null && !mB.group(2).trim().isEmpty()) text = mB.group(2).trim();
+            }
+        }
+        if (name == null || text == null) return null;
+        name = cleanRecipient(name);
+        text = cleanMessage(text);
+        return (name.isEmpty() || text.isEmpty()) ? null : new String[]{ name, text };
+    }
+
+    private static String cleanRecipient(String s) {
+        s = s.trim();
+        s = s.replaceAll("(?i)\\s+(?:on|via|through|in|using)\\s+whats?app?.*$", "");
+        s = s.replaceAll("(?i)\\s+(?:saying|says|that says|:|-).*$", "");
+        s = s.replaceAll("^[\"'“”]+|[\"'“”.,!?]+$", "").trim();
+        return s;
+    }
+
+    private static String cleanMessage(String s) {
+        s = s.trim();
+        s = s.replaceAll("(?i)\\s+(?:on|via|through|in|using)\\s+whats?app?.*$", "");
+        s = s.replaceAll("(?i)^(?:a|an|the|message|msg|text|saying|says)\\s+", "");
+        s = s.replaceAll("(?i)\\s+(?:message|msg)$", "");
+        s = s.replaceAll("^[\"'“”]+|[\"'“”]+$", "").trim();
+        return s;
+    }
+
     /** parse the "name\tphone" lines from {@link #contactsScript} into {name, phone} pairs (max 12). */
     static java.util.List<String[]> parseMatches(String out) {
         java.util.List<String[]> list = new java.util.ArrayList<>();

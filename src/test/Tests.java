@@ -1677,6 +1677,22 @@ public class Tests {
         check("whatsapp: parses two contact matches", ms.size() == 2 && ms.get(0)[0].equals("Yash Shukla"));
         check("whatsapp: blank match list is empty", WhatsAppTool.parseMatches("").isEmpty());
 
+        // natural-language goal parsing -> {recipient, message} (this is what FastRouter routes on)
+        check("whatsapp: 'send hello to yash on whatsapp'",
+            eqPair(WhatsAppTool.parseGoal("send hello to yash on whatsapp"), "yash", "hello"));
+        check("whatsapp: strips filler 'message'",
+            eqPair(WhatsAppTool.parseGoal("send hello message to yash on whatsapp"), "yash", "hello"));
+        check("whatsapp: 'whatsapp yash saying hello'",
+            eqPair(WhatsAppTool.parseGoal("whatsapp yash saying hello"), "yash", "hello"));
+        check("whatsapp: 'message Yash Shukla on whatsapp: hi there'",
+            eqPair(WhatsAppTool.parseGoal("message Yash Shukla on whatsapp: hi there"), "Yash Shukla", "hi there"));
+        check("whatsapp: a non-whatsapp goal is not parsed", WhatsAppTool.parseGoal("what's the weather") == null);
+        // and FastRouter routes it straight to the whatsapp tool (not a cliclick/ui flow)
+        List<Step> waPlan = FastRouter.fastPlan("send hello to yash on whatsapp");
+        check("whatsapp: FastRouter routes to the whatsapp tool",
+            waPlan != null && waPlan.size() == 1 && waPlan.get(0).tool().equals("whatsapp")
+            && "yash".equals(waPlan.get(0).args().get("to")) && "hello".equals(waPlan.get(0).args().get("text")));
+
         // headless send: presses Send via AXPress, never activates WhatsApp; then hides it
         String ax = WhatsAppTool.axSendScript();
         check("whatsapp: send uses AXPress (no keystroke/activate)",
@@ -2059,6 +2075,9 @@ public class Tests {
         }
     }
 
+    private static boolean eqPair(String[] p, String a, String b) {
+        return p != null && p.length == 2 && a.equals(p[0]) && b.equals(p[1]);
+    }
     private static String tool(List<Step> p) { return (p == null || p.isEmpty()) ? "" : p.get(0).tool(); }
     private static boolean firstIs(List<Step> p, String t, String k, String v) {
         return p != null && !p.isEmpty() && p.get(0).tool().equals(t) && v.equals(p.get(0).args().get(k));
