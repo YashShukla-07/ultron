@@ -44,19 +44,28 @@ public class WhatsAppTool implements Tool {
 
         // 1. resolve the recipient to a phone number
         String phone;
+        String resolvedName = to;
         if (looksLikeNumber(to)) {
             phone = normalizePhone(to);
         } else {
             ToolResult r = Osa.run(contactsScript(to), 15);
-            if (!r.ok()) return permMap(r, "Contacts");
-            String out = r.output() == null ? "" : r.output().strip();
-            if (out.equals("NOTFOUND"))
-                return ToolResult.fail("No contact matching \"" + to + "\" in Contacts. Tell me the phone number "
-                        + "(with country code) and I'll send it.");
-            if (out.equals("NOPHONE"))
-                return ToolResult.fail("\"" + to + "\" is in Contacts but has no phone number saved. Give me the "
-                        + "number (with country code) and I'll send it.");
-            phone = normalizePhone(out);
+            if (!r.ok()) return contactsPermMap(r);
+            List<String[]> matches = parseMatches(r.output());   // each: {name, phone}
+            if (matches.isEmpty())
+                return ToolResult.fail("No contact matching \"" + to + "\" with a phone number in Contacts. Tell me "
+                        + "the number (with country code) and I'll send it.");
+            if (matches.size() == 1) {
+                resolvedName = matches.get(0)[0];
+                phone = normalizePhone(matches.get(0)[1]);
+            } else {
+                // Siri-style: several people match - list them so the user can pick one, instead of failing.
+                StringBuilder sb = new StringBuilder("Found " + matches.size() + " contacts matching \"" + to + "\":\n");
+                int i = 1;
+                for (String[] m : matches) sb.append(i++).append(". ").append(m[0]).append(" — ").append(m[1]).append("\n");
+                sb.append("Which one? Reply \"send to <full name>\" (or paste the number), and I'll send \"")
+                  .append(text).append("\".");
+                return ToolResult.ok(sb.toString());
+            }
         }
         if (phone == null || phone.length() < 7)
             return ToolResult.fail("that doesn't look like a valid phone number - include the country code.");
@@ -67,7 +76,7 @@ public class WhatsAppTool implements Tool {
             return ToolResult.fail("couldn't open WhatsApp (is WhatsApp Desktop installed?): " + open.error());
 
         if (!doSend)
-            return ToolResult.ok("Loaded the chat with " + to + " in the background and pre-filled \"" + text
+            return ToolResult.ok("Loaded the chat with " + resolvedName + " in the background and pre-filled \"" + text
                     + "\" (WhatsApp not brought to the front). Not sent yet.");
 
         // 3. send WITHOUT bringing WhatsApp forward: press its Send button via Accessibility (AXPress works on a
@@ -76,13 +85,13 @@ public class WhatsAppTool implements Tool {
         ToolResult send = Osa.run(axSendScript(), 15);
         if (send.ok()) {
             Osa.run(hideScript(), 6);   // best-effort: keep it out of sight
-            return ToolResult.ok("Sent \"" + text + "\" to " + to + " on WhatsApp - in the background.");
+            return ToolResult.ok("Sent \"" + text + "\" to " + resolvedName + " on WhatsApp - in the background.");
         }
         // headless send didn't work (WhatsApp often doesn't expose a scriptable Send button). Be honest rather
         // than silently yanking the window to the front, which is exactly what the user asked us not to do.
         ToolResult mapped = permMap(send, "WhatsApp");
         if (mapped.error() != null && mapped.error().contains("Accessibility permission")) return mapped;
-        return ToolResult.fail("I loaded the chat with " + to + " in the background and pre-filled \"" + text
+        return ToolResult.fail("I loaded the chat with " + resolvedName + " in the background and pre-filled \"" + text
                 + "\", but couldn't press Send without bringing WhatsApp to the front - it doesn't expose a "
                 + "scriptable Send button. The message is ready in WhatsApp for you to hit Enter. (A truly "
                 + "windowless WhatsApp send isn't possible from the desktop app; ask me about the API route if "
@@ -155,14 +164,42 @@ public class WhatsAppTool implements Tool {
         return "whatsapp://send?phone=" + phoneDigits + "&text=" + enc;
     }
 
-    /** AppleScript that returns the first phone of the first Contacts person matching {@code name}, or a marker. */
+    /** AppleScript listing EVERY Contacts person matching {@code name} that has a phone, one "name\tphone" per
+     *  line (first phone each). Empty output = no match / no numbers. Lets the caller offer a pick when >1. */
     static String contactsScript(String name) {
-        return "tell application \"Contacts\"\n"
+        return "set outp to \"\"\n"
+             + "tell application \"Contacts\"\n"
              + "set ppl to (every person whose name contains " + Osa.quote(name) + ")\n"
-             + "if ppl is {} then return \"NOTFOUND\"\n"
-             + "set p to item 1 of ppl\n"
-             + "if (count of phones of p) is 0 then return \"NOPHONE\"\n"
-             + "return value of item 1 of phones of p\n"
-             + "end tell";
+             + "repeat with p in ppl\n"
+             + "if (count of phones of p) > 0 then\n"
+             + "set outp to outp & (name of p) & tab & (value of item 1 of phones of p) & linefeed\n"
+             + "end if\n"
+             + "end repeat\n"
+             + "end tell\n"
+             + "return outp";
+    }
+
+    /** parse the "name\tphone" lines from {@link #contactsScript} into {name, phone} pairs (max 12). */
+    static java.util.List<String[]> parseMatches(String out) {
+        java.util.List<String[]> list = new java.util.ArrayList<>();
+        if (out == null) return list;
+        for (String line : out.split("\n")) {
+            int t = line.indexOf('\t');
+            if (t <= 0) continue;
+            String nm = line.substring(0, t).strip();
+            String ph = line.substring(t + 1).strip();
+            if (!nm.isEmpty() && !ph.isEmpty()) list.add(new String[]{ nm, ph });
+            if (list.size() >= 12) break;
+        }
+        return list;
+    }
+
+    /** Map a Contacts-access failure to the actionable permission message. */
+    private static ToolResult contactsPermMap(ToolResult r) {
+        String e = r.error() == null ? "" : r.error().toLowerCase();
+        if (e.contains("not authorized") || e.contains("not allowed") || e.contains("access") || e.contains("-1743"))
+            return ToolResult.fail("Vyom needs permission to read Contacts. Grant it in System Settings > Privacy & "
+                + "Security > Contacts (enable Vyom), then try again - or just give me the number with country code.");
+        return r;
     }
 }

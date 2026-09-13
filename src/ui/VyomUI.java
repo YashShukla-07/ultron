@@ -808,32 +808,41 @@ public class VyomUI extends Application {
      * thread; shows a modal dialog on the FX thread and blocks until the user
      * chooses. Replaces the terminal's stdin y/n prompt (which the GUI lacks).
      */
-    private boolean requestApproval(Tool tool, Step step){
+    private Gate.Decision requestApproval(Tool tool, Step step){
         // image generation isn't gated up front - we generate, show it, then ask
         // whether to SAVE it (see askSaveImage). So allow the generate step to run.
-        if (tool.name().equals("image.generate")) return true;
-        java.util.concurrent.CompletableFuture<Boolean> f = new java.util.concurrent.CompletableFuture<>();
+        if (tool.name().equals("image.generate")) return Gate.Decision.ALLOW_ONCE;
+        java.util.concurrent.CompletableFuture<Gate.Decision> f = new java.util.concurrent.CompletableFuture<>();
         // INLINE approval, in the transcript (no popup). Still an explicit per-action confirm - the engine
-        // thread blocks on f.get() until you click Allow/Deny, exactly like the old modal.
+        // thread blocks on f.get() until you choose. "Always" (WRITE tools only) stops it asking next time.
         Platform.runLater(() -> {
             log("approval needed: " + tool.name() + " [" + tool.risk() + "]");
             if (work != null) work.note("Waiting for your approval — " + tool.name() + "…");
             Label q = mono("Allow  " + tool.name() + "  [" + tool.risk() + "] ?", 11, INK);
             Label detail = mono(String.valueOf(step.args()), 9, DIM);
             detail.setWrapText(true); detail.setMaxWidth(360);
-            Button allow = pillButton("Allow");
+            Button allow = pillButton("Allow once");
             Button deny  = pillButton("Deny");
-            HBox btns = new HBox(8, allow, deny); btns.setAlignment(Pos.CENTER_LEFT);
-            VBox box = new VBox(6, q, detail, btns);
+            boolean canAlways = tool.risk() == Tool.Risk.WRITE;   // DANGEROUS always re-asks (see Gate)
+            Button always = canAlways ? pillButton("Always allow") : null;
+            HBox btns = new HBox(8, allow);
+            if (always != null) btns.getChildren().add(always);
+            btns.getChildren().add(deny);
+            btns.setAlignment(Pos.CENTER_LEFT);
+            Label hint = canAlways
+                ? mono("“Always allow” stops asking for " + tool.name() + " (manage it in the ? panel)", 8, DIM)
+                : mono("high-risk — asked every time", 8, DIM);
+            VBox box = new VBox(6, q, detail, btns, hint);
             box.setPadding(new Insets(10));
             box.setStyle(cardStyle());
             HBox rowc = new HBox(box); rowc.setAlignment(Pos.CENTER_LEFT);
             chat.getChildren().add(rowc); fadeIn(rowc);
             if (chatScroll != null) Platform.runLater(() -> chatScroll.setVvalue(1.0));
-            allow.setOnAction(e -> { chat.getChildren().remove(rowc); log("approved: " + tool.name()); f.complete(true); });
-            deny.setOnAction(e  -> { chat.getChildren().remove(rowc); log("denied: " + tool.name());  f.complete(false); });
+            allow.setOnAction(e -> { chat.getChildren().remove(rowc); log("approved: " + tool.name()); f.complete(Gate.Decision.ALLOW_ONCE); });
+            deny.setOnAction(e  -> { chat.getChildren().remove(rowc); log("denied: " + tool.name());  f.complete(Gate.Decision.DENY); });
+            if (always != null) always.setOnAction(e -> { chat.getChildren().remove(rowc); log("always allow: " + tool.name()); f.complete(Gate.Decision.ALLOW_ALWAYS); });
         });
-        try { return f.get(); } catch (Exception e){ return false; }
+        try { return f.get(); } catch (Exception e){ return Gate.Decision.DENY; }
     }
 
     /** thin amber, HUD-matching scroll bars (no white track/arrows), as an inline stylesheet. */
@@ -3573,6 +3582,8 @@ public class VyomUI extends Application {
         if (helpPanel != null) { dismissHelp(); return; }   // '?' toggles
         VBox body = new VBox(14);
         body.getChildren().add(helpCommandsSection());
+        Node auto = helpAutoApprovedSection();
+        if (auto != null) body.getChildren().add(auto);
         body.getChildren().add(helpAllToolsSection());
         body.getChildren().add(helpServersSection());
         openPanel("VYOM · HELP", "commands · tools · servers · click ✕ or press Esc to close", body);
@@ -3917,6 +3928,31 @@ public class VyomUI extends Application {
         for (String[] g : groups){
             box.getChildren().add(helpSubhead(g[0]));
             for (int i = 1; i < g.length; i++) box.getChildren().add(helpLine(g[i]));
+        }
+        return box;
+    }
+
+    /** AUTO-APPROVED section: tools the user chose "always allow" for, each with a ✕ to start asking again.
+     *  Returns null when there are none (so the section is hidden). */
+    private Node helpAutoApprovedSection(){
+        java.util.Set<String> allowed = (vyom != null) ? vyom.alwaysAllowedTools() : java.util.Set.of();
+        if (allowed.isEmpty()) return null;
+        VBox box = new VBox(6);
+        box.getChildren().add(helpSectionTitle("AUTO-APPROVED  (won't ask before running)"));
+        java.util.List<String> names = new java.util.ArrayList<>(allowed);
+        java.util.Collections.sort(names);
+        for (String n : names){
+            Label name = mono("  " + n, 11, INK);
+            HBox.setHgrow(name, Priority.ALWAYS);
+            Label revoke = mono("ask again ✕", 9, DIM);
+            revoke.setCursor(Cursor.HAND);
+            revoke.setOnMouseEntered(e -> revoke.setTextFill(Color.web(OFFRED)));
+            revoke.setOnMouseExited (e -> revoke.setTextFill(Color.web(DIM)));
+            revoke.setOnMouseClicked(e -> { e.consume(); if (vyom != null) vyom.revokeAlways(n); log("will ask again for: " + n);
+                Platform.runLater(() -> { dismissHelp(); showHelp(); }); });
+            HBox row = new HBox(8, name, spacer(), revoke);
+            row.setAlignment(Pos.CENTER_LEFT);
+            box.getChildren().add(row);
         }
         return box;
     }

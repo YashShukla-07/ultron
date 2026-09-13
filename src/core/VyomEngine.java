@@ -57,6 +57,12 @@ public class VyomEngine {
     /** Route approval prompts for risky tools to a custom handler (e.g. a GUI dialog). */
     public void setApprover(Gate.Approver a) { core.gate.setApprover(a); }
 
+    /** tools the user chose to "always allow" (for the HUD to show/manage). */
+    public java.util.Set<String> alwaysAllowedTools() { return core.gate.alwaysAllowed(); }
+
+    /** revoke an "always allow" grant so that tool is confirmed again. */
+    public void revokeAlways(String toolName) { core.gate.revokeAlways(toolName); }
+
     /**
      * Grant read access to a file the user explicitly attached (via the + picker or drag-drop).
      * Picking a file is consent to read it, so its folder is added to the sandbox - otherwise a

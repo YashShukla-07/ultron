@@ -72,6 +72,7 @@ public class Tests {
         uiTool_automationGuards();
         conversation_exportImportRoundTrip();
         whatsapp_sendGuardsAndHelpers();
+        gate_alwaysAllowWriteOnly();
         toolVocab_registeredToolsAreParseable();
         directSteps_exactSyntaxOnly();
         selfTool_safety();
@@ -1671,12 +1672,56 @@ public class Tests {
         check("whatsapp: contacts script queries Contacts", cs.contains("tell application \"Contacts\""));
         check("whatsapp: contacts name is escaped", cs.contains("Yash \\\"boss\\\""));
 
+        // multi-match parse: "name\tphone" lines -> pairs (for the pick-a-contact list)
+        java.util.List<String[]> ms = WhatsAppTool.parseMatches("Yash Shukla\t+91 98765 43210\nYash Kumar\t+91 90000 11111\n");
+        check("whatsapp: parses two contact matches", ms.size() == 2 && ms.get(0)[0].equals("Yash Shukla"));
+        check("whatsapp: blank match list is empty", WhatsAppTool.parseMatches("").isEmpty());
+
         // headless send: presses Send via AXPress, never activates WhatsApp; then hides it
         String ax = WhatsAppTool.axSendScript();
         check("whatsapp: send uses AXPress (no keystroke/activate)",
             ax.contains("perform action \"AXPress\"") && !ax.contains("activate") && !ax.contains("keystroke"));
         check("whatsapp: send looks for a Send button", ax.contains("Send"));
         check("whatsapp: hide script hides the process", WhatsAppTool.hideScript().contains("set visible of process \"WhatsApp\" to false"));
+    }
+
+    // ---- Gate "always allow": WRITE tools can be remembered (persisted); DANGEROUS always re-asks ----
+    private static void gate_alwaysAllowWriteOnly() {
+        try {
+            java.nio.file.Path f = java.nio.file.Files.createTempFile("vyom-allow", ".txt");
+            int[] calls = {0};
+            Gate g = new Gate(new java.util.Scanner(""), f);
+            g.setApprover((t, s) -> { calls[0]++; return Gate.Decision.ALLOW_ALWAYS; });
+            Tool wtool = simpleTool("wtool", Tool.Risk.WRITE);
+            Step st = new Step("wtool", java.util.Map.of());
+            check("gate: WRITE allow-always approves", g.approve(wtool, st));
+            check("gate: not asked again after 'always'", g.approve(wtool, st) && calls[0] == 1);
+            check("gate: 'always' persisted", g.alwaysAllowed().contains("wtool"));
+
+            Gate g2 = new Gate(new java.util.Scanner(""), f);       // reload from the same file
+            g2.setApprover((t, s) -> Gate.Decision.DENY);
+            check("gate: persists across restart", g2.approve(wtool, st));
+            g2.revokeAlways("wtool");
+            check("gate: revoke makes it ask again (and deny sticks)", !g2.approve(wtool, st));
+
+            int[] dcalls = {0};
+            Gate g3 = new Gate(new java.util.Scanner(""), java.nio.file.Files.createTempFile("vyom-allow2", ".txt"));
+            g3.setApprover((t, s) -> { dcalls[0]++; return Gate.Decision.ALLOW_ALWAYS; });
+            Tool dtool = simpleTool("dtool", Tool.Risk.DANGEROUS);
+            g3.approve(dtool, new Step("dtool", java.util.Map.of()));
+            g3.approve(dtool, new Step("dtool", java.util.Map.of()));
+            check("gate: DANGEROUS re-asks even with 'always'", dcalls[0] == 2 && !g3.alwaysAllowed().contains("dtool"));
+            check("gate: SAFE never asks", g3.approve(simpleTool("s", Tool.Risk.SAFE), new Step("s", java.util.Map.of())) && dcalls[0] == 2);
+        } catch (Exception e) { check("gate: no exception (" + e + ")", false); }
+    }
+    private static Tool simpleTool(String nm, Tool.Risk risk) {
+        return new Tool() {
+            public String name() { return nm; }
+            public String description() { return "d"; }
+            public Tool.Risk risk() { return risk; }
+            public java.util.List<String> argNames() { return java.util.List.of(); }
+            public ToolResult run(java.util.Map<String, Object> a) { return ToolResult.ok(""); }
+        };
     }
 
     // ---- Conversation export/import: a session's context survives save + resume ----
