@@ -20,9 +20,9 @@ public class WhatsAppTool implements Tool {
 
     public String name() { return "whatsapp"; }
     public String description() {
-        return "Send a WhatsApp message. Args: op=send, to=<contact name OR phone number>, text=<message>, "
-             + "optional send=false to only pre-fill the chat (default sends). Resolves a name via Contacts; "
-             + "pass a full number (with country code) if the name isn't saved. Briefly foregrounds WhatsApp.";
+        return "Send a WhatsApp message in the background (does not bring WhatsApp to the front). Args: op=send, "
+             + "to=<contact name OR phone number>, text=<message>, optional send=false to only pre-fill. Resolves "
+             + "a name via Contacts; pass a full number (with country code) if the name isn't saved.";
     }
     public List<String> argNames() { return List.of("op", "to", "text", "send"); }
     public List<String> requiredArgs() { return List.of("to", "text"); }
@@ -61,26 +61,63 @@ public class WhatsAppTool implements Tool {
         if (phone == null || phone.length() < 7)
             return ToolResult.fail("that doesn't look like a valid phone number - include the country code.");
 
-        // 2. open the exact chat with the message pre-filled (WhatsApp's own deep link)
-        ToolResult open = Proc.run(List.of("open", buildUrl(phone, text)), 12);
+        // 2. open the exact chat with the message pre-filled, in the BACKGROUND (open -g = don't foreground).
+        ToolResult open = Proc.run(List.of("open", "-g", buildUrl(phone, text)), 12);
         if (!open.ok())
             return ToolResult.fail("couldn't open WhatsApp (is WhatsApp Desktop installed?): " + open.error());
 
         if (!doSend)
-            return ToolResult.ok("Opened the chat with " + to + " and pre-filled \"" + text + "\" - press Enter in "
-                    + "WhatsApp to send.");
+            return ToolResult.ok("Loaded the chat with " + to + " in the background and pre-filled \"" + text
+                    + "\" (WhatsApp not brought to the front). Not sent yet.");
 
-        // 3. give WhatsApp a moment to load the chat, then press Return to send
-        ToolResult send = Osa.run(
-            "tell application \"WhatsApp\" to activate\ndelay 2.5\n"
-          + "tell application \"System Events\" to key code 36", 12);   // key code 36 = Return
-        if (!send.ok()) {
-            ToolResult mapped = permMap(send, "WhatsApp");
-            return ToolResult.fail("Pre-filled the message to " + to + ", but couldn't press Send: "
-                    + (mapped.error() == null ? "unknown error" : mapped.error())
-                    + " You can press Enter in WhatsApp to send it.");
+        // 3. send WITHOUT bringing WhatsApp forward: press its Send button via Accessibility (AXPress works on a
+        //    non-frontmost window), then hide the app so no window lingers. This is the only headless route -
+        //    WhatsApp has no keystroke-free/scriptable send otherwise.
+        ToolResult send = Osa.run(axSendScript(), 15);
+        if (send.ok()) {
+            Osa.run(hideScript(), 6);   // best-effort: keep it out of sight
+            return ToolResult.ok("Sent \"" + text + "\" to " + to + " on WhatsApp - in the background.");
         }
-        return ToolResult.ok("Sent \"" + text + "\" to " + to + " on WhatsApp.");
+        // headless send didn't work (WhatsApp often doesn't expose a scriptable Send button). Be honest rather
+        // than silently yanking the window to the front, which is exactly what the user asked us not to do.
+        ToolResult mapped = permMap(send, "WhatsApp");
+        if (mapped.error() != null && mapped.error().contains("Accessibility permission")) return mapped;
+        return ToolResult.fail("I loaded the chat with " + to + " in the background and pre-filled \"" + text
+                + "\", but couldn't press Send without bringing WhatsApp to the front - it doesn't expose a "
+                + "scriptable Send button. The message is ready in WhatsApp for you to hit Enter. (A truly "
+                + "windowless WhatsApp send isn't possible from the desktop app; ask me about the API route if "
+                + "you need it fully hands-off.)");
+    }
+
+    /** Press WhatsApp's Send button via Accessibility WITHOUT activating the app (headless). */
+    static String axSendScript() {
+        return "delay 2.5\n"
+             + "tell application \"System Events\"\n"
+             + "tell process \"WhatsApp\"\n"
+             + "set didSend to false\n"
+             + "repeat with b in (entire contents of front window)\n"
+             + "try\n"
+             + "if (role of b is \"AXButton\") then\n"
+             + "set d to \"\"\n"
+             + "try\n set d to (description of b as text)\n end try\n"
+             + "if d is \"\" then\n try\n set d to (title of b as text)\n end try\n end if\n"
+             + "if d contains \"Send\" or d contains \"send\" then\n"
+             + "perform action \"AXPress\" of b\n"
+             + "set didSend to true\n"
+             + "exit repeat\n"
+             + "end if\n"
+             + "end if\n"
+             + "end try\n"
+             + "end repeat\n"
+             + "if not didSend then error \"no scriptable Send button\"\n"
+             + "return \"sent\"\n"
+             + "end tell\n"
+             + "end tell";
+    }
+
+    /** Hide WhatsApp (equivalent of Cmd-H) so its window doesn't linger after a background send. */
+    static String hideScript() {
+        return "tell application \"System Events\" to set visible of process \"WhatsApp\" to false";
     }
 
     /** Map a raw osascript failure to the actionable Accessibility-permission message where that's the cause. */

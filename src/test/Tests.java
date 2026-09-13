@@ -1670,6 +1670,13 @@ public class Tests {
         String cs = WhatsAppTool.contactsScript("Yash \"boss\"");
         check("whatsapp: contacts script queries Contacts", cs.contains("tell application \"Contacts\""));
         check("whatsapp: contacts name is escaped", cs.contains("Yash \\\"boss\\\""));
+
+        // headless send: presses Send via AXPress, never activates WhatsApp; then hides it
+        String ax = WhatsAppTool.axSendScript();
+        check("whatsapp: send uses AXPress (no keystroke/activate)",
+            ax.contains("perform action \"AXPress\"") && !ax.contains("activate") && !ax.contains("keystroke"));
+        check("whatsapp: send looks for a Send button", ax.contains("Send"));
+        check("whatsapp: hide script hides the process", WhatsAppTool.hideScript().contains("set visible of process \"WhatsApp\" to false"));
     }
 
     // ---- Conversation export/import: a session's context survives save + resume ----
