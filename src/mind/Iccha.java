@@ -45,9 +45,22 @@ public class Iccha {
      * question, still never acted on. 'habits' is Habits#detect output (may be empty); null-safe.
      */
     public static String offer(String lastTool, String lastOutput, List<String> habits, boolean turnSucceeded) {
+        return offer(lastTool, lastOutput, habits, turnSucceeded, null);
+    }
+
+    /**
+     * As above, but also given the CURRENT user message so a habit is never leaned on at the wrong moment: a
+     * bare greeting/acknowledgement ("hello", "ok") gets a plain reply, not a "you often …" offer bolted on.
+     * The grounded (last-result) offer is unaffected - it still fires after a real action regardless.
+     */
+    public static String offer(String lastTool, String lastOutput, List<String> habits,
+                               boolean turnSucceeded, String currentGoal) {
         String grounded = offer(lastTool, lastOutput);
         if (grounded != null) return grounded;
         if (!turnSucceeded || habits == null || habits.isEmpty()) return null;
+        // Don't lean a habit onto a trivial turn: after "hello"/"ok"/"thanks" a "you often …" offer reads as a
+        // non-sequitur (the exact bug where a plain greeting got an offer to open an old screenshot).
+        if (currentGoal != null && Habits.trivial(currentGoal)) return null;
         // a single habit-grounded offer: lean on the strongest recurring thing, phrased as a wish, not a claim.
         // Habits.detect returns "User often <goal> (Nx…)" - peel BOTH the "User often " prefix and the "(count)"
         // suffix down to the bare goal, so we say "You often <goal>", never "You often User often <goal>".
@@ -59,6 +72,9 @@ public class Iccha {
         what = what.strip();
         // don't offer to repeat a greeting/acknowledgement/filler - "you often hii, want me to?" is nonsense.
         if (what.isEmpty() || Habits.trivial(what)) return null;
+        // never surface a path or an attachment-augmented one-off as a habit (noise + a privacy leak); such a
+        // "habit" is not a durable intent, and Habits.record now filters these out at the source anyway.
+        if (what.contains("/") || what.contains("attached file")) return null;
         // conscience vet: his own initiative must sit right with who he is - never lean forward into something
         // that cuts against his values (Dharma is the gate on his WILL, exactly as it is on his actions).
         if (Dharma.conflicts(what)) return null;

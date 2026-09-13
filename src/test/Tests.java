@@ -227,6 +227,21 @@ public class Tests {
                 Iccha.offer("clock.now", "12:00", java.util.List.of("User often hii (9x)"), true) == null);
         check("iccha: never offers to repeat an acknowledgement habit",
                 Iccha.offer("clock.now", "12:00", java.util.List.of("User often no (4x)"), true) == null);
+        // the reported bug: a plain "hello" turn must NOT get a habit offer bolted on.
+        check("iccha: no habit offer when the CURRENT message is a greeting",
+                Iccha.offer("ask", "Hey!", java.util.List.of("User often play lofi (3x)"), true, "hello") == null);
+        check("iccha: a substantive current message still gets the habit offer",
+                Iccha.offer("ask", "done", java.util.List.of("User often play lofi (3x)"), true, "what's the weather") != null);
+        // a habit carrying a file path (or the attachment marker) is never surfaced verbatim.
+        check("iccha: never surfaces a path/attachment habit",
+                Iccha.offer("ask", "ok", java.util.List.of("User often open the attached file. attached file: - /Users/y/x.png (3x)"), true, "play something") == null);
+        // Habits.record now filters those at the source, too.
+        try {
+            Habits hb = new Habits(java.nio.file.Files.createTempFile("vyom-habits-iccha", ".txt"));
+            hb.record("open the attached file and tell me what's in it. attached file: - /Users/y/desktop/shot.png");
+            hb.record("read /Users/y/notes.txt");
+            check("habits: attachment/path goals are not recorded", hb.detect(1, 1).isEmpty());
+        } catch (Exception e) { check("habits: attachment/path filter (no exception)", false); }
     }
 
     // ---- Smriti (episodic memory): a time-indexed autobiography, recalled by recency or relevance ----

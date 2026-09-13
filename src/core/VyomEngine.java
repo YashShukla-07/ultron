@@ -430,7 +430,7 @@ public class VyomEngine {
             // next step and OFFERS it, phrased as a question. He never acts on it; Yash's yes is what runs it.
             // Don't tack the SAME offer on two turns running - a line that repeats every reply reads as a bug,
             // not initiative. A turn with no offer breaks the streak, so a genuine habit can resurface later.
-            String offer = icchaOffer(ctx, lastOutput);
+            String offer = icchaOffer(ctx, lastOutput, goal);
             if (offer != null && !lastOutput.isBlank() && !offer.equals(lastIcchaOffer))
                 lastOutput = lastOutput + "\n\n" + offer;
             lastIcchaOffer = offer == null ? "" : offer;
@@ -665,11 +665,11 @@ public class VyomEngine {
      * successful step, or the thing Yash reliably does (a detected habit). Deterministic; never acts, only
      * offers. All the phrasing/grounding lives in {@link Iccha}; the engine just supplies the live signals.
      */
-    private String icchaOffer(RunContext ctx, String lastOutput) {
+    private String icchaOffer(RunContext ctx, String lastOutput, String goal) {
         if (lastOutput == null || ctx.trace().isEmpty()) return null;
         RunContext.Executed last = ctx.trace().get(ctx.trace().size() - 1);
         String lastTool = last.ok() ? last.tool() : null;
-        return Iccha.offer(lastTool, lastOutput, core.habits.detect(3, 2), last.ok());
+        return Iccha.offer(lastTool, lastOutput, core.habits.detect(3, 2), last.ok(), goal);
     }
 
     /** JARVIS memory: if the user STATED a durable preference/fact about themselves, remember it (async). */

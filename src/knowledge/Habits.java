@@ -60,6 +60,10 @@ public class Habits {
     public synchronized void record(String goal, long epochMillis) {
         String g = norm(goal);
         if (g.isEmpty() || g.length() > 160 || trivial(g)) return;
+        // one-off, path-specific requests are not habits: an attachment-augmented goal ("open the attached
+        // file … attached file: - /Users/…/x.png") or any goal carrying a filesystem path would otherwise be
+        // logged and later offered back verbatim (path and all) as "you often …" - noise, and a privacy leak.
+        if (g.contains("attached file") || g.contains("/")) return;
         goals.addLast(g);
         times.addLast(new long[]{epochMillis});
         while (goals.size() > MAX_EVENTS) { goals.removeFirst(); times.removeFirst(); }
