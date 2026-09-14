@@ -83,6 +83,34 @@ public class Ahamkara {
     }
 
     /**
+     * SURFACE the uncertainty: a short, honest calibration line to append when Vyom is genuinely UNSURE of an
+     * answer, so the user knows how much to trust it - a reliable "trust badge" even when the answer's own
+     * wording rambles. Returns "" (add nothing) unless ALL hold: the answer is LOW confidence, it is NOT a
+     * fresh-data grounded synthesis (that's already trustworthy), the question is a real fact worth checking
+     * (not a greeting, an opinion, or a "who are you"), and the answer does not already frame a check itself
+     * (so it never double-flags). Pure + static, so the surfacing is unit-testable without a model.
+     */
+    public static String uncertaintyNote(String question, String answer, boolean grounded) {
+        if (grounded || answer == null || answer.isBlank()) return "";
+        if (assess(answer) != Confidence.LOW) return "";
+        if (!worthFlagging(question)) return "";
+        String a = answer.toLowerCase();
+        if (a.contains("verify") || a.contains("double-check") || a.contains("double check")
+                || a.contains("look it up") || a.contains("confirm this") || a.contains("want me to check")) return "";
+        return "I'm not fully certain of this, so I'd double-check it before relying on it.";
+    }
+
+    /** a real, checkable factual question - not a greeting/command, not about Vyom himself, not a pure opinion. */
+    private static boolean worthFlagging(String question) {
+        if (question == null) return false;
+        String q = question.strip();
+        if (q.length() < 8) return false;
+        String l = q.toLowerCase();
+        return !l.matches(".*\\b(who are you|your name|how are you|what are you|what should i"
+                + "|what do you think|in your opinion|should i)\\b.*");
+    }
+
+    /**
      * Watch one answer: grade it, update the calibration tally, and - if Vyom was UNSURE - file the question
      * as a gap to research later. Returns the confidence so the caller can react. The question is only stored
      * as a gap when it looks like a real, researchable knowledge question (a plain length gate keeps out

@@ -104,7 +104,7 @@ public class AskTool implements Tool {
                 if (pratibha != null) pratibha.learn(question.toString(), verdict);        // remember a confident, stable answer as a reflex
                 noticeCharacter(question.toString(), verdict);                             // catch a value lived out in this answer
                 Chetana.I.reachedConfidence(Ahamkara.assess(verdict));                     // close the loop: how sure the mind ended up
-                return ToolResult.ok(verdict.strip());
+                return ToolResult.ok(withUncertainty(question.toString(), verdict.strip(), grounded));
             }
         }
 
@@ -226,7 +226,7 @@ public class AskTool implements Tool {
         if (knowledge != null) knowledge.learn(question.toString(), answer);
         noticeCharacter(question.toString(), answer);   // catch a value lived out in this answer (honesty / steadiness)
         Chetana.I.reachedConfidence(Ahamkara.assess(answer));   // close the loop into the shared workspace
-        return ToolResult.ok(answer.strip());
+        return ToolResult.ok(withUncertainty(question.toString(), answer.strip(), grounded));
     }
 
     /**
@@ -240,6 +240,13 @@ public class AskTool implements Tool {
         Ahamkara.Confidence c = Ahamkara.assess(answer);
         if (c == Ahamkara.Confidence.LOW) atma.observe(Atma.Trait.HONESTY);
         else if (c == Ahamkara.Confidence.HIGH && Manas.overrides(Manas.read(question))) atma.observe(Atma.Trait.STEADINESS);
+    }
+
+    /** Surface Vyom's uncertainty: append Ahamkara's honest caveat when he was genuinely unsure, so the written
+     *  answer carries a reliable trust signal. A no-op for a confident or grounded answer. */
+    private static String withUncertainty(String question, String answer, boolean grounded) {
+        String note = Ahamkara.uncertaintyNote(question, answer, grounded);
+        return note.isEmpty() ? answer : answer + "\n\n" + note;
     }
 
     /**

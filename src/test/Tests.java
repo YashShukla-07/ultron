@@ -496,6 +496,24 @@ public class Tests {
         check("ahamkara: plain declarative -> HIGH",
             Ahamkara.assess("Paris is the capital of France.") == Ahamkara.Confidence.HIGH);
         check("ahamkara: blank -> LOW", Ahamkara.assess("") == Ahamkara.Confidence.LOW);
+
+        // uncertaintyNote: surface a trust caveat ONLY when genuinely unsure on a real, checkable question
+        check("ahamkara: unsure factual answer gets a caveat",
+            Ahamkara.uncertaintyNote("how does a tokamak confine plasma", "I'm not sure, I couldn't find that.", false)
+                .startsWith("I'm not fully certain"));
+        check("ahamkara: confident answer gets NO caveat",
+            Ahamkara.uncertaintyNote("what's the capital of France", "Paris is the capital of France.", false).isEmpty());
+        check("ahamkara: hedged (MEDIUM) answer gets NO caveat",
+            Ahamkara.uncertaintyNote("how far is the moon", "It's probably about 384,000 km, I think.", false).isEmpty());
+        check("ahamkara: a grounded synthesis gets NO caveat",
+            Ahamkara.uncertaintyNote("summarize this", "I'm not sure about the details here.", true).isEmpty());
+        check("ahamkara: an identity question gets NO caveat",
+            Ahamkara.uncertaintyNote("who are you really", "I'm not sure how to describe myself.", false).isEmpty());
+        check("ahamkara: an opinion question gets NO caveat",
+            Ahamkara.uncertaintyNote("what should i build first", "I'm not sure, it depends on you.", false).isEmpty());
+        check("ahamkara: an answer that already offers a check is NOT double-flagged",
+            Ahamkara.uncertaintyNote("when did x happen", "I'm not sure — want me to check online?", false).isEmpty());
+        check("ahamkara: blank answer -> no caveat", Ahamkara.uncertaintyNote("a real question here", "", false).isEmpty());
         try {
             java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("vyom-aham");
             Ahamkara a = new Ahamkara(dir);
