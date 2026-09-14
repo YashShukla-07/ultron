@@ -74,6 +74,7 @@ public class Tests {
         whatsapp_sendGuardsAndHelpers();
         imessage_sendGuardsAndParsing();
         scheduler_goalJobsAndSpecs();
+        people_birthdays();
         timeline_recordAndRecall();
         timeline_parseWhen();
         gate_alwaysAllowWriteOnly();
@@ -1703,6 +1704,32 @@ public class Tests {
             ax.contains("perform action \"AXPress\"") && !ax.contains("activate") && !ax.contains("keystroke"));
         check("whatsapp: send looks for a Send button", ax.contains("Send"));
         check("whatsapp: hide script hides the process", WhatsAppTool.hideScript().contains("set visible of process \"WhatsApp\" to false"));
+    }
+
+    // ---- people (relationship keeper): birthday parsing, days-until, upcoming filter/sort ----
+    private static void people_birthdays() {
+        PeopleTool p = new PeopleTool();
+        check("people: name + SAFE risk", p.name().equals("people") && p.risk() == Tool.Risk.SAFE);
+        check("people: op required", !p.run(Map.of()).ok());
+        check("people: find needs name", !p.run(Map.of("op", "find")).ok());
+
+        java.util.List<String[]> b = PeopleTool.parseBirthdays("Mom\t9\t20\nRaj\t1\t3\nbad line\nNoDate\tx\ty\n");
+        check("people: parses valid birthday rows only", b.size() == 2 && b.get(0)[0].equals("Mom"));
+
+        java.time.LocalDate today = java.time.LocalDate.of(2026, 9, 14);
+        check("people: days-until same-year birthday", PeopleTool.daysUntil(9, 20, today) == 6);
+        check("people: today's birthday is 0 days", PeopleTool.daysUntil(9, 14, today) == 0);
+        check("people: a passed birthday wraps to next year", PeopleTool.daysUntil(9, 1, today) > 300);
+        check("people: leap-day birthday is safe", PeopleTool.daysUntil(2, 29, today) > 0);   // no throw, clamps
+
+        java.util.List<String[]> up = PeopleTool.upcoming(b, 30, today);
+        check("people: upcoming filters within window + soonest first",
+            up.size() == 1 && up.get(0)[0].equals("Mom") && up.get(0)[2].equals("6"));
+        check("people: today filter (0 days) excludes future", PeopleTool.upcoming(b, 0, today).isEmpty());
+
+        String fs = PeopleTool.findScript("Yash \"x\"");
+        check("people: findScript queries Contacts + escapes name",
+            fs.contains("tell application \"Contacts\"") && fs.contains("Yash \\\"x\\\""));
     }
 
     // ---- Timeline (life recall): record/dedup/query + casual time parsing ----

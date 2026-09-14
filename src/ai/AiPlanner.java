@@ -500,6 +500,7 @@ public class AiPlanner {
                 + "notify.send | title=Vyom | message=Sent \"hello\" to Yash on WhatsApp\n"
                 + "(if whatsapp says the contact isn't found, ask the user for the phone number with country code and pass it as 'to'.)\n"
                 + "- To SEND AN iMESSAGE / TEXT someone (goal like 'text Yash …', 'imessage mom …', 'send … on imessage'), use the imessage tool: imessage | op=send | to=<name/number/email> | text=<msg>. It sends FULLY in the background (no window). Use this for iMessage; use whatsapp for WhatsApp.\n"
+                + "- For BIRTHDAYS / keeping in touch (goal like 'whose birthday is coming up', 'any birthdays today', 'when is Mom's birthday', 'upcoming birthdays this week'), use the people tool: people | op=birthdays (optional days=N), op=today, or op=find | name=… . To wish someone, follow with whatsapp/imessage. For a recurring check, schedule | op=add | spec=every morning | goal=tell me whose birthday is today.\n"
                 + "- To TRANSCRIBE an audio or video FILE to text (goal like 'transcribe this recording', 'what does this voice note/podcast/video say', 'get the text from this mp3/mp4'), use media.transcribe with path (and optional lang like en/hi). For the live microphone, that's the voice system, not this tool.\n"
                 + "- To generate/create an image, use image.generate with a prompt (and optional quality=best or quality=quick).\n"
                 + "- To save the answer from ask, use ${n} to reference it. Do not rewrite the answer yourself.\n"
