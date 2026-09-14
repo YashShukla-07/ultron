@@ -1123,13 +1123,27 @@ public class Tests {
                 && dres.get(0).contains("https://nasa.gov/moon"));
 
         // AskTool grounding detector: web-synthesis asks get the "use only this data" preamble;
-        // plain chat does not (so greetings/thanks keep the normal voice).
+        // plain chat does not (so greetings/thanks keep the normal voice). Detection is by the EXPLICIT
+        // markers the fetch/search synthesis embeds - NOT by length or a bare URL (those mis-flagged long
+        // or link-mentioning user questions and muted the whole mind).
         check("ask: grounded on SEARCH RESULTS marker",
                 AskTool.looksGrounded("Give the top 5. SEARCH RESULTS: 1. India URL: http://x PAGE: ..."));
         check("ask: grounded on TABLE DATA marker",
                 AskTool.looksGrounded("Answer from this: TABLE DATA FROM PAGE: a | b"));
-        check("ask: grounded when a URL is present",
-                AskTool.looksGrounded("summarize https://example.com/page for me"));
+        check("ask: grounded on PAGE marker (the webUrlPlan synthesis step)",
+                AskTool.looksGrounded("From this page content, answer the request. PAGE: <lots of page text>"));
+        // a RAW user 'summarize <url>' request is NOT itself a grounded synthesis - the grounded step is the
+        // follow-up ask that carries the fetched PAGE: content. This is the bug being fixed: a bare URL (or a
+        // long question) must NOT flip on the "ignore your own knowledge" path with no data behind it.
+        check("ask: a bare URL in the question is NOT grounded",
+                !AskTool.looksGrounded("summarize https://example.com/page for me"));
+        check("ask: 'is this link safe' question is NOT grounded",
+                !AskTool.looksGrounded("is https://sketchy.example.com/login safe to open?"));
+        // a long, detailed question with no fetched-data markers must NOT be treated as grounded
+        StringBuilder longQ = new StringBuilder("Walk me through your honest thinking on ");
+        while (longQ.length() < 800) longQ.append("this design tradeoff and its consequences, in depth, ");
+        check("ask: a long question (>600 chars) is NOT grounded without markers",
+                !AskTool.looksGrounded(longQ.toString()));
         check("ask: plain chat is NOT grounded", !AskTool.looksGrounded("haha nice, appreciate that"));
         check("ask: short factual question is NOT grounded", !AskTool.looksGrounded("what's the capital of France?"));
     }

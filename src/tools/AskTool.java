@@ -227,15 +227,27 @@ public class AskTool implements Tool {
         else if (c == Ahamkara.Confidence.HIGH && Manas.overrides(Manas.read(question))) atma.observe(Atma.Trait.STEADINESS);
     }
 
-    /** True when the question embeds freshly fetched web data (the markers web.search/web.fetch emit,
-     *  a substituted URL, or a large data blob) - i.e. this ask is a synthesis step, not plain chat. */
+    /**
+     * True when this ask is a web-grounded SYNTHESIS step - fetched web DATA has been substituted into the
+     * question - so it must answer STRICTLY from that data (and skip the mind's from-memory faculties).
+     *
+     * Detected by the EXPLICIT labels the fetch/search synthesis emits, never by proxies. The old code also
+     * treated any question over 600 characters OR merely CONTAINING a URL as grounded - which mis-flagged a
+     * long, detailed, or link-mentioning question, stripping it of the whole mind and instructing the model
+     * to ignore its own knowledge with no data to use in its place. The markers below are exactly what
+     * WebSearchTool / WebFetchTool / Gyan / FastRouter.webUrlPlan / AiPlanner's synthesis prompts embed -
+     * "PAGE:" in particular is the ONLY marker a bare "summarize &lt;url&gt;" plan carries, so it must be here.
+     */
     static boolean looksGrounded(String q) {
         if (q == null) return false;
-        return q.contains("TABLE DATA FROM PAGE") || q.contains("LIST ITEMS FROM PAGE")
-            || q.contains("DIRECT ANSWER:") || q.contains("URL:") || q.contains("SEARCH RESULTS:")
-            || q.contains("http://") || q.contains("https://")
-            || q.length() > 600;   // a big substituted ${n} data blob
+        for (String m : GROUNDING_MARKERS) if (q.contains(m)) return true;
+        return false;
     }
+
+    /** The literal labels the web-synthesis path substitutes fetched data behind. A real user question does
+     *  not contain these; a fetch/search synthesis step always does. Keep in sync with the producers above. */
+    private static final List<String> GROUNDING_MARKERS = List.of(
+        "TABLE DATA FROM PAGE", "LIST ITEMS FROM PAGE", "DIRECT ANSWER:", "SEARCH RESULTS:", "PAGE:", "URL:");
 
     /** true when a question is about the shared PAST - so his episodic memory (Smriti) should ground the answer. */
     static boolean isEpisodic(String q) {
