@@ -36,6 +36,7 @@ public class Tests {
         u5_parallelSafety();
         u4_nativeToolCalling();
         planCache_learnsFromOutcomes();
+        kaushal_skillEvolution();
         playbook_recordsAndRetrieves();
         manthan_parsesConsolidation();
         chetana_globalWorkspace();
@@ -1599,6 +1600,44 @@ public class Tests {
             check("plancache: newest goal survives under cap", cap.get("goal 599") != null);
         } catch (Exception e) {
             check("plancache: test threw " + e, false);
+        }
+    }
+
+    // ---- Kaushal (Skill Evolution): promote a repeatedly-proven tool-chain into a named skill ----
+    private static void kaushal_skillEvolution() {
+        // pure statics
+        List<Step> chain = List.of(new Step("web.search", Map.<String, Object>of()),
+                new Step("web.fetch", Map.<String, Object>of()), new Step("ask", Map.<String, Object>of()));
+        check("kaushal: signature is the tool-chain", Kaushal.signature(chain).equals("web.search -> web.fetch -> ask"));
+        check("kaushal: label renders friendly verbs", Kaushal.label("web.search -> web.fetch -> ask").equals("search web → read page → answer"));
+        check("kaushal: label passes unknown tools through", Kaushal.label("foo.bar -> ask").equals("foo.bar → answer"));
+        check("kaushal: distillGoal caps + collapses whitespace", Kaushal.distillGoal("a   b").equals("a b")
+                && Kaushal.distillGoal("x".repeat(100)).endsWith("…"));
+        try {
+            java.nio.file.Path f = java.nio.file.Files.createTempFile("vyom-kaushal", ".tsv");
+            f.toFile().deleteOnExit();
+            java.nio.file.Files.delete(f);
+            Kaushal k = new Kaushal(f);
+            // a single-step plan is never a skill (nothing to learn)
+            for (int i = 0; i < 5; i++) k.observe("say hi", List.of(new Step("ask", Map.<String, Object>of())));
+            check("kaushal: single-step plans never become skills", k.skills().isEmpty());
+            // a multi-step chain promotes only after crossing the threshold
+            k.observe("mars mission facts", chain);
+            k.observe("everest height", chain);
+            check("kaushal: not promoted before the threshold", k.skills().isEmpty());
+            k.observe("population of japan", chain);
+            check("kaushal: promoted at the threshold", k.skills().size() == 1 && k.skills().get(0).uses == 3);
+            check("kaushal: summary reflects the repertoire", k.summary().equals("learned 1 skill"));
+            // relevance: the proven skill is offered for a matching goal, not an unrelated one
+            check("kaushal: forPrompt offers the skill for a matching goal",
+                    k.forPrompt("look up some facts on mars", 2).contains("web.search -> web.fetch -> ask"));
+            check("kaushal: forPrompt stays quiet for an unrelated goal",
+                    k.forPrompt("compose a birthday song", 2).isEmpty());
+            // persistence: a reloaded store keeps the promoted skill
+            Kaushal reloaded = new Kaushal(f);
+            check("kaushal: promoted skill survives a reload", reloaded.skills().size() == 1 && reloaded.skills().get(0).uses == 3);
+        } catch (Exception e) {
+            check("kaushal: test threw " + e, false);
         }
     }
 

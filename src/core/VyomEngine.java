@@ -308,6 +308,20 @@ public class VyomEngine {
             for (Tool t : registry.all()) sb.append(t.name()).append("  ").append(t.description()).append("\n");
             return sb.toString().strip();
         }
+        // Skill Evolution (Kaushal): show the repertoire Vyom has crystallized from approaches that kept working.
+        if (goal.equals("skills")) {
+            java.util.List<Kaushal.Skill> sk = Kaushal.I.skills();
+            if (sk.isEmpty())
+                return "No skills crystallized yet — I promote an approach to a named skill once it's worked a "
+                     + "few times. Keep using me and they'll appear here.";
+            StringBuilder sb = new StringBuilder("Skills I've learned (approaches proven by repeated success):\n");
+            int i = 1;
+            for (Kaushal.Skill s : sk)
+                sb.append(i++).append(". ").append(s.label).append("  — used ").append(s.uses).append("×")
+                  .append(s.exampleGoal == null || s.exampleGoal.isBlank() ? "" : "  (e.g. \"" + s.exampleGoal + "\")")
+                  .append("\n");
+            return sb.toString().strip();
+        }
 
         // Kaal (prospective memory): "remind me to … in 10 minutes / at 6pm" is a scheduling request, not a task
         // to plan - it's an intention to hold. Capture + persist it and answer with a confirmation now; Vyom's
@@ -479,6 +493,9 @@ public class VyomEngine {
                 // Also learn the APPROACH (the tool-chain) so a new-but-similar goal can reuse a proven
                 // route, even a cloud-planned one - the Playbook generalises where PlanCache is exact-match.
                 if (plan.size() >= 2) core.playbook.record(goal, plan);
+                // Skill Evolution: count this proven tool-chain; once it's worked enough times Kaushal
+                // promotes it to a named, reusable skill in Vyom's repertoire.
+                Kaushal.I.observe(goal, plan);
             } else if (fromCache) {
                 planCache.penalize(goal);
             }

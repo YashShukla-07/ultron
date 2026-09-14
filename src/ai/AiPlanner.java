@@ -267,6 +267,7 @@ public class AiPlanner {
                 + memory.forPrompt(goal, 8)
                 + lessons.forPrompt(goal, 6)
                 + playbook.forPrompt(goal, 4)
+                + Kaushal.I.forPrompt(goal, 2)
                 + conversation.contextFor(goal, 20)
                 + "Goal: " + goal + "\n"
                 + ctx.renderTrace() + "\n"
@@ -375,6 +376,7 @@ public class AiPlanner {
                 + memory.forPrompt(goal, 8)
                 + lessons.forPrompt(goal, 6)
                 + playbook.forPrompt(goal, 4)
+                + Kaushal.I.forPrompt(goal, 2)
                 + conversation.contextFor(goal, 20)  // full 20-turn context when the goal references earlier turns
                 + "Example - goal: save a poem to poem.txt\n"
                 + "fs.write | path=poem.txt | content=Roses are red\\nviolets are blue\n\n"
