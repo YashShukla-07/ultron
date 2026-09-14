@@ -154,6 +154,14 @@ public class WhatsAppTool implements Tool {
         return d.isEmpty() ? null : d;
     }
 
+    /** like {@link #normalizePhone} but keeps a leading '+' (iMessage handles want the +country-code form). */
+    static String normalizePhoneKeepPlus(String s) {
+        if (s == null) return null;
+        boolean plus = s.trim().startsWith("+");
+        String d = s.replaceAll("[^0-9]", "");
+        return d.isEmpty() ? null : (plus ? "+" : "") + d;
+    }
+
     /** the whatsapp:// deep link that opens a chat with the message pre-filled (spaces as %20, not +). */
     static String buildUrl(String phoneDigits, String text) {
         String enc;

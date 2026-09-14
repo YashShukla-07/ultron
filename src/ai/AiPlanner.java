@@ -495,6 +495,7 @@ public class AiPlanner {
                 + "whatsapp | op=send | to=Yash | text=hello\n"
                 + "notify.send | title=Vyom | message=Sent \"hello\" to Yash on WhatsApp\n"
                 + "(if whatsapp says the contact isn't found, ask the user for the phone number with country code and pass it as 'to'.)\n"
+                + "- To SEND AN iMESSAGE / TEXT someone (goal like 'text Yash …', 'imessage mom …', 'send … on imessage'), use the imessage tool: imessage | op=send | to=<name/number/email> | text=<msg>. It sends FULLY in the background (no window). Use this for iMessage; use whatsapp for WhatsApp.\n"
                 + "- To TRANSCRIBE an audio or video FILE to text (goal like 'transcribe this recording', 'what does this voice note/podcast/video say', 'get the text from this mp3/mp4'), use media.transcribe with path (and optional lang like en/hi). For the live microphone, that's the voice system, not this tool.\n"
                 + "- To generate/create an image, use image.generate with a prompt (and optional quality=best or quality=quick).\n"
                 + "- To save the answer from ask, use ${n} to reference it. Do not rewrite the answer yourself.\n"

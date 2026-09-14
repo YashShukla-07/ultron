@@ -72,6 +72,7 @@ public class Tests {
         uiTool_automationGuards();
         conversation_exportImportRoundTrip();
         whatsapp_sendGuardsAndHelpers();
+        imessage_sendGuardsAndParsing();
         gate_alwaysAllowWriteOnly();
         toolVocab_registeredToolsAreParseable();
         directSteps_exactSyntaxOnly();
@@ -1699,6 +1700,37 @@ public class Tests {
             ax.contains("perform action \"AXPress\"") && !ax.contains("activate") && !ax.contains("keystroke"));
         check("whatsapp: send looks for a Send button", ax.contains("Send"));
         check("whatsapp: hide script hides the process", WhatsAppTool.hideScript().contains("set visible of process \"WhatsApp\" to false"));
+    }
+
+    // ---- imessage: guards, handle detection, injection-safe send script, NL parsing + FastRouter routing ----
+    private static void imessage_sendGuardsAndParsing() {
+        MessagesTool im = new MessagesTool();
+        check("imessage: name + WRITE risk", im.name().equals("imessage") && im.risk() == Tool.Risk.WRITE);
+        check("imessage: needs 'to'", !im.run(Map.of("op", "send", "text", "hi")).ok());
+        check("imessage: needs 'text'", !im.run(Map.of("op", "send", "to", "Yash")).ok());
+        check("imessage: unknown op fails", !im.run(Map.of("op", "call", "to", "Y", "text", "h")).ok());
+
+        check("imessage: a number is a handle", MessagesTool.isHandle("+91 98765 43210"));
+        check("imessage: an email is a handle", MessagesTool.isHandle("yash@example.com"));
+        check("imessage: a name is not a handle", !MessagesTool.isHandle("Yash Shukla"));
+
+        String sc = MessagesTool.sendScript("+919876543210", "hi \"there\"");
+        check("imessage: send script targets iMessage", sc.contains("service type = iMessage") && sc.contains("send "));
+        check("imessage: send script escapes the message", sc.contains("hi \\\"there\\\""));
+
+        check("imessage: 'imessage yash saying hello'",
+            eqPair(MessagesTool.parseGoal("imessage yash saying hello"), "yash", "hello"));
+        check("imessage: 'text Yash Shukla: on my way'",
+            eqPair(MessagesTool.parseGoal("text Yash Shukla: on my way"), "Yash Shukla", "on my way"));
+        check("imessage: 'send hi to mom on imessage'",
+            eqPair(MessagesTool.parseGoal("send hi to mom on imessage"), "mom", "hi"));
+        check("imessage: a whatsapp goal is NOT taken by imessage", MessagesTool.parseGoal("send hi to yash on whatsapp") == null);
+        check("imessage: a plain sentence isn't parsed", MessagesTool.parseGoal("what's the capital of France") == null);
+
+        List<Step> plan = FastRouter.fastPlan("imessage yash saying hello");
+        check("imessage: FastRouter routes to the imessage tool",
+            plan != null && plan.size() == 1 && plan.get(0).tool().equals("imessage")
+            && "yash".equals(plan.get(0).args().get("to")) && "hello".equals(plan.get(0).args().get("text")));
     }
 
     // ---- Gate "always allow": WRITE tools can be remembered (persisted); DANGEROUS always re-asks ----

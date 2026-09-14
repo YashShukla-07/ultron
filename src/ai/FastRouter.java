@@ -94,6 +94,17 @@ public final class FastRouter {
             }
         }
 
+        // ---- "text/imessage <name> …" -> the imessage tool, deterministically (fully headless send) ----
+        if (g.contains("imessage") || g.contains("i message") || g.startsWith("text ")
+                || g.contains("on messages") || g.contains("via messages")) {
+            String[] im = MessagesTool.parseGoal(goalRaw);
+            if (im != null) {
+                Map<String, Object> a = new LinkedHashMap<>();
+                a.put("op", "send"); a.put("to", im[0]); a.put("text", im[1]);
+                List<Step> s = new ArrayList<>(); s.add(new Step("imessage", a)); return s;
+            }
+        }
+
         // ---- "lab portal <ssid>" -> run the SAFE captive-portal lab on Kali in a live console ----
         if (g.startsWith("lab portal") || g.startsWith("portal ") || g.startsWith("captive portal")) {
             String rest = goalRaw.strip().replaceFirst("(?i)^(lab portal|captive portal|portal)\\s*", "").strip();
