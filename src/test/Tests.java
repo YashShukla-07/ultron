@@ -999,6 +999,27 @@ public class Tests {
             !VyomEngine.isParallelizable(new Step("ask", java.util.Map.of("question", "hi"))));
         check("u5: a ${n}-dependent read step stays sequential",
             !VyomEngine.isParallelizable(new Step("fs.read", java.util.Map.of("path", "${1}"))));
+
+        // ---- Self-debugging: transient-error retry policy + route-around dependency check ----
+        check("selfdebug: a connection reset is transient", WorkflowEngine.isTransient("Connection reset by peer"));
+        check("selfdebug: a timeout is transient", WorkflowEngine.isTransient("read timed out after 30s"));
+        check("selfdebug: a 429 is transient", WorkflowEngine.isTransient("HTTP 429 Too Many Requests"));
+        check("selfdebug: a 503 is transient", WorkflowEngine.isTransient("503 Service Unavailable"));
+        check("selfdebug: 'file not found' is NOT transient", !WorkflowEngine.isTransient("file not found: /x"));
+        check("selfdebug: a decline is NOT transient", !WorkflowEngine.isTransient("you declined shell.run"));
+        check("selfdebug: null error is NOT transient", !WorkflowEngine.isTransient(null));
+        // route-around: a step is skipped only when it references a FAILED step's output via ${n}
+        java.util.Set<Integer> failedSet = new java.util.HashSet<>(java.util.List.of(2));
+        check("selfdebug: a step depending on a failed ${n} is skipped",
+            VyomEngine.dependsOnFailed(new Step("fs.read", java.util.Map.<String, Object>of("path", "${2}")), failedSet));
+        check("selfdebug: a step depending on a DIFFERENT step is not skipped",
+            !VyomEngine.dependsOnFailed(new Step("fs.read", java.util.Map.<String, Object>of("path", "${3}")), failedSet));
+        check("selfdebug: ${2} is not a false-positive substring of ${20}",
+            !VyomEngine.dependsOnFailed(new Step("fs.read", java.util.Map.<String, Object>of("path", "${20}")), failedSet));
+        check("selfdebug: an independent step is not skipped",
+            !VyomEngine.dependsOnFailed(new Step("web.search", java.util.Map.<String, Object>of("q", "mars")), failedSet));
+        check("selfdebug: nothing failed -> nothing skipped",
+            !VyomEngine.dependsOnFailed(new Step("fs.read", java.util.Map.<String, Object>of("path", "${2}")), new java.util.HashSet<>()));
     }
 
     // ---- VoiceOutput.cleanForSpeech: strip LaTeX + markdown so answers don't read as garbage aloud ----

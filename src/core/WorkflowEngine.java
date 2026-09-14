@@ -110,6 +110,25 @@ public class WorkflowEngine {
                 lastError = "stopped";
                 return StepStatus.STOPPED;
             }
+            // Self-debugging: a SAFE (read-only) step that failed with a TRANSIENT error (a timeout, a dropped
+            // connection, a rate limit, a transient 5xx) is retried a couple of times with a short backoff
+            // before we give up. Only read-only tools are retried, so no side effect can double-apply; a STOP
+            // cuts the wait instantly.
+            if (tool.risk() == Tool.Risk.SAFE && isTransient(err)) {
+                for (int attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+                    if (!backoff(attempt)) { lastError = "stopped"; return StepStatus.STOPPED; }
+                    ToolResult r = tool.run(filled.args());
+                    if (r != null && r.ok()) {
+                        results.put(n, r.output());
+                        journal.record(n, tool.name(), "DONE", r.output());
+                        ctx.record(tool.name(), filled.args(), true, r.output());
+                        System.out.println("  step " + n + " recovered on retry " + attempt);
+                        return StepStatus.OK;
+                    }
+                    if (r != null && r.error() != null && !r.error().isBlank()) err = r.error();
+                    if (SpeakStream.cancelled()) { lastError = "stopped"; return StepStatus.STOPPED; }
+                }
+            }
             // JARVIS self-correct: try ONE alternative for this step before giving up.
             if (recovery != null && !SpeakStream.cancelled()) {
                 Step alt = null;
@@ -199,6 +218,30 @@ public class WorkflowEngine {
         } finally {
             pool.shutdown();
         }
+    }
+
+    private static final int MAX_RETRIES = 2;
+
+    /** true if an error looks TRANSIENT - worth another try: a timeout, a dropped/refused connection, a rate
+     *  limit, or a transient 5xx. Deterministic + static so the retry policy is unit-testable. */
+    static boolean isTransient(String err) {
+        if (err == null) return false;
+        String e = err.toLowerCase();
+        return e.contains("timed out") || e.contains("timeout") || e.contains("temporarily")
+            || e.contains("rate limit") || e.contains("429") || e.contains("503") || e.contains("502")
+            || e.contains("504") || e.contains("connection reset") || e.contains("connection refused")
+            || e.contains("connection closed") || e.contains("unreachable") || e.contains("try again")
+            || e.contains("network") || e.contains("no route to host") || e.contains("broken pipe");
+    }
+
+    /** short, increasing, cancellable backoff before a retry. Returns false if a stop was requested during it. */
+    private static boolean backoff(int attempt) {
+        long end = System.currentTimeMillis() + 300L * attempt;
+        while (System.currentTimeMillis() < end) {
+            if (SpeakStream.cancelled()) return false;
+            try { Thread.sleep(50); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return false; }
+        }
+        return !SpeakStream.cancelled();
     }
 
     private static Step fill(Step step, Map<Integer, String> results) {

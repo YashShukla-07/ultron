@@ -459,10 +459,15 @@ public class VyomEngine {
             return lastOutput;
         }
 
+        // Outcome from the observable trace: self-debugging routes AROUND a failed non-critical step, so a run
+        // can finish PARTIALLY - some steps done, some not. Report that honestly instead of calling the whole
+        // thing a clean success or a total failure.
+        boolean anyFail    = ctx.trace().stream().anyMatch(e -> !e.ok());
+        boolean anyOk      = ctx.trace().stream().anyMatch(RunContext.Executed::ok);
+        boolean fullSuccess = done && !anyFail;
+
         if (!done) {
-            // JARVIS self-check & recover: a step failed or was declined. For a genuine failure, turn the
-            // raw error into an honest, human, useful line (what went wrong + the best next step). A user
-            // decline is their choice - leave it plain.
+            // a hard stop the loop couldn't route past: a user decline (cancel/stopped was handled above).
             String err = engine.lastError();
             if (err.startsWith("you declined") || err.equals("stopped")) {
                 if (lastOutput.isEmpty()) lastOutput = err;
@@ -472,7 +477,7 @@ public class VyomEngine {
                 if (smart != null && !smart.isBlank()) lastOutput = smart;
                 else if (lastOutput.isEmpty()) lastOutput = err.isBlank() ? "That didn't work." : err;
             }
-        } else {
+        } else if (fullSuccess) {
             // Iccha (will): the reactive->proactive lean, in its safe form - he forms a wish about the useful
             // next step and OFFERS it, phrased as a question. He never acts on it; Yash's yes is what runs it.
             // Don't tack the SAME offer on two turns running - a line that repeats every reply reads as a bug,
@@ -481,14 +486,27 @@ public class VyomEngine {
             if (offer != null && !lastOutput.isBlank() && !offer.equals(lastIcchaOffer))
                 lastOutput = lastOutput + "\n\n" + offer;
             lastIcchaOffer = offer == null ? "" : offer;
+        } else if (anyOk) {
+            // PARTIAL success: some steps worked, some didn't. Say plainly what got done and what didn't,
+            // instead of pretending it fully worked or throwing the whole run away.
+            recordLesson(goal, ctx, engine.lastError());
+            String note = partialNote(ctx);
+            lastOutput = lastOutput.isBlank() ? note : lastOutput + "\n\n" + note;
+            lastIcchaOffer = "";
+        } else {
+            // ran to completion but EVERY step failed -> a genuine failure; be honest + useful.
+            recordLesson(goal, ctx, engine.lastError());
+            String smart = reflectOnFailure(goal, plan, engine.lastError());
+            if (smart != null && !smart.isBlank()) lastOutput = smart;
+            else if (lastOutput.isEmpty()) lastOutput = "That didn't work.";
+            lastIcchaOffer = "";
         }
 
-        // Self-learning: let this run's outcome shape the remembered-plan store (JARVIS-ROADMAP - learn
-        // from SUCCESSES, not only failures). A planned goal that finished promotes its plan so next time
-        // it replays instantly; a REMEMBERED plan that failed is demoted and eventually evicted so a stale
-        // plan stops being replayed. Fast-path (deterministic) and fresh cloud plans are left out, as before.
+        // Self-learning: reinforce/promote a plan ONLY on a FULL success (JARVIS-ROADMAP - learn from what truly
+        // worked). A partial or failed run is never learned as a proven route; a REMEMBERED plan that didn't fully
+        // succeed is demoted so a stale plan stops being replayed. Fast-path + fresh cloud plans are left out.
         if (!lastFastPath) {
-            if (done) {
+            if (fullSuccess) {
                 if (fromCache || !planner.lastPlanUsedCloud()) planCache.reinforce(goal, plan);
                 // Also learn the APPROACH (the tool-chain) so a new-but-similar goal can reuse a proven
                 // route, even a cloud-planned one - the Playbook generalises where PlanCache is exact-match.
@@ -536,6 +554,10 @@ public class VyomEngine {
 
         // Phase 1 - the seed plan. A maximal run of INDEPENDENT read-only steps executes in PARALLEL (U5); every
         // other step (writes, side-effects, ${n}-dependent, or a lone read) stays sequential + gated as before.
+        // Self-debugging: a failed NON-CRITICAL step no longer aborts the whole plan - it's recorded and the run
+        // routes AROUND it, skipping only the later steps that actually depend on its output (so a bad write can
+        // never run on a literal "${n}"), so 4-of-5 still gets done. A user DECLINE or a STOP still stops the run.
+        java.util.Set<Integer> failed = new java.util.HashSet<>();
         int i = 0;
         while (i < plan.size()) {
             if (SpeakStream.cancelled()) return false;
@@ -548,20 +570,32 @@ public class VyomEngine {
                 for (int k = 0; k < group.size(); k++) { idx[k] = base + k; announce(group.get(k).tool()); }
                 status("running " + group.size() + " independent read-only steps in parallel");
                 WorkflowEngine.StepStatus s = engine.runParallelGroup(group, ctx, journal, idx);
-                for (int k = 0; k < group.size(); k++)
-                    announceEnd(group.get(k).tool(),
-                        ctx.results().containsKey(idx[k]) ? WorkflowEngine.StepStatus.OK : WorkflowEngine.StepStatus.FAILED);
+                for (int k = 0; k < group.size(); k++) {
+                    boolean ok = ctx.results().containsKey(idx[k]);
+                    announceEnd(group.get(k).tool(), ok ? WorkflowEngine.StepStatus.OK : WorkflowEngine.StepStatus.FAILED);
+                    if (!ok) failed.add(idx[k]);   // route around: record the failure, keep the successful ones
+                }
                 if (s == WorkflowEngine.StepStatus.STOPPED) return false;
-                if (s == WorkflowEngine.StepStatus.FAILED || s == WorkflowEngine.StepStatus.DECLINED) return false;
                 i = j;
             } else {
                 Step step = plan.get(i);
-                announce(step.tool());               // live, in-voice progress on the HUD + transcript
                 int n = ctx.nextIndex();
+                // skip a step whose input came from a step that already failed - running it with a literal
+                // "${x}" would corrupt it (a bad write especially); its own output is then failed for downstream.
+                if (dependsOnFailed(step, failed)) {
+                    status("skipping " + taskLabel(step.tool()) + " — an earlier step it needed didn't finish");
+                    journal.record(n, step.tool(), "SKIPPED", null);
+                    ctx.record(step.tool(), step.args(), false, "skipped: an earlier step it needed failed");
+                    failed.add(n);
+                    i++;
+                    continue;
+                }
+                announce(step.tool());               // live, in-voice progress on the HUD + transcript
                 WorkflowEngine.StepStatus s = engine.runStep(step, ctx, journal, n);
                 announceEnd(step.tool(), s);
                 if (s == WorkflowEngine.StepStatus.STOPPED) return false;
-                if (s == WorkflowEngine.StepStatus.FAILED || s == WorkflowEngine.StepStatus.DECLINED) return false;
+                if (s == WorkflowEngine.StepStatus.DECLINED) return false;   // the user said no - respect it
+                if (s == WorkflowEngine.StepStatus.FAILED) failed.add(n);    // route around, keep going
                 i++;
             }
         }
@@ -575,7 +609,10 @@ public class VyomEngine {
                 || lastTool.equals("console.run") || lastTool.equals("link.check"))
             return true;
 
-        // Phase 2 - observe results and take follow-up steps, exactly like an agent turn
+        // Phase 2 - observe results and take follow-up steps, exactly like an agent turn. A failed follow-up no
+        // longer aborts: the planner SEES the failure in the trace and can adapt (route around it), capped by the
+        // step budget and a small consecutive-failure guard so it can never thrash. A decline or stop still stops.
+        int consecutiveFail = 0;
         while (!ctx.budget().exhausted()) {
             if (SpeakStream.cancelled()) return false;
             status("deciding the next step…");
@@ -587,10 +624,35 @@ public class VyomEngine {
             WorkflowEngine.StepStatus s = engine.runStep(next, ctx, journal, n);
             announceEnd(next.tool(), s);
             if (s == WorkflowEngine.StepStatus.STOPPED) return false;
-            if (s == WorkflowEngine.StepStatus.FAILED || s == WorkflowEngine.StepStatus.DECLINED) return false;
+            if (s == WorkflowEngine.StepStatus.DECLINED) return false;
+            if (s == WorkflowEngine.StepStatus.FAILED) { if (++consecutiveFail >= 2) break; }   // stop adapting after repeated failures
+            else consecutiveFail = 0;
         }
         if (ctx.budget().exhausted()) status("stopped: " + ctx.budget().reason());
         return true;
+    }
+
+    /** true if this step's args reference (via ${n}) the output of a step that already failed or was skipped -
+     *  so running it now would feed it a literal "${n}" instead of real data. Pure + static (unit-testable). */
+    static boolean dependsOnFailed(Step step, java.util.Set<Integer> failed) {
+        if (step == null || failed == null || failed.isEmpty()) return false;
+        for (Object v : step.args().values()) {
+            if (v == null) continue;
+            String s = v.toString();
+            for (Integer f : failed) if (s.contains("${" + f + "}")) return true;
+        }
+        return false;
+    }
+
+    /** an honest "did part of it" line from the trace: what got done and what didn't, and an offer to retry. */
+    private String partialNote(RunContext ctx) {
+        java.util.LinkedHashSet<String> ok = new java.util.LinkedHashSet<>(), bad = new java.util.LinkedHashSet<>();
+        for (RunContext.Executed e : ctx.trace()) (e.ok() ? ok : bad).add(taskLabel(e.tool()));
+        StringBuilder sb = new StringBuilder("I got part of this done");
+        if (!ok.isEmpty())  sb.append(" — ").append(String.join(", ", ok));
+        if (!bad.isEmpty()) sb.append("; but I couldn't ").append(String.join(", ", bad));
+        sb.append(". Want me to retry the part that didn't work?");
+        return sb.toString();
     }
 
     /** Tools that are stateless AND read-only - safe to run concurrently (U5). NB: `ask` is excluded on purpose
