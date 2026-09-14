@@ -74,6 +74,8 @@ public class Tests {
         whatsapp_sendGuardsAndHelpers();
         imessage_sendGuardsAndParsing();
         scheduler_goalJobsAndSpecs();
+        timeline_recordAndRecall();
+        timeline_parseWhen();
         gate_alwaysAllowWriteOnly();
         toolVocab_registeredToolsAreParseable();
         directSteps_exactSyntaxOnly();
@@ -1701,6 +1703,39 @@ public class Tests {
             ax.contains("perform action \"AXPress\"") && !ax.contains("activate") && !ax.contains("keystroke"));
         check("whatsapp: send looks for a Send button", ax.contains("Send"));
         check("whatsapp: hide script hides the process", WhatsAppTool.hideScript().contains("set visible of process \"WhatsApp\" to false"));
+    }
+
+    // ---- Timeline (life recall): record/dedup/query + casual time parsing ----
+    private static void timeline_recordAndRecall() {
+        try {
+            java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("vyom-tl");
+            Timeline tl = new Timeline(dir);
+            long base = System.currentTimeMillis();
+            tl.record(base,        "Safari", "ISRO Mars mission - Wikipedia");
+            tl.record(base + 1000, "Safari", "ISRO Mars mission - Wikipedia");   // dup within heartbeat -> skipped
+            tl.record(base + 2000, "Code",   "Timeline.java");
+            tl.record(base + 3000, "Notes",  "Grocery list");
+            check("timeline: dedup skips an unchanged sample", tl.size(2) == 3);
+            check("timeline: search finds a page by title",
+                tl.search("mars", 2).size() == 1 && tl.search("mars", 2).get(0)[1].equals("Safari"));
+            check("timeline: search by app name", tl.search("notes", 2).size() == 1);
+            check("timeline: recent is newest-first", tl.recent(1).get(0)[1].equals("Notes"));
+            check("timeline: around finds the nearest sample", tl.around(base + 2000, 12).get(0)[1].equals("Code"));
+            check("timeline: off by default", !tl.enabled());
+            tl.setEnabled(true);
+            check("timeline: enable persists to the dir", tl.enabled() && new Timeline(dir).enabled());
+            check("timeline: clear wipes the logs", tl.clear() >= 1 && tl.size(2) == 0);
+        } catch (Exception e) { check("timeline: no exception (" + e + ")", false); }
+    }
+    private static void timeline_parseWhen() {
+        long now = java.time.LocalDateTime.of(2026, 9, 14, 20, 0)
+            .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();
+        var dt = java.time.Instant.ofEpochMilli(TimelineTool.parseWhen("3pm", now))
+            .atZone(java.time.ZoneId.systemDefault()).toLocalDateTime();
+        check("timeline: '3pm' -> 15:00 today", dt.getHour() == 15 && dt.getMinute() == 0 && dt.getDayOfMonth() == 14);
+        var yd = java.time.Instant.ofEpochMilli(TimelineTool.parseWhen("yesterday 09:30", now))
+            .atZone(java.time.ZoneId.systemDefault()).toLocalDateTime();
+        check("timeline: 'yesterday 09:30' -> 13th 09:30", yd.getDayOfMonth() == 13 && yd.getHour() == 9 && yd.getMinute() == 30);
     }
 
     // ---- Scheduler: proactive goal-jobs + friendly cadence specs ----

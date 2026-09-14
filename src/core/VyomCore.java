@@ -19,6 +19,7 @@ public class VyomCore {
     public final Habits habits;     // temporal learning: recurring goals -> habits folded into memory
     public final Registry registry;
     public Scheduler scheduler;   // user-defined cron; VyomEngine wires its goal-runner after construction
+    public Timeline timeline;     // local life-timeline / total recall
     /** Names of tools loaded as plugins this run (self-authored "self:x", script plugins, "jar:x"), for the HUD. */
     public final java.util.List<String> pluginNames = new java.util.ArrayList<>();
     public final WorkflowEngine engine;
@@ -228,6 +229,9 @@ public class VyomCore {
         registry.register(new EmailTool());                   // send mail via Mail.app
         scheduler = new Scheduler();                          // user-defined cron (persists + ticks)
         registry.register(new ScheduleTool(scheduler));
+        timeline = new Timeline();                            // local life-timeline (opt-in; samples only when on)
+        timeline.start();
+        registry.register(new TimelineTool(timeline));
         registry.register(new WatchTool(access));             // filesystem change watchers
         registry.register(new MacTool());                     // defaults / keychain / automator / applescript
         registry.register(new InputTool());                   // computer-use: coordinate mouse/keyboard control
