@@ -1020,6 +1020,43 @@ public class Tests {
             !VyomEngine.dependsOnFailed(new Step("web.search", java.util.Map.<String, Object>of("q", "mars")), failedSet));
         check("selfdebug: nothing failed -> nothing skipped",
             !VyomEngine.dependsOnFailed(new Step("fs.read", java.util.Map.<String, Object>of("path", "${2}")), new java.util.HashSet<>()));
+
+        // ---- Pariksha (Verify): a tool can return ok while the real outcome is empty/absent ----
+        check("verify: absOrNull expands ~", Pariksha.absOrNull("~/x").equals(System.getProperty("user.home") + "/x"));
+        check("verify: absOrNull passes an absolute path", "/tmp/a".equals(Pariksha.absOrNull("/tmp/a")));
+        check("verify: absOrNull skips a relative path (ambiguous)", Pariksha.absOrNull("notes/a.txt") == null);
+        check("verify: an unknown tool has nothing to check", Pariksha.verify("web.search", java.util.Map.of("q", "x")) == null);
+        check("verify: a relative write path is not verified (passes)",
+            Pariksha.verify("fs.write", java.util.Map.<String, Object>of("path", "rel.txt", "content", "hi")) == null);
+        try {
+            // a real, non-empty write verifies cleanly
+            java.nio.file.Path good = java.nio.file.Files.createTempFile("vyom-verify-ok", ".txt");
+            java.nio.file.Files.writeString(good, "hello");
+            good.toFile().deleteOnExit();
+            check("verify: a real non-empty write passes",
+                Pariksha.verify("fs.write", java.util.Map.<String, Object>of("path", good.toString(), "content", "hello")) == null);
+            // a write whose file is missing is caught as a failure
+            java.nio.file.Path missing = java.nio.file.Files.createTempFile("vyom-verify-miss", ".txt");
+            java.nio.file.Files.delete(missing);
+            check("verify: a write that produced no file is flagged",
+                Pariksha.verify("fs.write", java.util.Map.<String, Object>of("path", missing.toString(), "content", "hello")) != null);
+            // a write intending content but landing an empty file is flagged
+            java.nio.file.Path empty = java.nio.file.Files.createTempFile("vyom-verify-empty", ".txt");
+            empty.toFile().deleteOnExit();
+            check("verify: an intended-content write that came out empty is flagged",
+                Pariksha.verify("fs.write", java.util.Map.<String, Object>of("path", empty.toString(), "content", "should have text")) != null);
+            // an empty file is fine when no content was intended (a legit empty write)
+            check("verify: an empty write with blank content passes",
+                Pariksha.verify("fs.write", java.util.Map.<String, Object>of("path", empty.toString(), "content", "")) == null);
+            // a 0-byte download is a failure even without an intended-content arg
+            check("verify: a 0-byte download is flagged",
+                Pariksha.verify("download", java.util.Map.<String, Object>of("url", "http://x", "path", empty.toString())) != null);
+            // fs.move only needs the destination to exist (file or dir)
+            check("verify: fs.move to an existing path passes",
+                Pariksha.verify("fs.move", java.util.Map.<String, Object>of("from", "/tmp/a", "to", good.toString())) == null);
+        } catch (Exception e) {
+            check("verify: test threw " + e, false);
+        }
     }
 
     // ---- VoiceOutput.cleanForSpeech: strip LaTeX + markdown so answers don't read as garbage aloud ----

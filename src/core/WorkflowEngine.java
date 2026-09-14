@@ -159,6 +159,20 @@ public class WorkflowEngine {
             return StepStatus.FAILED;
         }
 
+        // Verify (Pariksha): the tool returned ok, but did it actually ACHIEVE its intent? A write can
+        // "succeed" onto nothing, a document be "created" at the wrong place, a download land 0 bytes. A failed
+        // verification is recorded as a real failure so the loop's route-around / retry / partial-success
+        // handles it, instead of the run silently believing it worked. High-precision: it only flags a case it
+        // is sure about, so a genuine success is never turned into a false failure.
+        String verifyErr = Pariksha.verify(tool.name(), filled.args());
+        if (verifyErr != null) {
+            lastError = verifyErr;
+            journal.record(n, tool.name(), "FAILED", null);
+            ctx.record(tool.name(), filled.args(), false, verifyErr);
+            System.out.println("  step " + n + " FAILED verification - " + verifyErr);
+            return StepStatus.FAILED;
+        }
+
         results.put(n, result.output());
         journal.record(n, tool.name(), "DONE", result.output());
         ctx.record(tool.name(), filled.args(), true, result.output());
