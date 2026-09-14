@@ -1177,6 +1177,53 @@ public class Tests {
         // integration: forPrompt() returns a real ambient line (time-only until the daemon samples) when enabled
         check("jagat: forPrompt is a real ambient line", Jagat.I.forPrompt().startsWith("(Right now:"));
         check("jagat: now() is never null", Jagat.I.now() != null);
+
+        // ---- Sankalp (Intent Gravity): the active-thread tracker ----
+        long t0 = 1_000_000_000L;
+        // distill: strip lead-ins / inquiry verbs down to the topic phrase
+        check("sankalp: distill strips 'tell me about'", Sankalp.distill("tell me about ISRO's mars mission").equals("ISRO's mars mission"));
+        check("sankalp: distill strips 'what is the'", Sankalp.distill("what is the theory of relativity?").equals("theory of relativity"));
+        check("sankalp: distill strips politeness + verb", Sankalp.distill("hey vyom, can you explain black holes").equals("black holes"));
+        check("sankalp: distill caps length", Sankalp.distill("x".repeat(200)).length() == 80);
+        // classification
+        check("sankalp: 'forget that' is a clear", Sankalp.isClear("forget that"));
+        check("sankalp: 'new topic' is a clear", Sankalp.isClear("new topic please"));
+        check("sankalp: a real topic is not a clear", !Sankalp.isClear("tell me about mars"));
+        check("sankalp: 'open safari' is transient", Sankalp.isTransientCommand("open safari"));
+        check("sankalp: 'what time is it' is transient", Sankalp.isTransientCommand("what time is it?"));
+        check("sankalp: 'write a poem about the sea' is NOT transient", !Sankalp.isTransientCommand("write a poem about the sea"));
+        check("sankalp: a topic question is NOT transient", !Sankalp.isTransientCommand("tell me about black holes"));
+        // step transitions
+        Sankalp.Intent est = Sankalp.step(null, "tell me about ISRO's mars mission", t0, false, false);
+        check("sankalp: a substantive turn establishes the intent", est != null && est.subject.equals("ISRO's mars mission"));
+        Sankalp.Intent afterCmd = Sankalp.step(est, "open safari", t0 + 1000, false, false);
+        check("sankalp: a transient command does NOT overwrite the thread", afterCmd == est);
+        Sankalp.Intent afterChat = Sankalp.step(est, "thanks!", t0 + 1000, false, true);
+        check("sankalp: small talk leaves the thread untouched", afterChat == est);
+        Sankalp.Intent reinf = Sankalp.step(est, "and its budget?", t0 + 1000, true, false);
+        check("sankalp: a follow-up reinforces the same subject",
+                reinf != est && reinf.subject.equals("ISRO's mars mission") && reinf.turns == 2);
+        Sankalp.Intent shifted = Sankalp.step(est, "explain how black holes form", t0 + 1000, false, false);
+        check("sankalp: a new substantive topic shifts the subject", shifted.subject.equals("how black holes form"));
+        check("sankalp: an explicit reset clears the thread", Sankalp.step(est, "forget that", t0 + 1000, false, false) == null);
+        // decay: strength halves each half-life; a long-idle thread goes stale (no gravity)
+        Sankalp.Intent old = new Sankalp.Intent("stale topic", Sankalp.BASE, t0, 1);
+        check("sankalp: a fresh thread is live", Sankalp.isLive(old, t0));
+        check("sankalp: strength halves after one half-life",
+                Math.abs(Sankalp.liveStrength(old, t0 + Sankalp.HALFLIFE_MS) - Sankalp.BASE / 2) < 1e-9);
+        check("sankalp: a thread goes stale after many half-lives", !Sankalp.isLive(old, t0 + 6 * Sankalp.HALFLIFE_MS));
+        // integration: the gravity survives an interruption (open safari) mid-thread
+        Sankalp.I.clear();
+        Sankalp.I.observe("tell me about ISRO's mars mission");
+        check("sankalp: focus set after a topic turn", Sankalp.I.focus().equals("ISRO's mars mission"));
+        Sankalp.I.observe("open safari");
+        check("sankalp: focus survives a transient interruption", Sankalp.I.focus().equals("ISRO's mars mission"));
+        Sankalp.I.observe("and its budget?");
+        check("sankalp: focus holds through a follow-up", Sankalp.I.focus().equals("ISRO's mars mission"));
+        check("sankalp: forPrompt anchors the thread", Sankalp.I.forPrompt().equals("(You're currently working on: ISRO's mars mission.)"));
+        Sankalp.I.observe("forget that");
+        check("sankalp: reset clears the focus", Sankalp.I.focus().isEmpty() && Sankalp.I.forPrompt().isEmpty());
+        Sankalp.I.clear();   // leave the shared tracker clean for later tests
     }
 
     // ---- Browser (agentic browsing): the driving surface. CEF isn't started here, so we test the offline-safe

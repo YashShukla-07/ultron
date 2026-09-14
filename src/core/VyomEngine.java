@@ -238,7 +238,7 @@ public class VyomEngine {
     public java.util.List<String> plugins(){ return new java.util.ArrayList<>(core.pluginNames); }
 
     /** Start a fresh session: wipe the running conversation context so the next turn has no carry-over. */
-    public void newSession(){ conversation.clear(); }
+    public void newSession(){ conversation.clear(); Sankalp.I.clear(); }
 
     /** Snapshot the current session's conversation context (to persist it when switching sessions). */
     public String exportConversation(){ return conversation.export(); }
@@ -319,6 +319,7 @@ public class VyomEngine {
         // ---- normal goal: plan then run (mirrors Main.java) ----
         activeGoal = goal;   // for the self-correct recovery hook
         core.habits.record(goal);   // temporal learning: log real goals so recurring ones become habits
+        Sankalp.I.observe(goal);    // intent gravity: track the active thread so terse follow-ups resolve to it
         // Prerna (reward): this new message is Yash's reaction to the PREVIOUS answer. Reward that answer by
         // its confidence (read from the shared workspace) and by this message's feeling (gratitude = a win).
         Chetana.Focus prev = core.mastak.buddhi.chetana.now();

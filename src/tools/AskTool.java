@@ -188,6 +188,13 @@ public class AskTool implements Tool {
             if (!world.isBlank()) task = world + "\n" + task;
         }
 
+        // Sankalp (intent gravity): the active thread he's working on, so a terse follow-up ("and its budget?")
+        // resolves to it even across an interruption - a persistent anchor the raw last turn can't provide.
+        if (!grounded) {
+            String intent = Sankalp.I.forPrompt();
+            if (!intent.isBlank()) task = intent + "\n" + task;
+        }
+
         // speak as Vyom: warm, capable, honest, occasionally witty
         String prompt = Personality.voice(question.toString(), task);
         String answer = ai.ask(prompt, question.toString(), SpeakStream.current());
