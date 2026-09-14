@@ -225,6 +225,12 @@ public class CloudModel {
 
     public boolean hasKey() { return !keys().isEmpty(); }
 
+    /** The endpoint host (e.g. "api.groq.com"), for a lightweight reachability probe. "" if unparseable. */
+    public String host() {
+        try { String h = URI.create(url).getHost(); return h == null ? "" : h; }
+        catch (Exception e) { return ""; }
+    }
+
     /** Selectable right now? Keyed AND not inside a rate-limit cooldown window. */
     public boolean available() { return hasKey() && System.currentTimeMillis() >= cooldownUntil; }
 

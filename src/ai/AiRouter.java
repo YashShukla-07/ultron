@@ -42,20 +42,77 @@ public class AiRouter {
     private volatile boolean lastOnline = false;
     private volatile long lastOnlineAt = 0;
 
-    /** Are we online? Real connection check, cached for 15s so repeated calls
-     *  (every plan + every answer) don't each pay a 2s socket connect. */
+    private static final int PROBE_PORT = 443;
+    private static final int PROBE_TIMEOUT_MS = 1500;
+    private static final int MAX_PROBES = 4;
+    // Neutral anchors used ONLY when no cloud provider is keyed, so online() still reflects real internet
+    // reachability for the paths that don't need a key (web.search grounding, Gyan/Manthan). Two provider
+    // hosts + Cloudflare's resolver (1.1.1.1 answers on 443 whenever the internet is up).
+    private static final List<String> FALLBACK_HOSTS =
+            List.of("generativelanguage.googleapis.com", "api.groq.com", "1.1.1.1");
+
+    /**
+     * Are we online? Probes the hosts of the KEYED cloud providers in PARALLEL and is online if ANY of them
+     * answers - so one unreachable provider (a groq outage, a regional block) can NO LONGER declare the whole
+     * roster offline and silently downshift every answer to the local 7B. Cached 15s so the hot path (every
+     * plan + answer) never pays for a probe.
+     */
     public boolean online() {
         long now = System.currentTimeMillis();
         if (now - lastOnlineAt < 15_000) return lastOnline;
-        boolean up;
-        try (java.net.Socket s = new java.net.Socket()) {
-            s.connect(new java.net.InetSocketAddress("api.groq.com", 443), 2000);
-            up = true;
-        } catch (Exception e) {
-            up = false;
-        }
+        boolean up = probeAny(probeHosts());
         lastOnline = up; lastOnlineAt = now;
         return up;
+    }
+
+    /** Distinct endpoint hosts to probe: the keyed providers we'd actually use, capped; falls back to a few
+     *  neutral anchors when nothing is keyed, so online() still reflects real internet reachability. */
+    private List<String> probeHosts() {
+        List<String> keyed = new ArrayList<>();
+        for (CloudModel c : clouds) if (c.hasKey()) keyed.add(c.host());
+        return chooseProbeHosts(keyed, FALLBACK_HOSTS, MAX_PROBES);
+    }
+
+    /** Pick the distinct hosts to probe: the keyed hosts (blanks dropped, de-duplicated, capped), or the
+     *  fallback anchors when none are keyed. Pure + static so the selection is unit-testable off the network. */
+    static List<String> chooseProbeHosts(List<String> keyedHosts, List<String> fallback, int cap) {
+        java.util.LinkedHashSet<String> hosts = new java.util.LinkedHashSet<>();
+        if (keyedHosts != null)
+            for (String h : keyedHosts) {
+                if (hosts.size() >= cap) break;
+                if (h != null && !h.isBlank()) hosts.add(h);
+            }
+        if (hosts.isEmpty() && fallback != null) hosts.addAll(fallback);
+        return new ArrayList<>(hosts);
+    }
+
+    /** True if ANY host accepts a TCP connection within the probe window. The hosts are probed in PARALLEL and
+     *  the first success wins, so a single unreachable provider never declares us offline while others are fine. */
+    private boolean probeAny(List<String> hosts) {
+        if (hosts.isEmpty()) return false;
+        if (hosts.size() == 1) return probe(hosts.get(0));
+        ExecutorService pool = Executors.newFixedThreadPool(hosts.size(),
+                r -> { Thread t = new Thread(r, "vyom-net-probe"); t.setDaemon(true); return t; });
+        CompletableFuture<Boolean> up = new CompletableFuture<>();
+        AtomicInteger remaining = new AtomicInteger(hosts.size());
+        for (String h : hosts) {
+            pool.submit(() -> {
+                if (probe(h)) up.complete(true);
+                if (remaining.decrementAndGet() == 0) up.complete(false);   // every host failed
+            });
+        }
+        boolean result;
+        try { result = up.get(PROBE_TIMEOUT_MS + 500L, TimeUnit.MILLISECONDS); }
+        catch (Exception e) { result = false; }
+        pool.shutdownNow();
+        return result;
+    }
+
+    private static boolean probe(String host) {
+        try (java.net.Socket s = new java.net.Socket()) {
+            s.connect(new java.net.InetSocketAddress(host, PROBE_PORT), PROBE_TIMEOUT_MS);
+            return true;
+        } catch (Exception e) { return false; }
     }
 
     /**

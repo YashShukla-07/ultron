@@ -1056,6 +1056,28 @@ public class Tests {
         check("picker: science leads with the open reasoner", CloudPicker.order("explain quantum physics").get(0).equals("hf-deepseek-r1"));
         check("picker: creative leads with the creative model", CloudPicker.order("write a poem about the sea").get(0).equals("hf-lunaris"));
         check("picker: reasoning tags are stripped", CloudModel.stripThink("<think>hmm let me think</think>The answer is 42").equals("The answer is 42"));
+
+        // ---- online() multi-host: host() accessor + the pure probe-host selection ----
+        check("net: host() extracts the endpoint host", CloudModel.claudeOpus().host().equals("api.anthropic.com"));
+        check("net: host() non-blank for a real provider", !CloudModel.groq().host().isBlank());
+        java.util.List<String> fb = java.util.List.of("fallback.example");
+        // keyed hosts are used, de-duplicated, blanks dropped, and capped
+        check("net: probe hosts use the keyed providers",
+                AiRouter.chooseProbeHosts(java.util.List.of("api.groq.com", "api.mistral.ai"), fb, 4)
+                        .equals(java.util.List.of("api.groq.com", "api.mistral.ai")));
+        check("net: probe hosts de-duplicate",
+                AiRouter.chooseProbeHosts(java.util.List.of("a.com", "a.com", "b.com"), fb, 4)
+                        .equals(java.util.List.of("a.com", "b.com")));
+        check("net: probe hosts drop blanks/nulls",
+                AiRouter.chooseProbeHosts(java.util.Arrays.asList("a.com", "", null, "b.com"), fb, 4)
+                        .equals(java.util.List.of("a.com", "b.com")));
+        check("net: probe hosts are capped",
+                AiRouter.chooseProbeHosts(java.util.List.of("a.com", "b.com", "c.com"), fb, 2)
+                        .equals(java.util.List.of("a.com", "b.com")));
+        check("net: fallback anchors used only when no host is keyed",
+                AiRouter.chooseProbeHosts(java.util.List.of(), fb, 4).equals(fb));
+        check("net: fallback used when keyed list is all blanks",
+                AiRouter.chooseProbeHosts(java.util.Arrays.asList("", (String) null), fb, 4).equals(fb));
     }
 
     // ---- WebSearchTool: URL decoding + HTML parsing (the brittle bits that break on layout drift) ----
