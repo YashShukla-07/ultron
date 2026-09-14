@@ -1146,6 +1146,37 @@ public class Tests {
                 !AskTool.looksGrounded(longQ.toString()));
         check("ask: plain chat is NOT grounded", !AskTool.looksGrounded("haha nice, appreciate that"));
         check("ask: short factual question is NOT grounded", !AskTool.looksGrounded("what's the capital of France?"));
+
+        // ---- Jagat (World State): pure formatting of the live environment snapshot ----
+        check("jagat: part of day - night (pre-dawn)", Jagat.partOfDay(3).equals("night"));
+        check("jagat: part of day - morning", Jagat.partOfDay(8).equals("morning"));
+        check("jagat: part of day - afternoon", Jagat.partOfDay(14).equals("afternoon"));
+        check("jagat: part of day - evening", Jagat.partOfDay(19).equals("evening"));
+        check("jagat: part of day - night (late)", Jagat.partOfDay(23).equals("night"));
+        check("jagat: clock 12h afternoon", Jagat.clock(java.time.LocalDateTime.of(2026, 1, 6, 14, 7)).equals("2:07 PM"));
+        check("jagat: clock midnight is 12:00 AM", Jagat.clock(java.time.LocalDateTime.of(2026, 1, 6, 0, 0)).equals("12:00 AM"));
+        check("jagat: clock noon is 12:00 PM", Jagat.clock(java.time.LocalDateTime.of(2026, 1, 6, 12, 0)).equals("12:00 PM"));
+        check("jagat: battery charging parsed", Jagat.parseBattery(
+                " -InternalBattery-0 (id=1)\t82%; charged; 0:00 remaining present: true\nNow drawing from 'AC Power'")
+                .equals("82% (charging)"));
+        check("jagat: battery discharging parsed (no charging tag)", Jagat.parseBattery(
+                "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t55%; discharging; 3:20 remaining").equals("55%"));
+        check("jagat: battery unknown -> empty", Jagat.parseBattery("no percentage here").isEmpty());
+        check("jagat: battery null -> empty", Jagat.parseBattery(null).isEmpty());
+        // render: a full snapshot lists the known fields; an unknown field is simply omitted
+        Jagat.Snapshot full = new Jagat.Snapshot(0, "9:14 PM", "Tuesday", "evening", "VS Code", "82% (charging)", true);
+        check("jagat: render lists known fields",
+                Jagat.render(full).equals("(Right now: Tuesday evening, 9:14 PM — in VS Code, online, battery 82% (charging).)"));
+        Jagat.Snapshot timeOnly = new Jagat.Snapshot(0, "9:14 PM", "Tuesday", "evening", "", "", null);
+        check("jagat: render omits unknown fields",
+                Jagat.render(timeOnly).equals("(Right now: Tuesday evening, 9:14 PM.)"));
+        check("jagat: render offline shown", Jagat.render(
+                new Jagat.Snapshot(0, "9:14 PM", "Tuesday", "evening", "", "", false))
+                .equals("(Right now: Tuesday evening, 9:14 PM — offline.)"));
+        check("jagat: render null snapshot -> empty", Jagat.render(null).isEmpty());
+        // integration: forPrompt() returns a real ambient line (time-only until the daemon samples) when enabled
+        check("jagat: forPrompt is a real ambient line", Jagat.I.forPrompt().startsWith("(Right now:"));
+        check("jagat: now() is never null", Jagat.I.now() != null);
     }
 
     // ---- Browser (agentic browsing): the driving surface. CEF isn't started here, so we test the offline-safe

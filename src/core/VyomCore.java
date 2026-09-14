@@ -300,6 +300,11 @@ public class VyomCore {
         // and never block a turn; started here like the Prahari guardian.
         buddhi.start();
 
+        // Jagat (जगत् - the world): Vyom's live environmental awareness (time / focused app / online / battery).
+        // A low-priority daemon caches one snapshot the answer path reads for free. It reflects the router's
+        // cached online() rather than probing the network itself. Off with VYOM_WORLDSTATE=off.
+        Jagat.I.start(router::online);
+
         // Sub-agent delegation - registered last because it needs the planner (which is built above).
         // It gets the same Checkpoints so a delegated worker's file edits are snapshotted too.
         registry.register(new DelegateTool(planner, registry, gate, checkpoints));

@@ -49,6 +49,7 @@ public class VyomEngine {
      */
     public void shutdown() {
         try { core.mastak.stop(); } catch (Throwable ignore) {}
+        try { Jagat.I.stop(); } catch (Throwable ignore) {}   // stop the world-state sampler
     }
 
     /** Barge-in: keep LLM memory aligned with what actually played. */

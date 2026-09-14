@@ -180,6 +180,14 @@ public class AskTool implements Tool {
             if (!depth.isBlank()) task = "(What Yash knows: " + depth + ")\n" + task;
         }
 
+        // Jagat (world state): a compact line of live environmental awareness - the time and part of day, the app
+        // he's in, online/offline, battery - so answers land in the real moment ("it's late, you're in VS Code"),
+        // not a vacuum. Read for free from the cached snapshot; skipped for a data-only grounded synthesis.
+        if (!grounded) {
+            String world = Jagat.I.forPrompt();
+            if (!world.isBlank()) task = world + "\n" + task;
+        }
+
         // speak as Vyom: warm, capable, honest, occasionally witty
         String prompt = Personality.voice(question.toString(), task);
         String answer = ai.ask(prompt, question.toString(), SpeakStream.current());
