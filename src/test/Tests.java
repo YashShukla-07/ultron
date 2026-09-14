@@ -1306,19 +1306,69 @@ public class Tests {
         check("turn: end on hey vyom", SmartTurn.decide("hey vyom", 200) == SmartTurn.Decision.END);
         check("turn: hard cap ends", SmartTurn.decide("and", 950) == SmartTurn.Decision.END);
         check("stream: cancel drops later tokens", true); // SpeakStream.cancelled after cancel
-        SpeakStream.begin();
+        Cancel.begin();
         SpeakStream.cancel();
         check("stream: cancel latches", SpeakStream.cancelled());
-        SpeakStream.begin();
-        check("stream: begin clears cancel", !SpeakStream.cancelled());
+        // begin() now bumps the epoch ONLY; the engine clears the cancel latch under its lock (Cancel.begin),
+        // so a superseding command's stop can't be wiped before the old run sees it.
+        Cancel.begin();
+        check("stream: Cancel.begin clears cancel", !SpeakStream.cancelled());
         long g1 = SpeakStream.epoch();
         SpeakStream.cancel();
-        long g2 = SpeakStream.begin();
+        long g2 = SpeakStream.begin();   // epoch moves
+        Cancel.begin();                  // engine clears the latch -> the new generation is live
         check("stream: overlap epoch moves", g2 != g1 && SpeakStream.live(g2) && !SpeakStream.live(g1));
         SpeakStream.set(s -> {});
         check("stream: sink is process-wide", SpeakStream.current() != null);
         SpeakStream.clear();
         check("stream: sink clears", SpeakStream.current() == null);
+
+        // ---- Cancel: the task-cancellation primitive SpeakStream now delegates to ----
+        Cancel.begin();
+        check("cancel: begin clears the latch", !Cancel.requested() && Cancel.reason().isEmpty());
+        Cancel.request("stop");
+        check("cancel: request latches", Cancel.requested());
+        check("cancel: reason is carried", Cancel.reason().equals("stop"));
+        Cancel.request("superseded");
+        check("cancel: first reason wins (idempotent)", Cancel.reason().equals("stop"));
+        Cancel.begin();
+        check("cancel: begin resets reason", !Cancel.requested() && Cancel.reason().isEmpty());
+        // a blank/null reason falls back to "stopped"
+        Cancel.request(null);
+        check("cancel: null reason defaults to 'stopped'", Cancel.reason().equals("stopped"));
+        Cancel.begin();
+        // interrupt hooks fire on request and only once
+        int[] fired = { 0 };
+        Cancel.Handle h = Cancel.onCancel(() -> fired[0]++);
+        check("cancel: hook not fired before request", fired[0] == 0);
+        Cancel.request("stop");
+        check("cancel: hook fires on request", fired[0] == 1);
+        Cancel.request("again");
+        check("cancel: hook fires only once (idempotent request)", fired[0] == 1);
+        h.close();
+        Cancel.begin();
+        // a hook registered AFTER a stop is already requested runs immediately (no race window)
+        Cancel.request("stop");
+        int[] late = { 0 };
+        Cancel.Handle lh = Cancel.onCancel(() -> late[0]++);
+        check("cancel: late hook runs immediately when already stopping", late[0] == 1);
+        lh.close();
+        // a deregistered hook never fires
+        Cancel.begin();
+        int[] gone = { 0 };
+        Cancel.onCancel(() -> gone[0]++).close();
+        Cancel.request("stop");
+        check("cancel: deregistered hook does not fire", gone[0] == 0);
+        // SpeakStream.cancel() routes through Cancel with reason "voice" (barge-in). begin() bumps the epoch
+        // but does NOT clear the latch - only the engine's run() clears it, under the lock (Cancel.begin).
+        Cancel.begin();
+        SpeakStream.cancel();
+        check("cancel: SpeakStream.cancel routes through Cancel", Cancel.requested() && Cancel.reason().equals("voice"));
+        long be1 = SpeakStream.epoch();
+        long be2 = SpeakStream.begin();
+        check("cancel: SpeakStream.begin bumps epoch, does NOT clear the latch", be2 != be1 && Cancel.requested());
+        Cancel.begin();   // the engine does this under the lock; leave the shared latch clean for later tests
+        check("cancel: Cancel.begin clears the latch", !Cancel.requested());
         boolean sawStopped = false;
         for (WorkflowEngine.StepStatus s : WorkflowEngine.StepStatus.values())
             if (s == WorkflowEngine.StepStatus.STOPPED) sawStopped = true;

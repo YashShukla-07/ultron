@@ -102,6 +102,9 @@ public class VyomUI extends Application {
     private Circle phaseDot, ollamaDot;
     private VBox chat, activity;
     private WorkBlock work;    // live "what Vyom is doing right now" block for the turn in flight
+    // count of vyom-run threads currently in flight. >0 means a task is running, so a NEW command supersedes
+    // it (interrupt, don't queue). Incremented in submit() before spawning, decremented in the run's finally.
+    private final java.util.concurrent.atomic.AtomicInteger running = new java.util.concurrent.atomic.AtomicInteger(0);
     private ScrollPane chatScroll, activityScroll;
     private TextField cmdBox;                                   // the command input (for history + "reuse")
     private final java.util.List<String> cmdHistory = new java.util.ArrayList<>();   // typed/spoken commands, oldest first
@@ -133,6 +136,7 @@ public class VyomUI extends Application {
     private StackPane detailPanel;           // transient agent-detail / YouTube-picker panel (single; not a media frame)
     private StackPane helpPanel;             // the HELP overlay (commands + server controls); single, toggle
     private Label helpFab;                    // floating "?" button, bottom-right of the HUD
+    private Label stopFab;                     // STOP button - shown only while a task is running (Cancel + TTS cut)
     private Label wakeToggle;                  // wake-word on/off button (persistent mute of "Hey Vyom")
     private boolean micMuted = false;          // user turned OFF the wake word - survives typing/media changes
     private static final int MAX_FRAMES = 7, MAX_WEBVIEWS = 3;   // total frames; simultaneous WebViews (memory-heavy)
@@ -320,6 +324,29 @@ public class VyomUI extends Application {
             case "speaking" -> { orb.setSpeaking(); setProc("WORKING","executing", OKGRN); cancelFiller(); }
             default          -> { orb.setIdle();     setProc("IDLE","all systems nominal", AMBER); cancelFiller(); }
         }
+        // The STOP button is the steering wheel: visible ONLY while a task is working, so it always means
+        // "there is something running you can halt". Idle hides it (managed=false so the row re-centres).
+        boolean working = phase != null && (phase.equals("thinking") || phase.equals("unload")
+            || phase.equals("download") || phase.equals("speaking"));
+        if (stopFab != null) { stopFab.setVisible(working); stopFab.setManaged(working); }
+    }
+
+    /**
+     * STOP - abort the running task now (the steering wheel the app was missing). Requests cancellation
+     * through {@link Cancel} (which fires the interrupt hooks, so a live process / socket / browser wait is
+     * torn down immediately, not merely noticed at the next step), cuts any TTS in flight, freezes the
+     * typing animation, closes the live work block, and returns the HUD to idle. Safe to call when nothing
+     * is running - it's a no-op the engine simply never observes. Runs on the FX thread (button / Esc).
+     */
+    private void stopCurrentTask(){
+        if (stopFab != null && !stopFab.isVisible()) return;   // nothing running -> ignore (Esc while idle)
+        Cancel.request("stop");                                 // abort the engine + fire teardown hooks NOW
+        try { if (voiceOut != null) voiceOut.stop(); } catch (Exception ignore) {}   // cut any speech
+        if (currentType != null) { try { currentType.stop(); } catch (Exception ignore) {} }   // freeze typing
+        cancelFiller();
+        if (work != null) { try { work.finish(); } catch (Exception ignore) {} work = null; }   // close the work block
+        log("■ stopped");
+        applyPhase("idle");
     }
 
     private void armFiller() {
@@ -541,6 +568,23 @@ public class VyomUI extends Application {
         helpFab.setText("?");   // light-weight glyph; roundFab sets a non-bold font
         helpFab.setOnMouseClicked(e -> { e.consume(); toggleHelp(); });
 
+        // circular STOP button - the steering wheel. Hidden while idle; applyPhase() reveals it the moment
+        // a task starts working. A click aborts the run NOW: Cancel.request fires the interrupt hooks (live
+        // processes/waits torn down), TTS is cut, the typing freezes, and the HUD returns to idle. Red glass
+        // so it reads as "halt", distinct from the amber controls. Esc also triggers it (wired on the cmd box).
+        stopFab = roundFab(ctrlH, fabR);
+        stopFab.setGraphic(stopGlyph(12));
+        String stopIdle = "-fx-background-radius:"+fabR+";-fx-border-radius:"+fabR+","+(fabR-1)+";-fx-cursor:hand;"
+            + "-fx-background-color: linear-gradient(to bottom, rgba(150,42,30,0.30) 0%, rgba(110,26,20,0.36) 100%);"
+            + "-fx-border-color: rgba(255,150,120,0.42), rgba(255,120,90,0.20);-fx-border-width:1,1;-fx-border-insets:0,1;";
+        String stopHot = stopIdle.replace("0.30)", "0.48)").replace("0.36)", "0.54)");
+        stopFab.setStyle(stopIdle);
+        stopFab.setOnMouseEntered(e -> stopFab.setStyle(stopHot));
+        stopFab.setOnMouseExited (e -> stopFab.setStyle(stopIdle));
+        stopFab.setVisible(false); stopFab.setManaged(false);   // idle by default; applyPhase() toggles it
+        javafx.scene.control.Tooltip.install(stopFab, new javafx.scene.control.Tooltip("Stop the current task (Esc)"));
+        stopFab.setOnMouseClicked(e -> { e.consume(); stopCurrentTask(); });
+
         // circular "+" attach button - lives at the START of the input row. Opens a native file
         // picker; the chosen files stage as chips above the row and ride the next command to Vyom
         // (fs.read for docs, image.look for pictures). Same amber glass as the "?" fab.
@@ -601,6 +645,9 @@ public class VyomUI extends Application {
                 cmd.setText(histIdx == cmdHistory.size() ? histDraft : cmdHistory.get(histIdx));
                 cmd.positionCaret(cmd.getText().length());
                 e.consume();
+            } else if (e.getCode() == javafx.scene.input.KeyCode.ESCAPE) {
+                stopCurrentTask();   // Esc = STOP the running task (no-op when idle)
+                e.consume();
             }
         });
         // while you're typing: close the mic AND cancel any auto-listen follow-up, so afterwards
@@ -618,7 +665,7 @@ public class VyomUI extends Application {
 
         // input row: text box, then SPEAK, WAKE toggle, and the "?" help button - laid out
         // in sequence so nothing overlaps. cmd grows/shrinks; the buttons keep their size.
-        HBox inputRow = new HBox(12, attachFab, cmd, mic, wakeToggle, helpFab);
+        HBox inputRow = new HBox(12, attachFab, cmd, mic, stopFab, wakeToggle, helpFab);
         inputRow.setAlignment(Pos.CENTER);
         HBox.setHgrow(cmd, Priority.NEVER);
         VBox voice = new VBox(10, voiceState, attachBar, inputRow);
@@ -1224,6 +1271,16 @@ public class VyomUI extends Application {
         histIdx = cmdHistory.size(); histDraft = "";
         dismissDetail();   // close any transient detail/picker panel; open MEDIA frames persist across commands
         addMsg("YASH", display == null || display.isBlank() ? goal : display);
+        // New-command-interrupt: if a task is already running, SUPERSEDE it - ask it to stop now (its next
+        // checkpoint bails and releases the engine lock) and cut any speech, so this command interrupts
+        // instead of silently queueing behind the old one. run() clears the latch once it starts, under
+        // the lock, so this new run begins clean. Without this, run()'s `synchronized` made you wait.
+        if (running.get() > 0) {
+            Cancel.request("superseded");
+            try { if (voiceOut != null) voiceOut.stop(); } catch (Exception ignore) {}
+            if (work != null) { try { work.finish(); } catch (Exception ignore) {} work = null; }   // close the superseded turn's block
+        }
+        running.incrementAndGet();
         work = new WorkBlock();   // live progress, inline in the transcript, until this turn finishes
         if (wake != null) wake.setBusy(true);
         long t0 = System.nanoTime();
@@ -1241,6 +1298,7 @@ public class VyomUI extends Application {
                 SpeakStream.clear();
                 voiceOut.endLive();
                 if (wake != null) wake.setBusy(false);
+                running.decrementAndGet();
             }
             long ms = (System.nanoTime()-t0)/1_000_000;
             boolean cloud = vyom.lastUsedCloud();
@@ -5026,6 +5084,15 @@ public class VyomUI extends Application {
         StackPane g = new StackPane(h, v);   // StackPane centers both bars -> they cross dead-center
         g.setMouseTransparent(true);
         return g;
+    }
+
+    /** A filled, softly-rounded square - the universal STOP glyph, in a warm off-white on the red fab. */
+    private javafx.scene.Node stopGlyph(double s){
+        javafx.scene.shape.Rectangle sq = new javafx.scene.shape.Rectangle(s, s);
+        sq.setArcWidth(3); sq.setArcHeight(3);
+        sq.setFill(Color.web("#ffdcd3"));
+        sq.setMouseTransparent(true);
+        return sq;
     }
 
     private String micStyle(boolean active){

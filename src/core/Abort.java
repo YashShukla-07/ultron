@@ -5,13 +5,17 @@ final class Abort {
 
     private Abort() {}
 
-    static boolean stopped() { return SpeakStream.cancelled(); }
+    static boolean stopped() { return Cancel.requested(); }
 
+    /** The sentinel result the engine recognises as a clean stop. Kept as the literal "stopped" because
+     *  WorkflowEngine/VyomEngine test {@code "stopped".equals(err)}; the WHY is carried by {@link Cancel#reason()}. */
     static ToolResult stoppedResult() { return ToolResult.fail("stopped"); }
 
     /**
-     * Read process output, polling cancel. Destroys the process if the user barged in
-     * or the timeout elapses. {@code null} output with stopped() true means aborted.
+     * Read process output while honouring cancellation. The process is torn down the INSTANT a stop is
+     * requested - a {@link Cancel} interrupt hook destroys it immediately rather than waiting for the next
+     * poll - and also on the timeout. The poll loop remains as a belt-and-braces fallback. {@code null}
+     * output with stopped() true means aborted.
      */
     static String drain(Process p, int timeoutSec) throws Exception {
         StringBuilder out = new StringBuilder();
@@ -26,6 +30,9 @@ final class Abort {
         reader.setDaemon(true);
         reader.start();
         long deadline = System.currentTimeMillis() + timeoutSec * 1000L;
+        // Instant teardown: if a stop is requested while this process runs, kill it now (don't wait for
+        // the 120ms poll). The handle is closed in finally so a finished process's hook never fires later.
+        Cancel.Handle kill = Cancel.onCancel(p::destroyForcibly);
         try {
             while (p.isAlive()) {
                 if (stopped()) {
@@ -40,6 +47,7 @@ final class Abort {
                 p.waitFor(120, TimeUnit.MILLISECONDS);
             }
         } finally {
+            kill.close();
             reader.join(800);
         }
         return out.toString();

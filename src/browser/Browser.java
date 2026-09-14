@@ -246,7 +246,8 @@ public final class Browser {
             "if(__s===undefined||__s===null)__s='null';" +
             "window.cefQuery({request:__t+'" + SOH + "'+__s,persistent:false,onSuccess:function(){},onFailure:function(){}});" +
             "}catch(e){window.cefQuery({request:__t+'" + SOH + "ERR:'+((e&&e.message)?e.message:e),persistent:false,onSuccess:function(){},onFailure:function(){}});}})();";
-        try {
+        // A STOP mid-eval resolves the round-trip now, so a wedged cefQuery can't hold the turn to the timeout.
+        try (Cancel.Handle h = Cancel.onCancel(() -> f.complete("ERR:stopped"))) {
             s.browser.executeJavaScript(js, safeUrl(s.browser), 0);
             String payload = f.get(timeoutMs, TimeUnit.MILLISECONDS);
             return Result.ok(payload, s);
@@ -349,8 +350,11 @@ public final class Browser {
     // ----------------------------------------------------------------- helpers
 
     private void awaitLoad(Session s, long ms) {
-        try { s.loadGate.get(ms, TimeUnit.MILLISECONDS); }
-        catch (Throwable ignored) { /* slow/never-idle page - proceed with whatever has rendered */ }
+        CompletableFuture<Void> gate = s.loadGate;
+        // A STOP mid-load completes the gate now, so a 30s page wait can't hold the turn hostage.
+        try (Cancel.Handle h = Cancel.onCancel(() -> gate.complete(null))) {
+            gate.get(ms, TimeUnit.MILLISECONDS);
+        } catch (Throwable ignored) { /* slow/never-idle page - proceed with whatever has rendered */ }
     }
 
     /** Give a just-loaded SPA a beat to run its post-load XHR/render, but return early once the DOM is ready. */
