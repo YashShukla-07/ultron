@@ -33,6 +33,12 @@ public class Scheduler {
     private final List<Job> jobs = new CopyOnWriteArrayList<>();
     private volatile boolean running = false;
 
+    // A goal-job's command is "@goal <natural language>"; when it fires, this runner executes it through the
+    // full Vyom engine (plan -> tools -> deliver) instead of a shell. Set by VyomEngine after construction.
+    static final String GOAL_PREFIX = "@goal ";
+    private volatile java.util.function.Consumer<String> goalRunner;
+    public void setGoalRunner(java.util.function.Consumer<String> r) { this.goalRunner = r; }
+
     public Scheduler() { load(); }
 
     /** Begin ticking. Safe to call once; the thread is a daemon so it never blocks shutdown. */
@@ -56,7 +62,17 @@ public class Scheduler {
         }
     }
 
+    /** package-visible so a test can fire a job without waiting 20s for the tick. */
+    void fire(Job j) { runJob(j); }
+
     private void runJob(Job j) {
+        String goal = goalOf(j.command());
+        if (goal != null) {                 // a proactive AI task: run it through the engine, off this thread
+            java.util.function.Consumer<String> r = goalRunner;
+            if (r != null) new Thread(() -> { try { r.accept(goal); } catch (Exception ignored) {} }, "sched-goal").start();
+            else System.out.println("  scheduler: goal-job " + j.id() + " has no runner yet");
+            return;
+        }
         try {
             new ProcessBuilder("sh", "-c", j.command())
                 .directory(Path.of(AppDirs.workspace()).toFile())
@@ -68,6 +84,16 @@ public class Scheduler {
         }
     }
 
+    /** the natural-language goal of a "@goal …" command, or null for an ordinary shell command. */
+    static String goalOf(String command) {
+        if (command == null) return null;
+        if (command.startsWith(GOAL_PREFIX)) {
+            String g = command.substring(GOAL_PREFIX.length()).strip();
+            return g.isEmpty() ? null : g;
+        }
+        return null;
+    }
+
     private void reschedule(Job j, long firedAt) {
         long next = nextFrom(j.spec(), firedAt + 1000);
         boolean stillEnabled = next > 0;                 // once-jobs return -1 -> disable
@@ -77,14 +103,44 @@ public class Scheduler {
 
     /** Add a job. Returns the stored job, or null if the spec is invalid. */
     public synchronized Job add(String spec, String command) {
-        long next = nextFrom(spec, System.currentTimeMillis());
-        if (next <= 0 && !spec.toLowerCase().startsWith("once")) return null;  // bad spec
-        if (next <= 0) return null;                                            // once in the past
+        String norm = normalizeSpec(spec);
+        long next = nextFrom(norm, System.currentTimeMillis());
+        if (next <= 0) return null;                    // bad spec, or a 'once' already in the past
         String id = Long.toHexString(System.nanoTime());
-        Job j = new Job(id, spec.strip(), command, next, true);
+        Job j = new Job(id, norm, command, next, true);
         jobs.add(j);
         save();
         return j;
+    }
+
+    /**
+     * Turn a friendly cadence into the strict spec grammar: "hourly"->"every 1h", "every morning"->"daily 08:00",
+     * "nightly"->"daily 21:00", "weekly"->"every 7d", "every day at 8am"->"daily 08:00". Anything already in the
+     * grammar (or unrecognised) is returned trimmed, so nextFrom decides if it's valid.
+     */
+    static String normalizeSpec(String spec) {
+        if (spec == null) return null;
+        String s = spec.trim().toLowerCase();
+        switch (s) {
+            case "hourly": case "every hour": return "every 1h";
+            case "daily": case "every day": return "daily 09:00";
+            case "every morning": case "each morning": case "mornings": return "daily 08:00";
+            case "every afternoon": return "daily 14:00";
+            case "every evening": case "evenings": return "daily 18:00";
+            case "every night": case "nightly": case "each night": return "daily 21:00";
+            case "weekly": case "every week": return "every 7d";
+        }
+        Matcher m = Pattern.compile(
+            "(?i)(?:every day|daily|every morning|each day|every night)\\s+at\\s+(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?")
+            .matcher(s);
+        if (m.find()) {
+            int h = Integer.parseInt(m.group(1));
+            int min = m.group(2) != null ? Integer.parseInt(m.group(2)) : 0;
+            String ap = m.group(3);
+            if (ap != null) { if (ap.equals("pm") && h < 12) h += 12; if (ap.equals("am") && h == 12) h = 0; }
+            return String.format("daily %02d:%02d", h % 24, min % 60);
+        }
+        return spec.trim();
     }
 
     public List<Job> list() { return new ArrayList<>(jobs); }

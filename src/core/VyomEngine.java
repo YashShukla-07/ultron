@@ -22,6 +22,8 @@ public class VyomEngine {
         default void onStep(String tool, String label){}
         /** the step announced by onStep finished (ok = it produced a result). */
         default void onStepEnd(String tool, boolean ok){}
+        /** a PROACTIVE scheduled task finished on its own - deliver its result to the user (bubble + notify). */
+        default void onProactive(String goal, String result){}
     }
 
     private final VyomCore core;
@@ -168,6 +170,9 @@ public class VyomEngine {
         core.prahari.setLog(this::status);   // watchdog state changes -> HUD activity feed (fail loud)
         core.mastak.setLog(this::status);    // the head: mind's gather/refine work + Kavach shield notices -> HUD feed
 
+        // Proactive scheduling: a "@goal …" cron job runs through the full engine and is delivered to the user.
+        core.scheduler.setGoalRunner(this::runProactive);
+
         // JARVIS self-correct: when a step fails at runtime, let the planner propose ONE alternative.
         engine.setRecovery((failed, error, resultsSoFar, idx) ->
             planner.recoverStep(activeGoal, failed.tool(), failed.args(), error));
@@ -254,6 +259,21 @@ public class VyomEngine {
     public String lastCloudWinner(){ return core.router.lastCloudWinner(); }
 
     /** Run a single goal (one iteration of Main's loop). Returns the final output. */
+    /**
+     * Run a scheduled goal on Vyom's own initiative and deliver the result to the user. Same engine as a typed
+     * request (plan -> tools -> answer), then handed to the HUD via onProactive so it lands as a bubble + a
+     * macOS notification even though the user didn't ask just now. Exceptions are swallowed - a background task
+     * must never crash the app.
+     */
+    public void runProactive(String goal) {
+        if (goal == null || goal.isBlank()) return;
+        String out;
+        try { out = run(goal); }
+        catch (Exception e) { out = "(scheduled task '" + goal + "' failed: " + e.getMessage() + ")"; }
+        if (out == null || out.isBlank()) out = "(done — nothing to report)";
+        if (listener != null) listener.onProactive(goal, out);
+    }
+
     public synchronized String run(String goal) {
         goal = goal == null ? "" : goal.strip();
         if (goal.isEmpty()) return "";

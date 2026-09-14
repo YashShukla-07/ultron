@@ -18,6 +18,7 @@ public class VyomCore {
     public final Playbook playbook; // success-driven learning: approaches that worked, reused on similar goals
     public final Habits habits;     // temporal learning: recurring goals -> habits folded into memory
     public final Registry registry;
+    public Scheduler scheduler;   // user-defined cron; VyomEngine wires its goal-runner after construction
     /** Names of tools loaded as plugins this run (self-authored "self:x", script plugins, "jar:x"), for the HUD. */
     public final java.util.List<String> pluginNames = new java.util.ArrayList<>();
     public final WorkflowEngine engine;
@@ -225,7 +226,7 @@ public class VyomCore {
         registry.register(new RemindersTool());               // Apple Reminders (syncs to iPhone)
         registry.register(new ScreenshotTool(access));        // capture the screen to a PNG file
         registry.register(new EmailTool());                   // send mail via Mail.app
-        Scheduler scheduler = new Scheduler();                // user-defined cron (persists + ticks)
+        scheduler = new Scheduler();                          // user-defined cron (persists + ticks)
         registry.register(new ScheduleTool(scheduler));
         registry.register(new WatchTool(access));             // filesystem change watchers
         registry.register(new MacTool());                     // defaults / keychain / automator / applescript

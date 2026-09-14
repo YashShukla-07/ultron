@@ -19,14 +19,19 @@ public class ScheduleTool implements Tool {
     public String name() { return "schedule"; }
 
     public String description() {
-        return "Manage recurring scheduled jobs. Args: op (add|list|remove). For add: spec and command. "
-             + "spec is 'every <n>m|h|d' (e.g. 'every 30m'), 'daily HH:MM', or 'once YYYY-MM-DD HH:MM'; "
-             + "command is a shell command run in the workspace. For remove: id (from list).";
+        return "Schedule recurring/one-off tasks that run on their own — PROACTIVE Vyom. Args: op (add|list|remove). "
+             + "For add: spec + (goal OR command). spec = 'every <n>m|h|d', 'daily HH:MM', 'once YYYY-MM-DD HH:MM', "
+             + "or friendly 'hourly'/'every morning'/'nightly'/'every day at 8am'. goal = a natural-language task Vyom "
+             + "runs and delivers (e.g. 'brief me on today's tech news', 'remind me to stretch') — prefer this; "
+             + "command = a raw shell command instead. For remove: id (from list).";
     }
 
-    public List<String> argNames() { return List.of("op", "spec", "command", "id"); }
+    public List<String> argNames() { return List.of("op", "spec", "goal", "command", "id"); }
     public List<String> requiredArgs() { return List.of("op"); }
     public Risk risk() { return Risk.WRITE; }
+    public String planHint() {
+        return "set up a PROACTIVE recurring task Vyom runs by itself and delivers — a morning brief, an hourly check, a daily nudge (op=add | spec=… | goal=…)";
+    }
 
     public ToolResult run(Map<String, Object> args) {
         if (Abort.stopped()) return Abort.stoppedResult();
@@ -36,13 +41,16 @@ public class ScheduleTool implements Tool {
         switch (op.toLowerCase()) {
             case "add" -> {
                 String spec = Proc.str(args, "spec");
+                String goal = Proc.str(args, "goal");
                 String cmd  = Proc.str(args, "command");
-                if (spec == null || cmd == null) return ToolResult.fail("add needs 'spec' and 'command'");
-                Scheduler.Job j = scheduler.add(spec, cmd);
+                if (spec == null) return ToolResult.fail("add needs 'spec'");
+                if (goal == null && cmd == null) return ToolResult.fail("add needs a 'goal' (preferred) or a 'command'");
+                String stored = goal != null ? Scheduler.GOAL_PREFIX + goal : cmd;
+                Scheduler.Job j = scheduler.add(spec, stored);
                 if (j == null) return ToolResult.fail("invalid spec: " + spec
-                        + " (use 'every 30m', 'daily 09:00', or 'once 2026-09-12 14:00')");
-                return ToolResult.ok("scheduled job " + j.id() + " (" + j.spec()
-                        + ") next run " + FMT.format(Instant.ofEpochMilli(j.nextRun())));
+                        + " (use 'every 30m', 'daily 09:00', 'hourly', 'every morning', or 'once 2026-09-14 14:00')");
+                return ToolResult.ok("scheduled " + (goal != null ? "task \"" + goal + "\"" : "job " + j.id())
+                        + " (" + j.spec() + ") — next run " + FMT.format(Instant.ofEpochMilli(j.nextRun())));
             }
             case "list" -> {
                 List<Scheduler.Job> js = scheduler.list();

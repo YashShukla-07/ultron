@@ -73,6 +73,7 @@ public class Tests {
         conversation_exportImportRoundTrip();
         whatsapp_sendGuardsAndHelpers();
         imessage_sendGuardsAndParsing();
+        scheduler_goalJobsAndSpecs();
         gate_alwaysAllowWriteOnly();
         toolVocab_registeredToolsAreParseable();
         directSteps_exactSyntaxOnly();
@@ -1700,6 +1701,32 @@ public class Tests {
             ax.contains("perform action \"AXPress\"") && !ax.contains("activate") && !ax.contains("keystroke"));
         check("whatsapp: send looks for a Send button", ax.contains("Send"));
         check("whatsapp: hide script hides the process", WhatsAppTool.hideScript().contains("set visible of process \"WhatsApp\" to false"));
+    }
+
+    // ---- Scheduler: proactive goal-jobs + friendly cadence specs ----
+    private static void scheduler_goalJobsAndSpecs() {
+        // friendly cadence normalization
+        check("sched: 'hourly' -> every 1h", "every 1h".equals(Scheduler.normalizeSpec("hourly")));
+        check("sched: 'every morning' -> daily 08:00", "daily 08:00".equals(Scheduler.normalizeSpec("every morning")));
+        check("sched: 'nightly' -> daily 21:00", "daily 21:00".equals(Scheduler.normalizeSpec("nightly")));
+        check("sched: 'every day at 8am' -> daily 08:00", "daily 08:00".equals(Scheduler.normalizeSpec("every day at 8am")));
+        check("sched: 'daily 07:30' passes through", "daily 07:30".equals(Scheduler.normalizeSpec("daily 07:30")));
+        check("sched: garbage spec is still rejected by nextFrom", Scheduler.nextFrom(Scheduler.normalizeSpec("blah"), 0L) <= 0);
+
+        // goal vs shell detection
+        check("sched: goalOf reads a @goal command", "brief me".equals(Scheduler.goalOf("@goal brief me")));
+        check("sched: goalOf null for a shell command", Scheduler.goalOf("echo hi") == null);
+
+        // a goal-job fires through the runner, not the shell
+        Scheduler s = new Scheduler();
+        String[] fired = { null };
+        s.setGoalRunner(g -> fired[0] = g);
+        Scheduler.Job j = s.add("every morning", Scheduler.GOAL_PREFIX + "brief me on the news");
+        check("sched: add returns a job with normalized spec", j != null && j.spec().equals("daily 08:00"));
+        s.fire(j);
+        try { Thread.sleep(150); } catch (InterruptedException ignored) {}   // runner fires on its own thread
+        check("sched: goal-job routes to the goal runner", "brief me on the news".equals(fired[0]));
+        s.remove(j.id());
     }
 
     // ---- imessage: guards, handle detection, injection-safe send script, NL parsing + FastRouter routing ----

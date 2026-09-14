@@ -244,6 +244,9 @@ public class VyomUI extends Application {
                 public void onStepEnd(String tool, boolean ok){
                     Platform.runLater(() -> { if (work != null) work.stepEnd(ok); });
                 }
+                public void onProactive(String goal, String result){
+                    Platform.runLater(() -> deliverProactive(goal, result));
+                }
             });
             vyom.setApprover(this::requestApproval);   // GUI approval dialog instead of stdin
             // Kaal (prospective memory): a fired reminder must actually reach Yash - surface it in the
@@ -1313,6 +1316,26 @@ public class VyomUI extends Application {
 
     // ---------- chat + activity ----------
     private void addMsg(String who, String text){ addBubble(who, text); }
+
+    /** A proactive scheduled task finished on its own: show it in the transcript AND fire a macOS notification
+     *  so the user sees it even if the window isn't focused. */
+    private void deliverProactive(String goal, String result){
+        log("⏰ scheduled task ran: " + goal);
+        addMsg("VYOM", "⏰ " + goal + "\n\n" + result);
+        String snippet = result.replace("\n", " ").strip();
+        if (snippet.length() > 200) snippet = snippet.substring(0, 198) + "…";
+        macNotify("Vyom · " + goal, snippet);
+    }
+
+    /** Fire a native macOS notification (off-thread; content is AppleScript-quoted, never interpolated raw). */
+    private void macNotify(String title, String body){
+        final String t = title.length() > 60 ? title.substring(0, 58) + "…" : title;
+        new Thread(() -> {
+            try { new ProcessBuilder("osascript", "-e",
+                    "display notification " + Osa.quote(body) + " with title " + Osa.quote(t)).start();
+            } catch (Exception ignored) {}
+        }, "mac-notify").start();
+    }
 
     /** A tiny hover-highlight text link used for the per-message copy/reuse actions. */
     private Label actionLink(String txt){
