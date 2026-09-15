@@ -694,6 +694,7 @@ public class VyomUI extends Application {
         cmd.setOnAction(e -> {
             String t = cmd.getText().strip();
             if (t.isEmpty() && attachments.isEmpty()) return;   // nothing to send
+            if (t.startsWith("/")) { runSlashCommand(t); cmd.clear(); return; }   // "/<tool>" = direct tool command
             lastInputVoice = false;
             String[] gd = withAttachments(t);   // folds staged files into the goal + a clean display line
             submit(gd[0], gd[1]);
@@ -1240,8 +1241,6 @@ public class VyomUI extends Application {
         return l;
     }
 
-    private static final String THUMB_AMBER = "linear-gradient(to bottom, rgba(245,168,78,0.96), rgba(222,138,58,0.98))";
-    private static final String THUMB_TEAL  = "linear-gradient(to bottom, rgba(96,206,182,0.94), rgba(60,176,150,0.98))";
 
     /** the resting style of a pop-up-button trigger: a rounded pill, value + a ⌄ caret. {@code accent} tints
      *  the border/text (amber normally, teal for BRAIN·LOCAL). */
@@ -1273,38 +1272,21 @@ public class VyomUI extends Application {
      *  hover-highlighted; picking a row fires {@code onPick}. Opens UPWARD (the bar sits at the window bottom).
      *  Auto-hides on click-away. */
     private void openDropdown(Label trigger, String[] opts, int active, java.util.function.IntConsumer onPick){
-        javafx.stage.Popup pop = new javafx.stage.Popup();
-        pop.setAutoHide(true);
-        VBox menu = new VBox(2);
-        menu.setPadding(new Insets(6));
-        menu.setStyle("-fx-background-color: rgba(28,19,11,0.98);-fx-background-radius:12;"
-            + "-fx-border-color: rgba(240,144,46,0.35);-fx-border-radius:12;-fx-border-width:1;");
-        menu.setEffect(new javafx.scene.effect.DropShadow(18, 0, 6, Color.web("#000", 0.5)));
-        double w = Math.max(96, trigger.getWidth());
+        // A ContextMenu (not a raw Popup) so open/close/selection are handled reliably: it flips upward when
+        // there's no room below, never auto-hides on the opening click, and a pick fires setOnAction cleanly.
+        javafx.scene.control.ContextMenu menu = new javafx.scene.control.ContextMenu();
+        menu.setStyle("-fx-background-color: rgba(26,17,10,0.98);-fx-background-radius:10;"
+            + "-fx-border-color: rgba(240,144,46,0.42);-fx-border-width:1;-fx-border-radius:10;");
         for (int i = 0; i < opts.length; i++){
             final int idx = i;
             boolean sel = (i == active);
-            Label row = new Label(opts[i]);
-            row.setCursor(Cursor.HAND);
-            row.setMinWidth(w); row.setPrefWidth(w);
-            row.setAlignment(Pos.CENTER_LEFT);
-            String base = "-fx-font-size:12px;-fx-font-family:"+MONO+";-fx-padding:7 14;-fx-background-radius:8;-fx-cursor:hand;";
-            String idle = base + (sel
-                ? "-fx-background-color:"+THUMB_AMBER+";-fx-text-fill:#241206;"
-                : "-fx-text-fill:"+INK+";-fx-background-color:transparent;");
-            String hot = base + (sel
-                ? "-fx-background-color:"+THUMB_AMBER+";-fx-text-fill:#241206;"
-                : "-fx-text-fill:"+BRIGHT+";-fx-background-color: rgba(240,144,46,0.16);");
-            row.setStyle(idle);
-            row.setOnMouseEntered(ev -> row.setStyle(hot));
-            row.setOnMouseExited(ev -> row.setStyle(idle));
-            row.setOnMouseClicked(ev -> { ev.consume(); pop.hide(); onPick.accept(idx); });
-            menu.getChildren().add(row);
+            javafx.scene.control.MenuItem item = new javafx.scene.control.MenuItem(opts[i] + (sel ? "   ✓" : ""));
+            item.setStyle("-fx-font-size:12px;-fx-font-family:"+MONO+";-fx-padding:5 12;"
+                + "-fx-text-fill:" + (sel ? BRIGHT : INK) + ";");
+            item.setOnAction(ev -> onPick.accept(idx));
+            menu.getItems().add(item);
         }
-        // position: open upward, left-aligned with the trigger (estimate height so it clears the bar)
-        javafx.geometry.Bounds b = trigger.localToScreen(trigger.getBoundsInLocal());
-        double estH = opts.length * 34 + 14;
-        pop.show(trigger, b.getMinX() - 6, b.getMinY() - estH - 6);
+        menu.show(trigger, javafx.geometry.Side.TOP, 0, 4);   // open ABOVE the trigger (the bar sits at the bottom)
     }
 
     private void toggleVoice(){
@@ -3892,13 +3874,127 @@ public class VyomUI extends Application {
      *  for the background servers (Ollama, Golden Eye). Opens centered in the stage. */
     private void showHelp(){
         if (helpPanel != null) { dismissHelp(); return; }   // '?' toggles
-        VBox body = new VBox(14);
-        body.getChildren().add(helpCommandsSection());
+
+        // section name -> a builder for its content. A left nav switches between them.
+        java.util.LinkedHashMap<String, java.util.function.Supplier<Node>> sections = new java.util.LinkedHashMap<>();
+        sections.put("Commands",  this::helpCommandsSection);
+        sections.put("Shortcuts", this::helpShortcutsSection);
+        sections.put("Tools",     this::helpAllToolsSection);
         Node auto = helpAutoApprovedSection();
-        if (auto != null) body.getChildren().add(auto);
-        body.getChildren().add(helpAllToolsSection());
-        body.getChildren().add(helpServersSection());
-        openPanel("VYOM · HELP", "commands · tools · servers · click ✕ or press Esc to close", body);
+        if (auto != null) sections.put("Auto-approved", () -> auto);
+        sections.put("Servers",   this::helpServersSection);
+
+        // the content pane (scrolls); its content is swapped when a nav item is clicked
+        ScrollPane sp = new ScrollPane();
+        sp.setFitToWidth(true);
+        sp.setStyle("-fx-background:transparent;-fx-background-color:transparent;");
+        sp.setPannable(true);
+        sp.setPrefViewportHeight(440);
+        sp.setMaxHeight(480);
+        sp.setPrefViewportWidth(520);
+
+        // left nav
+        java.util.List<String> names = new java.util.ArrayList<>(sections.keySet());
+        java.util.List<Label> navItems = new java.util.ArrayList<>();
+        VBox nav = new VBox(4);
+        nav.setMinWidth(148); nav.setPrefWidth(148);
+        for (int i = 0; i < names.size(); i++) {
+            final int idx = i;
+            final String nm = names.get(i);
+            Label item = new Label(nm);
+            item.setMaxWidth(Double.MAX_VALUE);
+            item.setStyle(navStyle(i == 0));
+            item.setCursor(Cursor.HAND);
+            item.setOnMouseClicked(e -> {
+                e.consume();
+                for (int j = 0; j < navItems.size(); j++) navItems.get(j).setStyle(navStyle(j == idx));
+                sp.setContent(sections.get(nm).get());
+                sp.setVvalue(0);
+            });
+            navItems.add(item);
+            nav.getChildren().add(item);
+        }
+        sp.setContent(sections.get(names.get(0)).get());   // initial section
+
+        // head: title + close
+        Label title = new Label("VYOM · HELP");
+        title.setStyle("-fx-font-size:14px;-fx-font-family:"+MONO+";-fx-text-fill:"+BRIGHT+";-fx-font-weight:bold;");
+        Label sub = mono("pick a section on the left · Esc or ✕ to close", 9, DIM);
+        Label close = mono("✕", 14, BRIGHT);
+        close.setCursor(Cursor.HAND); close.setOnMouseClicked(e -> { e.consume(); dismissHelp(); });
+        HBox head = new HBox(10, new VBox(1, title, sub), spacer(), close);
+        head.setAlignment(Pos.CENTER_LEFT);
+
+        // nav | divider | content
+        javafx.scene.layout.Region divider = new javafx.scene.layout.Region();
+        divider.setPrefWidth(1); divider.setMinWidth(1);
+        divider.setStyle("-fx-background-color: rgba(240,144,46,0.22);");
+        HBox split = new HBox(14, nav, divider, sp);
+        split.setAlignment(Pos.TOP_LEFT);
+        HBox.setHgrow(sp, Priority.ALWAYS);
+
+        VBox content = new VBox(12, head, split);
+        content.setAlignment(Pos.TOP_LEFT);
+        mountPanel(content, 720);
+    }
+
+    /** style one left-nav item: filled amber when active, plain when not. */
+    private String navStyle(boolean active){
+        return "-fx-font-size:12px;-fx-font-family:"+MONO+";-fx-padding:8 12;-fx-background-radius:9;-fx-cursor:hand;"
+            + (active ? "-fx-background-color: rgba(240,144,46,0.18);-fx-text-fill:"+BRIGHT+";-fx-font-weight:bold;"
+                      : "-fx-text-fill:"+INK+";-fx-background-color:transparent;");
+    }
+
+    /** Run a "/<tool>" slash command: echo it, run the tool directly off the FX thread, and show its output in
+     *  a closable window. The leading "/" is what marks the line as a direct tool command (plain text stays a
+     *  natural-language request). */
+    private void runSlashCommand(String raw){
+        String cmdRaw = raw.strip();
+        addMsg("YASH", cmdRaw);                              // keep a record of what was run in the transcript
+        cmdHistory.add(cmdRaw); histIdx = cmdHistory.size();
+        String line = cmdRaw.substring(1).strip();          // drop the leading "/"
+        if (line.isEmpty()) {
+            openToolOutput("/", "Type a tool after the slash — e.g.  /clock  or  /fs.read path=~/notes.txt\n\nOpen Help → Tools for the full list.");
+            return;
+        }
+        if (vyom == null) { openToolOutput(cmdRaw, "Engine is still starting — try again in a moment."); return; }
+        log("command: " + cmdRaw);
+        new Thread(() -> {
+            String out;
+            try { out = vyom.runToolCommand(line); }
+            catch (Throwable t) { out = "command failed: " + t; }
+            final String result = out;
+            Platform.runLater(() -> openToolOutput(cmdRaw, result));
+        }, "slash-cmd").start();
+    }
+
+    /** A popup window showing a tool command's output, with a ✕ close button (Esc also closes). */
+    private void openToolOutput(String cmdTitle, String output){
+        if (fxLayer == null || fxLayer.getWidth() <= 0) return;
+        dismissDetail();
+        if (helpPanel != null) dismissHelp();
+
+        Label title = new Label("⌘  " + cmdTitle);
+        title.setStyle("-fx-font-size:13px;-fx-font-family:"+MONO+";-fx-text-fill:"+BRIGHT+";-fx-font-weight:bold;");
+        Label close = mono("✕", 14, BRIGHT);
+        close.setCursor(Cursor.HAND); close.setOnMouseClicked(e -> { e.consume(); dismissHelp(); });
+        HBox head = new HBox(10, title, spacer(), close);
+        head.setAlignment(Pos.CENTER_LEFT);
+
+        Label body = new Label(output == null || output.isBlank() ? "(no output)" : output);
+        body.setWrapText(true);
+        body.setMaxWidth(600);
+        body.setStyle("-fx-font-size:12px;-fx-font-family:"+MONO+";-fx-text-fill:"+INK+";");
+        ScrollPane sp = new ScrollPane(body);
+        sp.setFitToWidth(true);
+        sp.setStyle("-fx-background:transparent;-fx-background-color:transparent;");
+        sp.setPannable(true);
+        sp.setPrefViewportHeight(340);
+        sp.setMaxHeight(400);
+
+        VBox content = new VBox(12, head, sp);
+        content.setAlignment(Pos.TOP_LEFT);
+        mountPanel(content, 640);
     }
 
     /**
@@ -3927,8 +4023,15 @@ public class VyomUI extends Application {
 
         VBox content = new VBox(12, head, sp);
         content.setAlignment(Pos.TOP_LEFT);
+        mountPanel(content, 560);
+    }
 
-        double pad = 18, w = 560;
+    /** Frame a piece of content as the amber-glass overlay: centered, glowing, pop-in animation. Stored into
+     *  {@code helpPanel} so Esc / dismissHelp / a ✕ close whichever overlay is open. Reused by openPanel and
+     *  the nav-based Help panel. */
+    private void mountPanel(Node content, double w){
+        if (fxLayer == null || fxLayer.getWidth() <= 0) return;
+        double pad = 18;
         StackPane frame = new StackPane(content);
         StackPane.setAlignment(content, Pos.TOP_LEFT);
         frame.setPadding(new Insets(pad));
@@ -4260,8 +4363,45 @@ public class VyomUI extends Application {
                 "crack <target>  — handshake/hash crack (evil-twin, wordlist…)",
                 "lab portal  — spin up the captive-portal lab" },
             { "System",
+                "/<tool> arg=value  — run a tool directly; its output opens in a window",
+                "tools · skills · autonomy · faults · memory  — status readouts",
+                "remember <x>  /  forget <x>  /  clear  — memory & reset",
                 "help  /  commands  — open this panel",
                 "LOCAL · KALI · PHONE chips — open a terminal on that machine" },
+        };
+        for (String[] g : groups){
+            box.getChildren().add(helpSubhead(g[0]));
+            for (int i = 1; i < g.length; i++) box.getChildren().add(helpLine(g[i]));
+        }
+        return box;
+    }
+
+    /** SHORTCUTS section: keyboard + mouse gestures across the HUD. */
+    private Node helpShortcutsSection(){
+        VBox box = new VBox(6);
+        box.getChildren().add(helpSectionTitle("SHORTCUTS  (keyboard & mouse)"));
+        String[][] groups = {
+            { "Typing",
+                "Enter  — send the command",
+                "↑ / ↓  — walk back / forward through command history",
+                "Esc  — stop the running task (or close this panel)" },
+            { "Voice",
+                "“Hey Vyom”  — wake by voice, then speak",
+                "SPEAK  — tap to talk once",
+                "WAKE ON / OFF  — toggle the “Hey Vyom” listener",
+                "VOICE ON / OFF  — mute / unmute Vyom's spoken replies" },
+            { "Running a task",
+                "⏹ (inside the box)  — stop the current task",
+                "STOP  — appears while working; halts immediately" },
+            { "The HUD",
+                "Click an agent orb  — open its live detail",
+                "Tap a quick-action chip  — run it",
+                "Right-click a quick-action  — remove it   (＋ adds your own)",
+                "Drag files onto the window  — attach to the next command",
+                "＋ (left of the box)  — pick files to attach" },
+            { "Settings (below the box)",
+                "EFFORT  — how hard Vyom thinks: QUICK · AUTO · DEEP · MAX",
+                "BRAIN  — AUTO (best cloud brain) vs LOCAL (fully on-device)" },
         };
         for (String[] g : groups){
             box.getChildren().add(helpSubhead(g[0]));

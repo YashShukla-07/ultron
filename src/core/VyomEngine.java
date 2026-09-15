@@ -244,6 +244,35 @@ public class VyomEngine {
     public void setBrain(AiRouter.Brain b){ core.router.setBrain(b); }
 
     /**
+     * Run a direct tool-command line (the "/&lt;tool&gt;" power path), e.g. "clock", "fs.read path=~/notes.txt",
+     * or "web.search query=mars". Parses the EXACT tool syntax and runs the step(s) through the SAME machinery as
+     * a normal turn — so a WRITE/DANGEROUS tool still passes the Gate — then returns the collected output. Returns
+     * a friendly message when the line isn't valid tool syntax. Synchronous: the caller runs it off the FX thread.
+     */
+    public synchronized String runToolCommand(String line) {
+        if (line == null || line.isBlank()) return "Empty command — type /<tool> arg=value  (see Help → Tools).";
+        String cmd = line.strip();
+        java.util.List<Step> steps = planner.directSteps(cmd);
+        if (steps == null || steps.isEmpty())
+            return "“" + cmd + "” isn't a tool command.\n\nUse  /<tool> arg=value  — for example  /clock  or  /fs.read path=~/notes.txt\n"
+                 + "Open Help → Tools for every tool and its arguments.";
+        Cancel.begin();
+        Journal journal = new Journal("cmd-" + System.currentTimeMillis());
+        RunContext ctx = new RunContext(journal.doneOutputs(), StepBudget.unlimited());
+        int n = 0;
+        for (Step s : steps) {
+            if (SpeakStream.cancelled()) break;
+            engine.runStep(s, ctx, journal, n++);
+        }
+        String out = journal.doneOutputs().values().stream().reduce((a, b) -> b).orElse("");
+        if (out.isBlank()) {
+            String err = engine.lastError();
+            out = (err != null && !err.isBlank()) ? err : "(the command ran but produced no output)";
+        }
+        return out;
+    }
+
+    /**
      * Add a plugin jar at runtime - the "add plugins of my own" control. Copies the chosen jar into the plugins
      * folder (so it also loads on the next start), loads its Tool services, and registers each one whose name
      * doesn't shadow an existing tool (a plugin can never override a core tool). Returns a human-readable
@@ -604,8 +633,8 @@ public class VyomEngine {
     private Planned choosePlan(String goal) {
         List<Step> att = attachmentPlan(goal);
         if (att != null) { status("reading attachment (" + att.get(0).tool() + ")"); return new Planned(att, true, false); }
-        List<Step> direct = planner.directSteps(goal);
-        if (direct != null) { status("direct tool (" + direct.get(0).tool() + ") - exact syntax, no planning"); return new Planned(direct, true, false); }
+        // NOTE: exact tool syntax ("fs.read path=…") is NOT auto-run here — a tool command must be prefixed with
+        // "/" and goes through runToolCommand (output opens in its own window). Plain text is natural language.
         List<Step> fast = FastRouter.fastPlan(goal);
         if (fast != null && registry.get(fast.get(0).tool()) != null) {
             status("fast path (" + fast.get(0).tool() + ") - no planning needed"); return new Planned(fast, true, false);
