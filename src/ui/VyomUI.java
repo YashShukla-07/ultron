@@ -1398,39 +1398,41 @@ public class VyomUI extends Application {
             pill.setStyle(pillGlass(t));
         }
 
-        // ---- the frosted "clear glass" finishes: a translucent base with a bright gloss gradient on top, a light
-        // hairline border, and (on the thumb) a soft drop shadow so the selected key lifts like a macOS control. ----
+        // ---- the "warm glass" finishes: a translucent near-black base under a WARM amber sheen (not a cold white
+        // frost — that fought the theme), an amber hairline border to match the app's cards, and (on the thumb) a
+        // soft drop shadow so the selected key lifts like a macOS control. ----
 
         private void paintThumb(int idx){ thumb.setStyle(thumbGlass(teal.test(idx))); }
 
         private String trackGlass(){
             return "-fx-background-color:"
-                + " rgba(26,18,10,0.34),"
-                + " linear-gradient(to bottom, rgba(255,255,255,0.13) 0%, rgba(255,255,255,0.05) 42%, rgba(255,255,255,0.015) 100%);"
+                + " rgba(20,12,6,0.50),"
+                + " linear-gradient(to bottom, rgba(255,196,132,0.10) 0%, rgba(255,180,110,0.03) 44%, rgba(255,180,110,0.0) 100%);"
                 + "-fx-background-radius:12,12;-fx-background-insets:0,0;"
-                + "-fx-border-color: rgba(255,255,255,0.20);-fx-border-width:1;-fx-border-radius:12;";
+                + "-fx-border-color: rgba(240,144,46,0.30);-fx-border-width:1;-fx-border-radius:12;";
         }
 
         private String thumbGlass(boolean t){
-            String tint = t ? "linear-gradient(to bottom, rgba(120,225,200,0.60) 0%, rgba(70,190,165,0.55) 100%)"
-                            : "linear-gradient(to bottom, rgba(246,166,74,0.62) 0%, rgba(220,130,40,0.56) 100%)";
-            String edge = t ? "rgba(180,245,225,0.70)" : "rgba(255,205,150,0.70)";
-            return "-fx-background-color:"
-                + " " + tint + ","
-                + " linear-gradient(to bottom, rgba(255,255,255,0.42) 0%, rgba(255,255,255,0.10) 52%, rgba(255,255,255,0.0) 100%);"
+            String tint = t ? "linear-gradient(to bottom, rgba(96,214,186,0.60) 0%, rgba(58,176,150,0.56) 100%)"
+                            : "linear-gradient(to bottom, rgba(246,166,74,0.66) 0%, rgba(214,124,36,0.60) 100%)";
+            // a warm top sheen (amber-tinted, or faintly warm on teal) rather than a cold white gloss
+            String sheen = t ? "linear-gradient(to bottom, rgba(224,255,246,0.34) 0%, rgba(210,250,240,0.08) 55%, rgba(210,250,240,0.0) 100%)"
+                             : "linear-gradient(to bottom, rgba(255,224,180,0.38) 0%, rgba(255,210,150,0.09) 55%, rgba(255,210,150,0.0) 100%)";
+            String edge = t ? "rgba(150,232,212,0.70)" : "rgba(255,198,132,0.72)";
+            return "-fx-background-color: " + tint + ", " + sheen + ";"
                 + "-fx-background-radius:10,10;-fx-background-insets:0,0;"
                 + "-fx-border-color:"+edge+";-fx-border-width:1;-fx-border-radius:10;"
-                + "-fx-effect: dropshadow(gaussian, rgba(0,0,0,0.38), 7, 0.0, 0, 1);";
+                + "-fx-effect: dropshadow(gaussian, rgba(0,0,0,0.40), 7, 0.0, 0, 1);";
         }
 
         private String pillGlass(boolean t){
             String txt  = t ? "#a8ecdc" : BRIGHT;
-            String edge = t ? "rgba(150,235,210,0.45)" : "rgba(255,205,150,0.42)";
+            String edge = t ? "rgba(120,220,198,0.42)" : "rgba(240,144,46,0.42)";
             return "-fx-font-size:10px;-fx-font-family:"+MONO+";-fx-text-fill:"+txt+";-fx-alignment:center;"
                 + "-fx-padding:3 12;-fx-cursor:hand;"
                 + "-fx-background-color:"
-                + " rgba(26,18,10,0.30),"
-                + " linear-gradient(to bottom, rgba(255,255,255,0.15) 0%, rgba(255,255,255,0.03) 100%);"
+                + " rgba(20,12,6,0.44),"
+                + " linear-gradient(to bottom, rgba(255,196,132,0.12) 0%, rgba(255,180,110,0.02) 100%);"
                 + "-fx-background-radius:11,11;-fx-background-insets:0,0;"
                 + "-fx-border-color:"+edge+";-fx-border-width:1;-fx-border-radius:11;";
         }
