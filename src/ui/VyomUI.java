@@ -139,9 +139,10 @@ public class VyomUI extends Application {
     private StackPane helpPanel;             // the HELP overlay (commands + server controls); single, toggle
     private Label helpFab;                    // floating "?" button, bottom-right of the HUD
     private Label stopFab;                     // STOP button - shown only while a task is running (Cancel + TTS cut)
-    private Label wakeToggle;                  // wake-word on/off button (persistent mute of "Hey Vyom")
-    private Label effortToggle;                // effort knob - cycles QUICK/AUTO/DEEP/MAX (how hard Vyom thinks)
-    private Label brainToggle;                 // brain pin - AUTO (cloud when it helps) vs LOCAL (fully on-device)
+    private Label wakeToggle;                  // wake-word on/off toggle (persistent mute of "Hey Vyom")
+    private HBox effortSeg, brainSeg;          // iOS-style segmented controls in the mode bar
+    private final java.util.List<Label> effortSegLabels = new java.util.ArrayList<>();   // for repaint of the active segment
+    private final java.util.List<Label> brainSegLabels  = new java.util.ArrayList<>();
     private boolean micMuted = false;          // user turned OFF the wake word - survives typing/media changes
     private static final int MAX_FRAMES = 7, MAX_WEBVIEWS = 3;   // total frames; simultaneous WebViews (memory-heavy)
     private Node hudTop, hudRail, hudBottom;   // HUD regions the media must not cover
@@ -270,7 +271,7 @@ public class VyomUI extends Application {
                 log("engine ready - " + vyom.toolCount() + " tools");
                 applyPhase("idle");   // boot done -> leave "BOOTING", show READY/IDLE (don't wait for a command)
                 startWakeWord();
-                updateBrainToggle();   // engine is up now -> reflect the persisted brain pin
+                updateBrainSeg();   // engine is up now -> reflect the persisted brain pin
             });
         }, "vyom-engine-init").start();
 
@@ -551,60 +552,59 @@ public class VyomUI extends Application {
         // are exactly this tall and wide, so they match the pills instead of floating small.
         final double ctrlH = 44;
         final int fabR = (int) Math.round(ctrlH / 2);   // radius that keeps the fabs perfectly circular
+        final double SEG_H = 30;                         // height of the compact mode-bar controls (segmented + wake)
 
         Label mic = new Label("◉  SPEAK");
         mic.setStyle(micStyle(false));
         mic.setMinHeight(ctrlH); mic.setPrefHeight(ctrlH);
+        mic.setMinWidth(javafx.scene.layout.Region.USE_PREF_SIZE);   // never let SPEAK compress to "S…"
         mic.setOnMouseEntered(e -> mic.setStyle(micStyle(true)));
         mic.setOnMouseExited(e -> mic.setStyle(micStyle(wake != null && wake.isTap())));
         mic.setOnMouseClicked(e -> { toggleVoice(); mic.setStyle(micStyle(wake != null && wake.isTap())); });
 
-        // WAKE-WORD toggle: turns the "Hey Vyom" listener fully OFF (persists across typing/
-        // media state) so Vyom never activates on hearing its name. Tap SPEAK still works.
+        // WAKE-WORD toggle: turns the "Hey Vyom" listener fully OFF (persists across typing/media state) so Vyom
+        // never activates on hearing its name. Compact toggle in the mode bar (a persistent setting, like the rest).
         wakeToggle = new Label();
         wakeToggle.setCursor(Cursor.HAND);
-        wakeToggle.setMinHeight(ctrlH); wakeToggle.setPrefHeight(ctrlH);
+        wakeToggle.setMinHeight(SEG_H); wakeToggle.setPrefHeight(SEG_H);
+        javafx.scene.control.Tooltip.install(wakeToggle, new javafx.scene.control.Tooltip(
+            "Wake word — whether Vyom listens for “Hey Vyom”. Tapping SPEAK always works either way."));
         wakeToggle.setOnMouseClicked(e -> setMicMuted(!micMuted));
         updateWakeToggle();   // paint initial state (wake on)
 
-        // EFFORT knob: cycles QUICK → AUTO → DEEP → MAX. A real control - it sets Vivek's effort override, which
-        // changes the actual cognition tier the next question runs at (fast single model ↔ light debate ↔ full
-        // deep debate). Persisted, so it holds across restarts. Same glass pill as WAKE, colour rising with effort.
-        effortToggle = new Label();
-        effortToggle.setCursor(Cursor.HAND);
-        effortToggle.setMinHeight(ctrlH); effortToggle.setPrefHeight(ctrlH);
-        javafx.scene.control.Tooltip.install(effortToggle, new javafx.scene.control.Tooltip(
-            "Effort — how hard Vyom thinks before answering.\n"
-            + "QUICK: instant single model   ·   AUTO: Vyom decides\n"
-            + "DEEP: one level harder   ·   MAX: full deep debate + fresh web\n"
-            + "Tap to cycle."));
-        effortToggle.setOnMouseClicked(e -> {
-            e.consume();
-            Vivek.setEffort(Vivek.effort().next());
-            updateEffortToggle();
-            log("effort: " + Vivek.effort().label());
-        });
-        updateEffortToggle();   // paint initial state (the persisted setting)
+        // EFFORT — an iOS-style segmented control: every level is visible and you tap the one you want (far
+        // clearer than a cycle that hides its options). Sets Vivek's effort override -> the real cognition tier.
+        effortSeg = buildSegmented(effortSegLabels, new String[]{"QUICK", "AUTO", "DEEP", "MAX"});
+        javafx.scene.control.Tooltip.install(effortSeg, new javafx.scene.control.Tooltip(
+            "Effort — how hard Vyom thinks: QUICK (instant) · AUTO (Vyom decides) · DEEP (harder) · MAX (full debate + web)."));
+        for (int i = 0; i < effortSegLabels.size(); i++) {
+            final int idx = i;
+            effortSegLabels.get(i).setOnMouseClicked(e -> {
+                e.consume();
+                Vivek.setEffort(Vivek.Effort.values()[idx]);
+                updateEffortSeg();
+                log("effort: " + Vivek.effort().label());
+            });
+        }
+        updateEffortSeg();
 
-        // BRAIN pin: AUTO (use the cloud brains when they help) vs LOCAL (stay fully on-device - private and
-        // offline-capable; web search & world-state stay live either way). A real routing override, persisted.
-        // Reads live state from the engine, which loads async, so it's null-safe here and repainted when ready.
-        brainToggle = new Label();
-        brainToggle.setCursor(Cursor.HAND);
-        brainToggle.setMinHeight(ctrlH); brainToggle.setPrefHeight(ctrlH);
-        javafx.scene.control.Tooltip.install(brainToggle, new javafx.scene.control.Tooltip(
-            "Brain — which mind answers.\n"
-            + "AUTO: use the best cloud brains when they'd help.\n"
-            + "LOCAL: stay fully on-device — private, offline-capable (web search still works).\n"
-            + "Tap to switch."));
-        brainToggle.setOnMouseClicked(e -> {
-            e.consume();
-            if (vyom == null) { log("brain: engine still starting…"); return; }
-            vyom.setBrain(vyom.brain().next());
-            updateBrainToggle();
-            log("brain: " + vyom.brain());
-        });
-        updateBrainToggle();   // paint (defaults to AUTO until the engine is ready, then repainted)
+        // BRAIN — a two-way segmented control: AUTO (best cloud brain when it helps) vs LOCAL (fully on-device,
+        // private; web search still works). Reads live state from the engine, which loads async, so it's
+        // null-safe here and repainted the moment the engine is ready.
+        brainSeg = buildSegmented(brainSegLabels, new String[]{"AUTO", "LOCAL"});
+        javafx.scene.control.Tooltip.install(brainSeg, new javafx.scene.control.Tooltip(
+            "Brain — AUTO uses the best cloud brains when they help; LOCAL stays fully on-device (private, offline-capable)."));
+        for (int i = 0; i < brainSegLabels.size(); i++) {
+            final boolean local = (i == 1);
+            brainSegLabels.get(i).setOnMouseClicked(e -> {
+                e.consume();
+                if (vyom == null) { log("brain: engine still starting…"); return; }
+                vyom.setBrain(local ? AiRouter.Brain.LOCAL : AiRouter.Brain.AUTO);
+                updateBrainSeg();
+                log("brain: " + vyom.brain());
+            });
+        }
+        updateBrainSeg();   // defaults to AUTO until the engine is ready, then repainted
 
         // circular "?" help button - lives at the END of the input row (bottom-right of the
         // controls) so it never overlaps the WAKE button. Amber glass to match the theme.
@@ -715,12 +715,21 @@ public class VyomUI extends Application {
             if (wake != null && !txt.isEmpty()) { wake.setPaused(true); wake.disarm(); }
         });
 
-        // input row: text box, then SPEAK, WAKE toggle, and the "?" help button - laid out
-        // in sequence so nothing overlaps. cmd grows/shrinks; the buttons keep their size.
-        HBox inputRow = new HBox(12, attachFab, cmd, mic, stopFab, effortToggle, brainToggle, wakeToggle, helpFab);
+        // input row: kept deliberately clean — attach, the text box, SPEAK, STOP, help. The "how Vyom works"
+        // settings live in their own mode bar above, so nothing here has to compete for width or truncate.
+        HBox inputRow = new HBox(12, attachFab, cmd, mic, stopFab, helpFab);
         inputRow.setAlignment(Pos.CENTER);
         HBox.setHgrow(cmd, Priority.NEVER);
-        VBox voice = new VBox(10, voiceState, attachBar, quickBar, inputRow);
+
+        // mode bar: the persistent "how Vyom works" controls, grouped + captioned like a macOS toolbar —
+        // segmented EFFORT and BRAIN (all options visible, tap to choose) plus the WAKE toggle. One tidy row.
+        HBox effortGroup = new HBox(9, modeCaption("EFFORT"), effortSeg); effortGroup.setAlignment(Pos.CENTER_LEFT);
+        HBox brainGroup  = new HBox(9, modeCaption("BRAIN"),  brainSeg);  brainGroup.setAlignment(Pos.CENTER_LEFT);
+        HBox modeBar = new HBox(26, effortGroup, brainGroup, wakeToggle);
+        modeBar.setAlignment(Pos.CENTER);
+        modeBar.setPadding(new Insets(2, 0, 2, 0));
+
+        VBox voice = new VBox(10, voiceState, attachBar, quickBar, modeBar, inputRow);
         voice.setAlignment(Pos.CENTER);
         voice.setPadding(new Insets(0,0,22,0));
 
@@ -1155,81 +1164,85 @@ public class VyomUI extends Application {
 
     /** Repaint the wake toggle to reflect micMuted. Amber-themed to match the HUD:
      *  ON = vivid amber glass; OFF = dimmed/greyed amber (clearly inactive, same family). */
+    /** compact WAKE toggle for the mode bar: a small mic-iconed pill, bright when listening, dim when muted. */
     private void updateWakeToggle(){
         if (wakeToggle == null) return;
         wakeToggle.setGraphic(micIconNode(micMuted));   // vector mic icon, amber-filled
-        wakeToggle.setGraphicTextGap(7);
+        wakeToggle.setGraphicTextGap(6);
         wakeToggle.setText(micMuted ? "WAKE OFF" : "WAKE ON");
         String txt, border, bg;
         if (micMuted) {   // OFF: muted amber, dim text
             txt = "#8a6636";
             border = "rgba(240,144,46,0.28)";
-            bg = "linear-gradient(to bottom, rgba(60,42,24,0.30) 0%, rgba(40,26,14,0.34) 100%)";
-        } else {          // ON: bright amber glass, matches the SPEAK/mic button
+            bg = "rgba(60,42,24,0.30)";
+        } else {          // ON: warm amber glass
             txt = BRIGHT;
             border = "rgba(240,144,46,0.55)";
-            bg = "linear-gradient(to bottom, rgba(130,90,50,0.44) 0%, rgba(90,58,30,0.46) 100%)";
+            bg = "rgba(120,82,44,0.40)";
         }
-        wakeToggle.setStyle("-fx-font-size:12px;-fx-font-family:"+MONO+";-fx-text-fill:"+txt+";"
-            + "-fx-padding:12 18;-fx-background-radius:26;-fx-border-radius:26,25;"
-            + "-fx-border-width:1,1;-fx-border-insets:0,1;-fx-cursor:hand;"
-            + "-fx-background-color:"+bg+";-fx-border-color:"+border+", rgba(255,232,200,0.16);");
+        wakeToggle.setStyle("-fx-font-size:11px;-fx-font-family:"+MONO+";-fx-text-fill:"+txt+";"
+            + "-fx-padding:6 13;-fx-background-radius:11;-fx-border-radius:11;"
+            + "-fx-border-width:1;-fx-cursor:hand;"
+            + "-fx-background-color:"+bg+";-fx-border-color:"+border+";");
     }
 
-    /** paint the effort pill for the current setting - the badge text plus a colour that rises with effort
-     *  (cool/quiet for QUICK, amber for AUTO, bright for DEEP, hottest for MAX). */
-    private void updateEffortToggle(){
-        if (effortToggle == null) return;
-        Vivek.Effort e = Vivek.effort();
-        effortToggle.setText("EFFORT · " + e.label());
-        String txt, border, bg;
-        switch (e) {
-            case QUICK -> {   // cool blue - fast/light
-                txt = "#8fbfe0";
-                border = "rgba(120,175,225,0.42)";
-                bg = "linear-gradient(to bottom, rgba(28,48,68,0.34) 0%, rgba(18,34,50,0.38) 100%)";
-            }
-            case DEEP -> {    // bright amber glass
-                txt = BRIGHT;
-                border = "rgba(240,144,46,0.55)";
-                bg = "linear-gradient(to bottom, rgba(130,90,50,0.44) 0%, rgba(90,58,30,0.46) 100%)";
-            }
-            case MAX -> {     // hottest - full effort
-                txt = "#ffe0ad";
-                border = "rgba(255,182,92,0.78)";
-                bg = "linear-gradient(to bottom, rgba(175,112,50,0.56) 0%, rgba(135,76,30,0.58) 100%)";
-            }
-            default -> {      // AUTO - quiet amber (matches WAKE OFF's muted tone)
-                txt = "#8a6636";
-                border = "rgba(240,144,46,0.28)";
-                bg = "linear-gradient(to bottom, rgba(60,42,24,0.30) 0%, rgba(40,26,14,0.34) 100%)";
-            }
-        }
-        effortToggle.setStyle("-fx-font-size:12px;-fx-font-family:"+MONO+";-fx-text-fill:"+txt+";"
-            + "-fx-padding:12 16;-fx-background-radius:26;-fx-border-radius:26,25;"
-            + "-fx-border-width:1,1;-fx-border-insets:0,1;-fx-cursor:hand;"
-            + "-fx-background-color:"+bg+";-fx-border-color:"+border+", rgba(255,232,200,0.16);");
+    /** a small dim caption that labels a segmented control ("EFFORT", "BRAIN"), macOS-toolbar style. */
+    private Label modeCaption(String text){
+        Label l = new Label(text);
+        l.setStyle("-fx-font-size:9px;-fx-font-family:"+MONO+";-fx-text-fill:#9a7648;");
+        return l;
     }
 
-    /** paint the brain pin. AUTO = quiet amber (cloud when it helps); LOCAL = cool teal (fully on-device). */
-    private void updateBrainToggle(){
-        if (brainToggle == null) return;
+    /** build an iOS-style segmented control: a rounded track holding one label per option. The labels are
+     *  returned in {@code into} so the caller can wire clicks and repaint the active segment. */
+    private HBox buildSegmented(java.util.List<Label> into, String[] opts){
+        HBox track = new HBox(2);
+        track.setAlignment(Pos.CENTER);
+        track.setMinHeight(30); track.setPrefHeight(30);
+        track.setPadding(new Insets(3));
+        track.setStyle("-fx-background-color: rgba(255,232,200,0.06);-fx-background-radius:11;"
+            + "-fx-border-color: rgba(255,232,200,0.14);-fx-border-radius:11;");
+        into.clear();
+        for (String o : opts){
+            Label seg = new Label(o);
+            seg.setCursor(Cursor.HAND);
+            seg.setAlignment(Pos.CENTER);
+            seg.setStyle(segStyle(false, null));
+            into.add(seg);
+            track.getChildren().add(seg);
+        }
+        return track;
+    }
+
+    /** the style for one segment: a solid accent "thumb" (dark text) when active, quiet amber text when not. */
+    private String segStyle(boolean active, String thumb){
+        // NOTE: weight stays constant across states — a bold active segment would be wider and make the row jiggle
+        // on every switch. Contrast (dark text on the amber/teal thumb) carries the active state instead.
+        return "-fx-font-size:11px;-fx-font-family:"+MONO+";-fx-padding:5 13;-fx-background-radius:8;-fx-cursor:hand;"
+            + (active ? "-fx-background-color:"+thumb+";-fx-text-fill:#241206;"
+                      : "-fx-text-fill:"+AMBER+";-fx-background-color:transparent;");
+    }
+
+    private static final String THUMB_AMBER = "linear-gradient(to bottom, rgba(245,168,78,0.96), rgba(222,138,58,0.98))";
+    private static final String THUMB_TEAL  = "linear-gradient(to bottom, rgba(96,206,182,0.94), rgba(60,176,150,0.98))";
+
+    /** highlight the active EFFORT segment (amber thumb). */
+    private void updateEffortSeg(){
+        if (effortSegLabels.isEmpty()) return;
+        int active = Vivek.effort().ordinal();   // QUICK,AUTO,DEEP,MAX matches the segment order
+        for (int i = 0; i < effortSegLabels.size(); i++)
+            effortSegLabels.get(i).setStyle(segStyle(i == active, THUMB_AMBER));
+    }
+
+    /** highlight the active BRAIN segment: teal thumb for LOCAL (on-device), amber for AUTO. Null-safe until the
+     *  engine is ready. */
+    private void updateBrainSeg(){
+        if (brainSegLabels.isEmpty()) return;
         boolean local = (vyom != null) && vyom.brain() == AiRouter.Brain.LOCAL;
-        brainToggle.setText("BRAIN · " + (local ? "LOCAL" : "AUTO"));
-        String txt, border, bg;
-        if (local) {   // on-device: cool teal glass
-            txt = "#8fe0cf";
-            border = "rgba(110,215,190,0.50)";
-            bg = "linear-gradient(to bottom, rgba(24,58,52,0.36) 0%, rgba(16,42,38,0.40) 100%)";
-        } else {       // AUTO: quiet amber (matches the resting controls)
-            txt = "#8a6636";
-            border = "rgba(240,144,46,0.28)";
-            bg = "linear-gradient(to bottom, rgba(60,42,24,0.30) 0%, rgba(40,26,14,0.34) 100%)";
-        }
-        brainToggle.setStyle("-fx-font-size:12px;-fx-font-family:"+MONO+";-fx-text-fill:"+txt+";"
-            + "-fx-padding:12 16;-fx-background-radius:26;-fx-border-radius:26,25;"
-            + "-fx-border-width:1,1;-fx-border-insets:0,1;-fx-cursor:hand;"
-            + "-fx-background-color:"+bg+";-fx-border-color:"+border+", rgba(255,232,200,0.16);");
+        int active = local ? 1 : 0;
+        String thumb = local ? THUMB_TEAL : THUMB_AMBER;
+        for (int i = 0; i < brainSegLabels.size(); i++)
+            brainSegLabels.get(i).setStyle(segStyle(i == active, thumb));
     }
 
     private void toggleVoice(){
