@@ -3999,6 +3999,18 @@ public class VyomUI extends Application {
         if (vyom != null) for (Tool t : vyom.tools()) byName.put(t.name(), t);
 
         body.getChildren().add(helpSectionTitle("PLUGINS  (" + pl.size() + " loaded)"));
+
+        // Add-plugin control: load a plugin jar of your own into Vyom right now, no rebuild. Directly answers
+        // "I can't add plugins of my own." Sits at the top of the panel so it's the first thing you see.
+        Label addBtn = miniPill("＋  Add plugin (.jar)");
+        javafx.scene.control.Tooltip.install(addBtn, new javafx.scene.control.Tooltip(
+            "Load a plugin jar (with its own Tools) into Vyom now — no rebuild.\n"
+            + "It runs in-process with Vyom's privileges, so only add jars you trust."));
+        addBtn.setOnMouseClicked(ev -> { ev.consume(); addPluginFlow(); });
+        HBox addRow = new HBox(addBtn); addRow.setAlignment(Pos.CENTER_LEFT);
+        addRow.setPadding(new Insets(0, 0, 4, 0));
+        body.getChildren().add(addRow);
+
         if (pl.isEmpty()){
             body.getChildren().add(helpLine("No plugins loaded yet. Drop a plugin in the plugins folder, or just ask Vyom to make a tool for itself — e.g. \"make yourself a tool that…\" (tool.create)."));
             body.getChildren().add(helpLine("Self-authored tools you create appear here, tagged SELF."));
@@ -4035,6 +4047,20 @@ public class VyomUI extends Application {
             body.getChildren().add(card);
         }
         openPanel("VYOM · PLUGINS", pl.size() + " plugin" + (pl.size() == 1 ? "" : "s") + " loaded · Esc to close", body);
+    }
+
+    /** Add-plugin flow: pick a .jar in a native chooser, install + hot-load it, then refresh the panel so the
+     *  newly added tools show up immediately. No rebuild, no restart. */
+    private void addPluginFlow(){
+        if (vyom == null) { log("plugin: engine not ready yet"); return; }
+        javafx.stage.FileChooser fc = new javafx.stage.FileChooser();
+        fc.setTitle("Add a Vyom plugin (.jar)");
+        fc.getExtensionFilters().add(new javafx.stage.FileChooser.ExtensionFilter("Vyom plugin jar", "*.jar"));
+        java.io.File jar = fc.showOpenDialog(stage);
+        if (jar == null) return;   // user cancelled
+        String result = vyom.installPlugin(jar);
+        log("plugin: " + result);
+        showPlugins();   // rebuild + re-mount the panel so an added tool appears at once
     }
 
     /** COMMANDS section: curated groups of the key voice/text commands Vyom understands. */

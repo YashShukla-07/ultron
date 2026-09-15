@@ -237,6 +237,40 @@ public class VyomEngine {
     /** Plugin tool names loaded this run (self-authored, script, jar), for the HUD's Plugins panel. */
     public java.util.List<String> plugins(){ return new java.util.ArrayList<>(core.pluginNames); }
 
+    /**
+     * Add a plugin jar at runtime - the "add plugins of my own" control. Copies the chosen jar into the plugins
+     * folder (so it also loads on the next start), loads its Tool services, and registers each one whose name
+     * doesn't shadow an existing tool (a plugin can never override a core tool). Returns a human-readable
+     * summary; never throws to the caller. A jar plugin runs in-process with Vyom's privileges - the user picks
+     * the file in a native chooser, so this is user-authorised; only add jars you trust.
+     */
+    public synchronized String installPlugin(java.io.File jar) {
+        try {
+            if (jar == null || !jar.isFile() || !jar.getName().toLowerCase().endsWith(".jar"))
+                return "not a .jar file";
+            java.nio.file.Path dir = java.nio.file.Paths.get(AppDirs.workspace(), "plugins");
+            java.nio.file.Files.createDirectories(dir);
+            java.nio.file.Path dest = dir.resolve(jar.getName());
+            java.nio.file.Files.copy(jar.toPath(), dest, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            java.util.List<Tool> loaded = PluginLoader.loadJar(dest);
+            if (loaded.isEmpty())
+                return "no tools found in " + jar.getName() + " — a plugin jar must declare its Tool(s) as a service (META-INF/services/Tool)";
+            java.util.List<String> added = new java.util.ArrayList<>(), shadowed = new java.util.ArrayList<>();
+            for (Tool t : loaded) {
+                if (registry.get(t.name()) != null) { shadowed.add(t.name()); continue; }   // never shadow a core/loaded tool
+                registry.register(t);
+                core.pluginNames.add("jar:" + t.name());
+                added.add(t.name());
+            }
+            if (added.isEmpty()) return "already loaded (" + String.join(", ", shadowed) + ")";
+            String msg = "added " + added.size() + " tool" + (added.size() == 1 ? "" : "s") + ": " + String.join(", ", added);
+            if (!shadowed.isEmpty()) msg += "  ·  skipped (name in use): " + String.join(", ", shadowed);
+            return msg;
+        } catch (Exception e) {
+            return "install failed: " + e.getMessage();
+        }
+    }
+
     /** Start a fresh session: wipe the running conversation context so the next turn has no carry-over. */
     public void newSession(){ conversation.clear(); Sankalp.I.clear(); }
 

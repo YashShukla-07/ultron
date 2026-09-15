@@ -31,6 +31,26 @@ public class PluginLoader {
      * ServiceLoader discovers through a URLClassLoader over the jars. Fills the "cannot load external
      * Java libraries at runtime" gap. A broken jar is skipped with a note, never aborting startup.
      */
+    /**
+     * Load Tool services from a SINGLE jar - used when a plugin is added at runtime, so the newly added jar
+     * registers without re-instantiating every already-loaded plugin. Same ServiceLoader discovery as
+     * {@link #loadJars}; a self-contained (fat) jar is expected, since only its own file is on the classpath.
+     */
+    public static List<Tool> loadJar(Path jar) {
+        List<Tool> tools = new ArrayList<>();
+        try {
+            URLClassLoader cl = new URLClassLoader(new URL[]{ jar.toUri().toURL() }, PluginLoader.class.getClassLoader());
+            ServiceLoader<Tool> services = ServiceLoader.load(Tool.class, cl);
+            for (var it = services.iterator(); it.hasNext(); ) {
+                try { tools.add(it.next()); }
+                catch (Throwable t) { System.out.println("  jar plugin skipped: " + t.getMessage()); }
+            }
+        } catch (Exception e) {
+            System.out.println("  jar plugin load failed: " + e.getMessage());
+        }
+        return tools;
+    }
+
     public static List<Tool> loadJars() {
         List<Tool> tools = new ArrayList<>();
         Path dir = Paths.get(AppDirs.workspace(), "plugins");
