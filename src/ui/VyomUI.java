@@ -1241,11 +1241,13 @@ public class VyomUI extends Application {
         brainDrop.setActive(local ? 1 : 0);
     }
 
-    /** A macOS-style expanding segmented toggle for the mode bar. Collapsed, it's a small pill showing only the
-     *  current value. Click it and it slides open into the full segmented row — every option laid out with a
-     *  rounded amber thumb over the active one. You pick either by clicking a segment or by DRAGGING the thumb
-     *  along the row (it scrubs live); on release it commits your choice, fires {@code onPick}, and shrinks back
-     *  to just that value. Clicking anywhere outside while it's open collapses it unchanged.
+    /** A macOS-style expanding segmented toggle for the mode bar with a frosted "clear glass" finish. Collapsed,
+     *  it's a small glass pill showing only the current value (no caret). Click it and it slides open into the full
+     *  segmented row — every option under one glass track, a glossy amber thumb (teal for BRAIN·LOCAL) riding over
+     *  the active one. You pick either by clicking a segment or by DRAGGING the thumb, which tracks the cursor 1:1
+     *  and snaps to the nearest segment when you let go. It does NOT slam shut on a pick — it stays open on your
+     *  choice, and closes only when you click somewhere else or after ~5s of no interaction, then shrinks back to
+     *  just the value.
      *
      *  Built as a StackPane that swaps between the collapsed pill and the expanded track, so it sizes to whichever
      *  is showing and the mode bar reflows around it. {@code teal} decides which option index tints teal (BRAIN's
@@ -1262,6 +1264,8 @@ public class VyomUI extends Application {
         private final StackPane track = new StackPane();        // expanded view (thumb + segment labels)
         private final Region thumb = new Region();
         private final Label[] segs;
+        private final javafx.animation.PauseTransition idleClose;   // ~5s no-interaction auto-collapse
+        private TranslateTransition slide;                      // the running snap animation, if any
         private javafx.event.EventHandler<javafx.scene.input.MouseEvent> outsideCollapse;
 
         MacToggle(String[] opts, int active, java.util.function.IntPredicate teal,
@@ -1269,6 +1273,9 @@ public class VyomUI extends Application {
             this.opts = opts; this.active = active; this.teal = teal; this.onPick = onPick;
             this.segs = new Label[opts.length];
             setAlignment(Pos.CENTER_LEFT);
+
+            idleClose = new javafx.animation.PauseTransition(Duration.seconds(5));
+            idleClose.setOnFinished(e -> collapse());
 
             // ---- collapsed pill: the resting state, shows only the current value ----
             pill.setMinHeight(H); pill.setPrefHeight(H);
@@ -1281,8 +1288,7 @@ public class VyomUI extends Application {
             track.setPrefSize(trackW, H); track.setMinSize(trackW, H); track.setMaxSize(trackW, H);
             track.setAlignment(Pos.CENTER_LEFT);
             track.setCursor(Cursor.HAND);
-            track.setStyle("-fx-background-color: rgba(120,82,44,0.20);-fx-background-radius:11;"
-                + "-fx-border-color: rgba(240,144,46,0.32);-fx-border-width:1;-fx-border-radius:11;");
+            track.setStyle(trackGlass());
 
             thumb.setPrefSize(SEG_W, H); thumb.setMinSize(SEG_W, H); thumb.setMaxSize(SEG_W, H);
             thumb.setMouseTransparent(true);   // the track owns the drag; the thumb just follows
@@ -1299,10 +1305,10 @@ public class VyomUI extends Application {
             }
             track.getChildren().addAll(thumb, row);
 
-            // a click OR a drag anywhere on the track scrubs to the nearest segment; release commits.
-            track.setOnMousePressed(ev -> { ev.consume(); scrub(ev.getX(), false); });
-            track.setOnMouseDragged(ev -> { ev.consume(); scrub(ev.getX(), false); });
-            track.setOnMouseReleased(ev -> { ev.consume(); scrub(ev.getX(), true); });
+            // press/drag: the thumb follows the cursor 1:1 (no lag). release: snap to the nearest segment + commit.
+            track.setOnMousePressed(ev -> { ev.consume(); follow(ev.getX()); });
+            track.setOnMouseDragged(ev -> { ev.consume(); follow(ev.getX()); });
+            track.setOnMouseReleased(ev -> { ev.consume(); snapCommit(); });
 
             getChildren().add(pill);
             repaintCollapsed();
@@ -1311,7 +1317,7 @@ public class VyomUI extends Application {
         /** external repaint (engine came up, or effort/brain changed elsewhere). */
         void setActive(int idx){
             this.active = Math.max(0, Math.min(opts.length - 1, idx));
-            if (expanded){ moveThumb(active, true); paintSegs(active); }
+            if (expanded){ animateThumbTo(active); paintSegs(active); }
             else repaintCollapsed();
         }
 
@@ -1319,9 +1325,9 @@ public class VyomUI extends Application {
             if (expanded) return;
             expanded = true;
             getChildren().setAll(track);
-            moveThumb(active, false); paintSegs(active);
+            placeThumb(active * SEG_W); paintThumb(active); paintSegs(active);
             track.setOpacity(0);
-            FadeTransition ft = new FadeTransition(Duration.millis(110), track);
+            FadeTransition ft = new FadeTransition(Duration.millis(120), track);
             ft.setToValue(1); ft.play();
             // click-away closes it unchanged
             outsideCollapse = ev -> {
@@ -1329,9 +1335,11 @@ public class VyomUI extends Application {
             };
             if (getScene() != null)
                 getScene().addEventFilter(javafx.scene.input.MouseEvent.MOUSE_PRESSED, outsideCollapse);
+            idleClose.playFromStart();   // arm the 5s auto-close
         }
 
         private void collapse(){
+            idleClose.stop();
             if (!expanded){ repaintCollapsed(); return; }
             expanded = false;
             if (outsideCollapse != null && getScene() != null)
@@ -1341,54 +1349,90 @@ public class VyomUI extends Application {
             getChildren().setAll(pill);
         }
 
-        /** map a track-local x to a segment, slide the thumb there, and (on release) commit + collapse. */
-        private void scrub(double localX, boolean commit){
-            int idx = (int) Math.floor(localX / SEG_W);
+        /** the thumb follows the cursor directly while dragging: its centre sits under the pointer (clamped to the
+         *  row), so it moves smoothly with the mouse rather than hopping between segments. Highlights the nearest. */
+        private void follow(double localX){
+            stopSlide();
+            double x = Math.max(0, Math.min((opts.length - 1) * SEG_W, localX - SEG_W / 2));
+            thumb.setTranslateX(x);
+            int near = (int) Math.round(x / SEG_W);
+            near = Math.max(0, Math.min(opts.length - 1, near));
+            paintThumb(near); paintSegs(near);
+            idleClose.playFromStart();   // any touch resets the idle timer
+        }
+
+        /** on release: snap the thumb to the segment it's nearest, commit that choice, and stay open (the row only
+         *  closes on an outside click or the 5s idle timer). */
+        private void snapCommit(){
+            int idx = (int) Math.round(thumb.getTranslateX() / SEG_W);
             idx = Math.max(0, Math.min(opts.length - 1, idx));
-            moveThumb(idx, true); paintSegs(idx);
-            if (commit){
-                active = idx;
-                onPick.accept(idx);
-                collapse();
-            }
+            active = idx;
+            animateThumbTo(idx); paintSegs(idx);
+            onPick.accept(idx);
+            idleClose.playFromStart();
         }
 
-        private void moveThumb(int idx, boolean animate){
-            thumb.setStyle(thumbStyle(teal.test(idx)));
-            double target = idx * SEG_W;
-            if (animate){
-                TranslateTransition tt = new TranslateTransition(Duration.millis(130), thumb);
-                tt.setToX(target); tt.setInterpolator(Interpolator.EASE_BOTH); tt.play();
-            } else thumb.setTranslateX(target);
+        private void stopSlide(){ if (slide != null){ slide.stop(); slide = null; } }
+        private void placeThumb(double x){ stopSlide(); thumb.setTranslateX(x); }
+
+        private void animateThumbTo(int idx){
+            paintThumb(idx);
+            stopSlide();
+            slide = new TranslateTransition(Duration.millis(150), thumb);
+            slide.setToX(idx * SEG_W); slide.setInterpolator(Interpolator.EASE_OUT); slide.play();
         }
 
-        /** the segment sitting on the thumb reads dark (for contrast on the bright fill); the rest read dim. */
+        /** the label riding the thumb reads bright (with a soft shadow so it holds on the glass); the rest read dim. */
         private void paintSegs(int idx){
             for (int i = 0; i < segs.length; i++){
                 boolean on = (i == idx);
                 segs[i].setStyle("-fx-font-size:10px;-fx-font-family:"+MONO+";"
-                    + "-fx-text-fill:" + (on ? "#241202" : "#b98d5c") + ";"
-                    + (on ? "-fx-font-weight:bold;" : ""));
+                    + "-fx-text-fill:" + (on ? "#fff4e6" : "#c49a6a") + ";"
+                    + (on ? "-fx-font-weight:bold;-fx-effect:dropshadow(gaussian, rgba(0,0,0,0.55), 2,0,0,1);" : ""));
             }
         }
 
         private void repaintCollapsed(){
             boolean t = teal.test(active);
-            pill.setText(opts[active] + "  ⌄");
-            String border = t ? "rgba(110,215,190,0.55)" : "rgba(240,144,46,0.45)";
-            String txt    = t ? "#a8ecdc" : BRIGHT;
-            String bg     = t ? "rgba(24,58,52,0.34)"    : "rgba(120,82,44,0.30)";
-            pill.setStyle("-fx-font-size:10px;-fx-font-family:"+MONO+";-fx-text-fill:"+txt+";-fx-alignment:center;"
-                + "-fx-padding:3 10;-fx-background-radius:11;-fx-border-radius:11;-fx-border-width:1;-fx-cursor:hand;"
-                + "-fx-background-color:"+bg+";-fx-border-color:"+border+";");
+            pill.setText(opts[active]);
+            pill.setStyle(pillGlass(t));
         }
 
-        private String thumbStyle(boolean t){
-            String g = t ? "linear-gradient(to bottom, rgba(120,225,200,0.96) 0%, rgba(70,190,165,0.96) 100%)"
-                         : "linear-gradient(to bottom, rgba(246,166,74,0.96) 0%, rgba(220,130,40,0.96) 100%)";
-            String edge = t ? "rgba(150,240,215,0.75)" : "rgba(255,190,120,0.75)";
-            return "-fx-background-color:"+g+";-fx-background-radius:9;-fx-border-radius:9;"
-                + "-fx-border-width:1;-fx-border-color:"+edge+";";
+        // ---- the frosted "clear glass" finishes: a translucent base with a bright gloss gradient on top, a light
+        // hairline border, and (on the thumb) a soft drop shadow so the selected key lifts like a macOS control. ----
+
+        private void paintThumb(int idx){ thumb.setStyle(thumbGlass(teal.test(idx))); }
+
+        private String trackGlass(){
+            return "-fx-background-color:"
+                + " rgba(26,18,10,0.34),"
+                + " linear-gradient(to bottom, rgba(255,255,255,0.13) 0%, rgba(255,255,255,0.05) 42%, rgba(255,255,255,0.015) 100%);"
+                + "-fx-background-radius:12,12;-fx-background-insets:0,0;"
+                + "-fx-border-color: rgba(255,255,255,0.20);-fx-border-width:1;-fx-border-radius:12;";
+        }
+
+        private String thumbGlass(boolean t){
+            String tint = t ? "linear-gradient(to bottom, rgba(120,225,200,0.60) 0%, rgba(70,190,165,0.55) 100%)"
+                            : "linear-gradient(to bottom, rgba(246,166,74,0.62) 0%, rgba(220,130,40,0.56) 100%)";
+            String edge = t ? "rgba(180,245,225,0.70)" : "rgba(255,205,150,0.70)";
+            return "-fx-background-color:"
+                + " " + tint + ","
+                + " linear-gradient(to bottom, rgba(255,255,255,0.42) 0%, rgba(255,255,255,0.10) 52%, rgba(255,255,255,0.0) 100%);"
+                + "-fx-background-radius:10,10;-fx-background-insets:0,0;"
+                + "-fx-border-color:"+edge+";-fx-border-width:1;-fx-border-radius:10;"
+                + "-fx-effect: dropshadow(gaussian, rgba(0,0,0,0.38), 7, 0.0, 0, 1);";
+        }
+
+        private String pillGlass(boolean t){
+            String txt  = t ? "#a8ecdc" : BRIGHT;
+            String edge = t ? "rgba(150,235,210,0.45)" : "rgba(255,205,150,0.42)";
+            return "-fx-font-size:10px;-fx-font-family:"+MONO+";-fx-text-fill:"+txt+";-fx-alignment:center;"
+                + "-fx-padding:3 12;-fx-cursor:hand;"
+                + "-fx-background-color:"
+                + " rgba(26,18,10,0.30),"
+                + " linear-gradient(to bottom, rgba(255,255,255,0.15) 0%, rgba(255,255,255,0.03) 100%);"
+                + "-fx-background-radius:11,11;-fx-background-insets:0,0;"
+                + "-fx-border-color:"+edge+";-fx-border-width:1;-fx-border-radius:11;";
         }
     }
 
