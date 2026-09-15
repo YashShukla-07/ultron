@@ -1057,6 +1057,27 @@ public class Tests {
         } catch (Exception e) {
             check("verify: test threw " + e, false);
         }
+
+        // ---- Yojana (Hierarchical Planner): the decompose gate + reply parser ----
+        check("yojana: a large multi-part objective decomposes",
+            Yojana.shouldDecompose("run all the tests, then fix whatever fails, and then update the readme"));
+        check("yojana: a single-focus complex question does NOT decompose",
+            !Yojana.shouldDecompose("explain in great detail how neural networks actually learn from training data"));
+        check("yojana: a short command does NOT decompose", !Yojana.shouldDecompose("open safari and notes"));
+        check("yojana: a normal multi-part (not complex) does NOT decompose",
+            !Yojana.shouldDecompose("text mom hello and text dad hi and call sam now"));
+        check("yojana: null does NOT decompose", !Yojana.shouldDecompose(null));
+        // parser: numbering / bullets / "Step n:" stripped, blanks dropped, capped at 6
+        java.util.List<String> subs = Yojana.parseSubGoals("1. run the tests\n2) fix failures\n- update readme\nStep 4: commit");
+        check("yojana: parses ordered sub-goals", subs.size() == 4 && subs.get(0).equals("run the tests")
+            && subs.get(1).equals("fix failures") && subs.get(2).equals("update readme") && subs.get(3).equals("commit"));
+        check("yojana: a single line yields one sub-goal (decompose then declines)",
+            Yojana.parseSubGoals("just do the one thing").size() == 1);
+        check("yojana: blank/junk lines are dropped",
+            Yojana.parseSubGoals("do X\n\n  \n- \ndo Y").equals(java.util.List.of("do X", "do Y")));
+        check("yojana: parser caps at 6",
+            Yojana.parseSubGoals("aaa\nbbb\nccc\nddd\neee\nfff\nggg\nhhh").size() == 6);
+        check("yojana: null reply -> empty", Yojana.parseSubGoals(null).isEmpty());
     }
 
     // ---- VoiceOutput.cleanForSpeech: strip LaTeX + markdown so answers don't read as garbage aloud ----

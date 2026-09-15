@@ -358,6 +358,20 @@ public class VyomEngine {
         core.mastak.noteGoal(goal);   // seed the mind's research with what the user actually asks about
         phase("thinking");
 
+        // Hierarchical planning (Yojana): a large, MULTI-PART objective is broken into ordered sub-goals, each
+        // run through the normal engine path, instead of being crammed into one flat 6-step plan. The gate is
+        // conservative and the model decomposition can decline (returns < 2 sub-goals) - either way it falls
+        // straight through to the normal single-plan path below, so ordinary goals are completely unaffected.
+        if (Yojana.shouldDecompose(goal) && core.router.online()) {
+            String hout = runHierarchical(goal);
+            if (hout != null) {
+                conversation.add(goal, hout);
+                maybeLearn(goal);
+                phase("idle");
+                return hout.isBlank() ? "done" : hout;
+            }
+        }
+
         String winnerBefore = core.router.lastCloudWinner();   // to detect if a cloud answered this turn
 
         // ULTRA-FAST PATH: obvious requests (open/close an app, time/date, a greeting or a
@@ -367,36 +381,10 @@ public class VyomEngine {
         // an image -> image.look (vision), anything else -> fs.read. This runs before FastRouter and the
         // plan cache, so a fuzzy plan can never send a screenshot to photo.show ("show it") + ask ("answer
         // from thin air") - the bug where Vyom displayed the image but said it couldn't see it.
-        List<Step> plan = attachmentPlan(goal);
-        boolean fromCache = false;   // did this plan come from the remembered-plan store? (drives learning)
-        List<Step> direct;
-        if (plan != null) {
-            lastFastPath = true;     // deterministic: run the steps as-is, no agentic wandering, no cache
-            status("reading attachment (" + plan.get(0).tool() + ")");
-        } else if ((direct = planner.directSteps(goal)) != null) {
-            // the user typed an EXACT tool step (e.g. from the native Tools menu, or a power user): run it
-            // verbatim, no LLM planning, no guessing. Still validated + gated like any step.
-            plan = direct;
-            lastFastPath = true;
-            status("direct tool (" + plan.get(0).tool() + ") - exact syntax, no planning");
-        } else {
-            plan = FastRouter.fastPlan(goal);
-            if (plan != null && registry.get(plan.get(0).tool()) != null) {
-                status("fast path (" + plan.get(0).tool() + ") - no planning needed");
-                lastFastPath = true;
-            } else {
-                lastFastPath = false;
-                plan = planCache.get(goal);
-                if (plan == null) {
-                    // don't cache yet: a plan is only worth remembering once it actually works. It's
-                    // reinforced after a successful run below (learn-from-success), never before.
-                    plan = planner.plan(goal);
-                } else {
-                    fromCache = true;
-                    status("(using remembered plan)");
-                }
-            }
-        }
+        Planned chosen = choosePlan(goal);
+        List<Step> plan = chosen.plan();
+        lastFastPath = chosen.fast();
+        boolean fromCache = chosen.fromCache();
 
         if (SpeakStream.cancelled()) {
             phase("idle");
@@ -532,6 +520,86 @@ public class VyomEngine {
         maybeLearn(goal);   // JARVIS memory: quietly note durable preferences (async, non-blocking)
         phase("idle");
         return lastOutput.isEmpty() ? (done ? "plan complete" : "plan stopped") : lastOutput;
+    }
+
+    /** A chosen plan for a goal: the steps, whether it's a deterministic fast path, and whether it came from the
+     *  remembered-plan cache. One place for plan selection, shared by the top-level turn and each sub-goal. */
+    private record Planned(List<Step> plan, boolean fast, boolean fromCache) {}
+
+    /** Select the plan for a goal, exactly as the top-level turn does: attachment → direct tool → fast path →
+     *  remembered plan → the LLM planner. Emits the same progress line. Never returns null (plan may be empty). */
+    private Planned choosePlan(String goal) {
+        List<Step> att = attachmentPlan(goal);
+        if (att != null) { status("reading attachment (" + att.get(0).tool() + ")"); return new Planned(att, true, false); }
+        List<Step> direct = planner.directSteps(goal);
+        if (direct != null) { status("direct tool (" + direct.get(0).tool() + ") - exact syntax, no planning"); return new Planned(direct, true, false); }
+        List<Step> fast = FastRouter.fastPlan(goal);
+        if (fast != null && registry.get(fast.get(0).tool()) != null) {
+            status("fast path (" + fast.get(0).tool() + ") - no planning needed"); return new Planned(fast, true, false);
+        }
+        List<Step> cached = planCache.get(goal);
+        if (cached != null) { status("(using remembered plan)"); return new Planned(cached, false, true); }
+        return new Planned(planner.plan(goal), false, false);   // fresh LLM plan (may be empty)
+    }
+
+    /**
+     * Hierarchical execution (Yojana): decompose a large objective into ordered sub-goals and run each through
+     * the normal engine path, chaining earlier results forward as context, then synthesise a wrap-up. Returns
+     * null when the objective isn't actually decomposable (< 2 sub-goals) so the caller runs the flat path.
+     */
+    private String runHierarchical(String goal) {
+        java.util.List<String> subs = planner.decompose(goal);
+        if (subs == null || subs.size() < 2) return null;   // single task -> let the normal path handle it
+        status("breaking this into " + subs.size() + " parts");
+        StringBuilder digest = new StringBuilder();
+        int done = 0;
+        for (int k = 0; k < subs.size(); k++) {
+            if (SpeakStream.cancelled()) break;
+            String sub = subs.get(k);
+            status("part " + (k + 1) + "/" + subs.size() + ": " + sub);
+            // give a later sub-goal the gist of what earlier ones produced, so it isn't planned in a vacuum
+            String withCtx = digest.length() == 0 ? sub
+                : sub + "\n\n(Context from earlier parts of this objective:\n" + digest.toString().strip() + "\n)";
+            String out = executeSubGoal(withCtx);
+            boolean ok = out != null && !out.isBlank();
+            if (ok) { done++; digest.append("- ").append(sub).append(": ").append(clip(out, 220)).append("\n"); }
+            else     { digest.append("- ").append(sub).append(": (couldn't complete)\n"); }
+        }
+        return synthesize(goal, digest.toString(), done, subs.size());
+    }
+
+    /** Plan and run ONE sub-goal through the normal engine path; returns its final output ("" if none). Uses its
+     *  own journal + budget, and does NOT touch the top-level turn's learning/faculty state. */
+    private String executeSubGoal(String sub) {
+        Planned p = choosePlan(sub);
+        if (p.plan() == null || p.plan().isEmpty()) return "";
+        Journal j = new Journal("sub-" + System.currentTimeMillis());
+        StepBudget budget = p.fast() ? StepBudget.unlimited() : StepBudget.forLoop(6, 90);
+        RunContext ctx = new RunContext(j.doneOutputs(), budget);
+        boolean done = runAgentic(sub, p.plan(), ctx, j, !p.fast());
+        // a fully-successful sub-goal still grows the skill repertoire (Kaushal), like a normal turn.
+        if (done && ctx.trace().stream().allMatch(RunContext.Executed::ok) && p.plan().size() >= 2)
+            Kaushal.I.observe(sub, p.plan());
+        return j.doneOutputs().values().stream().reduce((a, b) -> b).orElse("");
+    }
+
+    /** weave the sub-results into a clear, honest wrap-up of the whole objective; offline, a plain digest. */
+    private String synthesize(String goal, String digest, int done, int total) {
+        if (!SpeakStream.cancelled() && core.router.online() && !core.router.clouds().isEmpty()) {
+            String prompt = Personality.CORE + "\n\nYou carried out a multi-part objective for Yash by breaking "
+                + "it into sub-tasks and doing each. Below is each sub-task and its result. Write a clear, concise "
+                + "wrap-up in your own voice: what got accomplished, and honestly flag anything that didn't. Don't "
+                + "restate the raw results verbatim.\n\nObjective: " + goal + "\n\nSub-tasks and results:\n" + digest;
+            String reply = core.router.askClouds(prompt, CloudPicker.planOrder());
+            if (reply != null && !reply.isBlank()) return reply.strip();
+        }
+        return "Done " + done + " of " + total + " parts:\n" + digest.strip();
+    }
+
+    /** trim a sub-result for the digest so a long output doesn't blow up the synthesis prompt. */
+    private static String clip(String s, int n) {
+        String t = s == null ? "" : s.replaceAll("\\s+", " ").strip();
+        return t.length() > n ? t.substring(0, n) + " …" : t;
     }
 
     /**

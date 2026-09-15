@@ -182,6 +182,20 @@ public class AiPlanner {
     }
 
     /**
+     * Hierarchical planning (Yojana): break a large, multi-part objective into an ordered list of
+     * self-contained sub-goals for the engine to run one at a time. Returns 2+ sub-goals only when the model
+     * genuinely decomposes it; a single-task objective comes back as 0/1 line, so the caller falls straight
+     * back to the flat single-plan path. A no-op offline (returns empty). The parsing is pure + unit-tested.
+     */
+    public List<String> decompose(String goal) {
+        if (goal == null || goal.isBlank()) return List.of();
+        if (!router.online() || router.clouds().isEmpty()) return List.of();
+        if (SpeakStream.cancelled()) return List.of();
+        String reply = router.askClouds(Yojana.decomposePrompt(goal), CloudPicker.planOrder());
+        return Yojana.parseSubGoals(reply);
+    }
+
+    /**
      * JARVIS self-correct: one step failed at runtime. Ask the sharp model for ONE alternative step
      * (same tool with fixed arguments, or a more suitable tool) that achieves the same intent, or null
      * if there's no sensible retry. Kept to a single step so recovery can't loop or balloon.
