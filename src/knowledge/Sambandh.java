@@ -26,10 +26,14 @@ import java.util.Set;
  */
 public final class Sambandh {
 
-    public static final Sambandh I = new Sambandh();
-
     static final int  MAX_EDGES = 4000;
     static final long STALE_MS  = 180L * 24 * 3600_000;   // forget a link untouched for ~180 days
+
+    /** the one relationship graph. MUST be declared AFTER MAX_EDGES / STALE_MS: the constructor calls load(),
+     *  which reads STALE_MS (and MAX_EDGES) — Java runs static initialisers in textual order, so a singleton
+     *  that loads persisted state at class-init has to come last, or those fields are still 0 and every stored
+     *  relationship is wrongly dropped as stale. Do not move it up. */
+    public static final Sambandh I = new Sambandh();
 
     /** one relationship to record: node A --rel--> node B (nodes are type:key). Pure data. */
     public record Link(String aType, String aKey, String bType, String bKey, String rel) {

@@ -24,9 +24,6 @@ import java.util.Map;
  */
 public class Kaushal {
 
-    /** the one skill store. */
-    public static final Kaushal I = new Kaushal();
-
     static final int  PROMOTE_AT = 3;                    // successes before a chain becomes a named skill
     static final int  MAX        = 60;                   // cap distinct chains tracked
     static final long STALE_MS   = 60L * 24 * 3600_000;  // prune a chain unused for ~60 days
@@ -133,6 +130,12 @@ public class Kaushal {
         Map.entry("code.map", "map code"),       Map.entry("app.open", "open app"),
         Map.entry("photo.show", "show photo"),   Map.entry("video.show", "play video"),
         Map.entry("link.check", "check link"));
+
+    /** the one skill store. MUST be declared AFTER the static config it reads while constructing (PROMOTE_AT,
+     *  MAX, STALE_MS) and the VERB map (used by label() during load) — Java runs static initialisers in textual
+     *  order, so a singleton that loads persisted state at class-init has to come last, or it sees those fields
+     *  still at their defaults (VERB null → NPE, STALE_MS 0 → every skill wrongly pruned). Do not move it up. */
+    public static final Kaushal I = new Kaushal();
 
     /** a friendly, human render of a chain signature ("web.search -> ask" -> "search web → answer"). Pure. */
     static String label(String chain) {
