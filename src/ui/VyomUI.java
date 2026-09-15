@@ -141,7 +141,7 @@ public class VyomUI extends Application {
     private Label stopFab;                     // STOP button - shown only while a task is running (Cancel + TTS cut)
     private Label wakeToggle;                  // wake-word on/off toggle (persistent mute of "Hey Vyom")
     private Label muteToggle;                  // mutes Vyom's VOICE (spoken replies); text still appears on screen
-    private Label effortDrop, brainDrop;       // macOS-style pop-up buttons in the mode bar (click -> list)
+    private MacToggle effortDrop, brainDrop;   // macOS-style expanding segmented toggles in the mode bar (click -> slide)
     private boolean micMuted = false;          // user turned OFF the wake word - survives typing/media changes
     private static final int MAX_FRAMES = 7, MAX_WEBVIEWS = 3;   // total frames; simultaneous WebViews (memory-heavy)
     private Node hudTop, hudRail, hudBottom;   // HUD regions the media must not cover
@@ -584,44 +584,31 @@ public class VyomUI extends Application {
         });
         updateMuteToggle();
 
-        // EFFORT — a macOS-style pop-up button: it shows the current level; clicking opens a themed list to pick
-        // from (QUICK/AUTO/DEEP/MAX). Sets Vivek's effort override -> the real cognition tier.
-        effortDrop = new Label();
-        effortDrop.setCursor(Cursor.HAND);
-        effortDrop.setMinHeight(26); effortDrop.setPrefHeight(26);
-        effortDrop.setMinWidth(76);   // fixed so the caret never crowds the value / never truncates
-        javafx.scene.control.Tooltip.install(effortDrop, new javafx.scene.control.Tooltip(
-            "Effort — how hard Vyom thinks: QUICK (instant) · AUTO (Vyom decides) · DEEP (harder) · MAX (full debate + web)."));
-        effortDrop.setOnMouseClicked(e -> {
-            e.consume();
-            openDropdown(effortDrop, new String[]{"QUICK", "AUTO", "DEEP", "MAX"}, Vivek.effort().ordinal(), idx -> {
+        // EFFORT — a macOS-style expanding segmented toggle. Collapsed it shows just the current level; click it
+        // and it slides open to the full row (QUICK/AUTO/DEEP/MAX) with a draggable amber thumb — click a segment
+        // or drag the thumb, then it shrinks back to the choice. Sets Vivek's effort override -> the cognition tier.
+        effortDrop = new MacToggle(new String[]{"QUICK", "AUTO", "DEEP", "MAX"}, Vivek.effort().ordinal(),
+            i -> false,   // EFFORT never tints teal — that's reserved for BRAIN·LOCAL
+            idx -> {
                 Vivek.setEffort(Vivek.Effort.values()[idx]);
-                updateEffortDrop();
                 log("effort: " + Vivek.effort().label());
             });
-        });
-        updateEffortDrop();
+        javafx.scene.control.Tooltip.install(effortDrop, new javafx.scene.control.Tooltip(
+            "Effort — how hard Vyom thinks: QUICK (instant) · AUTO (Vyom decides) · DEEP (harder) · MAX (full debate + web)."));
 
-        // BRAIN — a pop-up button too: AUTO (best cloud brain when it helps) vs LOCAL (fully on-device, private;
-        // web search still works). Reads live state from the engine, which loads async, so it's null-safe here
-        // and repainted the moment the engine is ready.
-        brainDrop = new Label();
-        brainDrop.setCursor(Cursor.HAND);
-        brainDrop.setMinHeight(26); brainDrop.setPrefHeight(26);
-        brainDrop.setMinWidth(76);
-        javafx.scene.control.Tooltip.install(brainDrop, new javafx.scene.control.Tooltip(
-            "Brain — AUTO uses the best cloud brains when they help; LOCAL stays fully on-device (private, offline-capable)."));
-        brainDrop.setOnMouseClicked(e -> {
-            e.consume();
-            if (vyom == null) { log("brain: engine still starting…"); return; }
-            int active = vyom.brain() == AiRouter.Brain.LOCAL ? 1 : 0;
-            openDropdown(brainDrop, new String[]{"AUTO", "LOCAL"}, active, idx -> {
+        // BRAIN — the same expanding toggle: AUTO (best cloud brain when it helps) vs LOCAL (fully on-device, private;
+        // web search still works). The engine loads async, so this is null-safe here and repainted the moment it's up.
+        // LOCAL tints teal to read as "off the cloud".
+        brainDrop = new MacToggle(new String[]{"AUTO", "LOCAL"},
+            (vyom != null && vyom.brain() == AiRouter.Brain.LOCAL) ? 1 : 0,
+            i -> i == 1,   // the LOCAL segment is teal
+            idx -> {
+                if (vyom == null) { log("brain: engine still starting…"); return; }
                 vyom.setBrain(idx == 1 ? AiRouter.Brain.LOCAL : AiRouter.Brain.AUTO);
-                updateBrainDrop();
                 log("brain: " + vyom.brain());
             });
-        });
-        updateBrainDrop();   // defaults to AUTO until the engine is ready, then repainted
+        javafx.scene.control.Tooltip.install(brainDrop, new javafx.scene.control.Tooltip(
+            "Brain — AUTO uses the best cloud brains when they help; LOCAL stays fully on-device (private, offline-capable)."));
 
         // circular "?" help button - lives at the END of the input row (bottom-right of the
         // controls) so it never overlaps the WAKE button. Amber glass to match the theme.
@@ -1242,51 +1229,167 @@ public class VyomUI extends Application {
     }
 
 
-    /** the resting style of a pop-up-button trigger: a rounded pill, value + a ⌄ caret. {@code accent} tints
-     *  the border/text (amber normally, teal for BRAIN·LOCAL). */
-    private String dropTriggerStyle(boolean teal){
-        String border = teal ? "rgba(110,215,190,0.55)" : "rgba(240,144,46,0.45)";
-        String txt    = teal ? "#a8ecdc" : BRIGHT;
-        String bg     = teal ? "rgba(24,58,52,0.34)" : "rgba(120,82,44,0.30)";
-        return "-fx-font-size:10px;-fx-font-family:"+MONO+";-fx-text-fill:"+txt+";-fx-alignment:center;"
-            + "-fx-padding:3 10;-fx-background-radius:10;-fx-border-radius:10;-fx-border-width:1;-fx-cursor:hand;"
-            + "-fx-background-color:"+bg+";-fx-border-color:"+border+";";
-    }
-
-    /** repaint the EFFORT trigger with the current level. */
+    /** repaint the EFFORT toggle to the current level (used after the engine loads / an external change). */
     private void updateEffortDrop(){
-        if (effortDrop == null) return;
-        effortDrop.setText(Vivek.effort().label() + "   ⌄");
-        effortDrop.setStyle(dropTriggerStyle(false));
+        if (effortDrop != null) effortDrop.setActive(Vivek.effort().ordinal());
     }
 
-    /** repaint the BRAIN trigger; teal when pinned LOCAL. Null-safe until the engine is ready. */
+    /** repaint the BRAIN toggle; index 1 (LOCAL) when pinned. Null-safe until the engine is ready. */
     private void updateBrainDrop(){
         if (brainDrop == null) return;
         boolean local = (vyom != null) && vyom.brain() == AiRouter.Brain.LOCAL;
-        brainDrop.setText((local ? "LOCAL" : "AUTO") + "   ⌄");
-        brainDrop.setStyle(dropTriggerStyle(local));
+        brainDrop.setActive(local ? 1 : 0);
     }
 
-    /** open a themed pop-up list anchored to {@code trigger}: one row per option, the active one on a thumb,
-     *  hover-highlighted; picking a row fires {@code onPick}. Opens UPWARD (the bar sits at the window bottom).
-     *  Auto-hides on click-away. */
-    private void openDropdown(Label trigger, String[] opts, int active, java.util.function.IntConsumer onPick){
-        // A ContextMenu (not a raw Popup) so open/close/selection are handled reliably: it flips upward when
-        // there's no room below, never auto-hides on the opening click, and a pick fires setOnAction cleanly.
-        javafx.scene.control.ContextMenu menu = new javafx.scene.control.ContextMenu();
-        menu.setStyle("-fx-background-color: rgba(26,17,10,0.98);-fx-background-radius:10;"
-            + "-fx-border-color: rgba(240,144,46,0.42);-fx-border-width:1;-fx-border-radius:10;");
-        for (int i = 0; i < opts.length; i++){
-            final int idx = i;
-            boolean sel = (i == active);
-            javafx.scene.control.MenuItem item = new javafx.scene.control.MenuItem(opts[i] + (sel ? "   ✓" : ""));
-            item.setStyle("-fx-font-size:12px;-fx-font-family:"+MONO+";-fx-padding:5 12;"
-                + "-fx-text-fill:" + (sel ? BRIGHT : INK) + ";");
-            item.setOnAction(ev -> onPick.accept(idx));
-            menu.getItems().add(item);
+    /** A macOS-style expanding segmented toggle for the mode bar. Collapsed, it's a small pill showing only the
+     *  current value. Click it and it slides open into the full segmented row — every option laid out with a
+     *  rounded amber thumb over the active one. You pick either by clicking a segment or by DRAGGING the thumb
+     *  along the row (it scrubs live); on release it commits your choice, fires {@code onPick}, and shrinks back
+     *  to just that value. Clicking anywhere outside while it's open collapses it unchanged.
+     *
+     *  Built as a StackPane that swaps between the collapsed pill and the expanded track, so it sizes to whichever
+     *  is showing and the mode bar reflows around it. {@code teal} decides which option index tints teal (BRAIN's
+     *  LOCAL); everything else is amber. */
+    private final class MacToggle extends StackPane {
+        private final String[] opts;
+        private final java.util.function.IntConsumer onPick;
+        private final java.util.function.IntPredicate teal;
+        private int active;
+        private boolean expanded = false;
+        private static final double SEG_W = 58, H = 26;
+
+        private final Label pill = new Label();                 // collapsed view
+        private final StackPane track = new StackPane();        // expanded view (thumb + segment labels)
+        private final Region thumb = new Region();
+        private final Label[] segs;
+        private javafx.event.EventHandler<javafx.scene.input.MouseEvent> outsideCollapse;
+
+        MacToggle(String[] opts, int active, java.util.function.IntPredicate teal,
+                  java.util.function.IntConsumer onPick){
+            this.opts = opts; this.active = active; this.teal = teal; this.onPick = onPick;
+            this.segs = new Label[opts.length];
+            setAlignment(Pos.CENTER_LEFT);
+
+            // ---- collapsed pill: the resting state, shows only the current value ----
+            pill.setMinHeight(H); pill.setPrefHeight(H);
+            pill.setMinWidth(66); pill.setAlignment(Pos.CENTER);
+            pill.setCursor(Cursor.HAND);
+            pill.setOnMouseClicked(e -> { e.consume(); expand(); });
+
+            // ---- expanded track: fixed width = one segment per option ----
+            double trackW = SEG_W * opts.length;
+            track.setPrefSize(trackW, H); track.setMinSize(trackW, H); track.setMaxSize(trackW, H);
+            track.setAlignment(Pos.CENTER_LEFT);
+            track.setCursor(Cursor.HAND);
+            track.setStyle("-fx-background-color: rgba(120,82,44,0.20);-fx-background-radius:11;"
+                + "-fx-border-color: rgba(240,144,46,0.32);-fx-border-width:1;-fx-border-radius:11;");
+
+            thumb.setPrefSize(SEG_W, H); thumb.setMinSize(SEG_W, H); thumb.setMaxSize(SEG_W, H);
+            thumb.setMouseTransparent(true);   // the track owns the drag; the thumb just follows
+            StackPane.setAlignment(thumb, Pos.CENTER_LEFT);
+
+            HBox row = new HBox();
+            row.setAlignment(Pos.CENTER_LEFT);
+            row.setMouseTransparent(true);     // segments are visual; the track's handlers drive selection
+            for (int i = 0; i < opts.length; i++){
+                Label s = new Label(opts[i]);
+                s.setPrefSize(SEG_W, H); s.setMinSize(SEG_W, H); s.setMaxSize(SEG_W, H);
+                s.setAlignment(Pos.CENTER);
+                segs[i] = s; row.getChildren().add(s);
+            }
+            track.getChildren().addAll(thumb, row);
+
+            // a click OR a drag anywhere on the track scrubs to the nearest segment; release commits.
+            track.setOnMousePressed(ev -> { ev.consume(); scrub(ev.getX(), false); });
+            track.setOnMouseDragged(ev -> { ev.consume(); scrub(ev.getX(), false); });
+            track.setOnMouseReleased(ev -> { ev.consume(); scrub(ev.getX(), true); });
+
+            getChildren().add(pill);
+            repaintCollapsed();
         }
-        menu.show(trigger, javafx.geometry.Side.TOP, 0, 4);   // open ABOVE the trigger (the bar sits at the bottom)
+
+        /** external repaint (engine came up, or effort/brain changed elsewhere). */
+        void setActive(int idx){
+            this.active = Math.max(0, Math.min(opts.length - 1, idx));
+            if (expanded){ moveThumb(active, true); paintSegs(active); }
+            else repaintCollapsed();
+        }
+
+        private void expand(){
+            if (expanded) return;
+            expanded = true;
+            getChildren().setAll(track);
+            moveThumb(active, false); paintSegs(active);
+            track.setOpacity(0);
+            FadeTransition ft = new FadeTransition(Duration.millis(110), track);
+            ft.setToValue(1); ft.play();
+            // click-away closes it unchanged
+            outsideCollapse = ev -> {
+                if (!localToScene(getBoundsInLocal()).contains(ev.getSceneX(), ev.getSceneY())) collapse();
+            };
+            if (getScene() != null)
+                getScene().addEventFilter(javafx.scene.input.MouseEvent.MOUSE_PRESSED, outsideCollapse);
+        }
+
+        private void collapse(){
+            if (!expanded){ repaintCollapsed(); return; }
+            expanded = false;
+            if (outsideCollapse != null && getScene() != null)
+                getScene().removeEventFilter(javafx.scene.input.MouseEvent.MOUSE_PRESSED, outsideCollapse);
+            outsideCollapse = null;
+            repaintCollapsed();
+            getChildren().setAll(pill);
+        }
+
+        /** map a track-local x to a segment, slide the thumb there, and (on release) commit + collapse. */
+        private void scrub(double localX, boolean commit){
+            int idx = (int) Math.floor(localX / SEG_W);
+            idx = Math.max(0, Math.min(opts.length - 1, idx));
+            moveThumb(idx, true); paintSegs(idx);
+            if (commit){
+                active = idx;
+                onPick.accept(idx);
+                collapse();
+            }
+        }
+
+        private void moveThumb(int idx, boolean animate){
+            thumb.setStyle(thumbStyle(teal.test(idx)));
+            double target = idx * SEG_W;
+            if (animate){
+                TranslateTransition tt = new TranslateTransition(Duration.millis(130), thumb);
+                tt.setToX(target); tt.setInterpolator(Interpolator.EASE_BOTH); tt.play();
+            } else thumb.setTranslateX(target);
+        }
+
+        /** the segment sitting on the thumb reads dark (for contrast on the bright fill); the rest read dim. */
+        private void paintSegs(int idx){
+            for (int i = 0; i < segs.length; i++){
+                boolean on = (i == idx);
+                segs[i].setStyle("-fx-font-size:10px;-fx-font-family:"+MONO+";"
+                    + "-fx-text-fill:" + (on ? "#241202" : "#b98d5c") + ";"
+                    + (on ? "-fx-font-weight:bold;" : ""));
+            }
+        }
+
+        private void repaintCollapsed(){
+            boolean t = teal.test(active);
+            pill.setText(opts[active] + "  ⌄");
+            String border = t ? "rgba(110,215,190,0.55)" : "rgba(240,144,46,0.45)";
+            String txt    = t ? "#a8ecdc" : BRIGHT;
+            String bg     = t ? "rgba(24,58,52,0.34)"    : "rgba(120,82,44,0.30)";
+            pill.setStyle("-fx-font-size:10px;-fx-font-family:"+MONO+";-fx-text-fill:"+txt+";-fx-alignment:center;"
+                + "-fx-padding:3 10;-fx-background-radius:11;-fx-border-radius:11;-fx-border-width:1;-fx-cursor:hand;"
+                + "-fx-background-color:"+bg+";-fx-border-color:"+border+";");
+        }
+
+        private String thumbStyle(boolean t){
+            String g = t ? "linear-gradient(to bottom, rgba(120,225,200,0.96) 0%, rgba(70,190,165,0.96) 100%)"
+                         : "linear-gradient(to bottom, rgba(246,166,74,0.96) 0%, rgba(220,130,40,0.96) 100%)";
+            String edge = t ? "rgba(150,240,215,0.75)" : "rgba(255,190,120,0.75)";
+            return "-fx-background-color:"+g+";-fx-background-radius:9;-fx-border-radius:9;"
+                + "-fx-border-width:1;-fx-border-color:"+edge+";";
+        }
     }
 
     private void toggleVoice(){
