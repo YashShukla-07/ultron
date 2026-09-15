@@ -142,6 +142,8 @@ public class VyomUI extends Application {
     private Label wakeToggle;                  // wake-word on/off toggle (persistent mute of "Hey Vyom")
     private Label muteToggle;                  // mutes Vyom's VOICE (spoken replies); text still appears on screen
     private MacToggle effortDrop, brainDrop;   // macOS-style expanding segmented toggles in the mode bar (click -> slide)
+    private Label slashDrop;                    // "/shortcut" launcher beside BRAIN (click -> searchable dropdown of slash commands)
+    private javafx.stage.Popup shortcutPopup;  // the open shortcuts dropdown, if any (so a re-click toggles it)
     private boolean micMuted = false;          // user turned OFF the wake word - survives typing/media changes
     private static final int MAX_FRAMES = 7, MAX_WEBVIEWS = 3;   // total frames; simultaneous WebViews (memory-heavy)
     private Node hudTop, hudRail, hudBottom;   // HUD regions the media must not cover
@@ -610,6 +612,18 @@ public class VyomUI extends Application {
         javafx.scene.control.Tooltip.install(brainDrop, new javafx.scene.control.Tooltip(
             "Brain — AUTO uses the best cloud brains when they help; LOCAL stays fully on-device (private, offline-capable)."));
 
+        // SHORTCUT — a "/shortcut" button beside BRAIN. Click it and a searchable dropdown of slash commands
+        // appears; type to filter, click (or Enter on the top match) to run it. The "/" is compulsory — that's
+        // what marks a line as a direct command rather than natural language.
+        slashDrop = new Label("/shortcut");
+        slashDrop.setCursor(Cursor.HAND);
+        slashDrop.setMinHeight(26); slashDrop.setPrefHeight(26);
+        slashDrop.setAlignment(Pos.CENTER);
+        slashDrop.setStyle(shortcutPillStyle());
+        javafx.scene.control.Tooltip.install(slashDrop, new javafx.scene.control.Tooltip(
+            "Shortcuts — searchable quick commands (/system, /compact, /tools …). The “/” is required."));
+        slashDrop.setOnMouseClicked(e -> { e.consume(); openShortcuts(slashDrop); });
+
         // circular "?" help button - lives at the END of the input row (bottom-right of the
         // controls) so it never overlaps the WAKE button. Amber glass to match the theme.
         helpFab = roundFab(ctrlH, fabR);
@@ -740,7 +754,7 @@ public class VyomUI extends Application {
         // BELOW the input line, small and centered, so it reads as settings under the composer.
         HBox effortGroup = new HBox(8, modeCaption("EFFORT"), effortDrop); effortGroup.setAlignment(Pos.CENTER_LEFT);
         HBox brainGroup  = new HBox(8, modeCaption("BRAIN"),  brainDrop);  brainGroup.setAlignment(Pos.CENTER_LEFT);
-        HBox modeBar = new HBox(22, effortGroup, brainGroup);
+        HBox modeBar = new HBox(22, effortGroup, brainGroup, slashDrop);
         modeBar.setAlignment(Pos.CENTER_LEFT);
         // indent so the mode bar lines up under the TEXT BOX (clear of the + button at the row's left: 44 + 10 gap)
         modeBar.setPadding(new Insets(4, 0, 0, 54));
@@ -754,7 +768,9 @@ public class VyomUI extends Application {
         composer.setAlignment(Pos.TOP_LEFT);
         composer.setMaxWidth(javafx.scene.layout.Region.USE_PREF_SIZE);
 
-        VBox voice = new VBox(9, voiceState, attachBar, quickBar, composer);
+        // quickBar (the one-tap feature chips) is intentionally NOT mounted — the shortcuts live in the
+        // "/shortcut" dropdown now, so the space above the text box stays clean.
+        VBox voice = new VBox(9, voiceState, attachBar, composer);
         voice.setAlignment(Pos.CENTER);
         voice.setPadding(new Insets(0,0,20,0));
 
@@ -4105,6 +4121,101 @@ public class VyomUI extends Application {
         { "/clock",   "the date & time" },
         { "/help",    "open the help panel" },
     };
+
+    /** the warm amber-glass pill style for the "/shortcut" button — matches the toggles' collapsed look. */
+    private String shortcutPillStyle(){
+        return "-fx-font-size:11px;-fx-font-family:"+MONO+";-fx-text-fill:"+BRIGHT+";-fx-alignment:center;"
+            + "-fx-padding:3 12;-fx-cursor:hand;"
+            + "-fx-background-color:"
+            + " rgba(20,12,6,0.44),"
+            + " linear-gradient(to bottom, rgba(255,196,132,0.12) 0%, rgba(255,180,110,0.02) 100%);"
+            + "-fx-background-radius:11,11;-fx-background-insets:0,0;"
+            + "-fx-border-color: rgba(240,144,46,0.42);-fx-border-width:1;-fx-border-radius:11;";
+    }
+
+    /** one shortcut row in the dropdown: plain, or amber-highlit on hover. */
+    private String shortcutRowStyle(boolean hot){
+        return "-fx-font-size:12px;-fx-font-family:"+MONO+";-fx-text-fill:"+(hot ? BRIGHT : INK)+";-fx-padding:5 10;"
+            + "-fx-background-radius:7;-fx-background-color:"+(hot ? "rgba(240,144,46,0.16)" : "transparent")+";";
+    }
+
+    /** Open the searchable shortcuts dropdown above the "/shortcut" button: a search box on top, then one row per
+     *  shortcut (filtered live as you type). Click a row — or press Enter on the top match — to run it. A custom
+     *  popup (not a ContextMenu) so the search field actually takes focus and typing works; auto-hides on click
+     *  away or Esc. A re-click while it's open toggles it shut. */
+    private void openShortcuts(javafx.scene.Node anchor){
+        if (shortcutPopup != null && shortcutPopup.isShowing()) { shortcutPopup.hide(); shortcutPopup = null; return; }
+        javafx.stage.Popup pop = new javafx.stage.Popup();
+        shortcutPopup = pop;
+        pop.setAutoHide(true);
+        pop.setOnHidden(e -> { if (shortcutPopup == pop) shortcutPopup = null; });
+
+        javafx.scene.control.TextField search = new javafx.scene.control.TextField();
+        search.setPromptText("Search shortcuts");
+        search.setStyle("-fx-font-size:12px;-fx-font-family:"+MONO+";-fx-text-fill:"+BRIGHT+";"
+            + "-fx-background-color: rgba(255,255,255,0.05);-fx-background-radius:8;-fx-padding:5 9;"
+            + "-fx-border-color: rgba(240,144,46,0.38);-fx-border-radius:8;-fx-border-width:1;"
+            + "-fx-prompt-text-fill: rgba(200,150,90,0.5);-fx-highlight-fill: rgba(240,144,46,0.35);");
+
+        VBox rowsBox = new VBox(2);
+        java.util.List<Label> rows = new java.util.ArrayList<>();
+        for (String[] sc : SLASH_SHORTCUTS){
+            String cmd = sc[0];
+            Label row = new Label(cmd + "   —   " + sc[1]);
+            row.setMaxWidth(Double.MAX_VALUE);
+            row.setStyle(shortcutRowStyle(false));
+            row.setCursor(Cursor.HAND);
+            row.setOnMouseEntered(e -> row.setStyle(shortcutRowStyle(true)));
+            row.setOnMouseExited (e -> row.setStyle(shortcutRowStyle(false)));
+            row.setOnMouseClicked(e -> { e.consume(); pop.hide(); runSlashCommand(cmd); });
+            rows.add(row); rowsBox.getChildren().add(row);
+        }
+
+        // live filter: show only rows whose command or description contains the query
+        search.textProperty().addListener((o, ov, nv) -> {
+            String q = nv == null ? "" : nv.trim().toLowerCase();
+            for (int i = 0; i < SLASH_SHORTCUTS.length; i++){
+                String[] sc = SLASH_SHORTCUTS[i];
+                boolean m = q.isEmpty() || sc[0].toLowerCase().contains(q) || sc[1].toLowerCase().contains(q);
+                rows.get(i).setVisible(m); rows.get(i).setManaged(m);
+            }
+        });
+        search.setOnKeyPressed(ev -> {
+            switch (ev.getCode()){
+                case ESCAPE -> { pop.hide(); ev.consume(); }
+                case ENTER  -> {   // run the first still-visible match
+                    for (int i = 0; i < rows.size(); i++)
+                        if (rows.get(i).isVisible()){ pop.hide(); runSlashCommand(SLASH_SHORTCUTS[i][0]); break; }
+                    ev.consume();
+                }
+                default -> {}
+            }
+        });
+
+        VBox panel = new VBox(8, search, rowsBox);
+        panel.setPadding(new Insets(10));
+        panel.setPrefWidth(300);
+        panel.setStyle("-fx-background-color: rgba(18,11,5,0.98);-fx-background-radius:12;"
+            + "-fx-border-color:"+AMBER+";-fx-border-width:1;-fx-border-radius:12;");
+        panel.setEffect(glow(26, 0.45));
+        panel.setOpacity(0);
+        pop.getContent().add(panel);
+
+        javafx.geometry.Bounds b = anchor.localToScreen(anchor.getBoundsInLocal());
+        javafx.stage.Window win = anchor.getScene().getWindow();
+        // defer the show one pulse so the opening click's release doesn't trip autoHide; then lay it out, place it
+        // ABOVE the button (the mode bar sits near the window bottom), reveal it, and focus the search box.
+        Platform.runLater(() -> {
+            if (shortcutPopup != pop) return;
+            pop.show(win);
+            panel.applyCss(); panel.layout();
+            double h = panel.getHeight() > 0 ? panel.getHeight() : panel.prefHeight(300);
+            pop.setX(b.getMinX());
+            pop.setY(b.getMinY() - h - 6);
+            panel.setOpacity(1);
+            search.requestFocus();
+        });
+    }
 
     /** Run a "/<command>" slash command: echo it, then either handle a built-in shortcut (app-level readouts and
      *  actions) or run it as a direct tool. The leading "/" is what marks the line as a command; plain text stays
