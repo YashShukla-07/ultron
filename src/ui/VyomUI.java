@@ -141,6 +141,7 @@ public class VyomUI extends Application {
     private Label stopFab;                     // STOP button - shown only while a task is running (Cancel + TTS cut)
     private Label wakeToggle;                  // wake-word on/off button (persistent mute of "Hey Vyom")
     private Label effortToggle;                // effort knob - cycles QUICK/AUTO/DEEP/MAX (how hard Vyom thinks)
+    private Label brainToggle;                 // brain pin - AUTO (cloud when it helps) vs LOCAL (fully on-device)
     private boolean micMuted = false;          // user turned OFF the wake word - survives typing/media changes
     private static final int MAX_FRAMES = 7, MAX_WEBVIEWS = 3;   // total frames; simultaneous WebViews (memory-heavy)
     private Node hudTop, hudRail, hudBottom;   // HUD regions the media must not cover
@@ -269,6 +270,7 @@ public class VyomUI extends Application {
                 log("engine ready - " + vyom.toolCount() + " tools");
                 applyPhase("idle");   // boot done -> leave "BOOTING", show READY/IDLE (don't wait for a command)
                 startWakeWord();
+                updateBrainToggle();   // engine is up now -> reflect the persisted brain pin
             });
         }, "vyom-engine-init").start();
 
@@ -584,6 +586,26 @@ public class VyomUI extends Application {
         });
         updateEffortToggle();   // paint initial state (the persisted setting)
 
+        // BRAIN pin: AUTO (use the cloud brains when they help) vs LOCAL (stay fully on-device - private and
+        // offline-capable; web search & world-state stay live either way). A real routing override, persisted.
+        // Reads live state from the engine, which loads async, so it's null-safe here and repainted when ready.
+        brainToggle = new Label();
+        brainToggle.setCursor(Cursor.HAND);
+        brainToggle.setMinHeight(ctrlH); brainToggle.setPrefHeight(ctrlH);
+        javafx.scene.control.Tooltip.install(brainToggle, new javafx.scene.control.Tooltip(
+            "Brain — which mind answers.\n"
+            + "AUTO: use the best cloud brains when they'd help.\n"
+            + "LOCAL: stay fully on-device — private, offline-capable (web search still works).\n"
+            + "Tap to switch."));
+        brainToggle.setOnMouseClicked(e -> {
+            e.consume();
+            if (vyom == null) { log("brain: engine still starting…"); return; }
+            vyom.setBrain(vyom.brain().next());
+            updateBrainToggle();
+            log("brain: " + vyom.brain());
+        });
+        updateBrainToggle();   // paint (defaults to AUTO until the engine is ready, then repainted)
+
         // circular "?" help button - lives at the END of the input row (bottom-right of the
         // controls) so it never overlaps the WAKE button. Amber glass to match the theme.
         helpFab = roundFab(ctrlH, fabR);
@@ -695,7 +717,7 @@ public class VyomUI extends Application {
 
         // input row: text box, then SPEAK, WAKE toggle, and the "?" help button - laid out
         // in sequence so nothing overlaps. cmd grows/shrinks; the buttons keep their size.
-        HBox inputRow = new HBox(12, attachFab, cmd, mic, stopFab, effortToggle, wakeToggle, helpFab);
+        HBox inputRow = new HBox(12, attachFab, cmd, mic, stopFab, effortToggle, brainToggle, wakeToggle, helpFab);
         inputRow.setAlignment(Pos.CENTER);
         HBox.setHgrow(cmd, Priority.NEVER);
         VBox voice = new VBox(10, voiceState, attachBar, quickBar, inputRow);
@@ -1184,6 +1206,27 @@ public class VyomUI extends Application {
             }
         }
         effortToggle.setStyle("-fx-font-size:12px;-fx-font-family:"+MONO+";-fx-text-fill:"+txt+";"
+            + "-fx-padding:12 16;-fx-background-radius:26;-fx-border-radius:26,25;"
+            + "-fx-border-width:1,1;-fx-border-insets:0,1;-fx-cursor:hand;"
+            + "-fx-background-color:"+bg+";-fx-border-color:"+border+", rgba(255,232,200,0.16);");
+    }
+
+    /** paint the brain pin. AUTO = quiet amber (cloud when it helps); LOCAL = cool teal (fully on-device). */
+    private void updateBrainToggle(){
+        if (brainToggle == null) return;
+        boolean local = (vyom != null) && vyom.brain() == AiRouter.Brain.LOCAL;
+        brainToggle.setText("BRAIN · " + (local ? "LOCAL" : "AUTO"));
+        String txt, border, bg;
+        if (local) {   // on-device: cool teal glass
+            txt = "#8fe0cf";
+            border = "rgba(110,215,190,0.50)";
+            bg = "linear-gradient(to bottom, rgba(24,58,52,0.36) 0%, rgba(16,42,38,0.40) 100%)";
+        } else {       // AUTO: quiet amber (matches the resting controls)
+            txt = "#8a6636";
+            border = "rgba(240,144,46,0.28)";
+            bg = "linear-gradient(to bottom, rgba(60,42,24,0.30) 0%, rgba(40,26,14,0.34) 100%)";
+        }
+        brainToggle.setStyle("-fx-font-size:12px;-fx-font-family:"+MONO+";-fx-text-fill:"+txt+";"
             + "-fx-padding:12 16;-fx-background-radius:26;-fx-border-radius:26,25;"
             + "-fx-border-width:1,1;-fx-border-insets:0,1;-fx-cursor:hand;"
             + "-fx-background-color:"+bg+";-fx-border-color:"+border+", rgba(255,232,200,0.16);");

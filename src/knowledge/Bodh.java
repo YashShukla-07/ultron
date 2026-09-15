@@ -72,6 +72,7 @@ public class Bodh {
      * (supreme). Returns null on the usual no-op conditions so the caller falls back to a single-model answer.
      */
     public String uuchBodh(String question, String flow) {
+        if (!cloudUsable()) return null;   // debate needs cloud brains; LOCAL pin / offline -> caller answers locally
         String[] g = begin(question, flow);
         if (g == null) return null;
         String grounding = g[0], ctx = g[1];
@@ -91,6 +92,7 @@ public class Bodh {
      * is the full churn reserved for genuinely hard questions. Four model calls; HARD-only, so it stays rare.
      */
     public String paramBodh(String question, String flow) {
+        if (!cloudUsable()) return null;   // debate needs cloud brains; LOCAL pin / offline -> caller answers locally
         String[] g = begin(question, flow);
         if (g == null) return null;
         String grounding = g[0], ctx = g[1];
@@ -116,10 +118,16 @@ public class Bodh {
         return record(question, transcript, (verdict == null || verdict.isBlank()) ? propA : verdict);
     }
 
+    /** can the debate run right now? It needs cloud brains: not when the user pinned LOCAL, none are keyed, or
+     *  we're offline. When false the caller answers locally instead. */
+    private boolean cloudUsable() {
+        return router != null && router.cloudEnabled() && !router.clouds().isEmpty() && router.online();
+    }
+
     /** shared setup: guard the no-op conditions and build the grounding. Returns {grounding, ctx} or null. */
     private String[] begin(String question, String flow) {
         if (question == null || question.isBlank()) return null;
-        if (router == null || router.clouds().isEmpty() || !router.online()) return null;   // no-op offline
+        if (!cloudUsable()) return null;   // no-op when a debate can't run (LOCAL pin / no keys / offline)
         if (SpeakStream.cancelled()) return null;
         String ctx = flow == null ? "" : flow;
         String grounding = (knowledge != null ? knowledge.forPrompt(question, 6) : "") + Grounding.web(registry, question);

@@ -237,6 +237,11 @@ public class VyomEngine {
     /** Plugin tool names loaded this run (self-authored, script, jar), for the HUD's Plugins panel. */
     public java.util.List<String> plugins(){ return new java.util.ArrayList<>(core.pluginNames); }
 
+    /** the brain pin (AUTO = use cloud brains when they help; LOCAL = stay fully on-device), for the HUD. */
+    public AiRouter.Brain brain(){ return core.router.brain(); }
+    /** set + persist the brain pin. LOCAL keeps every model call on-device; web search / world-state stay live. */
+    public void setBrain(AiRouter.Brain b){ core.router.setBrain(b); }
+
     /**
      * Add a plugin jar at runtime - the "add plugins of my own" control. Copies the chosen jar into the plugins
      * folder (so it also loads on the next start), loads its Tool services, and registers each one whose name

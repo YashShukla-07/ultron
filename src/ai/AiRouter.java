@@ -39,6 +39,37 @@ public class AiRouter {
     public List<String> models() { return localModels; }
     public List<CloudModel> clouds() { return clouds; }
 
+    // ---- Brain pin: the user's manual override of local-vs-cloud MODEL routing (a real control, not a label) ----
+    /** AUTO: use the cloud brains when they'd help. LOCAL: stay fully on-device (private, offline-capable). */
+    public enum Brain { AUTO, LOCAL; public Brain next() { return this == AUTO ? LOCAL : AUTO; } }
+
+    private final java.nio.file.Path brainFile;   // where the brain pin persists (test seam points it at a temp file)
+    private volatile Brain brain;                 // set in the constructor, once brainFile is known
+
+    public AiRouter() { this(java.nio.file.Paths.get(AppDirs.workspace(), "brain.txt")); }
+
+    /** test seam: back the brain-pin store with an explicit file so unit tests never touch the real one. */
+    AiRouter(java.nio.file.Path brainFile) { this.brainFile = brainFile; this.brain = loadBrain(); }
+
+    /** the current brain setting (never null). */
+    public Brain brain() { return brain; }
+
+    /** set + persist the brain pin. Does NOT touch {@link #online()} - web search / world-state stay live even
+     *  when LOCAL is pinned; this governs cloud MODEL calls only. */
+    public synchronized void setBrain(Brain b) {
+        brain = (b == null) ? Brain.AUTO : b;
+        try { AppDirs.writeAtomic(brainFile, brain.name() + "\n"); } catch (Exception ignored) {}
+    }
+
+    /** may cloud MODELS be used right now? False only when the user pinned LOCAL. Distinct from online(). */
+    public boolean cloudEnabled() { return brain != Brain.LOCAL; }
+
+    private Brain loadBrain() {
+        try { if (java.nio.file.Files.exists(brainFile)) return Brain.valueOf(java.nio.file.Files.readString(brainFile).strip()); }
+        catch (Exception ignored) {}
+        return Brain.AUTO;
+    }
+
     private volatile boolean lastOnline = false;
     private volatile long lastOnlineAt = 0;
 
@@ -122,7 +153,7 @@ public class AiRouter {
      * the caller can fall back to local ollama.
      */
     public String askBest(String prompt, String goalHint) {
-        if (clouds.isEmpty() || !online()) return "";
+        if (brain == Brain.LOCAL || clouds.isEmpty() || !online()) return "";   // LOCAL pin -> local fallback
         return askCloudsRace(prompt, CloudPicker.order(goalHint));
     }
 
@@ -138,6 +169,7 @@ public class AiRouter {
 
     /** Try clouds in the given name-order; first non-empty answer wins. */
     public String askClouds(String prompt, List<String> order) {
+        if (brain == Brain.LOCAL) return "";   // LOCAL pin -> caller falls back to local ollama
         for (String wantName : order) {
             for (CloudModel c : clouds) {
                 if (!c.name.equals(wantName)) continue;
@@ -163,6 +195,7 @@ public class AiRouter {
      * A null sink just delegates to {@link #askClouds}. Returns the full answer (same contract as askClouds).
      */
     public String askCloudsStream(String prompt, List<String> order, java.util.function.Consumer<String> onPartial) {
+        if (brain == Brain.LOCAL) return "";   // LOCAL pin -> caller falls back to local ollama
         if (onPartial == null) return askClouds(prompt, order);
         for (String wantName : order) {
             for (CloudModel c : clouds) {
@@ -192,6 +225,7 @@ public class AiRouter {
     private static final int RACE_LIMIT = 3;
 
     public String askCloudsRace(String prompt, List<String> order) {
+        if (brain == Brain.LOCAL) return "";   // LOCAL pin -> caller falls back to local ollama
         // Resolve names -> keyed models, capped to RACE_LIMIT. Prefer models Prahari says are
         // healthy; if that leaves NONE, fall back to the full set (safe default - never block).
         List<CloudModel> cands = resolveCands(order, true);
@@ -239,7 +273,7 @@ public class AiRouter {
      * complete no-op offline.
      */
     public String askWithTools(String prompt, String toolsJson, List<String> order) {
-        if (!online() || toolsJson == null || toolsJson.isBlank()) return "";
+        if (brain == Brain.LOCAL || !online() || toolsJson == null || toolsJson.isBlank()) return "";
         List<CloudModel> cands = resolveCands(order, true);
         if (cands.isEmpty()) cands = resolveCands(order, false);
         for (CloudModel c : cands) {

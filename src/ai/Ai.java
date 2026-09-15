@@ -53,7 +53,10 @@ public class Ai {
                 return cloud.strip();
             }
         }
-        boolean online = router != null && router.online();
+        // "online" here means cloud is the primary brain, so the local tier only needs the light 7B fallback.
+        // Under a LOCAL pin (cloudEnabled == false) we're on-device by choice: use the FULL local roster
+        // (localFor includes the heavy 14B for complex asks), even though the network itself is still up.
+        boolean online = router != null && router.online() && router.cloudEnabled();
         java.util.List<String> models = online ? java.util.List.of("qwen2.5:7b") : localFor(goalHint);
         for (String model : models) {
             if (online && FastRouter.isOfflineOnly(model)) continue;

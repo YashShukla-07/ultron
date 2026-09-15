@@ -71,7 +71,7 @@ public class AiPlanner {
         lastPlanUsedCloud = false;
         syncVocab();   // recognise any tool registered since construction (e.g. a runtime self-tool)
         String catalog = catalog();
-        boolean online = router.online() && !router.clouds().isEmpty();
+        boolean online = router.online() && router.cloudEnabled() && !router.clouds().isEmpty();
         boolean localAction = isLocalAction(goal);
 
         // U4 - native structured tool-calling (JARVIS-ROADMAP #2): the INFRASTRUCTURE is built and tested
@@ -189,7 +189,7 @@ public class AiPlanner {
      */
     public List<String> decompose(String goal) {
         if (goal == null || goal.isBlank()) return List.of();
-        if (!router.online() || router.clouds().isEmpty()) return List.of();
+        if (!router.online() || !router.cloudEnabled() || router.clouds().isEmpty()) return List.of();
         if (SpeakStream.cancelled()) return List.of();
         String reply = router.askClouds(Yojana.decomposePrompt(goal), CloudPicker.planOrder());
         return Yojana.parseSubGoals(reply);
@@ -203,7 +203,7 @@ public class AiPlanner {
     public Step recoverStep(String goal, String failedTool, Map<String, Object> failedArgs, String error) {
         if (SpeakStream.cancelled()) return null;
         syncVocab();
-        boolean online = router.online() && !router.clouds().isEmpty();
+        boolean online = router.online() && router.cloudEnabled() && !router.clouds().isEmpty();
         String argsStr = failedArgs == null ? "" : failedArgs.toString();
         String prompt = "You fix ONE failed step in a tool-running system.\n"
                 + "Available tools:\n" + catalog() + "\n"
@@ -272,7 +272,7 @@ public class AiPlanner {
     public Step nextAction(String goal, RunContext ctx) {
         if (SpeakStream.cancelled()) return null;
         syncVocab();
-        boolean online = router.online() && !router.clouds().isEmpty();
+        boolean online = router.online() && router.cloudEnabled() && !router.clouds().isEmpty();
         String prompt = "You are executing a goal ONE step at a time for a tool-running system.\n"
                 + "If the goal is a short/vague FOLLOW-UP, first resolve it against the recent conversation below "
                 + "into a self-contained request (e.g. after ISRO, 'about mission mars' -> search 'ISRO Mars "

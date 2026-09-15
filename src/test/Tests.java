@@ -1232,6 +1232,33 @@ public class Tests {
                 AiRouter.chooseProbeHosts(java.util.List.of(), fb, 4).equals(fb));
         check("net: fallback used when keyed list is all blanks",
                 AiRouter.chooseProbeHosts(java.util.Arrays.asList("", (String) null), fb, 4).equals(fb));
+
+        // ---- brain pin (the model knob): LOCAL forces every cloud-model call to no-op so the caller answers
+        // on-device. Uses a temp brain file so the real setting is never touched; no network in this test. ----
+        try {
+            java.nio.file.Path bf = java.nio.file.Files.createTempFile("vyom-brain", ".txt");
+            bf.toFile().deleteOnExit();
+            java.nio.file.Files.delete(bf);                       // absent -> defaults to AUTO
+            AiRouter r = new AiRouter(bf);
+            check("brain: defaults to AUTO", r.brain() == AiRouter.Brain.AUTO && r.cloudEnabled());
+            check("brain: next() toggles AUTO<->LOCAL",
+                    AiRouter.Brain.AUTO.next() == AiRouter.Brain.LOCAL && AiRouter.Brain.LOCAL.next() == AiRouter.Brain.AUTO);
+            java.util.List<String> order = java.util.List.of("groq", "openrouter");
+            r.setBrain(AiRouter.Brain.LOCAL);
+            check("brain: LOCAL disables cloud", !r.cloudEnabled());
+            // every cloud-entry method short-circuits to "" under LOCAL (no network touched)
+            check("brain: LOCAL askBest -> empty",        r.askBest("q", "hint").isEmpty());
+            check("brain: LOCAL askClouds -> empty",      r.askClouds("q", order).isEmpty());
+            check("brain: LOCAL askCloudsStream -> empty", r.askCloudsStream("q", order, s -> {}).isEmpty());
+            check("brain: LOCAL askCloudsRace -> empty",  r.askCloudsRace("q", order).isEmpty());
+            check("brain: LOCAL askWithTools -> empty",   r.askWithTools("q", "[]", order).isEmpty());
+            // persisted: a fresh router on the same file reads LOCAL back
+            check("brain: LOCAL persists across reload", new AiRouter(bf).brain() == AiRouter.Brain.LOCAL);
+            r.setBrain(AiRouter.Brain.AUTO);
+            check("brain: back to AUTO re-enables cloud", r.cloudEnabled());
+        } catch (Exception e) {
+            check("brain: test threw " + e, false);
+        }
     }
 
     // ---- WebSearchTool: URL decoding + HTML parsing (the brittle bits that break on layout drift) ----
