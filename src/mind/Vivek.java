@@ -18,6 +18,44 @@ public class Vivek {
 
     public enum Level { SIMPLE, MEDIUM, HARD }
 
+    /**
+     * How hard the user wants Vyom to think, as a manual override of Vivek's automatic call - the "effort knob".
+     * AUTO (default) leaves the decision to {@link #classify}; the others bias it up or down. A real control,
+     * not a label: it changes the actual cognition tier (fast single model ↔ light debate ↔ full deep debate).
+     */
+    public enum Effort {
+        QUICK,   // always the fast single-model path - snappy, no debate
+        AUTO,    // Vivek decides per request (default)
+        DEEP,    // think one tier harder than usual
+        MAX;     // full deep debate for any substantive request
+        public Effort next() { Effort[] v = values(); return v[(ordinal() + 1) % v.length]; }
+        public String label() { return name(); }
+    }
+
+    // The user's effort preference, persisted so it survives restarts. Declared here (after the enums, before
+    // the word lists) and loaded from a self-contained file read - it never touches the classification statics,
+    // so static-init order is safe. (See the static-init lesson: a field that loads state at class-init must not
+    // read a static declared below it; this one reads only EFFORT_FILE + the Effort enum.)
+    private static final java.nio.file.Path EFFORT_FILE = java.nio.file.Paths.get(AppDirs.workspace(), "effort.txt");
+    private static volatile Effort effort = loadEffort();
+
+    /** the current effort setting (never null). */
+    public static Effort effort() { return effort; }
+
+    /** set the user's effort preference and persist it (best-effort; a write failure just isn't remembered). */
+    public static synchronized void setEffort(Effort e) {
+        effort = (e == null) ? Effort.AUTO : e;
+        try { AppDirs.writeAtomic(EFFORT_FILE, effort.name() + "\n"); } catch (Exception ignored) {}
+    }
+
+    private static Effort loadEffort() {
+        try {
+            if (java.nio.file.Files.exists(EFFORT_FILE))
+                return Effort.valueOf(java.nio.file.Files.readString(EFFORT_FILE).strip());
+        } catch (Exception ignored) {}
+        return Effort.AUTO;
+    }
+
     /** deep-analysis cues -> HARD (worth the full three-seat debate + live web grounding). */
     private static final List<String> HARD_WORDS = List.of(
         "compare", "versus", " vs ", "pros and cons", "trade-off", "tradeoff", "trade off",
@@ -115,6 +153,28 @@ public class Vivek {
         if (c == FastRouter.Complexity.COMPLEX) return Level.HARD;
         if (c == FastRouter.Complexity.NORMAL && words >= 5) return Level.MEDIUM;
         return Level.SIMPLE;
+    }
+
+    /** the tier to ACTUALLY use for this goal, honoring the user's effort setting. Stateful wrapper. */
+    public static Level effective(String goal) { return effective(goal, effort); }
+
+    /**
+     * Apply an effort override to the automatic classification. Pure + static (testable). QUICK forces the fast
+     * path; DEEP bumps one tier; MAX forces the full debate - but a trivial, very short ask (< 4 words, like a
+     * greeting) stays SIMPLE even under DEEP/MAX, so "hi" never triggers a three-model debate.
+     */
+    static Level effective(String goal, Effort e) {
+        Level base = classify(goal);
+        if (e == null || e == Effort.AUTO) return base;
+        if (e == Effort.QUICK) return Level.SIMPLE;
+        int words = 0;
+        if (goal != null) { String g = goal.strip(); if (!g.isEmpty()) words = g.split("\\s+").length; }
+        if (words < 4) return base;                          // too trivial to force a debate
+        return (e == Effort.MAX) ? Level.HARD : bump(base);  // MAX -> full debate; DEEP -> one tier up
+    }
+
+    private static Level bump(Level l) {
+        return switch (l) { case SIMPLE -> Level.MEDIUM; case MEDIUM -> Level.HARD; case HARD -> Level.HARD; };
     }
 
     private static int commas(String g) {

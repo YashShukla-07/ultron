@@ -401,6 +401,27 @@ public class Tests {
             Vivek.classify("ugh this is still not working, I'm so frustrated") == Vivek.Level.SIMPLE);
         check("vivek: frustrated + genuinely hard still -> HARD",
             Vivek.classify("I'm so frustrated, compare Postgres vs Mongo for a ledger") == Vivek.Level.HARD);
+
+        // ---- effort override (the manual "effort knob"): biases the automatic tier up or down ----
+        String simpleQ = "what are the main benefits of drinking green tea";   // classifies MEDIUM
+        String hardQ   = "compare the pros and cons of microservices versus a monolith in depth"; // HARD
+        // AUTO leaves the automatic call untouched
+        check("effort: AUTO == classify (medium)", Vivek.effective(simpleQ, Vivek.Effort.AUTO) == Vivek.classify(simpleQ));
+        check("effort: AUTO == classify (hard)",   Vivek.effective(hardQ,   Vivek.Effort.AUTO) == Vivek.classify(hardQ));
+        // QUICK forces the fast path regardless of how hard the ask is
+        check("effort: QUICK forces SIMPLE on a hard ask", Vivek.effective(hardQ, Vivek.Effort.QUICK) == Vivek.Level.SIMPLE);
+        // DEEP bumps one tier (MEDIUM -> HARD); HARD stays HARD (already the top)
+        check("effort: DEEP bumps MEDIUM -> HARD", Vivek.effective(simpleQ, Vivek.Effort.DEEP) == Vivek.Level.HARD);
+        check("effort: DEEP keeps HARD at HARD",   Vivek.effective(hardQ,   Vivek.Effort.DEEP) == Vivek.Level.HARD);
+        // MAX forces the full debate for any substantive ask
+        check("effort: MAX forces HARD on a medium ask", Vivek.effective(simpleQ, Vivek.Effort.MAX) == Vivek.Level.HARD);
+        // but a trivial, very short ask stays SIMPLE even under DEEP/MAX (never debate "hi")
+        check("effort: DEEP leaves a greeting SIMPLE", Vivek.effective("hey there Vyom", Vivek.Effort.DEEP) == Vivek.Level.SIMPLE);
+        check("effort: MAX leaves a greeting SIMPLE",  Vivek.effective("hey there Vyom", Vivek.Effort.MAX) == Vivek.Level.SIMPLE);
+        // the enum cycles QUICK -> AUTO -> DEEP -> MAX -> QUICK
+        check("effort: next() cycles", Vivek.Effort.QUICK.next() == Vivek.Effort.AUTO
+            && Vivek.Effort.AUTO.next() == Vivek.Effort.DEEP && Vivek.Effort.DEEP.next() == Vivek.Effort.MAX
+            && Vivek.Effort.MAX.next() == Vivek.Effort.QUICK);
     }
 
     // ---- Bodh (multi-model deliberation): insight distillation, prompt assembly ----

@@ -58,8 +58,9 @@ public class Buddhi {
         this.gyan      = new Gyan(registry, router, knowledge, ahamkara, prerna);   // gaps + Prerna's drive steer how hard Gyan grinds
     }
 
-    /** Vivek: classify a request into its cognition tier (SIMPLE→Bodh, MEDIUM→Uuch Bodh, HARD→Param Bodh). */
-    public Vivek.Level tier(String goal) { return Vivek.classify(goal); }
+    /** Vivek: the cognition tier a request will ACTUALLY run at (SIMPLE→Bodh, MEDIUM→Uuch Bodh, HARD→Param
+     *  Bodh), honoring the user's effort setting so the HUD shows the real tier, not just the automatic one. */
+    public Vivek.Level tier(String goal) { return Vivek.effective(goal); }
 
     /** Manas: read how the user feels, so the reply's tone can adapt (neutral/frustrated/urgent/…). */
     public Manas.Mood feel(String message) { return Manas.read(message); }

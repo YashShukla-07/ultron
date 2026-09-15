@@ -84,7 +84,7 @@ public class AskTool implements Tool {
         // ascending: BODH (basic, the fast single-model path below) < UUCH BODH (higher, a light debate) <
         // PARAM BODH (supreme, the deep debate). SIMPLE stays on the fast path; MEDIUM -> uuchBodh; HARD ->
         // paramBodh. Skipped for a web-grounded synthesis step (must answer strictly from the fetched data).
-        Vivek.Level level = grounded ? Vivek.Level.SIMPLE : Vivek.classify(question.toString());
+        Vivek.Level level = grounded ? Vivek.Level.SIMPLE : Vivek.effective(question.toString());
 
         // Chetana (global workspace): make this the shared "now" - the goal, how it feels, how hard it is - so
         // every faculty acts with awareness of the whole turn, not just its own narrow input. Dhyaan weighs how

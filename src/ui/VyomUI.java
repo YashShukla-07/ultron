@@ -138,6 +138,7 @@ public class VyomUI extends Application {
     private Label helpFab;                    // floating "?" button, bottom-right of the HUD
     private Label stopFab;                     // STOP button - shown only while a task is running (Cancel + TTS cut)
     private Label wakeToggle;                  // wake-word on/off button (persistent mute of "Hey Vyom")
+    private Label effortToggle;                // effort knob - cycles QUICK/AUTO/DEEP/MAX (how hard Vyom thinks)
     private boolean micMuted = false;          // user turned OFF the wake word - survives typing/media changes
     private static final int MAX_FRAMES = 7, MAX_WEBVIEWS = 3;   // total frames; simultaneous WebViews (memory-heavy)
     private Node hudTop, hudRail, hudBottom;   // HUD regions the media must not cover
@@ -562,6 +563,25 @@ public class VyomUI extends Application {
         wakeToggle.setOnMouseClicked(e -> setMicMuted(!micMuted));
         updateWakeToggle();   // paint initial state (wake on)
 
+        // EFFORT knob: cycles QUICK → AUTO → DEEP → MAX. A real control - it sets Vivek's effort override, which
+        // changes the actual cognition tier the next question runs at (fast single model ↔ light debate ↔ full
+        // deep debate). Persisted, so it holds across restarts. Same glass pill as WAKE, colour rising with effort.
+        effortToggle = new Label();
+        effortToggle.setCursor(Cursor.HAND);
+        effortToggle.setMinHeight(ctrlH); effortToggle.setPrefHeight(ctrlH);
+        javafx.scene.control.Tooltip.install(effortToggle, new javafx.scene.control.Tooltip(
+            "Effort — how hard Vyom thinks before answering.\n"
+            + "QUICK: instant single model   ·   AUTO: Vyom decides\n"
+            + "DEEP: one level harder   ·   MAX: full deep debate + fresh web\n"
+            + "Tap to cycle."));
+        effortToggle.setOnMouseClicked(e -> {
+            e.consume();
+            Vivek.setEffort(Vivek.effort().next());
+            updateEffortToggle();
+            log("effort: " + Vivek.effort().label());
+        });
+        updateEffortToggle();   // paint initial state (the persisted setting)
+
         // circular "?" help button - lives at the END of the input row (bottom-right of the
         // controls) so it never overlaps the WAKE button. Amber glass to match the theme.
         helpFab = roundFab(ctrlH, fabR);
@@ -665,7 +685,7 @@ public class VyomUI extends Application {
 
         // input row: text box, then SPEAK, WAKE toggle, and the "?" help button - laid out
         // in sequence so nothing overlaps. cmd grows/shrinks; the buttons keep their size.
-        HBox inputRow = new HBox(12, attachFab, cmd, mic, stopFab, wakeToggle, helpFab);
+        HBox inputRow = new HBox(12, attachFab, cmd, mic, stopFab, effortToggle, wakeToggle, helpFab);
         inputRow.setAlignment(Pos.CENTER);
         HBox.setHgrow(cmd, Priority.NEVER);
         VBox voice = new VBox(10, voiceState, attachBar, inputRow);
@@ -1120,6 +1140,41 @@ public class VyomUI extends Application {
         }
         wakeToggle.setStyle("-fx-font-size:12px;-fx-font-family:"+MONO+";-fx-text-fill:"+txt+";"
             + "-fx-padding:12 18;-fx-background-radius:26;-fx-border-radius:26,25;"
+            + "-fx-border-width:1,1;-fx-border-insets:0,1;-fx-cursor:hand;"
+            + "-fx-background-color:"+bg+";-fx-border-color:"+border+", rgba(255,232,200,0.16);");
+    }
+
+    /** paint the effort pill for the current setting - the badge text plus a colour that rises with effort
+     *  (cool/quiet for QUICK, amber for AUTO, bright for DEEP, hottest for MAX). */
+    private void updateEffortToggle(){
+        if (effortToggle == null) return;
+        Vivek.Effort e = Vivek.effort();
+        effortToggle.setText("EFFORT · " + e.label());
+        String txt, border, bg;
+        switch (e) {
+            case QUICK -> {   // cool blue - fast/light
+                txt = "#8fbfe0";
+                border = "rgba(120,175,225,0.42)";
+                bg = "linear-gradient(to bottom, rgba(28,48,68,0.34) 0%, rgba(18,34,50,0.38) 100%)";
+            }
+            case DEEP -> {    // bright amber glass
+                txt = BRIGHT;
+                border = "rgba(240,144,46,0.55)";
+                bg = "linear-gradient(to bottom, rgba(130,90,50,0.44) 0%, rgba(90,58,30,0.46) 100%)";
+            }
+            case MAX -> {     // hottest - full effort
+                txt = "#ffe0ad";
+                border = "rgba(255,182,92,0.78)";
+                bg = "linear-gradient(to bottom, rgba(175,112,50,0.56) 0%, rgba(135,76,30,0.58) 100%)";
+            }
+            default -> {      // AUTO - quiet amber (matches WAKE OFF's muted tone)
+                txt = "#8a6636";
+                border = "rgba(240,144,46,0.28)";
+                bg = "linear-gradient(to bottom, rgba(60,42,24,0.30) 0%, rgba(40,26,14,0.34) 100%)";
+            }
+        }
+        effortToggle.setStyle("-fx-font-size:12px;-fx-font-family:"+MONO+";-fx-text-fill:"+txt+";"
+            + "-fx-padding:12 16;-fx-background-radius:26;-fx-border-radius:26,25;"
             + "-fx-border-width:1,1;-fx-border-insets:0,1;-fx-cursor:hand;"
             + "-fx-background-color:"+bg+";-fx-border-color:"+border+", rgba(255,232,200,0.16);");
     }
