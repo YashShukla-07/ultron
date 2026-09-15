@@ -116,6 +116,8 @@ public class VyomUI extends Application {
     // ---- composer attachments: files staged (via the + button or drag-drop) to hand Vyom next turn ----
     private final java.util.List<File> attachments = new java.util.ArrayList<>();   // pending files for the next submit
     private FlowPane attachBar;    // the chip tray above the input row (hidden when empty)
+    private FlowPane quickBar;     // one-tap feature buttons (quick actions) above the input row
+    private QuickActions quickActions;   // the persisted, user-editable set of feature buttons
     private StackPane dropHint;    // full-window "drop files to attach" overlay, shown only while dragging
     private StackPane rootStack;   // scene root, for the full-image overlay
     private Pane fxLayer;          // absolute-positioned overlay for the image animation
@@ -628,6 +630,14 @@ public class VyomUI extends Application {
         attachBar.setVisible(false);
         attachBar.setManaged(false);
 
+        // quick-action bar: one-tap feature buttons that submit a real goal. Persisted + user-editable
+        // (right-click a chip to remove, tap ＋ to add your own), seeded with useful defaults on first run.
+        quickActions = new QuickActions();
+        quickBar = new FlowPane(8, 8);
+        quickBar.setAlignment(Pos.CENTER);
+        quickBar.setPadding(new Insets(0, 8, 0, 8));
+        refreshQuickBar();
+
         TextField cmd = new TextField();
         cmd.setPromptText("type command…");
         cmd.setMaxWidth(680);
@@ -688,7 +698,7 @@ public class VyomUI extends Application {
         HBox inputRow = new HBox(12, attachFab, cmd, mic, stopFab, effortToggle, wakeToggle, helpFab);
         inputRow.setAlignment(Pos.CENTER);
         HBox.setHgrow(cmd, Priority.NEVER);
-        VBox voice = new VBox(10, voiceState, attachBar, inputRow);
+        VBox voice = new VBox(10, voiceState, attachBar, quickBar, inputRow);
         voice.setAlignment(Pos.CENTER);
         voice.setPadding(new Insets(0,0,22,0));
 
@@ -1246,6 +1256,54 @@ public class VyomUI extends Application {
         attachBar.setVisible(has);
         attachBar.setManaged(has);
         for (File f : new java.util.ArrayList<>(attachments)) attachBar.getChildren().add(attachChip(f));
+    }
+
+    /** Rebuild the quick-action bar from the saved set: one chip per feature button (click runs it, right-click
+     *  removes it) plus a trailing ＋ to add your own. Hidden only if it would be completely empty. */
+    private void refreshQuickBar() {
+        if (quickBar == null || quickActions == null) return;
+        quickBar.getChildren().clear();
+        for (QuickActions.Action a : quickActions.all()) {
+            Label chip = miniPill(a.label());
+            javafx.scene.control.Tooltip.install(chip,
+                new javafx.scene.control.Tooltip(a.goal() + "\n(click to run  ·  right-click to remove)"));
+            chip.setOnMouseClicked(e -> {
+                e.consume();
+                if (e.getButton() == javafx.scene.input.MouseButton.SECONDARY) { quickActions.remove(a.label()); refreshQuickBar(); }
+                else submit(a.goal());
+            });
+            quickBar.getChildren().add(chip);
+        }
+        if (!quickActions.isFull()) {
+            Label add = miniPill("＋");
+            javafx.scene.control.Tooltip.install(add, new javafx.scene.control.Tooltip("Add your own feature button"));
+            add.setOnMouseClicked(e -> { e.consume(); addQuickActionFlow(); });
+            quickBar.getChildren().add(add);
+        }
+        boolean any = !quickBar.getChildren().isEmpty();
+        quickBar.setVisible(any); quickBar.setManaged(any);
+    }
+
+    /** Add-a-quick-action flow: ask for a label, then the goal it should run, then save + re-render the bar. */
+    private void addQuickActionFlow() {
+        String label = promptText("New feature button", "Button label (e.g. \"Inbox\"):");
+        if (label == null || label.strip().isEmpty()) return;
+        String goal = promptText("New feature button", "What should it ask Vyom to do?");
+        if (goal == null || goal.strip().isEmpty()) return;
+        String err = quickActions.add(label, goal);
+        if (err != null) log("quick action: " + err);
+        refreshQuickBar();
+    }
+
+    /** A small modal text prompt; returns the entered text, or null if cancelled/closed. */
+    private String promptText(String title, String prompt) {
+        javafx.scene.control.TextInputDialog d = new javafx.scene.control.TextInputDialog();
+        d.setTitle(title);
+        d.setHeaderText(null);
+        d.setContentText(prompt);
+        if (stage != null) d.initOwner(stage);
+        java.util.Optional<String> r = d.showAndWait();
+        return r.orElse(null);
     }
 
     /** One removable pill for a staged file: glyph + name + ✕. */

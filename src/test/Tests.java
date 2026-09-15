@@ -37,6 +37,7 @@ public class Tests {
         u4_nativeToolCalling();
         planCache_learnsFromOutcomes();
         kaushal_skillEvolution();
+        quickActions_editableButtons();
         playbook_recordsAndRetrieves();
         manthan_parsesConsolidation();
         chetana_globalWorkspace();
@@ -1734,6 +1735,43 @@ public class Tests {
             check("plancache: newest goal survives under cap", cap.get("goal 599") != null);
         } catch (Exception e) {
             check("plancache: test threw " + e, false);
+        }
+    }
+
+    // ---- QuickActions (feature buttons): editable, persisted one-tap actions ----
+    private static void quickActions_editableButtons() {
+        // pure parse/format
+        QuickActions.Action a = QuickActions.parse("Inbox\tcheck my email");
+        check("quickactions: parse splits label + goal", a != null && a.label().equals("Inbox") && a.goal().equals("check my email"));
+        check("quickactions: parse rejects a line with no tab", QuickActions.parse("just one field") == null);
+        check("quickactions: parse rejects a blank goal", QuickActions.parse("label\t   ") == null);
+        check("quickactions: format round-trips", QuickActions.format(new QuickActions.Action("X", "do x")).equals("X\tdo x"));
+        check("quickactions: defaults are non-empty and real", !QuickActions.defaults().isEmpty());
+        try {
+            java.nio.file.Path f = java.nio.file.Files.createTempFile("vyom-qa", ".tsv");
+            f.toFile().deleteOnExit();
+            java.nio.file.Files.delete(f);                      // absent -> first-run defaults
+            QuickActions q = new QuickActions(f);
+            check("quickactions: absent file seeds defaults", q.all().size() == QuickActions.defaults().size());
+            // add a custom one (persists)
+            check("quickactions: add returns null on success", q.add("Inbox", "check my email") == null);
+            check("quickactions: custom action is present", q.all().stream().anyMatch(x -> x.label().equals("Inbox")));
+            // same-label add edits in place (no duplicate)
+            long before = q.all().stream().filter(x -> x.label().equalsIgnoreCase("inbox")).count();
+            q.add("inbox", "open Mail and read the latest");
+            long after = q.all().stream().filter(x -> x.label().equalsIgnoreCase("inbox")).count();
+            check("quickactions: same-label add edits in place", before == 1 && after == 1);
+            // blank input rejected
+            check("quickactions: blank label/goal rejected", q.add("", "x") != null && q.add("x", "") != null);
+            // remove
+            q.remove("Inbox");
+            check("quickactions: remove drops it", q.all().stream().noneMatch(x -> x.label().equalsIgnoreCase("inbox")));
+            // persistence: reload sees the saved set (NOT the defaults again), because the file now exists
+            QuickActions reloaded = new QuickActions(f);
+            check("quickactions: reload reads saved set, not defaults",
+                reloaded.all().size() == q.all().size() && reloaded.all().stream().noneMatch(x -> x.label().equals("Inbox")));
+        } catch (Exception e) {
+            check("quickactions: test threw " + e, false);
         }
     }
 
