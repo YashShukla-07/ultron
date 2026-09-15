@@ -16,17 +16,23 @@ public class Gate {
     // survives restarts. Only WRITE tools can be remembered (see approve) - DANGEROUS ones always re-confirm.
     private final Set<String> alwaysAllow = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final java.nio.file.Path allowFile;
+    private final Svaraj svaraj;   // dynamic autonomy: may auto-approve a reversible, trusted, low-risk WRITE
 
     public Gate(Scanner in) {
         this(in, java.nio.file.Path.of(AppDirs.workspace(), "allowed_tools.txt"));
     }
 
-    /** Test/advanced constructor: point the "always allow" store at a specific file. */
+    /** Test/advanced constructor: point the "always allow" store at a specific file. Svaraj's trust/audit
+     *  stores live beside it, so tests (which pass a temp file) never touch the real ones. */
     Gate(Scanner in, java.nio.file.Path allowFile) {
         this.in = in;
         this.allowFile = allowFile;
+        this.svaraj = new Svaraj(allowFile.resolveSibling("svaraj-trust.tsv"), allowFile.resolveSibling("svaraj-audit.txt"));
         loadAllow();
     }
+
+    /** the dynamic-autonomy governor, for the HUD / an "autonomy" review. */
+    public Svaraj svaraj() { return svaraj; }
 
     /** Route approval prompts somewhere other than stdin (e.g. a GUI dialog). */
     public void setApprover(Approver a) { this.approver = a; }
@@ -50,9 +56,21 @@ public class Gate {
             return true;
         }
 
+        // Dynamic autonomy (Svaraj): a REVERSIBLE, well-trusted, low-risk WRITE may proceed WITHOUT asking -
+        // trust earned from your past approvals, the action's risk re-checked here, and always undoable. It can
+        // NEVER auto a DANGEROUS action (Svaraj returns false for anything but a reversible WRITE), so this only
+        // ever skips an ask it had good, earned, reversible reason to skip. Every such action is audited.
+        if (svaraj.autoApprove(tool.name(), tool.risk(), String.valueOf(step.args()))) {
+            svaraj.recordAuto(tool.name(), String.valueOf(step.args()));
+            System.out.println("  autonomy: acted on its own - " + tool.name() + " (reversible + trusted; undoable)");
+            return true;
+        }
+
         // GUI (or any custom) approver takes over when set
         if (approver != null) {
             Decision d = approver.approve(tool, step);
+            if (d == Decision.DENY) svaraj.recordDenial(tool.name());   // a denial keeps this tool asking (no auto)
+            else                    svaraj.recordApproval(tool.name()); // approvals earn trust toward autonomy
             if (d == Decision.ALLOW_ALWAYS) {
                 // Only WRITE tools may be permanently trusted; DANGEROUS (shell.run, mac, fs.delete, tool.create,
                 // console.run) always re-confirms even if "always" is chosen, so a standing grant can never green-
@@ -70,13 +88,16 @@ public class Gate {
         System.out.println("    args: " + step.args());
         System.out.print("    allow? (y = once, a = always, n = no) ");
 
-        if (!in.hasNextLine()) return false;
+        if (!in.hasNextLine()) { svaraj.recordDenial(tool.name()); return false; }
         String answer = in.nextLine().strip().toLowerCase();
         if (answer.equals("a")) {
+            svaraj.recordApproval(tool.name());
             if (tool.risk() == Tool.Risk.WRITE) { alwaysAllow.add(tool.name()); saveAllow(); }
             return true;
         }
-        return answer.equals("y");
+        if (answer.equals("y")) { svaraj.recordApproval(tool.name()); return true; }
+        svaraj.recordDenial(tool.name());
+        return false;
     }
 
     private void loadAllow() {

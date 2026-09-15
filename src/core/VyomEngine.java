@@ -322,6 +322,19 @@ public class VyomEngine {
                   .append("\n");
             return sb.toString().strip();
         }
+        // Dynamic autonomy (Svaraj): review what Vyom has been trusted to do on its own, and every action it took.
+        if (goal.equals("autonomy") || goal.equals("what did you do on your own")) {
+            Svaraj s = core.gate.svaraj();
+            StringBuilder sb = new StringBuilder(s.summary()).append("\n");
+            java.util.List<String> recent = s.recentAuto();
+            if (recent.isEmpty()) sb.append("I haven't taken any action on my own yet.");
+            else {
+                sb.append("Recent actions I took on my own (all reversible — undo any with checkpoint):\n");
+                for (int k = Math.max(0, recent.size() - 10); k < recent.size(); k++)
+                    sb.append("- ").append(recent.get(k)).append("\n");
+            }
+            return sb.toString().strip();
+        }
 
         // Kaal (prospective memory): "remind me to … in 10 minutes / at 6pm" is a scheduling request, not a task
         // to plan - it's an intention to hold. Capture + persist it and answer with a confirmation now; Vyom's

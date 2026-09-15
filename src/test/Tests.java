@@ -79,6 +79,7 @@ public class Tests {
         timeline_recordAndRecall();
         timeline_parseWhen();
         gate_alwaysAllowWriteOnly();
+        svaraj_dynamicAutonomy();
         toolVocab_registeredToolsAreParseable();
         directSteps_exactSyntaxOnly();
         selfTool_safety();
@@ -2153,6 +2154,47 @@ public class Tests {
         check("imessage: FastRouter routes to the imessage tool",
             plan != null && plan.size() == 1 && plan.get(0).tool().equals("imessage")
             && "yash".equals(plan.get(0).args().get("to")) && "hello".equals(plan.get(0).args().get("text")));
+    }
+
+    // ---- Svaraj (Dynamic Autonomy): earned, reversible-only, risk-checked auto-approval - never DANGEROUS ----
+    private static void svaraj_dynamicAutonomy() {
+        try {
+            java.nio.file.Path t = java.nio.file.Files.createTempFile("vyom-svaraj-t", ".tsv");
+            java.nio.file.Path a = java.nio.file.Files.createTempFile("vyom-svaraj-a", ".txt");
+            t.toFile().deleteOnExit(); a.toFile().deleteOnExit();
+            java.nio.file.Files.delete(t); java.nio.file.Files.delete(a);
+            Svaraj s = new Svaraj(t, a);
+            String benign = "{path=/tmp/x.txt}";
+            // the reversible allowlist
+            check("svaraj: fs.write is reversible", Svaraj.reversible("fs.write") && Svaraj.reversible("doc.create"));
+            check("svaraj: email / shell are NOT reversible", !Svaraj.reversible("email") && !Svaraj.reversible("shell.run"));
+            // untrusted -> never auto
+            check("svaraj: an untrusted reversible write is not auto", !s.autoApprove("fs.write", Tool.Risk.WRITE, benign));
+            // trust is earned at TRUST_AT approvals with zero denials
+            s.recordApproval("fs.write"); s.recordApproval("fs.write");
+            check("svaraj: not trusted before the threshold", !s.trusted("fs.write"));
+            s.recordApproval("fs.write");
+            check("svaraj: trusted at the threshold", s.trusted("fs.write"));
+            check("svaraj: a trusted reversible low-risk write auto-approves", s.autoApprove("fs.write", Tool.Risk.WRITE, benign));
+            // DANGEROUS is NEVER auto, no matter the trust
+            s.recordApproval("shell.run"); s.recordApproval("shell.run"); s.recordApproval("shell.run"); s.recordApproval("shell.run");
+            check("svaraj: DANGEROUS is never auto-approved", !s.autoApprove("shell.run", Tool.Risk.DANGEROUS, "ls"));
+            // a non-reversible WRITE is NEVER auto, even when trusted
+            s.recordApproval("email"); s.recordApproval("email"); s.recordApproval("email"); s.recordApproval("email");
+            check("svaraj: a non-reversible write is never auto (even trusted)", !s.autoApprove("email", Tool.Risk.WRITE, "{to=x}"));
+            // a SINGLE denial keeps a tool asking forever
+            s.recordDenial("fs.write");
+            check("svaraj: one denial revokes trust", !s.trusted("fs.write") && !s.autoApprove("fs.write", Tool.Risk.WRITE, benign));
+            // persistence: earned trust survives a reload
+            s.recordApproval("doc.create"); s.recordApproval("doc.create"); s.recordApproval("doc.create");
+            check("svaraj: doc.create earned + auto", s.autoApprove("doc.create", Tool.Risk.WRITE, "{path=/tmp/d.txt}"));
+            s.recordAuto("doc.create", "{path=/tmp/d.txt}");
+            Svaraj reloaded = new Svaraj(t, a);
+            check("svaraj: trust survives a reload", reloaded.trusted("doc.create")
+                && reloaded.autoApprove("doc.create", Tool.Risk.WRITE, "{path=/tmp/d.txt}"));
+            check("svaraj: a denied tool stays untrusted after reload", !reloaded.trusted("fs.write"));
+            check("svaraj: the autonomous action is audited", !reloaded.recentAuto().isEmpty());
+        } catch (Exception e) { check("svaraj: test threw " + e, false); }
     }
 
     // ---- Gate "always allow": WRITE tools can be remembered (persisted); DANGEROUS always re-asks ----
