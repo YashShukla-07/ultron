@@ -170,6 +170,7 @@ public class VyomEngine {
 
         core.prahari.setLog(this::status);   // watchdog state changes -> HUD activity feed (fail loud)
         core.mastak.setLog(this::status);    // the head: mind's gather/refine work + Kavach shield notices -> HUD feed
+        Fault.onFault(this::status);         // recorded failures -> HUD activity feed, so nothing fails silently
 
         // Proactive scheduling: a "@goal …" cron job runs through the full engine and is delivered to the user.
         core.scheduler.setGoalRunner(this::runProactive);
@@ -372,6 +373,15 @@ public class VyomEngine {
                 for (int k = Math.max(0, recent.size() - 10); k < recent.size(); k++)
                     sb.append("- ").append(recent.get(k)).append("\n");
             }
+            return sb.toString().strip();
+        }
+        // Faults (diagnostics): surface what has silently failed, so nothing hides. "faults" / "what failed".
+        if (goal.equals("faults") || goal.equals("what failed") || goal.equals("what went wrong")) {
+            java.util.List<String> f = Fault.recent(15);
+            if (f.isEmpty()) return "Nothing has failed — no faults recorded this run. (I log real failures here "
+                                  + "so they never fail silently.)";
+            StringBuilder sb = new StringBuilder("Recent faults (" + Fault.count() + " total this run — newest last):\n");
+            for (String line : f) sb.append("- ").append(line).append("\n");
             return sb.toString().strip();
         }
 

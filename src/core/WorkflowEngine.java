@@ -76,6 +76,7 @@ public class WorkflowEngine {
             lastError = "unknown tool: " + step.tool();
             journal.record(n, step.tool(), "FAILED", null);
             ctx.record(step.tool(), step.args(), false, lastError);
+            Fault.note("plan step " + n, lastError);
             System.out.println("  step " + n + " FAILED - " + lastError);
             return StepStatus.FAILED;
         }
@@ -92,7 +93,16 @@ public class WorkflowEngine {
 
         ctx.budget().tick();
         if (checkpoints != null) checkpoints.snapshotBefore(tool.name(), filled.args());   // undo net before a WRITE
-        ToolResult result = tool.run(filled.args());
+        ToolResult result;
+        try {
+            result = tool.run(filled.args());
+        } catch (Throwable t) {
+            // A tool must never crash the run. An unexpected throw becomes a normal FAILED result, so retry /
+            // recovery / partial-success handle it exactly like any other tool failure (and if it stays failed,
+            // it's recorded as a fault at the final FAILED point below - one fault per definitively-failed step).
+            result = ToolResult.fail(Fault.describe(t));
+        }
+        if (result == null) result = ToolResult.fail("tool returned no result");   // a null result can't be trusted either
 
         if (SpeakStream.cancelled()) {
             lastError = "stopped";
@@ -155,6 +165,7 @@ public class WorkflowEngine {
             lastError = err;
             journal.record(n, tool.name(), "FAILED", null);
             ctx.record(tool.name(), filled.args(), false, err);
+            Fault.note(tool.name(), err);
             System.out.println("  step " + n + " FAILED - " + err);
             return StepStatus.FAILED;
         }
@@ -169,6 +180,7 @@ public class WorkflowEngine {
             lastError = verifyErr;
             journal.record(n, tool.name(), "FAILED", null);
             ctx.record(tool.name(), filled.args(), false, verifyErr);
+            Fault.note(tool.name() + " (verify)", verifyErr);
             System.out.println("  step " + n + " FAILED verification - " + verifyErr);
             return StepStatus.FAILED;
         }

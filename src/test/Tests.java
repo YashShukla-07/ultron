@@ -81,6 +81,7 @@ public class Tests {
         timeline_parseWhen();
         gate_alwaysAllowWriteOnly();
         svaraj_dynamicAutonomy();
+        fault_recordsAndRenders();
         toolVocab_registeredToolsAreParseable();
         directSteps_exactSyntaxOnly();
         selfTool_safety();
@@ -2243,6 +2244,19 @@ public class Tests {
     }
 
     // ---- Svaraj (Dynamic Autonomy): earned, reversible-only, risk-checked auto-approval - never DANGEROUS ----
+    // ---- Fault (diagnostics spine): describe + render make silent failures inspectable ----
+    private static void fault_recordsAndRenders() {
+        // describe: type + message, or just type when there's no message
+        check("fault: describe uses type + message",
+            Fault.describe(new IllegalStateException("boom")).equals("IllegalStateException: boom"));
+        check("fault: describe falls back to type when no message",
+            Fault.describe(new NullPointerException()).equals("NullPointerException"));
+        check("fault: describe handles null", Fault.describe(null).equals("unknown error"));
+        // render: "<time>  <where> — <msg>" with the where + message present
+        String r = Fault.render(new Fault.Entry(0L, "tool web.search", "timed out"));
+        check("fault: render carries where + message", r.contains("tool web.search") && r.contains("timed out") && r.contains("—"));
+    }
+
     private static void svaraj_dynamicAutonomy() {
         try {
             java.nio.file.Path t = java.nio.file.Files.createTempFile("vyom-svaraj-t", ".tsv");
