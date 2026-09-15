@@ -805,6 +805,22 @@ public class Tests {
                 follow.contains("ISRO") && follow.toLowerCase().contains("carrying the specific subject")
                         || follow.contains("ISRO") && follow.contains("Mars mission"));
         check("conv: empty conversation -> no context", new Conversation().contextFor("hi", 20).isEmpty());
+
+        // /compact: fold the live window into the rolling summary, release the detailed turns, keep continuity.
+        Conversation cp = new Conversation();
+        cp.add("open the mars report", "Opened mars-report.pdf");
+        cp.add("summarize page two", "Page two covers the landing site survey.");
+        String report = cp.compact();
+        check("conv: compact reports how many turns folded", report.contains("2 turn"));
+        // the detailed turns are gone from the live window...
+        check("conv: compact clears the live window", !cp.forPrompt().contains("summarize page two"));
+        // ...but continuity survives folded into the condensed older summary (export always emits it)
+        check("conv: compact keeps continuity in the summary",
+                cp.export().contains("OLDER") && cp.export().toLowerCase().contains("mars"));
+        // and once a new turn arrives, that summary is carried back into the flow context
+        cp.add("and the budget?", "The mission budget is in appendix C.");
+        check("conv: compacted summary returns in later flow", cp.flowContext().contains("Earlier in this session"));
+        check("conv: compact on empty is a no-op message", new Conversation().compact().contains("Nothing to compact"));
     }
 
     // ---- EditTool pure core ----

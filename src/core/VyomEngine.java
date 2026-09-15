@@ -309,6 +309,10 @@ public class VyomEngine {
     /** Start a fresh session: wipe the running conversation context so the next turn has no carry-over. */
     public void newSession(){ conversation.clear(); Sankalp.I.clear(); }
 
+    /** Manually compact the running conversation (the "/compact" shortcut): fold the live window into the
+     *  condensed rolling summary and release the detailed turns. Continuity survives; heavy context is freed. */
+    public synchronized String compactConversation(){ return conversation.compact(); }
+
     /** Snapshot the current session's conversation context (to persist it when switching sessions). */
     public String exportConversation(){ return conversation.export(); }
 

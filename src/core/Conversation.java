@@ -67,6 +67,20 @@ public class Conversation {
 
     public synchronized void clear() { turns.clear(); older.setLength(0); }
 
+    /**
+     * Manually compact the live window (the "/compact" shortcut): fold every current turn into the condensed
+     * rolling summary and release the detailed turns — the SAME eviction that happens automatically past
+     * {@value #MAX_TURNS}, done on demand. Continuity survives (the summary is what later prompts still carry);
+     * the heavy per-turn context is freed. Returns a short human-readable report. Deterministic, no model call.
+     */
+    public synchronized String compact() {
+        int folded = turns.size();
+        if (folded == 0) return "Nothing to compact — the conversation window is already empty.";
+        while (!turns.isEmpty()) foldIntoSummary(turns.removeFirst());
+        return "Compacted " + folded + " turn" + (folded == 1 ? "" : "s")
+             + " into the rolling summary (" + older.length() + " chars). Continuity kept; detailed context released.";
+    }
+
     /** Serialize the whole context (older summary + every turn) so a session's memory can be saved to disk. */
     public synchronized String export() {
         StringBuilder sb = new StringBuilder();

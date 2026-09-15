@@ -142,6 +142,7 @@ public class VyomUI extends Application {
     private Label wakeToggle;                  // wake-word on/off toggle (persistent mute of "Hey Vyom")
     private Label muteToggle;                  // mutes Vyom's VOICE (spoken replies); text still appears on screen
     private MacToggle effortDrop, brainDrop;   // macOS-style expanding segmented toggles in the mode bar (click -> slide)
+    private Label slashDrop;                    // "/" shortcuts launcher beside BRAIN (click -> dropdown of slash commands)
     private boolean micMuted = false;          // user turned OFF the wake word - survives typing/media changes
     private static final int MAX_FRAMES = 7, MAX_WEBVIEWS = 3;   // total frames; simultaneous WebViews (memory-heavy)
     private Node hudTop, hudRail, hudBottom;   // HUD regions the media must not cover
@@ -610,6 +611,18 @@ public class VyomUI extends Application {
         javafx.scene.control.Tooltip.install(brainDrop, new javafx.scene.control.Tooltip(
             "Brain — AUTO uses the best cloud brains when they help; LOCAL stays fully on-device (private, offline-capable)."));
 
+        // SHORTCUTS — a single "/" button beside BRAIN. Click it and a dropdown of slash commands appears; pick
+        // one and it runs straight away (same path as typing it). The "/" is compulsory — that's what marks a
+        // line as a direct command rather than natural language.
+        slashDrop = new Label("/");
+        slashDrop.setCursor(Cursor.HAND);
+        slashDrop.setMinHeight(26); slashDrop.setPrefHeight(26); slashDrop.setMinWidth(30);
+        slashDrop.setAlignment(Pos.CENTER);
+        slashDrop.setStyle(shortcutPillStyle());
+        javafx.scene.control.Tooltip.install(slashDrop, new javafx.scene.control.Tooltip(
+            "Shortcuts — quick slash commands (/system, /compact, /tools …). The “/” is required."));
+        slashDrop.setOnMouseClicked(e -> { e.consume(); openShortcuts(slashDrop); });
+
         // circular "?" help button - lives at the END of the input row (bottom-right of the
         // controls) so it never overlaps the WAKE button. Amber glass to match the theme.
         helpFab = roundFab(ctrlH, fabR);
@@ -740,7 +753,7 @@ public class VyomUI extends Application {
         // BELOW the input line, small and centered, so it reads as settings under the composer.
         HBox effortGroup = new HBox(8, modeCaption("EFFORT"), effortDrop); effortGroup.setAlignment(Pos.CENTER_LEFT);
         HBox brainGroup  = new HBox(8, modeCaption("BRAIN"),  brainDrop);  brainGroup.setAlignment(Pos.CENTER_LEFT);
-        HBox modeBar = new HBox(22, effortGroup, brainGroup);
+        HBox modeBar = new HBox(22, effortGroup, brainGroup, slashDrop);
         modeBar.setAlignment(Pos.CENTER_LEFT);
         // indent so the mode bar lines up under the TEXT BOX (clear of the + button at the row's left: 44 + 10 gap)
         modeBar.setPadding(new Insets(4, 0, 0, 54));
@@ -4094,20 +4107,69 @@ public class VyomUI extends Application {
                       : "-fx-text-fill:"+INK+";-fx-background-color:transparent;");
     }
 
-    /** Run a "/<tool>" slash command: echo it, run the tool directly off the FX thread, and show its output in
-     *  a closable window. The leading "/" is what marks the line as a direct tool command (plain text stays a
-     *  natural-language request). */
+    /** The built-in slash SHORTCUTS shown in the "/" dropdown (and typeable). {command, one-line description}.
+     *  A leading "/" is compulsory. Most are app-level readouts/actions handled in {@link #runSlashCommand}; any
+     *  slash word not listed here falls through to the tool runner (e.g. /clock, /fs.read path=…). */
+    private static final String[][] SLASH_SHORTCUTS = {
+        { "/system",  "health · mind · brain · faults" },
+        { "/compact", "fold the chat context, free memory" },
+        { "/tools",   "list everything Vyom can do" },
+        { "/faults",  "what has silently failed this run" },
+        { "/clock",   "the date & time" },
+        { "/help",    "open the help panel" },
+    };
+
+    /** Open the shortcuts dropdown anchored above the "/" button: one row per shortcut, click to run it. A
+     *  ContextMenu (not a raw popup) so it opens/closes reliably and flips upward from the bottom bar. */
+    private void openShortcuts(javafx.scene.Node anchor){
+        javafx.scene.control.ContextMenu menu = new javafx.scene.control.ContextMenu();
+        menu.setStyle("-fx-background-color: rgba(26,17,10,0.98);-fx-background-radius:10;"
+            + "-fx-border-color: rgba(240,144,46,0.42);-fx-border-width:1;-fx-border-radius:10;");
+        for (String[] sc : SLASH_SHORTCUTS){
+            String cmd = sc[0];
+            javafx.scene.control.MenuItem item = new javafx.scene.control.MenuItem(cmd + "   —   " + sc[1]);
+            item.setStyle("-fx-font-size:12px;-fx-font-family:"+MONO+";-fx-padding:5 12;-fx-text-fill:"+INK+";");
+            item.setOnAction(ev -> runSlashCommand(cmd));
+            menu.getItems().add(item);
+        }
+        menu.show(anchor, javafx.geometry.Side.TOP, 0, 4);   // open ABOVE (the mode bar sits near the window bottom)
+    }
+
+    /** the warm amber-glass pill style for the "/" shortcuts button — matches the toggles' collapsed look. */
+    private String shortcutPillStyle(){
+        return "-fx-font-size:13px;-fx-font-weight:bold;-fx-font-family:"+MONO+";-fx-text-fill:"+BRIGHT+";-fx-alignment:center;"
+            + "-fx-padding:3 10;-fx-cursor:hand;"
+            + "-fx-background-color:"
+            + " rgba(20,12,6,0.44),"
+            + " linear-gradient(to bottom, rgba(255,196,132,0.12) 0%, rgba(255,180,110,0.02) 100%);"
+            + "-fx-background-radius:11,11;-fx-background-insets:0,0;"
+            + "-fx-border-color: rgba(240,144,46,0.42);-fx-border-width:1;-fx-border-radius:11;";
+    }
+
+    /** Run a "/<command>" slash command: echo it, then either handle a built-in shortcut (app-level readouts and
+     *  actions) or run it as a direct tool. The leading "/" is what marks the line as a command; plain text stays
+     *  a natural-language request. Built-ins and the dropdown share this one path, so typing a shortcut and
+     *  picking it from the "/" menu behave identically. */
     private void runSlashCommand(String raw){
         String cmdRaw = raw.strip();
         addMsg("YASH", cmdRaw);                              // keep a record of what was run in the transcript
         cmdHistory.add(cmdRaw); histIdx = cmdHistory.size();
         String line = cmdRaw.substring(1).strip();          // drop the leading "/"
         if (line.isEmpty()) {
-            openToolOutput("/", "Type a tool after the slash — e.g.  /clock  or  /fs.read path=~/notes.txt\n\nOpen Help → Tools for the full list.");
+            openToolOutput("/", "Type a command after the slash — e.g.  /system  ·  /compact  ·  /clock  ·  /fs.read path=~/notes.txt\n\nTap the “/” button for the shortcut list, or open Help → Tools for every tool.");
             return;
         }
-        if (vyom == null) { openToolOutput(cmdRaw, "Engine is still starting — try again in a moment."); return; }
         log("command: " + cmdRaw);
+        String word = line.split("\\s+", 2)[0].toLowerCase();   // the command word, before any args
+        switch (word) {
+            case "help":    dismissHelp(); showHelp(); return;                          // action: just open the panel
+            case "compact": runBuiltin(cmdRaw, () -> vyom == null ? "Engine is still starting…" : vyom.compactConversation()); return;
+            case "system":  runBuiltin(cmdRaw, this::systemReport); return;
+            case "faults":  runBuiltin(cmdRaw, this::faultReport);  return;
+            case "tools":   runBuiltin(cmdRaw, this::toolsReport);  return;
+            default: /* fall through to the tool runner */ break;
+        }
+        if (vyom == null) { openToolOutput(cmdRaw, "Engine is still starting — try again in a moment."); return; }
         new Thread(() -> {
             String out;
             try { out = vyom.runToolCommand(line); }
@@ -4115,6 +4177,51 @@ public class VyomUI extends Application {
             final String result = out;
             Platform.runLater(() -> openToolOutput(cmdRaw, result));
         }, "slash-cmd").start();
+    }
+
+    /** Run a built-in shortcut's body off the FX thread and show its text in the closable output window. */
+    private void runBuiltin(String title, java.util.function.Supplier<String> body){
+        new Thread(() -> {
+            String out;
+            try { out = body.get(); } catch (Throwable t) { out = "failed: " + t; }
+            final String result = out;
+            Platform.runLater(() -> openToolOutput(title, result));
+        }, "slash-builtin").start();
+    }
+
+    /** /system — a compact status readout: health, mind, vision, the current brain/effort, and the fault count. */
+    private String systemReport(){
+        if (vyom == null) return "Engine is still starting…";
+        StringBuilder sb = new StringBuilder("VYOM — system status\n\n");
+        sb.append("Health  : ").append(vyom.healthSummary()).append("\n");
+        sb.append("Mind    : ").append(vyom.mindSummary()).append("\n");
+        sb.append("Vision  : ").append(vyom.netraSummary()).append("\n");
+        sb.append("Brain   : ").append(vyom.brain()).append("      Effort : ").append(Vivek.effort().label()).append("\n");
+        long fc = Fault.count();
+        sb.append("Faults  : ").append(fc == 0 ? "none this run" : fc + " this run  (see /faults)");
+        return sb.toString();
+    }
+
+    /** /faults — the recent diagnostics ring, so nothing fails silently. */
+    private String faultReport(){
+        java.util.List<String> f = Fault.recent(15);
+        if (f.isEmpty()) return "Nothing has failed — no faults recorded this run.\n(Vyom logs real failures here so they never fail silently.)";
+        StringBuilder sb = new StringBuilder("Recent faults (" + Fault.count() + " total this run — newest last):\n\n");
+        for (String line : f) sb.append("• ").append(line).append("\n");
+        return sb.toString().strip();
+    }
+
+    /** /tools — the complete live tool registry, grouped, each callable as  /<name> arg=value. */
+    private String toolsReport(){
+        java.util.LinkedHashMap<String, java.util.List<Tool>> grouped = groupedTools();
+        int count = grouped.values().stream().mapToInt(java.util.List::size).sum();
+        if (count == 0) return "Engine still starting… reopen in a moment.";
+        StringBuilder sb = new StringBuilder("ALL TOOLS (" + count + ") — run any with  /<name> arg=value\n");
+        for (var e : grouped.entrySet()){
+            sb.append("\n").append(e.getKey()).append(":\n");
+            for (Tool t : e.getValue()) sb.append("   ").append(t.name()).append("\n");
+        }
+        return sb.toString().strip();
     }
 
     /** A popup window showing a tool command's output, with a ✕ close button (Esc also closes). */
@@ -4522,6 +4629,10 @@ public class VyomUI extends Application {
             box.getChildren().add(helpSubhead(g[0]));
             for (int i = 1; i < g.length; i++) box.getChildren().add(helpLine(g[i]));
         }
+        // Slash shortcuts — the "/" button beside BRAIN opens these; each is also typeable. Generated from the
+        // same list the dropdown uses, so the two never drift apart.
+        box.getChildren().add(helpSubhead("Slash shortcuts  (the “/” button — “/” required)"));
+        for (String[] sc : SLASH_SHORTCUTS) box.getChildren().add(helpLine(sc[0] + "  — " + sc[1]));
         return box;
     }
 
