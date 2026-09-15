@@ -4114,12 +4114,17 @@ public class VyomUI extends Application {
      *  A leading "/" is compulsory. Most are app-level readouts/actions handled in {@link #runSlashCommand}; any
      *  slash word not listed here falls through to the tool runner (e.g. /clock, /fs.read path=…). */
     private static final String[][] SLASH_SHORTCUTS = {
-        { "/system",  "health · mind · brain · faults" },
-        { "/compact", "fold the chat context, free memory" },
-        { "/tools",   "list everything Vyom can do" },
-        { "/faults",  "what has silently failed this run" },
-        { "/clock",   "the date & time" },
-        { "/help",    "open the help panel" },
+        { "/system",   "health · mind · brain · faults at a glance" },
+        { "/tools",    "every tool Vyom can run" },
+        { "/skills",   "approaches Vyom has learned by repetition" },
+        { "/memory",   "what Vyom has remembered" },
+        { "/autonomy", "what Vyom has done on its own" },
+        { "/faults",   "what has silently failed this run" },
+        { "/mind",     "Vyom's live focus & drive" },
+        { "/clock",    "the current date & time" },
+        { "/compact",  "fold the chat context into a summary, free memory" },
+        { "/clear",    "wipe the chat context and start fresh" },
+        { "/help",     "open the help panel" },
     };
 
     /** the warm amber-glass pill style for the "/shortcut" button — matches the toggles' collapsed look. */
@@ -4157,14 +4162,20 @@ public class VyomUI extends Application {
             + "-fx-border-color: rgba(240,144,46,0.38);-fx-border-radius:8;-fx-border-width:1;"
             + "-fx-prompt-text-fill: rgba(200,150,90,0.5);-fx-highlight-fill: rgba(240,144,46,0.35);");
 
+        // one row per shortcut: the COMMAND only (like a proper slash menu); the description rides on a hover
+        // tooltip. Click a row — or Enter on the top match — to run it.
         VBox rowsBox = new VBox(2);
         java.util.List<Label> rows = new java.util.ArrayList<>();
         for (String[] sc : SLASH_SHORTCUTS){
             String cmd = sc[0];
-            Label row = new Label(cmd + "   —   " + sc[1]);
+            Label row = new Label(cmd);
             row.setMaxWidth(Double.MAX_VALUE);
             row.setStyle(shortcutRowStyle(false));
             row.setCursor(Cursor.HAND);
+            javafx.scene.control.Tooltip tip = new javafx.scene.control.Tooltip(sc[1]);
+            tip.setShowDelay(javafx.util.Duration.millis(250));
+            tip.setStyle("-fx-font-size:11px;-fx-font-family:"+MONO+";");
+            javafx.scene.control.Tooltip.install(row, tip);
             row.setOnMouseEntered(e -> row.setStyle(shortcutRowStyle(true)));
             row.setOnMouseExited (e -> row.setStyle(shortcutRowStyle(false)));
             row.setOnMouseClicked(e -> { e.consume(); pop.hide(); runSlashCommand(cmd); });
@@ -4192,9 +4203,18 @@ public class VyomUI extends Application {
             }
         });
 
-        VBox panel = new VBox(8, search, rowsBox);
+        // bound the height and add a scroller, so the list never runs off the screen no matter how many shortcuts
+        ScrollPane scroll = new ScrollPane(rowsBox);
+        scroll.setFitToWidth(true);
+        scroll.setPannable(true);
+        scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        scroll.setMaxHeight(240);
+        scroll.setPrefViewportHeight(Math.min(240, SLASH_SHORTCUTS.length * 30));
+        scroll.setStyle("-fx-background:transparent;-fx-background-color:transparent;-fx-padding:0;");
+
+        VBox panel = new VBox(8, search, scroll);
         panel.setPadding(new Insets(10));
-        panel.setPrefWidth(300);
+        panel.setPrefWidth(230); panel.setMaxWidth(230);
         panel.setStyle("-fx-background-color: rgba(18,11,5,0.98);-fx-background-radius:12;"
             + "-fx-border-color:"+AMBER+";-fx-border-width:1;-fx-border-radius:12;");
         panel.setEffect(glow(26, 0.45));
@@ -4233,11 +4253,19 @@ public class VyomUI extends Application {
         log("command: " + cmdRaw);
         String word = line.split("\\s+", 2)[0].toLowerCase();   // the command word, before any args
         switch (word) {
-            case "help":    dismissHelp(); showHelp(); return;                          // action: just open the panel
-            case "compact": runBuiltin(cmdRaw, () -> vyom == null ? "Engine is still starting…" : vyom.compactConversation()); return;
-            case "system":  runBuiltin(cmdRaw, this::systemReport); return;
-            case "faults":  runBuiltin(cmdRaw, this::faultReport);  return;
-            case "tools":   runBuiltin(cmdRaw, this::toolsReport);  return;
+            case "help":     dismissHelp(); showHelp(); return;                         // action: just open the panel
+            case "compact":  runBuiltin(cmdRaw, () -> engineReady() ? vyom.compactConversation() : STARTING); return;
+            case "system":   runBuiltin(cmdRaw, this::systemReport); return;
+            case "faults":   runBuiltin(cmdRaw, this::faultReport);  return;
+            case "tools":    runBuiltin(cmdRaw, this::toolsReport);  return;
+            case "mind":     runBuiltin(cmdRaw, () -> engineReady() ? "Mind: " + vyom.mindSummary() : STARTING); return;
+            case "clock":    runBuiltin(cmdRaw, () -> engineReady() ? vyom.runToolCommand("clock.now") : STARTING); return;
+            // read-only status words the engine already answers (memory/skills/autonomy) and the context reset
+            // (clear) — routed through the engine so the UI never re-implements their logic.
+            case "memory":
+            case "skills":
+            case "autonomy":
+            case "clear":    runBuiltin(cmdRaw, () -> engineReady() ? vyom.run(word) : STARTING); return;
             default: /* fall through to the tool runner */ break;
         }
         if (vyom == null) { openToolOutput(cmdRaw, "Engine is still starting — try again in a moment."); return; }
@@ -4249,6 +4277,9 @@ public class VyomUI extends Application {
             Platform.runLater(() -> openToolOutput(cmdRaw, result));
         }, "slash-cmd").start();
     }
+
+    private static final String STARTING = "Engine is still starting — try again in a moment.";
+    private boolean engineReady(){ return vyom != null; }
 
     /** Run a built-in shortcut's body off the FX thread and show its text in the closable output window. */
     private void runBuiltin(String title, java.util.function.Supplier<String> body){
