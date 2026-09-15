@@ -142,7 +142,6 @@ public class VyomUI extends Application {
     private Label wakeToggle;                  // wake-word on/off toggle (persistent mute of "Hey Vyom")
     private Label muteToggle;                  // mutes Vyom's VOICE (spoken replies); text still appears on screen
     private MacToggle effortDrop, brainDrop;   // macOS-style expanding segmented toggles in the mode bar (click -> slide)
-    private Label slashDrop;                    // "/" shortcuts launcher beside BRAIN (click -> dropdown of slash commands)
     private boolean micMuted = false;          // user turned OFF the wake word - survives typing/media changes
     private static final int MAX_FRAMES = 7, MAX_WEBVIEWS = 3;   // total frames; simultaneous WebViews (memory-heavy)
     private Node hudTop, hudRail, hudBottom;   // HUD regions the media must not cover
@@ -611,18 +610,6 @@ public class VyomUI extends Application {
         javafx.scene.control.Tooltip.install(brainDrop, new javafx.scene.control.Tooltip(
             "Brain — AUTO uses the best cloud brains when they help; LOCAL stays fully on-device (private, offline-capable)."));
 
-        // SHORTCUTS — a single "/" button beside BRAIN. Click it and a dropdown of slash commands appears; pick
-        // one and it runs straight away (same path as typing it). The "/" is compulsory — that's what marks a
-        // line as a direct command rather than natural language.
-        slashDrop = new Label("/");
-        slashDrop.setCursor(Cursor.HAND);
-        slashDrop.setMinHeight(26); slashDrop.setPrefHeight(26); slashDrop.setMinWidth(30);
-        slashDrop.setAlignment(Pos.CENTER);
-        slashDrop.setStyle(shortcutPillStyle());
-        javafx.scene.control.Tooltip.install(slashDrop, new javafx.scene.control.Tooltip(
-            "Shortcuts — quick slash commands (/system, /compact, /tools …). The “/” is required."));
-        slashDrop.setOnMouseClicked(e -> { e.consume(); openShortcuts(slashDrop); });
-
         // circular "?" help button - lives at the END of the input row (bottom-right of the
         // controls) so it never overlaps the WAKE button. Amber glass to match the theme.
         helpFab = roundFab(ctrlH, fabR);
@@ -753,7 +740,7 @@ public class VyomUI extends Application {
         // BELOW the input line, small and centered, so it reads as settings under the composer.
         HBox effortGroup = new HBox(8, modeCaption("EFFORT"), effortDrop); effortGroup.setAlignment(Pos.CENTER_LEFT);
         HBox brainGroup  = new HBox(8, modeCaption("BRAIN"),  brainDrop);  brainGroup.setAlignment(Pos.CENTER_LEFT);
-        HBox modeBar = new HBox(22, effortGroup, brainGroup, slashDrop);
+        HBox modeBar = new HBox(22, effortGroup, brainGroup);
         modeBar.setAlignment(Pos.CENTER_LEFT);
         // indent so the mode bar lines up under the TEXT BOX (clear of the + button at the row's left: 44 + 10 gap)
         modeBar.setPadding(new Insets(4, 0, 0, 54));
@@ -4118,33 +4105,6 @@ public class VyomUI extends Application {
         { "/clock",   "the date & time" },
         { "/help",    "open the help panel" },
     };
-
-    /** Open the shortcuts dropdown anchored above the "/" button: one row per shortcut, click to run it. A
-     *  ContextMenu (not a raw popup) so it opens/closes reliably and flips upward from the bottom bar. */
-    private void openShortcuts(javafx.scene.Node anchor){
-        javafx.scene.control.ContextMenu menu = new javafx.scene.control.ContextMenu();
-        menu.setStyle("-fx-background-color: rgba(26,17,10,0.98);-fx-background-radius:10;"
-            + "-fx-border-color: rgba(240,144,46,0.42);-fx-border-width:1;-fx-border-radius:10;");
-        for (String[] sc : SLASH_SHORTCUTS){
-            String cmd = sc[0];
-            javafx.scene.control.MenuItem item = new javafx.scene.control.MenuItem(cmd + "   —   " + sc[1]);
-            item.setStyle("-fx-font-size:12px;-fx-font-family:"+MONO+";-fx-padding:5 12;-fx-text-fill:"+INK+";");
-            item.setOnAction(ev -> runSlashCommand(cmd));
-            menu.getItems().add(item);
-        }
-        menu.show(anchor, javafx.geometry.Side.TOP, 0, 4);   // open ABOVE (the mode bar sits near the window bottom)
-    }
-
-    /** the warm amber-glass pill style for the "/" shortcuts button — matches the toggles' collapsed look. */
-    private String shortcutPillStyle(){
-        return "-fx-font-size:13px;-fx-font-weight:bold;-fx-font-family:"+MONO+";-fx-text-fill:"+BRIGHT+";-fx-alignment:center;"
-            + "-fx-padding:3 10;-fx-cursor:hand;"
-            + "-fx-background-color:"
-            + " rgba(20,12,6,0.44),"
-            + " linear-gradient(to bottom, rgba(255,196,132,0.12) 0%, rgba(255,180,110,0.02) 100%);"
-            + "-fx-background-radius:11,11;-fx-background-insets:0,0;"
-            + "-fx-border-color: rgba(240,144,46,0.42);-fx-border-width:1;-fx-border-radius:11;";
-    }
 
     /** Run a "/<command>" slash command: echo it, then either handle a built-in shortcut (app-level readouts and
      *  actions) or run it as a direct tool. The leading "/" is what marks the line as a command; plain text stays
