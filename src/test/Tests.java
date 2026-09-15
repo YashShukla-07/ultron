@@ -82,6 +82,7 @@ public class Tests {
         gate_alwaysAllowWriteOnly();
         svaraj_dynamicAutonomy();
         fault_recordsAndRenders();
+        praman_citesSources();
         toolVocab_registeredToolsAreParseable();
         directSteps_exactSyntaxOnly();
         selfTool_safety();
@@ -2244,6 +2245,33 @@ public class Tests {
     }
 
     // ---- Svaraj (Dynamic Autonomy): earned, reversible-only, risk-checked auto-approval - never DANGEROUS ----
+    // ---- Praman (Evidence): pull real web sources out of a grounded data blob and cite them ----
+    private static void praman_citesSources() {
+        String blob = "SEARCH RESULTS:\n"
+                + "1. Mount Everest — Wikipedia\n   URL: https://en.wikipedia.org/wiki/Mount_Everest\n   8,849 m tall.\n\n"
+                + "2. How tall is Everest? — Britannica\n   URL: https://www.britannica.com/place/Mount-Everest\n   The height…\n";
+        // host extraction strips www.
+        check("praman: host strips www", Praman.host("https://www.britannica.com/place/x").equals("britannica.com"));
+        check("praman: host of a plain URL", Praman.host("https://en.wikipedia.org/wiki/Y").equals("en.wikipedia.org"));
+        // only marked URLs are cited (a URL inside a snippet is ignored)
+        check("praman: markedUrl reads a URL: line", "https://a.com/x".equals(Praman.markedUrl("   URL: https://a.com/x")));
+        check("praman: markedUrl reads a PAGE: line", "https://a.com/y".equals(Praman.markedUrl("PAGE: https://a.com/y")));
+        check("praman: markedUrl ignores a bare snippet URL", Praman.markedUrl("see https://a.com/z for more") == null);
+        // titles come from the numbered result line above the URL
+        java.util.List<String[]> src = Praman.sources(blob, 5);
+        check("praman: extracts both sources", src.size() == 2);
+        check("praman: source carries title + host",
+                src.get(0)[0].contains("Mount Everest") && src.get(0)[1].equals("en.wikipedia.org"));
+        // de-duplication: the same URL twice cites once
+        String dup = "1. A\n   URL: https://a.com/p\n2. A again\n   URL: https://a.com/p\n";
+        check("praman: de-duplicates the same URL", Praman.sources(dup, 5).size() == 1);
+        // the citation line names the sources; a blob with no web sources yields nothing
+        String cite = Praman.cite(blob, 3);
+        check("praman: cite lists the sources", cite.contains("Sources:") && cite.contains("britannica.com"));
+        check("praman: cite is empty without sources", Praman.cite("just a plain answer, no links here", 3).isEmpty());
+        check("praman: cite respects the cap", Praman.sources(blob, 1).size() == 1);
+    }
+
     // ---- Fault (diagnostics spine): describe + render make silent failures inspectable ----
     private static void fault_recordsAndRenders() {
         // describe: type + message, or just type when there's no message

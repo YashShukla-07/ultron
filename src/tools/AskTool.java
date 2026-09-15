@@ -233,7 +233,16 @@ public class AskTool implements Tool {
         if (knowledge != null) knowledge.learn(question.toString(), answer);
         noticeCharacter(question.toString(), answer);   // catch a value lived out in this answer (honesty / steadiness)
         Chetana.I.reachedConfidence(Ahamkara.assess(answer));   // close the loop into the shared workspace
-        return ToolResult.ok(withUncertainty(question.toString(), answer.strip(), grounded));
+        String finalAnswer = withUncertainty(question.toString(), answer.strip(), grounded);
+        if (grounded) finalAnswer = withSources(finalAnswer, question.toString());   // Praman: cite the web sources
+        return ToolResult.ok(finalAnswer);
+    }
+
+    /** Evidence (Praman): when the answer was synthesised from live web data, attach a compact citation of the
+     *  real sources that data came from, so a fact carries its provenance. A no-op when there are no web sources. */
+    private static String withSources(String answer, String groundedData) {
+        String cite = Praman.cite(groundedData, 3);
+        return cite.isEmpty() ? answer : answer + cite;
     }
 
     /**
