@@ -518,8 +518,19 @@ public class VyomEngine {
 
         conversation.add(goal, lastOutput);
         maybeLearn(goal);   // JARVIS memory: quietly note durable preferences (async, non-blocking)
+        // Relationship graph (Sambandh): link this turn's topic to the files it touched and people it involved,
+        // read straight from the trace - so connections grow for free from what actually happened.
+        Sambandh.I.observe(topicKey(goal), ctx.trace());
         phase("idle");
         return lastOutput.isEmpty() ? (done ? "plan complete" : "plan stopped") : lastOutput;
+    }
+
+    /** the topic key for the relationship graph: the active-intent subject if there is one, else the goal (capped). */
+    private String topicKey(String goal) {
+        String f = Sankalp.I.focus();
+        if (f != null && !f.isBlank()) return f;
+        String g = goal == null ? "" : goal.strip().replaceAll("\\s+", " ");
+        return g.length() > 60 ? g.substring(0, 60) : g;
     }
 
     /** A chosen plan for a goal: the steps, whether it's a deterministic fast path, and whether it came from the

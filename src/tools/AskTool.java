@@ -195,6 +195,13 @@ public class AskTool implements Tool {
             if (!intent.isBlank()) task = intent + "\n" + task;
         }
 
+        // Sambandh (relationship graph): connected context - the files/people/topics linked to what he's asking
+        // about - so "what did I send to Priya about the deck?" can draw on real connections, not just this turn.
+        if (!grounded) {
+            String linked = Sambandh.I.forPrompt(question.toString());
+            if (!linked.isBlank()) task = linked + "\n" + task;
+        }
+
         // speak as Vyom: warm, capable, honest, occasionally witty
         String prompt = Personality.voice(question.toString(), task);
         String answer = ai.ask(prompt, question.toString(), SpeakStream.current());

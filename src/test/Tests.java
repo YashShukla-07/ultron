@@ -1078,6 +1078,39 @@ public class Tests {
         check("yojana: parser caps at 6",
             Yojana.parseSubGoals("aaa\nbbb\nccc\nddd\neee\nfff\nggg\nhhh").size() == 6);
         check("yojana: null reply -> empty", Yojana.parseSubGoals(null).isEmpty());
+
+        // ---- Sambandh (Relationship Graph): extract links from the trace, then query connections ----
+        java.util.List<RunContext.Executed> trace = java.util.List.of(
+            new RunContext.Executed("fs.write", java.util.Map.<String, Object>of("path", "/Users/y/deck.key", "content", "x"), true, "wrote"),
+            new RunContext.Executed("whatsapp", java.util.Map.<String, Object>of("op", "send", "to", "Priya", "text", "here"), true, "sent"),
+            new RunContext.Executed("fs.read", java.util.Map.<String, Object>of("path", "notes"), false, "boom"));   // failed + not a path -> ignored
+        java.util.List<Sambandh.Link> links = Sambandh.extract("isro deck", trace);
+        check("sambandh: extracts topic↔file, topic↔person, person↔file", links.size() == 3);
+        check("sambandh: a failed / non-path step contributes nothing",
+            links.stream().noneMatch(l -> "notes".equals(l.bKey()) || "notes".equals(l.aKey())));
+        check("sambandh: pathArg needs an actual path", "/a/b.txt".equals(Sambandh.pathArg(java.util.Map.of("path", "/a/b.txt")))
+            && Sambandh.pathArg(java.util.Map.of("path", "notes")) == null);
+        check("sambandh: personArg skips emails and phone numbers",
+            "Priya".equals(Sambandh.personArg(java.util.Map.of("to", "Priya")))
+            && Sambandh.personArg(java.util.Map.of("to", "priya@x.com")) == null
+            && Sambandh.personArg(java.util.Map.of("to", "+919876543210")) == null);
+        check("sambandh: a file node displays its basename", Sambandh.display("file", "/Users/y/deck.key").equals("deck.key"));
+        check("sambandh: a non-file node displays its key", Sambandh.display("person", "Priya").equals("Priya"));
+        try {
+            java.nio.file.Path f = java.nio.file.Files.createTempFile("vyom-sambandh", ".tsv");
+            f.toFile().deleteOnExit();
+            java.nio.file.Files.delete(f);
+            Sambandh g = new Sambandh(f);
+            g.observe("isro deck", trace);
+            String fp = g.forPrompt("what about the isro deck");
+            check("sambandh: forPrompt surfaces the connected file + person", fp.contains("deck.key") && fp.contains("Priya"));
+            check("sambandh: forPrompt is quiet for an unrelated query", g.forPrompt("cookie recipe").isEmpty());
+            Sambandh reloaded = new Sambandh(f);
+            check("sambandh: the graph survives a reload",
+                reloaded.size() == 3 && reloaded.forPrompt("isro deck").contains("deck.key"));
+        } catch (Exception e) {
+            check("sambandh: test threw " + e, false);
+        }
     }
 
     // ---- VoiceOutput.cleanForSpeech: strip LaTeX + markdown so answers don't read as garbage aloud ----
