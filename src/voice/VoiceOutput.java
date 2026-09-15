@@ -35,6 +35,11 @@ public class VoiceOutput {
     private volatile Process current;
     private volatile SourceDataLine playLine;
     private volatile boolean duck;
+    private volatile boolean muted;   // user pressed MUTE: Vyom stops speaking aloud (text still appears on screen)
+
+    /** Mute/unmute Vyom's voice. Muting also cuts anything currently being spoken. */
+    public void setMuted(boolean m) { this.muted = m; if (m) { try { stop(); } catch (Exception ignore) {} } }
+    public boolean isMuted() { return muted; }
 
     // ---- Kokoro (persistent daemon) ----
     private final boolean useKokoro;
@@ -176,6 +181,7 @@ public class VoiceOutput {
      * WAV, read its exact duration, fire onStart(durationMs) as playback begins.
      */
     public void speak(String text, DoubleConsumer onStart) {
+        if (muted) { if (onStart != null) onStart.accept(0); return; }   // MUTE: no audio (text still shows)
         String spoken = cleanForSpeech(text);
         if (spoken.isBlank()) { if (onStart != null) onStart.accept(0); return; }
         if ((livePump || partsPump || playLine != null) && !aborted) {
@@ -231,6 +237,7 @@ public class VoiceOutput {
 
     /** LLM tokens while the turn is still running — speak complete clauses as they arrive. */
     public void beginLive() {
+        if (muted) return;   // MUTE: don't start the live speech pump (streamed text still appears on screen)
         cancel = false;
         parked = false;
         live = true;
@@ -254,7 +261,7 @@ public class VoiceOutput {
     }
 
     public void feedLive(String accumulated) {
-        if (!live || accumulated == null) return;
+        if (muted || !live || accumulated == null) return;   // MUTE mid-stream: stop feeding new speech
         if (aborted || liveGen != SpeakStream.epoch()) return;
         String spoken = cleanForSpeech(accumulated);
         fullScript = spoken;
@@ -525,6 +532,7 @@ public class VoiceOutput {
 
     /** quick speech for short cues (retry prompts). Never cuts a live reply. */
     public void speakQuick(String text) {
+        if (muted) return;   // MUTE: stay silent
         if (live || livePump) return;
         String spoken = cleanForSpeech(text);
         if (spoken.isBlank()) return;

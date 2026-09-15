@@ -140,6 +140,7 @@ public class VyomUI extends Application {
     private Label helpFab;                    // floating "?" button, bottom-right of the HUD
     private Label stopFab;                     // STOP button - shown only while a task is running (Cancel + TTS cut)
     private Label wakeToggle;                  // wake-word on/off toggle (persistent mute of "Hey Vyom")
+    private Label muteToggle;                  // mutes Vyom's VOICE (spoken replies); text still appears on screen
     private Label effortDrop, brainDrop;       // macOS-style pop-up buttons in the mode bar (click -> list)
     private boolean micMuted = false;          // user turned OFF the wake word - survives typing/media changes
     private static final int MAX_FRAMES = 7, MAX_WEBVIEWS = 3;   // total frames; simultaneous WebViews (memory-heavy)
@@ -550,7 +551,6 @@ public class VyomUI extends Application {
         // are exactly this tall and wide, so they match the pills instead of floating small.
         final double ctrlH = 44;
         final int fabR = (int) Math.round(ctrlH / 2);   // radius that keeps the fabs perfectly circular
-        final double SEG_H = 30;                         // height of the compact mode-bar controls (segmented + wake)
 
         Label mic = new Label("◉  SPEAK");
         mic.setStyle(micStyle(false));
@@ -560,22 +560,36 @@ public class VyomUI extends Application {
         mic.setOnMouseExited(e -> mic.setStyle(micStyle(wake != null && wake.isTap())));
         mic.setOnMouseClicked(e -> { toggleVoice(); mic.setStyle(micStyle(wake != null && wake.isTap())); });
 
-        // WAKE-WORD toggle: turns the "Hey Vyom" listener fully OFF (persists across typing/media state) so Vyom
-        // never activates on hearing its name. Compact toggle in the mode bar (a persistent setting, like the rest).
+        // WAKE toggle — sits beside SPEAK in the input row; turns the "Hey Vyom" listener OFF (Tap SPEAK still works).
         wakeToggle = new Label();
         wakeToggle.setCursor(Cursor.HAND);
-        wakeToggle.setMinHeight(SEG_H); wakeToggle.setPrefHeight(SEG_H);
+        wakeToggle.setMinHeight(ctrlH); wakeToggle.setPrefHeight(ctrlH);
         javafx.scene.control.Tooltip.install(wakeToggle, new javafx.scene.control.Tooltip(
             "Wake word — whether Vyom listens for “Hey Vyom”. Tapping SPEAK always works either way."));
         wakeToggle.setOnMouseClicked(e -> setMicMuted(!micMuted));
         updateWakeToggle();   // paint initial state (wake on)
 
+        // MUTE toggle — silences Vyom's VOICE (his spoken replies); the on-screen text still appears. Beside WAKE.
+        muteToggle = new Label();
+        muteToggle.setCursor(Cursor.HAND);
+        muteToggle.setMinHeight(ctrlH); muteToggle.setPrefHeight(ctrlH);
+        javafx.scene.control.Tooltip.install(muteToggle, new javafx.scene.control.Tooltip(
+            "Mute Vyom's voice — he stops speaking aloud (his replies still appear on screen)."));
+        muteToggle.setOnMouseClicked(e -> {
+            e.consume();
+            if (voiceOut == null) return;
+            voiceOut.setMuted(!voiceOut.isMuted());
+            updateMuteToggle();
+            log(voiceOut.isMuted() ? "voice muted" : "voice on");
+        });
+        updateMuteToggle();
+
         // EFFORT — a macOS-style pop-up button: it shows the current level; clicking opens a themed list to pick
         // from (QUICK/AUTO/DEEP/MAX). Sets Vivek's effort override -> the real cognition tier.
         effortDrop = new Label();
         effortDrop.setCursor(Cursor.HAND);
-        effortDrop.setMinHeight(SEG_H); effortDrop.setPrefHeight(SEG_H);
-        effortDrop.setMinWidth(86);   // fixed so the caret never crowds the value / never truncates
+        effortDrop.setMinHeight(26); effortDrop.setPrefHeight(26);
+        effortDrop.setMinWidth(76);   // fixed so the caret never crowds the value / never truncates
         javafx.scene.control.Tooltip.install(effortDrop, new javafx.scene.control.Tooltip(
             "Effort — how hard Vyom thinks: QUICK (instant) · AUTO (Vyom decides) · DEEP (harder) · MAX (full debate + web)."));
         effortDrop.setOnMouseClicked(e -> {
@@ -593,8 +607,8 @@ public class VyomUI extends Application {
         // and repainted the moment the engine is ready.
         brainDrop = new Label();
         brainDrop.setCursor(Cursor.HAND);
-        brainDrop.setMinHeight(SEG_H); brainDrop.setPrefHeight(SEG_H);
-        brainDrop.setMinWidth(86);
+        brainDrop.setMinHeight(26); brainDrop.setPrefHeight(26);
+        brainDrop.setMinWidth(76);
         javafx.scene.control.Tooltip.install(brainDrop, new javafx.scene.control.Tooltip(
             "Brain — AUTO uses the best cloud brains when they help; LOCAL stays fully on-device (private, offline-capable)."));
         brainDrop.setOnMouseClicked(e -> {
@@ -728,23 +742,23 @@ public class VyomUI extends Application {
         StackPane.setAlignment(stopFab, Pos.CENTER_RIGHT);
         StackPane.setMargin(stopFab, new Insets(0, 7, 0, 0));
 
-        // input row: kept deliberately clean — attach, the text box (with STOP inside), SPEAK, help. The "how
-        // Vyom works" settings live in their own mode bar above, so nothing competes for width or truncates.
-        HBox inputRow = new HBox(12, attachFab, cmdStack, mic, helpFab);
+        // input row: attach · the text box (STOP inside) · SPEAK · WAKE · MUTE · help — the voice controls
+        // grouped together on the right, each kept compact so the row stays clean.
+        HBox inputRow = new HBox(10, attachFab, cmdStack, mic, wakeToggle, muteToggle, helpFab);
         inputRow.setAlignment(Pos.CENTER);
         HBox.setHgrow(cmdStack, Priority.NEVER);
 
-        // mode bar: the persistent "how Vyom works" controls, grouped + captioned like a macOS toolbar —
-        // segmented EFFORT and BRAIN (all options visible, tap to choose) plus the WAKE toggle. One tidy row.
-        HBox effortGroup = new HBox(9, modeCaption("EFFORT"), effortDrop); effortGroup.setAlignment(Pos.CENTER_LEFT);
-        HBox brainGroup  = new HBox(9, modeCaption("BRAIN"),  brainDrop);  brainGroup.setAlignment(Pos.CENTER_LEFT);
-        HBox modeBar = new HBox(26, effortGroup, brainGroup, wakeToggle);
+        // mode bar: the "how Vyom works" pop-up buttons (EFFORT + BRAIN), captioned macOS-toolbar style. Sits
+        // BELOW the input line, small and centered, so it reads as settings under the composer.
+        HBox effortGroup = new HBox(8, modeCaption("EFFORT"), effortDrop); effortGroup.setAlignment(Pos.CENTER_LEFT);
+        HBox brainGroup  = new HBox(8, modeCaption("BRAIN"),  brainDrop);  brainGroup.setAlignment(Pos.CENTER_LEFT);
+        HBox modeBar = new HBox(22, effortGroup, brainGroup);
         modeBar.setAlignment(Pos.CENTER);
-        modeBar.setPadding(new Insets(2, 0, 2, 0));
+        modeBar.setPadding(new Insets(4, 0, 0, 0));
 
-        VBox voice = new VBox(10, voiceState, attachBar, quickBar, modeBar, inputRow);
+        VBox voice = new VBox(9, voiceState, attachBar, quickBar, inputRow, modeBar);
         voice.setAlignment(Pos.CENTER);
-        voice.setPadding(new Insets(0,0,22,0));
+        voice.setPadding(new Insets(0,0,20,0));
 
         BorderPane hud = new BorderPane();
         hud.setTop(top);
@@ -1176,28 +1190,37 @@ public class VyomUI extends Application {
         return new javafx.scene.Group(p);   // Group reports the scaled bounds for tight layout
     }
 
-    /** Repaint the wake toggle to reflect micMuted. Amber-themed to match the HUD:
-     *  ON = vivid amber glass; OFF = dimmed/greyed amber (clearly inactive, same family). */
-    /** compact WAKE toggle for the mode bar: a small mic-iconed pill, bright when listening, dim when muted. */
+    /** WAKE toggle in the input row: "WAKE ON" (bright amber) when listening, "WAKE OFF" (dim) when muted. */
     private void updateWakeToggle(){
         if (wakeToggle == null) return;
-        wakeToggle.setGraphic(micIconNode(micMuted));   // vector mic icon, amber-filled
-        wakeToggle.setGraphicTextGap(6);
+        wakeToggle.setGraphic(null);   // text-only in the input row, kept short
         wakeToggle.setText(micMuted ? "WAKE OFF" : "WAKE ON");
+        wakeToggle.setStyle(togglePillStyle(!micMuted, false));
+    }
+
+    /** MUTE toggle in the input row: "VOICE ON" when Vyom speaks, "VOICE OFF" (red) when his voice is muted. */
+    private void updateMuteToggle(){
+        if (muteToggle == null) return;
+        boolean on = (voiceOut == null) || !voiceOut.isMuted();   // ON = Vyom speaks aloud
+        muteToggle.setText(on ? "VOICE ON" : "VOICE OFF");
+        muteToggle.setStyle(togglePillStyle(on, !on));   // muted -> red alert tint
+    }
+
+    /** shared input-row toggle-pill style: bright amber when on, dim amber when off, red when {@code alert}
+     *  (a deliberately-silenced state). Height comes from the label's own min/pref height. */
+    private String togglePillStyle(boolean on, boolean alert){
         String txt, border, bg;
-        if (micMuted) {   // OFF: muted amber, dim text
-            txt = "#8a6636";
-            border = "rgba(240,144,46,0.28)";
-            bg = "rgba(60,42,24,0.30)";
-        } else {          // ON: warm amber glass
-            txt = BRIGHT;
-            border = "rgba(240,144,46,0.55)";
-            bg = "rgba(120,82,44,0.40)";
+        if (alert) {            // off + alert (voice muted): red-ish, clearly silenced
+            txt = "#eaa892"; border = "rgba(224,120,92,0.50)"; bg = "rgba(84,34,26,0.36)";
+        } else if (on) {        // on: warm amber glass
+            txt = BRIGHT; border = "rgba(240,144,46,0.55)";
+            bg = "linear-gradient(to bottom, rgba(130,90,50,0.40) 0%, rgba(90,58,30,0.44) 100%)";
+        } else {                // off: dim amber
+            txt = "#8a6636"; border = "rgba(240,144,46,0.28)"; bg = "rgba(60,42,24,0.30)";
         }
-        wakeToggle.setStyle("-fx-font-size:11px;-fx-font-family:"+MONO+";-fx-text-fill:"+txt+";"
-            + "-fx-padding:6 13;-fx-background-radius:11;-fx-border-radius:11;"
-            + "-fx-border-width:1;-fx-cursor:hand;"
-            + "-fx-background-color:"+bg+";-fx-border-color:"+border+";");
+        return "-fx-font-size:11px;-fx-font-family:"+MONO+";-fx-text-fill:"+txt+";-fx-alignment:center;"
+            + "-fx-padding:0 15;-fx-background-radius:22;-fx-border-radius:22;-fx-border-width:1;-fx-cursor:hand;"
+            + "-fx-background-color:"+bg+";-fx-border-color:"+border+";";
     }
 
     /** a small dim caption that labels a segmented control ("EFFORT", "BRAIN"), macOS-toolbar style. */
@@ -1216,8 +1239,8 @@ public class VyomUI extends Application {
         String border = teal ? "rgba(110,215,190,0.55)" : "rgba(240,144,46,0.45)";
         String txt    = teal ? "#a8ecdc" : BRIGHT;
         String bg     = teal ? "rgba(24,58,52,0.34)" : "rgba(120,82,44,0.30)";
-        return "-fx-font-size:11px;-fx-font-family:"+MONO+";-fx-text-fill:"+txt+";"
-            + "-fx-padding:5 12;-fx-background-radius:11;-fx-border-radius:11;-fx-border-width:1;-fx-cursor:hand;"
+        return "-fx-font-size:10px;-fx-font-family:"+MONO+";-fx-text-fill:"+txt+";-fx-alignment:center;"
+            + "-fx-padding:3 10;-fx-background-radius:10;-fx-border-radius:10;-fx-border-width:1;-fx-cursor:hand;"
             + "-fx-background-color:"+bg+";-fx-border-color:"+border+";";
     }
 
@@ -5327,7 +5350,7 @@ public class VyomUI extends Application {
         return "-fx-border-color:"+outer+", rgba(255,232,200,0.16);"
              + "-fx-border-width:1, 1;-fx-border-insets:0, 1;-fx-border-radius:26, 25;"
              + "-fx-background-radius:26;-fx-background-color:"+bg+";"
-             + "-fx-text-fill:"+(active?BRIGHT:AMBER)+";-fx-padding:12 30;-fx-font-size:13px;-fx-font-family:"+MONO+";-fx-cursor:hand;";
+             + "-fx-text-fill:"+(active?BRIGHT:AMBER)+";-fx-padding:12 18;-fx-font-size:12px;-fx-font-family:"+MONO+";-fx-cursor:hand;";
     }
     private void fadeIn(Node n){
         FadeTransition f = new FadeTransition(Duration.millis(280), n);
