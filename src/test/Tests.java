@@ -83,6 +83,7 @@ public class Tests {
         svaraj_dynamicAutonomy();
         fault_recordsAndRenders();
         praman_citesSources();
+        hetu_tracesLeadUp();
         toolVocab_registeredToolsAreParseable();
         directSteps_exactSyntaxOnly();
         selfTool_safety();
@@ -2270,6 +2271,30 @@ public class Tests {
         check("praman: cite lists the sources", cite.contains("Sources:") && cite.contains("britannica.com"));
         check("praman: cite is empty without sources", Praman.cite("just a plain answer, no links here", 3).isEmpty());
         check("praman: cite respects the cap", Praman.sources(blob, 1).size() == 1);
+    }
+
+    // ---- Hetu (Causal): trace the lead-up to an activity from the timeline, hedged (never asserts a cause) ----
+    private static void hetu_tracesLeadUp() {
+        // newest-first, as Timeline.recent gives
+        java.util.List<String> hist = java.util.List.of(
+            "Zoom: standup", "VS Code: Hetu.java", "VS Code: Hetu.java", "Chrome: docs", "Mail: inbox");
+        // lead-up to the latest: oldest->newest, consecutive repeats collapsed
+        java.util.List<String> chain = Hetu.leadUp(hist, null, 4);
+        check("hetu: chain is oldest->newest ending at latest",
+            chain.get(chain.size() - 1).equals("Zoom: standup") && chain.get(0).equals("Mail: inbox"));
+        check("hetu: consecutive repeats collapse", chain.stream().filter(s -> s.equals("VS Code: Hetu.java")).count() == 1);
+        check("hetu: maxSteps caps the lead-up length", Hetu.leadUp(hist, null, 2).size() == 3);   // anchor + 2
+        // anchored at a specific target: only what preceded it
+        java.util.List<String> toDocs = Hetu.leadUp(hist, "docs", 4);
+        check("hetu: target anchors the chain", toDocs.get(toDocs.size() - 1).equals("Chrome: docs"));
+        check("hetu: chain to target excludes what came after", !toDocs.contains("Zoom: standup"));
+        check("hetu: unknown target -> empty", Hetu.leadUp(hist, "nonexistent-xyz", 4).isEmpty());
+        // phrasing is hedged and never claims causation
+        String p = Hetu.phrase(chain);
+        check("hetu: phrase names the target + is hedged",
+            p.contains("Leading up to") && p.contains("not necessarily the cause") && p.contains("→"));
+        check("hetu: no lead-up (single activity) -> empty phrase", Hetu.phrase(java.util.List.of("only one")).isEmpty());
+        check("hetu: explain composes leadUp + phrase", !Hetu.explain(hist, null, 4).isEmpty());
     }
 
     // ---- Fault (diagnostics spine): describe + render make silent failures inspectable ----

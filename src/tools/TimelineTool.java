@@ -14,15 +14,16 @@ public class TimelineTool implements Tool {
     public String name() { return "timeline"; }
     public String description() {
         return "Your local activity timeline / total recall. Args: op "
-             + "(on|off|status|recent|at|search|clear). on/off toggles tracking (records the front app + window "
+             + "(on|off|status|recent|at|search|lead|clear). on/off toggles tracking (records the front app + window "
              + "title every ~45s, all on-device). recent [n]; at | when=<'3pm'|'yesterday 15:00'|'HH:MM'>; "
-             + "search | query=<text>; clear wipes it. Use to recall what you were doing/reading at some time.";
+             + "search | query=<text>; lead | query=<activity> shows the lead-up (what came just before it); "
+             + "clear wipes it. Use to recall what you were doing/reading at some time, or what led up to it.";
     }
     public List<String> argNames() { return List.of("op", "when", "query", "n"); }
     public List<String> requiredArgs() { return List.of("op"); }
     public Risk risk() { return Risk.SAFE; }
     public String planHint() {
-        return "recall what the user was doing or reading at some past time, or find a page/app they had open — and turn activity tracking on/off";
+        return "recall what the user was doing or reading at some past time, find a page/app they had open, or trace what LED UP to some activity — and turn activity tracking on/off";
     }
 
     public ToolResult run(Map<String, Object> args) {
@@ -72,8 +73,33 @@ public class TimelineTool implements Tool {
                         : "Your timeline is OFF, so I have nothing recorded. Say 'turn on my timeline' to start.");
                 return render("Around " + when + " you were on:", near.subList(0, Math.min(near.size(), 8)));
             }
-            default -> { return ToolResult.fail("unknown op: " + op + " (use on|off|status|recent|at|search|clear)"); }
+            case "lead", "leadup", "before" -> {
+                // Causal lead-up (Hetu): what came JUST BEFORE some activity (or the latest one). Reads the
+                // ordered recent history and lays out the run of activities that preceded the target, in order.
+                List<String[]> hist = timeline.recent(60);
+                if (hist.isEmpty()) return ToolResult.ok(timeline.enabled()
+                        ? "I don't have enough activity recorded yet to trace a lead-up."
+                        : "Your timeline is OFF, so I have nothing to trace. Say 'turn on my timeline' to start.");
+                List<String> labels = new java.util.ArrayList<>();
+                for (String[] r : hist) labels.add(label(r));
+                String q = Proc.str(args, "query");
+                String lead = Hetu.explain(labels, q, 4);
+                if (lead.isEmpty()) return ToolResult.ok(q == null || q.isBlank()
+                        ? "There isn't a clear lead-up yet — I need a bit more history."
+                        : "I couldn't find \"" + q + "\" in your recent activity to trace what led up to it.");
+                return ToolResult.ok(lead);
+            }
+            default -> { return ToolResult.fail("unknown op: " + op + " (use on|off|status|recent|at|search|lead|clear)"); }
         }
+    }
+
+    /** a concise activity label for the lead-up chain: the app, plus a short window title when there is one. */
+    private static String label(String[] r) {
+        String app = r[1] == null ? "" : r[1].strip();
+        String title = r[2] == null ? "" : r[2].strip();
+        if (title.isEmpty()) return app;
+        if (title.length() > 40) title = title.substring(0, 40).strip() + "…";
+        return app.isEmpty() ? title : app + ": " + title;
     }
 
     private static ToolResult render(String header, List<String[]> rows) {
