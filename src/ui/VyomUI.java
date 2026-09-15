@@ -758,9 +758,13 @@ public class VyomUI extends Application {
         modeBar.setPadding(new Insets(4, 0, 0, 54));
 
         // group the composer with its settings so the mode bar's left edge tracks the input row's, then center
-        // the whole block as a unit — the mode bar ends up left-aligned right beneath the text box.
+        // the whole block as a unit — the mode bar ends up left-aligned right beneath the text box. fillWidth=false
+        // + maxWidth=pref keep the block sized to the input row (not stretched full width by the BorderPane), so
+        // the 54px indent measures from the ROW's left edge and lands under the text box, not the window edge.
         VBox composer = new VBox(4, inputRow, modeBar);
+        composer.setFillWidth(false);
         composer.setAlignment(Pos.TOP_LEFT);
+        composer.setMaxWidth(javafx.scene.layout.Region.USE_PREF_SIZE);
 
         VBox voice = new VBox(9, voiceState, attachBar, quickBar, composer);
         voice.setAlignment(Pos.CENTER);
