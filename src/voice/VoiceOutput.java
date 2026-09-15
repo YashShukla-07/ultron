@@ -54,6 +54,15 @@ public class VoiceOutput {
     private InputStream kokoroPreRaw;
     private final Object kokoroPreLock = new Object();
 
+    // Idle reaping. Each Kokoro daemon holds a full copy of the model (~0.5 GB RSS), and there are two — a
+    // MAIN one and a PREFETCH one that only exists to synth the next clause while the current plays. Keeping
+    // both resident for the whole session was the app's biggest memory sink (~1 GB even while silent). So we
+    // no longer pre-warm the prefetch daemon (it spins up on first use), and a reaper releases the prefetch
+    // model soon after speech and the main model after real idle. Re-warm is the same proven cold path used on
+    // crash recovery, so a quiet Vyom drops back to ~0 for TTS and pays the reload only on the next reply.
+    private volatile long lastTtsUseMs = System.currentTimeMillis();
+    private volatile boolean voiceClosed = false;
+
     // ---- optional Qwen TTS (same JSON-lines daemon shape as Kokoro) ----
     private final boolean useQwen;
     private final String qwenPy, qwenScript;
@@ -97,7 +106,30 @@ public class VoiceOutput {
 
         this.espeakBin = (forceKokoro && useKokoro) || (forcePiper && usePiper) ? null : resolveEspeak();
         this.useEspeak = espeakBin != null;
-        if (useKokoro) Runtime.getRuntime().addShutdownHook(new Thread(() -> { killKokoro(); killKokoroPre(); }));
+        if (useKokoro) {
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> { killKokoro(); killKokoroPre(); }));
+            startTtsReaper();
+        }
+    }
+
+    /** Releases idle Kokoro daemons so their models stop occupying RAM when Vyom isn't speaking. The prefetch
+     *  daemon (needed only mid-utterance) is dropped soon after speech; the main daemon is kept warm through a
+     *  conversation and dropped after real idle. Never reaps while audio is playing. Daemon thread; harmless to
+     *  leave running — it exits when the JVM does or when {@link #shutdownDaemons()} flips voiceClosed. */
+    private void startTtsReaper() {
+        Thread t = new Thread(() -> {
+            while (!voiceClosed) {
+                try { Thread.sleep(5_000); } catch (InterruptedException ie) { return; }
+                if (voiceClosed || isPlaying()) continue;
+                long idle = System.currentTimeMillis() - lastTtsUseMs;
+                if (idle > TTS_PRE_IDLE_MS && kokoroPreProc != null && kokoroPreProc.isAlive())
+                    synchronized (kokoroPreLock) { killKokoroPre(); }
+                if (idle > TTS_MAIN_IDLE_MS && kokoroProc != null && kokoroProc.isAlive())
+                    synchronized (kokoroLock) { killKokoro(); }
+            }
+        }, "vyom-tts-reaper");
+        t.setDaemon(true);
+        t.start();
     }
 
     private static boolean eq(String a, String b) { return a != null && a.equalsIgnoreCase(b); }
@@ -164,8 +196,10 @@ public class VoiceOutput {
         new Thread(() -> {
             try {
                 if (useKokoro) {
+                    // Only pre-warm the MAIN daemon (first-reply latency). The prefetch daemon is a second full
+                    // model copy; it spins up on demand at the first multi-clause reply and is reaped when idle,
+                    // so we don't hold ~0.5 GB of second model for a session that may never need overlap synth.
                     synchronized (kokoroLock) { ensureKokoro(); }
-                    synchronized (kokoroPreLock) { ensureKokoroPre(); }
                 }
                 else if (useQwen) { synchronized (qwenLock) { ensureQwen(); } }
                 else if (usePiper) { File w = File.createTempFile("vyom-warm", ".wav"); piperSynth("Ready", w); w.delete(); }
@@ -586,6 +620,7 @@ public class VoiceOutput {
     /** Kill the TTS sidecar daemons (Kokoro + Qwen). Called explicitly on app quit before
      *  Chromium's Runtime.halt() skips the JVM shutdown hooks. Idempotent. */
     public void shutdownDaemons() {
+        voiceClosed = true;   // stop the idle reaper
         try { killKokoro(); } catch (Throwable ignore) {}
         try { killKokoroPre(); } catch (Throwable ignore) {}
         try { killQwen(); } catch (Throwable ignore) {}
@@ -617,6 +652,7 @@ public class VoiceOutput {
     }
 
     private boolean kokoroWav(String text, File wav, boolean prefetch) {
+        lastTtsUseMs = System.currentTimeMillis();   // keep the reaper's hands off while we're synthesizing
         Object lock = prefetch ? kokoroPreLock : kokoroLock;
         synchronized (lock) {
             try {
@@ -652,6 +688,7 @@ public class VoiceOutput {
     /** stream first-clause PCM from Kokoro; false = use WAV synth instead (old daemon / fail). */
     private boolean tryKokoroStream(String text) {
         if (!useKokoro || text == null || text.isBlank() || cancel) return false;
+        lastTtsUseMs = System.currentTimeMillis();
         File wav;
         try { wav = File.createTempFile("vyom-tts", ".wav"); }
         catch (Exception e) { return false; }
@@ -757,6 +794,11 @@ public class VoiceOutput {
     // READY is a load and a clause synth is well under a second. Overridable for slow hosts.
     private static final long TTS_READY_TIMEOUT_MS = ttsEnvMs("VYOM_TTS_READY_MS", 90_000);
     private static final long TTS_REQ_TIMEOUT_MS   = ttsEnvMs("VYOM_TTS_REQ_MS",   45_000);
+
+    // How long a Kokoro daemon may sit unused before the reaper releases its model. Prefetch is dropped fast
+    // (it's only useful within one utterance); the main daemon is held through a conversation, then dropped.
+    private static final long TTS_PRE_IDLE_MS  = ttsEnvMs("VYOM_TTS_PRE_IDLE_MS",   20_000);
+    private static final long TTS_MAIN_IDLE_MS = ttsEnvMs("VYOM_TTS_MAIN_IDLE_MS", 120_000);
 
     private static long ttsEnvMs(String key, long dflt) {
         String v = Env.get(key);

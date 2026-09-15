@@ -141,6 +141,10 @@ jpackage --type app-image --name "$APPNAME" \
   --java-options "--add-exports=java.desktop/com.apple.eawt=ALL-UNNAMED" \
   --java-options "--add-exports=java.desktop/com.apple.eawt.event=ALL-UNNAMED" \
   --java-options "--enable-native-access=ALL-UNNAMED" \
+  --java-options "-Xmx1024m" \
+  --java-options "-XX:+UseStringDeduplication" \
+  --java-options "-XX:G1PeriodicGCInterval=30000" \
+  --java-options "-XX:+G1PeriodicGCInvokesConcurrent" \
   ${ICON_ARG[@]+"${ICON_ARG[@]}"} \
   --dest "$DIST"
 
