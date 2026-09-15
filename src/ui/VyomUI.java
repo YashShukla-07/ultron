@@ -753,10 +753,16 @@ public class VyomUI extends Application {
         HBox effortGroup = new HBox(8, modeCaption("EFFORT"), effortDrop); effortGroup.setAlignment(Pos.CENTER_LEFT);
         HBox brainGroup  = new HBox(8, modeCaption("BRAIN"),  brainDrop);  brainGroup.setAlignment(Pos.CENTER_LEFT);
         HBox modeBar = new HBox(22, effortGroup, brainGroup);
-        modeBar.setAlignment(Pos.CENTER);
-        modeBar.setPadding(new Insets(4, 0, 0, 0));
+        modeBar.setAlignment(Pos.CENTER_LEFT);
+        // indent so the mode bar lines up under the TEXT BOX (clear of the + button at the row's left: 44 + 10 gap)
+        modeBar.setPadding(new Insets(4, 0, 0, 54));
 
-        VBox voice = new VBox(9, voiceState, attachBar, quickBar, inputRow, modeBar);
+        // group the composer with its settings so the mode bar's left edge tracks the input row's, then center
+        // the whole block as a unit — the mode bar ends up left-aligned right beneath the text box.
+        VBox composer = new VBox(4, inputRow, modeBar);
+        composer.setAlignment(Pos.TOP_LEFT);
+
+        VBox voice = new VBox(9, voiceState, attachBar, quickBar, composer);
         voice.setAlignment(Pos.CENTER);
         voice.setPadding(new Insets(0,0,20,0));
 
