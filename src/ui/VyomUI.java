@@ -140,9 +140,7 @@ public class VyomUI extends Application {
     private Label helpFab;                    // floating "?" button, bottom-right of the HUD
     private Label stopFab;                     // STOP button - shown only while a task is running (Cancel + TTS cut)
     private Label wakeToggle;                  // wake-word on/off toggle (persistent mute of "Hey Vyom")
-    private HBox effortSeg, brainSeg;          // iOS-style segmented controls in the mode bar
-    private final java.util.List<Label> effortSegLabels = new java.util.ArrayList<>();   // for repaint of the active segment
-    private final java.util.List<Label> brainSegLabels  = new java.util.ArrayList<>();
+    private Label effortDrop, brainDrop;       // macOS-style pop-up buttons in the mode bar (click -> list)
     private boolean micMuted = false;          // user turned OFF the wake word - survives typing/media changes
     private static final int MAX_FRAMES = 7, MAX_WEBVIEWS = 3;   // total frames; simultaneous WebViews (memory-heavy)
     private Node hudTop, hudRail, hudBottom;   // HUD regions the media must not cover
@@ -271,7 +269,7 @@ public class VyomUI extends Application {
                 log("engine ready - " + vyom.toolCount() + " tools");
                 applyPhase("idle");   // boot done -> leave "BOOTING", show READY/IDLE (don't wait for a command)
                 startWakeWord();
-                updateBrainSeg();   // engine is up now -> reflect the persisted brain pin
+                updateBrainDrop();   // engine is up now -> reflect the persisted brain pin
             });
         }, "vyom-engine-init").start();
 
@@ -572,39 +570,44 @@ public class VyomUI extends Application {
         wakeToggle.setOnMouseClicked(e -> setMicMuted(!micMuted));
         updateWakeToggle();   // paint initial state (wake on)
 
-        // EFFORT — an iOS-style segmented control: every level is visible and you tap the one you want (far
-        // clearer than a cycle that hides its options). Sets Vivek's effort override -> the real cognition tier.
-        effortSeg = buildSegmented(effortSegLabels, new String[]{"QUICK", "AUTO", "DEEP", "MAX"});
-        javafx.scene.control.Tooltip.install(effortSeg, new javafx.scene.control.Tooltip(
+        // EFFORT — a macOS-style pop-up button: it shows the current level; clicking opens a themed list to pick
+        // from (QUICK/AUTO/DEEP/MAX). Sets Vivek's effort override -> the real cognition tier.
+        effortDrop = new Label();
+        effortDrop.setCursor(Cursor.HAND);
+        effortDrop.setMinHeight(SEG_H); effortDrop.setPrefHeight(SEG_H);
+        effortDrop.setMinWidth(86);   // fixed so the caret never crowds the value / never truncates
+        javafx.scene.control.Tooltip.install(effortDrop, new javafx.scene.control.Tooltip(
             "Effort — how hard Vyom thinks: QUICK (instant) · AUTO (Vyom decides) · DEEP (harder) · MAX (full debate + web)."));
-        for (int i = 0; i < effortSegLabels.size(); i++) {
-            final int idx = i;
-            effortSegLabels.get(i).setOnMouseClicked(e -> {
-                e.consume();
+        effortDrop.setOnMouseClicked(e -> {
+            e.consume();
+            openDropdown(effortDrop, new String[]{"QUICK", "AUTO", "DEEP", "MAX"}, Vivek.effort().ordinal(), idx -> {
                 Vivek.setEffort(Vivek.Effort.values()[idx]);
-                updateEffortSeg();
+                updateEffortDrop();
                 log("effort: " + Vivek.effort().label());
             });
-        }
-        updateEffortSeg();
+        });
+        updateEffortDrop();
 
-        // BRAIN — a two-way segmented control: AUTO (best cloud brain when it helps) vs LOCAL (fully on-device,
-        // private; web search still works). Reads live state from the engine, which loads async, so it's
-        // null-safe here and repainted the moment the engine is ready.
-        brainSeg = buildSegmented(brainSegLabels, new String[]{"AUTO", "LOCAL"});
-        javafx.scene.control.Tooltip.install(brainSeg, new javafx.scene.control.Tooltip(
+        // BRAIN — a pop-up button too: AUTO (best cloud brain when it helps) vs LOCAL (fully on-device, private;
+        // web search still works). Reads live state from the engine, which loads async, so it's null-safe here
+        // and repainted the moment the engine is ready.
+        brainDrop = new Label();
+        brainDrop.setCursor(Cursor.HAND);
+        brainDrop.setMinHeight(SEG_H); brainDrop.setPrefHeight(SEG_H);
+        brainDrop.setMinWidth(86);
+        javafx.scene.control.Tooltip.install(brainDrop, new javafx.scene.control.Tooltip(
             "Brain — AUTO uses the best cloud brains when they help; LOCAL stays fully on-device (private, offline-capable)."));
-        for (int i = 0; i < brainSegLabels.size(); i++) {
-            final boolean local = (i == 1);
-            brainSegLabels.get(i).setOnMouseClicked(e -> {
-                e.consume();
-                if (vyom == null) { log("brain: engine still starting…"); return; }
-                vyom.setBrain(local ? AiRouter.Brain.LOCAL : AiRouter.Brain.AUTO);
-                updateBrainSeg();
+        brainDrop.setOnMouseClicked(e -> {
+            e.consume();
+            if (vyom == null) { log("brain: engine still starting…"); return; }
+            int active = vyom.brain() == AiRouter.Brain.LOCAL ? 1 : 0;
+            openDropdown(brainDrop, new String[]{"AUTO", "LOCAL"}, active, idx -> {
+                vyom.setBrain(idx == 1 ? AiRouter.Brain.LOCAL : AiRouter.Brain.AUTO);
+                updateBrainDrop();
                 log("brain: " + vyom.brain());
             });
-        }
-        updateBrainSeg();   // defaults to AUTO until the engine is ready, then repainted
+        });
+        updateBrainDrop();   // defaults to AUTO until the engine is ready, then repainted
 
         // circular "?" help button - lives at the END of the input row (bottom-right of the
         // controls) so it never overlaps the WAKE button. Amber glass to match the theme.
@@ -616,11 +619,12 @@ public class VyomUI extends Application {
         // a task starts working. A click aborts the run NOW: Cancel.request fires the interrupt hooks (live
         // processes/waits torn down), TTS is cut, the typing freezes, and the HUD returns to idle. Red glass
         // so it reads as "halt", distinct from the amber controls. Esc also triggers it (wired on the cmd box).
-        stopFab = roundFab(ctrlH, fabR);
-        stopFab.setGraphic(stopGlyph(12));
-        String stopIdle = "-fx-background-radius:"+fabR+";-fx-border-radius:"+fabR+","+(fabR-1)+";-fx-cursor:hand;"
-            + "-fx-background-color: linear-gradient(to bottom, rgba(150,42,30,0.30) 0%, rgba(110,26,20,0.36) 100%);"
-            + "-fx-border-color: rgba(255,150,120,0.42), rgba(255,120,90,0.20);-fx-border-width:1,1;-fx-border-insets:0,1;";
+        final int stopR = 17;   // smaller than the row fabs — it lives INSIDE the text box, at the right edge
+        stopFab = roundFab(2 * stopR, stopR);
+        stopFab.setGraphic(stopGlyph(11));
+        String stopIdle = "-fx-background-radius:"+stopR+";-fx-border-radius:"+stopR+","+(stopR-1)+";-fx-cursor:hand;"
+            + "-fx-background-color: linear-gradient(to bottom, rgba(180,48,34,0.62) 0%, rgba(140,30,22,0.68) 100%);"
+            + "-fx-border-color: rgba(255,150,120,0.50), rgba(255,120,90,0.24);-fx-border-width:1,1;-fx-border-insets:0,1;";
         String stopHot = stopIdle.replace("0.30)", "0.48)").replace("0.36)", "0.54)");
         stopFab.setStyle(stopIdle);
         stopFab.setOnMouseEntered(e -> stopFab.setStyle(stopHot));
@@ -670,7 +674,7 @@ public class VyomUI extends Application {
             +" rgba(130,90,50,0.22) 0%,"
             +" rgba(90,58,30,0.26) 100%);"
             +"-fx-text-fill:"+INK+";-fx-font-family:"+MONO+";"
-            +"-fx-prompt-text-fill:#7a481a;-fx-background-radius:22;-fx-padding:10 16;"
+            +"-fx-prompt-text-fill:#7a481a;-fx-background-radius:22;-fx-padding:10 48 10 18;"
             +"-fx-border-color: rgba(255,232,200,0.24), rgba(255,220,180,0.12);"
             +"-fx-border-width:1, 1;-fx-border-insets:0, 1;-fx-border-radius:22, 21;");
         cmd.setOnAction(e -> {
@@ -715,16 +719,25 @@ public class VyomUI extends Application {
             if (wake != null && !txt.isEmpty()) { wake.setPaused(true); wake.disarm(); }
         });
 
-        // input row: kept deliberately clean — attach, the text box, SPEAK, STOP, help. The "how Vyom works"
-        // settings live in their own mode bar above, so nothing here has to compete for width or truncate.
-        HBox inputRow = new HBox(12, attachFab, cmd, mic, stopFab, helpFab);
+        // STOP lives INSIDE the text box, pinned to its right edge (like a modern chat composer): hidden while
+        // idle, it appears there the moment a task runs. The field reserves right padding so text never slides
+        // under it. A StackPane overlays the two; only the field drives the row's width.
+        StackPane cmdStack = new StackPane(cmd, stopFab);
+        cmdStack.setAlignment(Pos.CENTER_LEFT);
+        cmdStack.setMaxWidth(680); cmdStack.setPrefWidth(680); cmdStack.setMinWidth(220);
+        StackPane.setAlignment(stopFab, Pos.CENTER_RIGHT);
+        StackPane.setMargin(stopFab, new Insets(0, 7, 0, 0));
+
+        // input row: kept deliberately clean — attach, the text box (with STOP inside), SPEAK, help. The "how
+        // Vyom works" settings live in their own mode bar above, so nothing competes for width or truncates.
+        HBox inputRow = new HBox(12, attachFab, cmdStack, mic, helpFab);
         inputRow.setAlignment(Pos.CENTER);
-        HBox.setHgrow(cmd, Priority.NEVER);
+        HBox.setHgrow(cmdStack, Priority.NEVER);
 
         // mode bar: the persistent "how Vyom works" controls, grouped + captioned like a macOS toolbar —
         // segmented EFFORT and BRAIN (all options visible, tap to choose) plus the WAKE toggle. One tidy row.
-        HBox effortGroup = new HBox(9, modeCaption("EFFORT"), effortSeg); effortGroup.setAlignment(Pos.CENTER_LEFT);
-        HBox brainGroup  = new HBox(9, modeCaption("BRAIN"),  brainSeg);  brainGroup.setAlignment(Pos.CENTER_LEFT);
+        HBox effortGroup = new HBox(9, modeCaption("EFFORT"), effortDrop); effortGroup.setAlignment(Pos.CENTER_LEFT);
+        HBox brainGroup  = new HBox(9, modeCaption("BRAIN"),  brainDrop);  brainGroup.setAlignment(Pos.CENTER_LEFT);
         HBox modeBar = new HBox(26, effortGroup, brainGroup, wakeToggle);
         modeBar.setAlignment(Pos.CENTER);
         modeBar.setPadding(new Insets(2, 0, 2, 0));
@@ -774,6 +787,7 @@ public class VyomUI extends Application {
         leftTopBlock.setAlignment(Pos.CENTER_LEFT);
         leftRail = new VBox(14, leftTopBlock, orbColumn);
         leftRail.setAlignment(Pos.TOP_LEFT);
+        VBox.setMargin(orbColumn, new Insets(26, 0, 0, 0));   // drop the agent orbs clear of the IDLE/WORKING card
         leftRail.setPickOnBounds(false);
         leftRail.setMinHeight(0); orbColumn.setMinHeight(0);   // let the agent column clip, not force the window taller
         // clip the left rail to its own bounds so, on a short window, the lowest agent
@@ -1193,56 +1207,71 @@ public class VyomUI extends Application {
         return l;
     }
 
-    /** build an iOS-style segmented control: a rounded track holding one label per option. The labels are
-     *  returned in {@code into} so the caller can wire clicks and repaint the active segment. */
-    private HBox buildSegmented(java.util.List<Label> into, String[] opts){
-        HBox track = new HBox(2);
-        track.setAlignment(Pos.CENTER);
-        track.setMinHeight(30); track.setPrefHeight(30);
-        track.setPadding(new Insets(3));
-        track.setStyle("-fx-background-color: rgba(255,232,200,0.06);-fx-background-radius:11;"
-            + "-fx-border-color: rgba(255,232,200,0.14);-fx-border-radius:11;");
-        into.clear();
-        for (String o : opts){
-            Label seg = new Label(o);
-            seg.setCursor(Cursor.HAND);
-            seg.setAlignment(Pos.CENTER);
-            seg.setStyle(segStyle(false, null));
-            into.add(seg);
-            track.getChildren().add(seg);
-        }
-        return track;
-    }
-
-    /** the style for one segment: a solid accent "thumb" (dark text) when active, quiet amber text when not. */
-    private String segStyle(boolean active, String thumb){
-        // NOTE: weight stays constant across states — a bold active segment would be wider and make the row jiggle
-        // on every switch. Contrast (dark text on the amber/teal thumb) carries the active state instead.
-        return "-fx-font-size:11px;-fx-font-family:"+MONO+";-fx-padding:5 13;-fx-background-radius:8;-fx-cursor:hand;"
-            + (active ? "-fx-background-color:"+thumb+";-fx-text-fill:#241206;"
-                      : "-fx-text-fill:"+AMBER+";-fx-background-color:transparent;");
-    }
-
     private static final String THUMB_AMBER = "linear-gradient(to bottom, rgba(245,168,78,0.96), rgba(222,138,58,0.98))";
     private static final String THUMB_TEAL  = "linear-gradient(to bottom, rgba(96,206,182,0.94), rgba(60,176,150,0.98))";
 
-    /** highlight the active EFFORT segment (amber thumb). */
-    private void updateEffortSeg(){
-        if (effortSegLabels.isEmpty()) return;
-        int active = Vivek.effort().ordinal();   // QUICK,AUTO,DEEP,MAX matches the segment order
-        for (int i = 0; i < effortSegLabels.size(); i++)
-            effortSegLabels.get(i).setStyle(segStyle(i == active, THUMB_AMBER));
+    /** the resting style of a pop-up-button trigger: a rounded pill, value + a ⌄ caret. {@code accent} tints
+     *  the border/text (amber normally, teal for BRAIN·LOCAL). */
+    private String dropTriggerStyle(boolean teal){
+        String border = teal ? "rgba(110,215,190,0.55)" : "rgba(240,144,46,0.45)";
+        String txt    = teal ? "#a8ecdc" : BRIGHT;
+        String bg     = teal ? "rgba(24,58,52,0.34)" : "rgba(120,82,44,0.30)";
+        return "-fx-font-size:11px;-fx-font-family:"+MONO+";-fx-text-fill:"+txt+";"
+            + "-fx-padding:5 12;-fx-background-radius:11;-fx-border-radius:11;-fx-border-width:1;-fx-cursor:hand;"
+            + "-fx-background-color:"+bg+";-fx-border-color:"+border+";";
     }
 
-    /** highlight the active BRAIN segment: teal thumb for LOCAL (on-device), amber for AUTO. Null-safe until the
-     *  engine is ready. */
-    private void updateBrainSeg(){
-        if (brainSegLabels.isEmpty()) return;
+    /** repaint the EFFORT trigger with the current level. */
+    private void updateEffortDrop(){
+        if (effortDrop == null) return;
+        effortDrop.setText(Vivek.effort().label() + "   ⌄");
+        effortDrop.setStyle(dropTriggerStyle(false));
+    }
+
+    /** repaint the BRAIN trigger; teal when pinned LOCAL. Null-safe until the engine is ready. */
+    private void updateBrainDrop(){
+        if (brainDrop == null) return;
         boolean local = (vyom != null) && vyom.brain() == AiRouter.Brain.LOCAL;
-        int active = local ? 1 : 0;
-        String thumb = local ? THUMB_TEAL : THUMB_AMBER;
-        for (int i = 0; i < brainSegLabels.size(); i++)
-            brainSegLabels.get(i).setStyle(segStyle(i == active, thumb));
+        brainDrop.setText((local ? "LOCAL" : "AUTO") + "   ⌄");
+        brainDrop.setStyle(dropTriggerStyle(local));
+    }
+
+    /** open a themed pop-up list anchored to {@code trigger}: one row per option, the active one on a thumb,
+     *  hover-highlighted; picking a row fires {@code onPick}. Opens UPWARD (the bar sits at the window bottom).
+     *  Auto-hides on click-away. */
+    private void openDropdown(Label trigger, String[] opts, int active, java.util.function.IntConsumer onPick){
+        javafx.stage.Popup pop = new javafx.stage.Popup();
+        pop.setAutoHide(true);
+        VBox menu = new VBox(2);
+        menu.setPadding(new Insets(6));
+        menu.setStyle("-fx-background-color: rgba(28,19,11,0.98);-fx-background-radius:12;"
+            + "-fx-border-color: rgba(240,144,46,0.35);-fx-border-radius:12;-fx-border-width:1;");
+        menu.setEffect(new javafx.scene.effect.DropShadow(18, 0, 6, Color.web("#000", 0.5)));
+        double w = Math.max(96, trigger.getWidth());
+        for (int i = 0; i < opts.length; i++){
+            final int idx = i;
+            boolean sel = (i == active);
+            Label row = new Label(opts[i]);
+            row.setCursor(Cursor.HAND);
+            row.setMinWidth(w); row.setPrefWidth(w);
+            row.setAlignment(Pos.CENTER_LEFT);
+            String base = "-fx-font-size:12px;-fx-font-family:"+MONO+";-fx-padding:7 14;-fx-background-radius:8;-fx-cursor:hand;";
+            String idle = base + (sel
+                ? "-fx-background-color:"+THUMB_AMBER+";-fx-text-fill:#241206;"
+                : "-fx-text-fill:"+INK+";-fx-background-color:transparent;");
+            String hot = base + (sel
+                ? "-fx-background-color:"+THUMB_AMBER+";-fx-text-fill:#241206;"
+                : "-fx-text-fill:"+BRIGHT+";-fx-background-color: rgba(240,144,46,0.16);");
+            row.setStyle(idle);
+            row.setOnMouseEntered(ev -> row.setStyle(hot));
+            row.setOnMouseExited(ev -> row.setStyle(idle));
+            row.setOnMouseClicked(ev -> { ev.consume(); pop.hide(); onPick.accept(idx); });
+            menu.getChildren().add(row);
+        }
+        // position: open upward, left-aligned with the trigger (estimate height so it clears the bar)
+        javafx.geometry.Bounds b = trigger.localToScreen(trigger.getBoundsInLocal());
+        double estH = opts.length * 34 + 14;
+        pop.show(trigger, b.getMinX() - 6, b.getMinY() - estH - 6);
     }
 
     private void toggleVoice(){
