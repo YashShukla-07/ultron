@@ -10,17 +10,14 @@ import java.util.ServiceLoader;
 
 public class PluginLoader {
 
+    /** No-code plugins (shell + http) that are ENABLED — built from the on-disk {@link PluginStore}. Disabled
+     *  specs are kept on disk (so the manager can re-enable them) but are not registered as live tools. */
     public static List<PluginTool> load(Backends backends) {
         List<PluginTool> tools = new ArrayList<>();
-        Path file = Paths.get(AppDirs.workspace(), "plugins.txt");
-        if (!Files.exists(file)) return tools;
-        try {
-            for (String line : Files.readAllLines(file)) {
-                PluginTool t = PluginTool.parse(line, backends);
-                if (t != null) tools.add(t);
-            }
-        } catch (Exception e) {
-            System.out.println("  plugin load failed: " + e.getMessage());
+        for (PluginSpec s : PluginStore.load()) {
+            if (!s.enabled) continue;
+            if (s.validate() != null) continue;   // skip a malformed line rather than abort the rest
+            tools.add(new PluginTool(s, backends));
         }
         return tools;
     }

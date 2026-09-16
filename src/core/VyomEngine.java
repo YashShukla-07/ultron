@@ -306,6 +306,71 @@ public class VyomEngine {
         }
     }
 
+    // ---- no-code plugins (shell + http): the in-app manager, live with no restart ----
+
+    /** Every no-code plugin on disk (enabled AND disabled), for the Plugins manager to render + edit. */
+    public synchronized java.util.List<PluginSpec> pluginSpecs(){ return PluginStore.load(); }
+
+    /** The live no-code plugin named {@code n}, or null — used to pre-fill the Edit form. */
+    public synchronized PluginSpec pluginSpec(String n){
+        for (PluginSpec s : PluginStore.load()) if (s.name.equals(n)) return s;
+        return null;
+    }
+
+    /**
+     * Create or replace a no-code plugin: validate it, persist it, and update the LIVE registry (register when
+     * enabled, unregister when not) so the change takes effect with no rebuild. A no-code plugin may only replace
+     * one of its own kind — it can never shadow a built-in, jar, or self-authored tool. Returns null on success,
+     * else a short human reason it was refused.
+     */
+    public synchronized String savePlugin(PluginSpec spec){
+        if (spec == null) return "no plugin given";
+        String bad = spec.validate();
+        if (bad != null) return bad;
+        Tool existing = registry.get(spec.name);
+        if (existing != null && !(existing instanceof PluginTool))
+            return "the name '" + spec.name + "' is already used by a built-in tool";
+        java.util.List<PluginSpec> specs = PluginStore.load();
+        specs.removeIf(s -> s.name.equals(spec.name));
+        specs.add(spec);
+        PluginStore.save(specs);
+        rewire(spec.name, spec.enabled ? spec : null);
+        return null;
+    }
+
+    /** Delete a no-code plugin from disk and the live registry. Refuses anything that isn't a no-code plugin. */
+    public synchronized String removePlugin(String name){
+        Tool existing = registry.get(name);
+        if (existing != null && !(existing instanceof PluginTool)) return "'" + name + "' is not a no-code plugin";
+        java.util.List<PluginSpec> specs = PluginStore.load();
+        if (!specs.removeIf(s -> s.name.equals(name))) return "no plugin named '" + name + "'";
+        PluginStore.save(specs);
+        rewire(name, null);
+        return null;
+    }
+
+    /** Turn a no-code plugin on or off: persisted, and registered/unregistered live. Returns null on success. */
+    public synchronized String setPluginEnabled(String name, boolean on){
+        java.util.List<PluginSpec> specs = PluginStore.load();
+        PluginSpec updated = null;
+        for (int i = 0; i < specs.size(); i++)
+            if (specs.get(i).name.equals(name)) { updated = specs.get(i).withEnabled(on); specs.set(i, updated); break; }
+        if (updated == null) return "no plugin named '" + name + "'";
+        PluginStore.save(specs);
+        rewire(name, on ? updated : null);
+        return null;
+    }
+
+    /** Drop {@code name} from the live registry + HUD list, then re-register it when {@code spec} is non-null. */
+    private void rewire(String name, PluginSpec spec){
+        registry.unregister(name);
+        core.pluginNames.removeIf(n -> n.equals(name));
+        if (spec != null) {
+            registry.register(new PluginTool(spec, core.backends));
+            core.pluginNames.add(name);
+        }
+    }
+
     /** Start a fresh session: wipe the running conversation context so the next turn has no carry-over. */
     public void newSession(){ conversation.clear(); Sankalp.I.clear(); }
 

@@ -4627,32 +4627,47 @@ public class VyomUI extends Application {
         return o.toString();
     }
 
-    /** PLUGINS panel: cards for every plugin loaded this run (self-authored, script, jar). */
+    /** PLUGINS panel: the no-code manager (add/edit/remove/enable-disable shell + http plugins) plus the
+     *  read-only list of native jar and self-authored tools loaded this run. */
     private void showPlugins(){
         VBox body = new VBox(6);
+        java.util.List<PluginSpec> specs = (vyom != null) ? vyom.pluginSpecs() : java.util.List.of();
         java.util.List<String> pl = (vyom != null) ? vyom.plugins() : java.util.List.of();
-        // look up each plugin's live Tool for its description + risk
+        java.util.List<String> ext = new java.util.ArrayList<>();   // jar + self only (no-code come from specs)
+        for (String p : pl) if (p.startsWith("jar:") || p.startsWith("self:")) ext.add(p);
+
         java.util.Map<String, Tool> byName = new java.util.HashMap<>();
         if (vyom != null) for (Tool t : vyom.tools()) byName.put(t.name(), t);
 
-        body.getChildren().add(helpSectionTitle("PLUGINS  (" + pl.size() + " loaded)"));
+        int total = specs.size() + ext.size();
+        body.getChildren().add(helpSectionTitle("PLUGINS  (" + total + ")"));
 
-        // Add-plugin control: load a plugin jar of your own into Vyom right now, no rebuild. Directly answers
-        // "I can't add plugins of my own." Sits at the top of the panel so it's the first thing you see.
+        // Action row: author a no-code plugin (shell/http, no rebuild), or drop in a native jar.
+        Label newBtn = miniPill("＋  New plugin");
+        javafx.scene.control.Tooltip.install(newBtn, new javafx.scene.control.Tooltip(
+            "Create a no-code tool — a Shell command or an HTTP request. No Java, no rebuild."));
+        newBtn.setOnMouseClicked(ev -> { ev.consume(); pluginForm(null); });
         Label addBtn = miniPill("＋  Add plugin (.jar)");
         javafx.scene.control.Tooltip.install(addBtn, new javafx.scene.control.Tooltip(
             "Load a plugin jar (with its own Tools) into Vyom now — no rebuild.\n"
             + "It runs in-process with Vyom's privileges, so only add jars you trust."));
         addBtn.setOnMouseClicked(ev -> { ev.consume(); addPluginFlow(); });
-        HBox addRow = new HBox(addBtn); addRow.setAlignment(Pos.CENTER_LEFT);
+        HBox addRow = new HBox(8, newBtn, addBtn); addRow.setAlignment(Pos.CENTER_LEFT);
         addRow.setPadding(new Insets(0, 0, 4, 0));
         body.getChildren().add(addRow);
 
-        if (pl.isEmpty()){
-            body.getChildren().add(helpLine("No plugins loaded yet. Drop a plugin in the plugins folder, or just ask Vyom to make a tool for itself — e.g. \"make yourself a tool that…\" (tool.create)."));
-            body.getChildren().add(helpLine("Self-authored tools you create appear here, tagged SELF."));
+        if (total == 0){
+            body.getChildren().add(helpLine("No plugins yet. Make a no-code Shell/HTTP tool with ＋ New plugin, drop a "
+                + ".jar, or just ask Vyom to make a tool for itself — e.g. \"make yourself a tool that…\" (tool.create)."));
         }
-        for (String p : pl){
+
+        // --- no-code plugins: editable cards ---
+        if (!specs.isEmpty()) body.getChildren().add(helpSubhead("No-code  ·  shell + http"));
+        for (PluginSpec s : specs) body.getChildren().add(pluginCard(s));
+
+        // --- native jar + self-authored: read-only ---
+        if (!ext.isEmpty()) body.getChildren().add(helpSubhead("Native & self-authored"));
+        for (String p : ext){
             String kind = "PLUGIN", glyph = "🧩", nm = p, chipColor = AMBER;
             if (p.startsWith("self:")) { kind = "SELF"; glyph = "🛠"; nm = p.substring(5); chipColor = OKGRN; }
             else if (p.startsWith("jar:")) { kind = "JAR"; glyph = "📦"; nm = p.substring(4); chipColor = BRIGHT; }
@@ -4675,15 +4690,61 @@ public class VyomUI extends Application {
             card.getChildren().add(mid);
             if (t != null){
                 card.getChildren().add(spacer());
-                String rc = t.risk() == Tool.Risk.SAFE ? OKGRN : t.risk() == Tool.Risk.WRITE ? AMBER : OFFRED;
-                Circle dot = new Circle(4); dot.setFill(Color.web(rc)); dot.setEffect(glow(6, 0.7));
-                VBox dotBox = new VBox(dot); dotBox.setAlignment(Pos.CENTER);
-                javafx.scene.control.Tooltip.install(dotBox, new javafx.scene.control.Tooltip(t.risk().toString().toLowerCase()));
-                card.getChildren().add(dotBox);
+                card.getChildren().add(riskDot(t.risk()));
             }
             body.getChildren().add(card);
         }
-        openPanel("VYOM · PLUGINS", pl.size() + " plugin" + (pl.size() == 1 ? "" : "s") + " loaded · Esc to close", body);
+        openPanel("VYOM · PLUGINS", total + " plugin" + (total == 1 ? "" : "s") + " · Esc to close", body);
+    }
+
+    /** A risk indicator dot (green=safe, amber=write, red=dangerous) with a tooltip. */
+    private VBox riskDot(Tool.Risk r){
+        String rc = r == Tool.Risk.SAFE ? OKGRN : r == Tool.Risk.WRITE ? AMBER : OFFRED;
+        Circle dot = new Circle(4); dot.setFill(Color.web(rc)); dot.setEffect(glow(6, 0.7));
+        VBox box = new VBox(dot); box.setAlignment(Pos.CENTER);
+        javafx.scene.control.Tooltip.install(box, new javafx.scene.control.Tooltip(r.toString().toLowerCase()));
+        return box;
+    }
+
+    /** One editable card for a no-code plugin: name + kind + description, a risk dot, and On/Off · Edit · Remove. */
+    private HBox pluginCard(PluginSpec s){
+        boolean http = s.kind == PluginSpec.Kind.HTTP;
+        Label name = new Label(s.name);
+        name.setStyle("-fx-font-size:12px;-fx-font-family:"+MONO+";-fx-text-fill:"+BRIGHT+";-fx-font-weight:bold;"
+            + (s.enabled ? "" : "-fx-opacity:0.55;"));
+        HBox titleRow = new HBox(8, name, panelChip(http ? "HTTP" : "SHELL", http ? BRIGHT : AMBER));
+        if (!s.enabled) titleRow.getChildren().add(panelChip("OFF", DIM));
+        titleRow.setAlignment(Pos.CENTER_LEFT);
+
+        String desc = !s.description.isBlank() ? s.description : (http ? s.method + " " + s.url : s.cmd);
+        Label d = new Label(desc);
+        d.setWrapText(true); d.setMaxWidth(250);
+        d.setStyle("-fx-font-size:9.5px;-fx-font-family:"+MONO+";-fx-text-fill:"+INK+";-fx-opacity:0.85;");
+        VBox mid = new VBox(2, titleRow, d);
+        HBox.setHgrow(mid, Priority.ALWAYS);
+
+        Label toggle = miniPill(s.enabled ? "On" : "Off");
+        javafx.scene.control.Tooltip.install(toggle, new javafx.scene.control.Tooltip(s.enabled ? "enabled — click to turn off" : "disabled — click to turn on"));
+        toggle.setOnMouseClicked(e -> { e.consume();
+            String err = vyom.setPluginEnabled(s.name, !s.enabled);
+            if (err != null) log("plugin: " + err);
+            showPlugins();
+        });
+        Label edit = miniPill("Edit");
+        edit.setOnMouseClicked(e -> { e.consume(); pluginForm(s); });
+        Label del = miniPill("Remove");
+        final boolean[] armed = { false };
+        del.setOnMouseClicked(e -> { e.consume();
+            if (!armed[0]) { armed[0] = true; del.setText("Confirm?"); return; }
+            String err = vyom.removePlugin(s.name);
+            if (err != null) log("plugin: " + err);
+            showPlugins();
+        });
+        HBox ctl = new HBox(6, toggle, edit, del); ctl.setAlignment(Pos.CENTER_RIGHT);
+
+        HBox card = glassRow(false);
+        card.getChildren().addAll(panelBadge(http ? "🌐" : "⚡"), mid, spacer(), riskDot(s.risk), ctl);
+        return card;
     }
 
     /** Add-plugin flow: pick a .jar in a native chooser, install + hot-load it, then refresh the panel so the
@@ -4698,6 +4759,150 @@ public class VyomUI extends Application {
         String result = vyom.installPlugin(jar);
         log("plugin: " + result);
         showPlugins();   // rebuild + re-mount the panel so an added tool appears at once
+    }
+
+    /**
+     * The no-code plugin authoring form (New or Edit). A type toggle (SHELL/HTTP) swaps the relevant fields;
+     * {@code {arg}} placeholders in the command / url / headers / body are surfaced live as the tool's arguments;
+     * risk gates every later use. Saving persists to disk and updates the live registry with no rebuild.
+     */
+    private void pluginForm(PluginSpec existing){
+        if (vyom == null){ log("plugin: engine not ready yet"); return; }
+        boolean editing = existing != null;
+
+        final String[] type   = { editing && existing.kind == PluginSpec.Kind.HTTP ? "HTTP" : "SHELL" };
+        final String[] method = { editing ? existing.method : "GET" };
+        final String[] risk   = { editing ? existing.risk.toString() : "WRITE" };
+
+        TextField nameF = pluginField("weather.now", editing ? existing.name : "");
+        if (editing) { nameF.setEditable(false); nameF.setStyle(nameF.getStyle() + "-fx-opacity:0.6;"); }
+        TextField descF = pluginField("what it does (shown on hover in the tool list)", editing ? existing.description : "");
+        TextField cmdF  = pluginField("shell command with {arg} holes — e.g. ping -c 3 {host}",
+                              editing && existing.kind == PluginSpec.Kind.SHELL ? existing.cmd : "");
+        TextField urlF  = pluginField("https://api.example.com/{arg}",
+                              editing && existing.kind == PluginSpec.Kind.HTTP ? existing.url : "");
+        TextField hdrF  = pluginField("headers, optional — 'K: V; K2: V2'",
+                              editing && existing.kind == PluginSpec.Kind.HTTP ? existing.headers : "");
+        TextArea  bodyF = new TextArea(editing && existing.kind == PluginSpec.Kind.HTTP ? existing.body : "");
+        bodyF.setPromptText("request body, optional ({arg} allowed)");
+        bodyF.setPrefRowCount(3); bodyF.setWrapText(true);
+        bodyF.setStyle("-fx-control-inner-background:#140a04;-fx-background-color:#140a04;-fx-text-fill:"+BRIGHT+";"
+                     + "-fx-font-family:"+MONO+";-fx-font-size:11px;-fx-border-color:"+STROKE+";-fx-border-radius:8;-fx-background-radius:8;");
+
+        Label argHint = mono("", 9.5, DIM);
+        Label err = mono("", 10, OFFRED); err.setWrapText(true); err.setManaged(false); err.setVisible(false);
+
+        Runnable recompute = () -> {
+            PluginSpec draft = buildDraft(type[0], nameF.getText(), risk[0], method[0], descF, cmdF, urlF, hdrF, bodyF);
+            var as = draft.args();
+            argHint.setText(as.isEmpty() ? "no {arg} placeholders yet — this tool takes no arguments"
+                                         : "arguments: " + String.join(", ", as));
+        };
+        cmdF.textProperty().addListener((o,a,b) -> recompute.run());
+        urlF.textProperty().addListener((o,a,b) -> recompute.run());
+        hdrF.textProperty().addListener((o,a,b) -> recompute.run());
+        bodyF.textProperty().addListener((o,a,b) -> recompute.run());
+
+        VBox shellBox = new VBox(6, fieldLabel("Command"), cmdF);
+        HBox methodRow = segSelect(new String[]{"GET","POST","PUT","PATCH","DELETE"}, method, recompute);
+        VBox httpBox = new VBox(6, fieldLabel("Method"), methodRow, fieldLabel("URL"), urlF,
+                                   fieldLabel("Headers"), hdrF, fieldLabel("Body"), bodyF);
+        shellBox.managedProperty().bind(shellBox.visibleProperty());
+        httpBox.managedProperty().bind(httpBox.visibleProperty());
+        Runnable applyType = () -> {
+            boolean http = "HTTP".equals(type[0]);
+            shellBox.setVisible(!http); httpBox.setVisible(http);
+            recompute.run();
+        };
+
+        HBox typeRow = segSelect(new String[]{"SHELL","HTTP"}, type, applyType);
+        HBox riskRow = segSelect(new String[]{"SAFE","WRITE","DANGEROUS"}, risk, null);
+
+        Label save = miniPill(editing ? "Save changes" : "Create plugin");
+        save.setOnMouseClicked(e -> { e.consume();
+            PluginSpec spec = buildDraft(type[0], nameF.getText(), risk[0], method[0], descF, cmdF, urlF, hdrF, bodyF)
+                                  .withEnabled(!editing || existing.enabled);
+            String problem = vyom.savePlugin(spec);
+            if (problem != null){ err.setText("✕ " + problem); err.setManaged(true); err.setVisible(true); return; }
+            log("plugin: saved '" + spec.name + "'");
+            showPlugins();
+        });
+        Label cancel = miniPill("Cancel");
+        cancel.setOnMouseClicked(e -> { e.consume(); showPlugins(); });
+        HBox btns = new HBox(8, save, cancel); btns.setAlignment(Pos.CENTER_LEFT); btns.setPadding(new Insets(8,0,0,0));
+
+        Label title = new Label(editing ? "Edit plugin · " + existing.name : "New plugin");
+        title.setStyle("-fx-font-size:14px;-fx-font-family:"+MONO+";-fx-text-fill:"+BRIGHT+";-fx-font-weight:bold;");
+        Label sub = mono("no-code · shell or http · live, no rebuild", 9, DIM);
+        Label close = mono("✕", 14, BRIGHT); close.setCursor(Cursor.HAND);
+        close.setOnMouseClicked(e -> { e.consume(); showPlugins(); });
+        HBox head = new HBox(10, new VBox(1, title, sub), spacer(), close); head.setAlignment(Pos.CENTER_LEFT);
+
+        VBox form = new VBox(7,
+            fieldLabel("Type"), typeRow,
+            fieldLabel("Name  (lowercase id, e.g. weather.now)"), nameF,
+            fieldLabel("Description"), descF,
+            fieldLabel("Risk — gates every use"), riskRow,
+            shellBox, httpBox,
+            argHint, err, btns);
+
+        ScrollPane sp = transparentScroll(form);
+        sp.setPrefViewportHeight(440); sp.setMaxHeight(470);
+        VBox content = new VBox(12, head, sp);
+        applyType.run();     // initial field visibility
+        recompute.run();
+        mountPanel(content, 540);
+    }
+
+    /** Build a spec straight from the form fields (no validation — savePlugin validates). Name is lowercased. */
+    private PluginSpec buildDraft(String type, String name, String risk, String method,
+                                  TextField descF, TextField cmdF, TextField urlF, TextField hdrF, TextArea bodyF){
+        Tool.Risk r; try { r = Tool.Risk.valueOf(risk); } catch (Exception e) { r = Tool.Risk.WRITE; }
+        String nm = name == null ? "" : name.strip().toLowerCase();
+        if ("HTTP".equals(type))
+            return PluginSpec.http(nm, r, true, descF.getText(), method, urlF.getText(), hdrF.getText(), bodyF.getText());
+        return PluginSpec.shell(nm, r, true, descF.getText(), cmdF.getText());
+    }
+
+    /** A small dim caption above a form field. */
+    private Label fieldLabel(String t){
+        Label l = new Label(t);
+        l.setStyle("-fx-font-size:9px;-fx-font-family:"+MONO+";-fx-text-fill:"+DIM+";-fx-padding:2 0 0 0;");
+        return l;
+    }
+
+    /** A themed single-line text field for the plugin form. */
+    private TextField pluginField(String prompt, String value){
+        TextField f = new TextField(value == null ? "" : value);
+        f.setPromptText(prompt);
+        f.setStyle("-fx-control-inner-background:#140a04;-fx-background-color:#140a04;-fx-text-fill:"+BRIGHT+";"
+                 + "-fx-font-family:"+MONO+";-fx-font-size:11px;-fx-border-color:"+STROKE+";-fx-border-radius:8;"
+                 + "-fx-background-radius:8;-fx-padding:6 9;");
+        return f;
+    }
+
+    /** A segmented pill selector. Writes the chosen option into {@code sel[0]} and runs {@code onChange} (if any). */
+    private HBox segSelect(String[] opts, String[] sel, Runnable onChange){
+        HBox row = new HBox(6); row.setAlignment(Pos.CENTER_LEFT);
+        java.util.List<Label> labels = new java.util.ArrayList<>();
+        for (String o : opts){
+            Label l = new Label(o);
+            l.setStyle(segStyle(o.equals(sel[0])));
+            l.setOnMouseClicked(e -> { e.consume();
+                sel[0] = o;
+                for (Label x : labels) x.setStyle(segStyle(x.getText().equals(o)));
+                if (onChange != null) onChange.run();
+            });
+            labels.add(l);
+            row.getChildren().add(l);
+        }
+        return row;
+    }
+    private String segStyle(boolean on){
+        return "-fx-font-size:10px;-fx-font-family:"+MONO+";-fx-padding:4 12;-fx-background-radius:10;-fx-border-radius:10;"
+             + "-fx-border-width:1;-fx-cursor:hand;"
+             + (on ? "-fx-text-fill:#12100c;-fx-background-color:"+AMBER+";-fx-border-color:"+AMBER+";-fx-font-weight:bold;"
+                   : "-fx-text-fill:"+INK+";-fx-background-color:rgba(240,144,46,0.06);-fx-border-color:"+STROKE+";");
     }
 
     /** COMMANDS section: curated groups of the key voice/text commands Vyom understands. */

@@ -86,6 +86,7 @@ public class Tests {
         hetu_tracesLeadUp();
         toolVocab_registeredToolsAreParseable();
         directSteps_exactSyntaxOnly();
+        plugins_noCodeSpecStoreAndTool();
         selfTool_safety();
         appdirs_atomicWrite();
         fileaccess_rootsAndPlannerHint();
@@ -821,6 +822,55 @@ public class Tests {
         cp.add("and the budget?", "The mission budget is in appendix C.");
         check("conv: compacted summary returns in later flow", cp.flowContext().contains("Earlier in this session"));
         check("conv: compact on empty is a no-op message", new Conversation().compact().contains("Nothing to compact"));
+    }
+
+    // ---- no-code plugins: spec + store (parse/serialize) + tool wiring ----
+    private static void plugins_noCodeSpecStoreAndTool() {
+        // arg extraction: {arg} holes across the templated fields, in order, de-duplicated
+        PluginSpec sh = PluginSpec.shell("ping.host", Tool.Risk.SAFE, true, "ping a host", "ping -c 3 {host}");
+        check("plugin: shell args from template", sh.args().equals(java.util.List.of("host")));
+        PluginSpec ht = PluginSpec.http("wx.now", Tool.Risk.SAFE, true, "weather", "GET",
+                "https://api.x/{city}?u={unit}", "X-Key: {city}", "{note}");
+        check("plugin: http args span url+headers+body, deduped & ordered",
+                ht.args().equals(java.util.List.of("city", "unit", "note")));
+
+        // validation
+        check("plugin: valid name ok", sh.validate() == null);
+        check("plugin: bad name refused", PluginSpec.shell("Bad Name", Tool.Risk.SAFE, true, "", "ls").validate() != null);
+        check("plugin: shell needs a command", PluginSpec.shell("x.y", Tool.Risk.SAFE, true, "", "").validate() != null);
+        check("plugin: http needs a url", PluginSpec.http("x.y", Tool.Risk.SAFE, true, "", "GET", "", "", "").validate() != null);
+        check("plugin: http url must be http(s)", PluginSpec.http("x.y", Tool.Risk.SAFE, true, "", "GET", "ftp://a/b", "", "").validate() != null);
+
+        // store round-trip: serialize -> parse preserves everything (kind, risk, enabled, fields)
+        PluginSpec off = PluginSpec.http("post.it", Tool.Risk.WRITE, false, "send a note", "POST",
+                "https://api.x/notes", "Authorization: Bearer k", "{text}");
+        String text = PluginStore.serialize(java.util.List.of(sh, off));
+        java.util.List<PluginSpec> back = PluginStore.parse(text);
+        check("plugin: store round-trips count", back.size() == 2);
+        PluginSpec r0 = back.get(0), r1 = back.get(1);
+        check("plugin: round-trip shell fields",
+                r0.kind == PluginSpec.Kind.SHELL && r0.name.equals("ping.host") && r0.cmd.equals("ping -c 3 {host}")
+                        && r0.risk == Tool.Risk.SAFE && r0.enabled);
+        check("plugin: round-trip http fields + disabled",
+                r1.kind == PluginSpec.Kind.HTTP && r1.name.equals("post.it") && r1.method.equals("POST")
+                        && r1.url.equals("https://api.x/notes") && r1.headers.contains("Authorization")
+                        && r1.body.equals("{text}") && r1.risk == Tool.Risk.WRITE && !r1.enabled);
+
+        // backward-compat: the legacy one-line shell format still loads
+        java.util.List<PluginSpec> legacy = PluginStore.parse("disk.free | SAFE | Show free disk space | df -h /");
+        check("plugin: legacy single-line format parses to a shell spec",
+                legacy.size() == 1 && legacy.get(0).kind == PluginSpec.Kind.SHELL
+                        && legacy.get(0).name.equals("disk.free") && legacy.get(0).enabled);
+
+        // withEnabled toggles without disturbing anything else
+        check("plugin: withEnabled flips only the flag",
+                !sh.withEnabled(false).enabled && sh.withEnabled(false).cmd.equals(sh.cmd));
+
+        // tool wiring: a shell plugin reports its args and fails cleanly when one is missing (before touching a backend)
+        PluginTool tool = new PluginTool(sh, new Backends());
+        check("plugin: tool exposes template args", tool.argNames().equals(java.util.List.of("host")));
+        ToolResult miss = tool.run(java.util.Map.of());
+        check("plugin: tool fails on missing arg", !miss.ok() && miss.error().contains("host"));
     }
 
     // ---- EditTool pure core ----
