@@ -35,6 +35,8 @@ public class VyomEngine {
     private final AiPlanner planner;
     private final PlanCache planCache;
     private final Sampark sampark = new Sampark();   // conversational messaging: default-WhatsApp, pick, reply
+    private Doot doot;                                // background messaging agent (Telegram receive), if configured
+    private volatile java.util.function.BiConsumer<String,String> messageSink;   // inbound -> UI (set by the HUD)
 
     private Listener listener;
     public void setListener(Listener l) { this.listener = l; }
@@ -51,6 +53,7 @@ public class VyomEngine {
     public void shutdown() {
         try { core.mastak.stop(); } catch (Throwable ignore) {}
         try { Jagat.I.stop(); } catch (Throwable ignore) {}   // stop the world-state sampler
+        try { if (doot != null) doot.stop(); } catch (Throwable ignore) {}   // stop the messaging agent
     }
 
     /** Barge-in: keep LLM memory aligned with what actually played. */
@@ -180,8 +183,20 @@ public class VyomEngine {
         engine.setRecovery((failed, error, resultsSoFar, idx) ->
             planner.recoverStep(activeGoal, failed.tool(), failed.args(), error));
 
+        // Doot: the background messaging agent. Polls inbound channels (Telegram today) and, on a new message,
+        // notifies the user + points Sampark's "reply" at that chat. Starts only when a channel is configured.
+        doot = new Doot(sampark, (from, text) -> {
+            java.util.function.BiConsumer<String,String> sink = messageSink;
+            if (sink != null) sink.accept(from, text);
+        });
+        doot.start();
+        if (doot.active()) status("messaging agent listening (Telegram)");
+
         status("vyom ready - " + registry.all().size() + " tools");
     }
+
+    /** The HUD wires this to receive inbound messages the Doot agent picks up (transcript line + macOS banner). */
+    public void onMessageReceived(java.util.function.BiConsumer<String,String> sink){ this.messageSink = sink; }
 
     private volatile String activeGoal = "";   // the goal currently running (for the recovery hook)
 
@@ -307,7 +322,7 @@ public class VyomEngine {
                 String name = r[0], text = r[1] == null ? "" : r[1].strip();
                 if (text.isEmpty()) return "Reply with what? — e.g. \"reply I'll be there\".";
                 if (name != null) return sendByName(name, text, true);
-                if (sampark.hasLast()) return sendWhatsApp(sampark.lastName(), sampark.lastHandle(), text);
+                if (sampark.hasLast()) return replyToLast(text);
                 return "Reply to whom? I don't have a recent conversation yet — try \"send <name> <message>\".";
             }
         }
@@ -355,6 +370,21 @@ public class VyomEngine {
         String out = runGatedStep(step, "msg");
         sampark.remember(name, phone, "whatsapp");   // so a later "reply …" continues this thread
         return out;
+    }
+
+    /** Send on Telegram to a resolved chat id (used to reply to whoever the Doot agent last heard from), gated. */
+    private String sendTelegram(String name, String chatId, String text){
+        Step step = new Step("telegram", java.util.Map.of("op", "send", "to", chatId, "text", text));
+        String out = runGatedStep(step, "msg");
+        sampark.remember(name, chatId, "telegram");
+        return out;
+    }
+
+    /** "reply …" routes back to whoever you were last talking to, on THAT channel (Telegram or WhatsApp). */
+    private String replyToLast(String text){
+        return "telegram".equals(sampark.lastPlatform())
+                ? sendTelegram(sampark.lastName(), sampark.lastHandle(), text)
+                : sendWhatsApp(sampark.lastName(), sampark.lastHandle(), text);
     }
 
     /** Run one step through the SAME gated machinery as a normal turn (a WRITE tool still hits the Gate). */

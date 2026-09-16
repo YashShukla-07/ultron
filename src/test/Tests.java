@@ -88,6 +88,7 @@ public class Tests {
         directSteps_exactSyntaxOnly();
         plugins_noCodeSpecStoreAndTool();
         sampark_messagingParsers();
+        telegram_parseUpdates();
         selfTool_safety();
         appdirs_atomicWrite();
         fileaccess_rootsAndPlannerHint();
@@ -934,6 +935,31 @@ public class Tests {
         check("sampark: cleared", !s.hasPending());
         s.remember("Paaa Verma", "+912", "whatsapp");
         check("sampark: remembers last recipient", s.hasLast() && s.lastHandle().equals("+912"));
+    }
+
+    // ---- Telegram: inbound getUpdates parsing (the receive half of the Doot messaging agent) ----
+    private static void telegram_parseUpdates() {
+        String ok = "{\"ok\":true,\"result\":[{\"update_id\":100,\"message\":{\"message_id\":5,"
+                  + "\"from\":{\"id\":42,\"first_name\":\"Paaa\"},\"chat\":{\"id\":42,\"type\":\"private\"},"
+                  + "\"text\":\"hey vyom\"}}]}";
+        java.util.List<Telegram.Update> us = Telegram.parseUpdates(ok);
+        check("telegram: one message parsed", us.size() == 1);
+        Telegram.Update u = us.get(0);
+        check("telegram: fields extracted", u.updateId() == 100 && u.chatId().equals("42")
+                && u.from().equals("Paaa") && u.text().equals("hey vyom"));
+        check("telegram: next offset is updateId+1", u.updateId() + 1 == 101);
+
+        // edited messages count; non-text updates (e.g. a photo, or a 'my_chat_member' event) are ignored
+        String mixed = "{\"ok\":true,\"result\":["
+                + "{\"update_id\":7,\"edited_message\":{\"chat\":{\"id\":9},\"text\":\"fixed typo\"}},"
+                + "{\"update_id\":8,\"message\":{\"chat\":{\"id\":9},\"photo\":[{\"file_id\":\"x\"}]}}]}";
+        java.util.List<Telegram.Update> mx = Telegram.parseUpdates(mixed);
+        check("telegram: edited text parsed, non-text skipped", mx.size() == 1 && mx.get(0).text().equals("fixed typo"));
+
+        check("telegram: ok:false -> empty", Telegram.parseUpdates("{\"ok\":false,\"error_code\":401}").isEmpty());
+        check("telegram: garbage -> empty, no throw", Telegram.parseUpdates("not json {{").isEmpty());
+        check("telegram: null -> empty", Telegram.parseUpdates(null).isEmpty());
+        check("telegram: unsent-config send fails clearly", Telegram.send("", "hi") != null);
     }
 
     // ---- EditTool pure core ----

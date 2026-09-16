@@ -266,6 +266,12 @@ public class VyomUI extends Application {
                 addMsg("VYOM", say);
                 if (voiceOut != null) voiceOut.speak(say, d -> {});
             }));
+            // Doot messaging agent: an inbound message (Telegram) -> transcript line + macOS banner. Sampark has
+            // already pointed "reply …" at this sender, so you can just say "reply <text>" to answer.
+            vyom.onMessageReceived((from, text) -> Platform.runLater(() -> {
+                addMsg("VYOM", "💬 " + from + ": " + text);
+                macNotify("Vyom · " + from, text.length() > 120 ? text.substring(0, 118) + "…" : text);
+            }));
             Platform.runLater(() -> {
                 if (toolLabel!=null) toolLabel.setText(vyom.toolCount()+" TOOLS");
                 addMsg("VYOM", "Core online. " + vyom.toolCount() + " tools ready.");
