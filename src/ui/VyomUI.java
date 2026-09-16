@@ -1746,8 +1746,29 @@ public class VyomUI extends Application {
                 } else {
                     addMsg("VYOM", reply);    // not spoken -> show immediately
                 }
+                // contact disambiguation: render the numbered options as tappable chips under the message
+                if (reply != null && reply.contains("tap one below")) showContactChoices();
             });
         }, "vyom-run").start();
+    }
+
+    /** Render the pending contact-pick options (from a Sampark disambiguation) as tappable chips in the
+     *  transcript; a tap picks that option and sends — the same as typing its number. */
+    private void showContactChoices(){
+        if (vyom == null) return;
+        java.util.List<String> opts = vyom.pendingContactChoices();
+        if (opts.isEmpty()) return;
+        javafx.scene.layout.FlowPane chips = new javafx.scene.layout.FlowPane(8, 8);
+        chips.setPadding(new Insets(2, 0, 2, 0));
+        HBox rowc = new HBox(chips); rowc.setAlignment(Pos.CENTER_LEFT);
+        for (int i = 0; i < opts.size(); i++){
+            final int n = i + 1;
+            Button b = pillButton(n + "  " + opts.get(i));
+            b.setOnAction(e -> { chat.getChildren().remove(rowc); submit(String.valueOf(n)); });
+            chips.getChildren().add(b);
+        }
+        chat.getChildren().add(rowc); fadeIn(rowc);
+        if (chatScroll != null) Platform.runLater(() -> chatScroll.setVvalue(1.0));
     }
 
     // ---------- chat + activity ----------

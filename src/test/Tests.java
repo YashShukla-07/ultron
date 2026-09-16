@@ -87,6 +87,7 @@ public class Tests {
         toolVocab_registeredToolsAreParseable();
         directSteps_exactSyntaxOnly();
         plugins_noCodeSpecStoreAndTool();
+        sampark_messagingParsers();
         selfTool_safety();
         appdirs_atomicWrite();
         fileaccess_rootsAndPlannerHint();
@@ -884,6 +885,55 @@ public class Tests {
                 new Backends()).run(java.util.Map.of());
         check("plugin: unset ${SECRET} fails clearly", !noKey.ok()
                 && noKey.error().contains("missing secret") && noKey.error().contains("VYOM_TEST_ABSENT_KEY_ZZZ"));
+    }
+
+    // ---- Sampark: conversational messaging parsers (default-WhatsApp / pick / reply) ----
+    private static void sampark_messagingParsers() {
+        // recipient-first, no platform named -> a send (WhatsApp is the engine's default)
+        Sampark.Send a = Sampark.parseSend("send paaa hello");
+        check("sampark: 'send paaa hello' -> paaa/hello", a != null && a.name().equals("paaa") && a.text().equals("hello") && a.strong());
+        // "send message to <name> <text>"
+        Sampark.Send b = Sampark.parseSend("send message to paaa hello");
+        check("sampark: 'send message to paaa hello' -> paaa/hello", b != null && b.name().equals("paaa") && b.text().equals("hello"));
+        // message-first "<text> to <name>"
+        Sampark.Send c = Sampark.parseSend("send hi there to paaa");
+        check("sampark: message-first 'hi there to paaa'", c != null && c.name().equals("paaa") && c.text().equals("hi there"));
+        // explicit body via "saying"
+        Sampark.Send d = Sampark.parseSend("message paaa saying I'll be late");
+        check("sampark: 'saying' body", d != null && d.name().equals("paaa") && d.text().equals("I'll be late"));
+        // reflexive recipient is NOT a send
+        check("sampark: 'send me the report' is not a contact send", Sampark.parseSend("send me the report") == null);
+        // a plain question never parses as a send
+        check("sampark: a question is not a send", Sampark.parseSend("what is the weather in Tokyo") == null);
+        // weak verb 'text' with no 'to'/'saying' is parsed but marked weak (engine falls through if unresolved)
+        Sampark.Send w = Sampark.parseSend("text summary here");
+        check("sampark: weak 'text …' phrasing is non-strong", w != null && !w.strong());
+
+        // picks
+        check("sampark: pick '1'", Sampark.parsePick("1") == 1);
+        check("sampark: pick 'the second one'", Sampark.parsePick("the second one") == 2);
+        check("sampark: pick 'number 3'", Sampark.parsePick("number 3") == 3);
+        check("sampark: '2.' trailing dot", Sampark.parsePick("2.") == 2);
+        check("sampark: non-pick -> -1", Sampark.parsePick("banana") == -1);
+
+        // replies
+        String[] r1 = Sampark.parseReply("reply I'll be there");
+        check("sampark: 'reply <text>' -> last thread", r1 != null && r1[0] == null && r1[1].equals("I'll be there"));
+        String[] r2 = Sampark.parseReply("reply to mom see you soon");
+        check("sampark: 'reply to <name> <text>'", r2 != null && "mom".equals(r2[0]) && r2[1].equals("see you soon"));
+        check("sampark: non-reply -> null", Sampark.parseReply("open safari") == null);
+
+        // state: pending disambiguation + reply memory
+        Sampark s = new Sampark();
+        check("sampark: no pending initially", !s.hasPending());
+        s.setPending(java.util.List.of(new String[]{"Paaa Sharma","+911"}, new String[]{"Paaa Verma","+912"}), "hello");
+        check("sampark: pending set", s.hasPending() && s.pendingCount() == 2 && s.pendingLabels().size() == 2);
+        check("sampark: pick out of range -> null", s.pick(5) == null);
+        check("sampark: pick resolves", java.util.Arrays.equals(s.pick(2), new String[]{"Paaa Verma","+912"}));
+        s.clearPending();
+        check("sampark: cleared", !s.hasPending());
+        s.remember("Paaa Verma", "+912", "whatsapp");
+        check("sampark: remembers last recipient", s.hasLast() && s.lastHandle().equals("+912"));
     }
 
     // ---- EditTool pure core ----
