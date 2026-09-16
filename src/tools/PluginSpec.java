@@ -54,11 +54,13 @@ public final class PluginSpec {
         return new PluginSpec(kind, name, risk, e, description, cmd, method, url, headers, body);
     }
 
-    /** Every {@code {arg}} placeholder across the templated fields, in first-seen order, de-duplicated. */
+    /** Every {@code {arg}} placeholder across the templated fields, in first-seen order, de-duplicated.
+     *  A {@code ${SECRET}} reference (note the leading {@code $}) is NOT an argument — it is resolved from
+     *  keys.env at run time — so the negative lookbehind skips it. */
     public List<String> args() {
         List<String> out = new ArrayList<>();
         String scan = kind == Kind.SHELL ? cmd : (url + "\n" + headers + "\n" + body);
-        var m = java.util.regex.Pattern.compile("\\{(\\w+)\\}").matcher(scan);
+        var m = java.util.regex.Pattern.compile("(?<!\\$)\\{(\\w+)\\}").matcher(scan);
         while (m.find()) if (!out.contains(m.group(1))) out.add(m.group(1));
         return out;
     }
@@ -71,7 +73,10 @@ public final class PluginSpec {
             if (cmd.isBlank()) return "a shell plugin needs a command";
         } else {
             if (url.isBlank()) return "an http plugin needs a url";
-            if (!url.matches("(?i)https?://.*")) return "url must start with http:// or https://";
+            // a webhook URL can be supplied whole as a ${SECRET} (scheme included), so only enforce the
+            // http(s) prefix on a literal url — one that carries no secret reference.
+            if (!url.contains("${") && !url.matches("(?i)https?://.*"))
+                return "url must start with http:// or https:// (or reference a ${SECRET})";
         }
         return null;
     }

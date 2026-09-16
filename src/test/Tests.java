@@ -840,6 +840,7 @@ public class Tests {
         check("plugin: shell needs a command", PluginSpec.shell("x.y", Tool.Risk.SAFE, true, "", "").validate() != null);
         check("plugin: http needs a url", PluginSpec.http("x.y", Tool.Risk.SAFE, true, "", "GET", "", "", "").validate() != null);
         check("plugin: http url must be http(s)", PluginSpec.http("x.y", Tool.Risk.SAFE, true, "", "GET", "ftp://a/b", "", "").validate() != null);
+        check("plugin: whole-url ${SECRET} webhook is allowed", PluginSpec.http("hook.send", Tool.Risk.WRITE, true, "", "POST", "${WEBHOOK_URL}", "", "{message}").validate() == null);
 
         // store round-trip: serialize -> parse preserves everything (kind, risk, enabled, fields)
         PluginSpec off = PluginSpec.http("post.it", Tool.Risk.WRITE, false, "send a note", "POST",
@@ -871,6 +872,18 @@ public class Tests {
         check("plugin: tool exposes template args", tool.argNames().equals(java.util.List.of("host")));
         ToolResult miss = tool.run(java.util.Map.of());
         check("plugin: tool fails on missing arg", !miss.ok() && miss.error().contains("host"));
+
+        // ${SECRET} references (from keys.env) are NOT tool arguments — only {arg} is
+        PluginSpec sec = PluginSpec.http("tg.send", Tool.Risk.WRITE, true, "send",
+                "POST", "https://api.telegram.org/bot${TG_TOKEN}/sendMessage", "", "{text}");
+        check("plugin: ${SECRET} is not exposed as an argument", sec.args().equals(java.util.List.of("text")));
+        // an unset secret fails with a clear, actionable message (before any network call)
+        ToolResult noKey = new PluginTool(
+                PluginSpec.http("x.y", Tool.Risk.SAFE, true, "", "GET",
+                        "https://api.x/v1?k=${VYOM_TEST_ABSENT_KEY_ZZZ}", "", ""),
+                new Backends()).run(java.util.Map.of());
+        check("plugin: unset ${SECRET} fails clearly", !noKey.ok()
+                && noKey.error().contains("missing secret") && noKey.error().contains("VYOM_TEST_ABSENT_KEY_ZZZ"));
     }
 
     // ---- EditTool pure core ----

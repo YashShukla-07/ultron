@@ -18,6 +18,7 @@ import java.util.Map;
 public class PluginTool implements Tool {
 
     private static final int MAX_OUT = 8000;
+    private static final java.util.regex.Pattern SECRET = java.util.regex.Pattern.compile("\\$\\{(\\w+)\\}");
 
     private final PluginSpec spec;
     private final List<String> args;
@@ -41,7 +42,9 @@ public class PluginTool implements Tool {
     }
 
     private ToolResult runShell(Map<String, Object> a) {
-        String cmd = spec.cmd;
+        java.util.List<String> missing = new java.util.ArrayList<>();
+        String cmd = expandSecrets(spec.cmd, missing);
+        if (!missing.isEmpty()) return secretFail(missing);
         for (String arg : args) {
             Object v = a.get(arg);
             if (v == null) return ToolResult.fail("missing arg: " + arg);
@@ -51,10 +54,15 @@ public class PluginTool implements Tool {
     }
 
     private ToolResult runHttp(Map<String, Object> a) {
-        String url = subst(spec.url, a, true);
+        java.util.List<String> missing = new java.util.ArrayList<>();
+        String url = expandSecrets(spec.url, missing);
+        String headers = expandSecrets(spec.headers, missing);
+        String body = expandSecrets(spec.body, missing);
+        if (!missing.isEmpty()) return secretFail(missing);
+        url = subst(url, a, true);
         if (url == null) return ToolResult.fail("missing arg in url");
-        String headers = subst(spec.headers, a, false);
-        String body = subst(spec.body, a, false);
+        headers = subst(headers, a, false);
+        body = subst(body, a, false);
         if (headers == null || body == null) return ToolResult.fail("missing arg in request");
         try {
             HttpRequest.BodyPublisher pub = body.isBlank()
@@ -98,6 +106,28 @@ public class PluginTool implements Tool {
             out = out.replace("{" + arg + "}", s);
         }
         return out;
+    }
+
+    /** Replace every {@code ${VAR}} with its value from keys.env / the environment (via {@link Env}); any
+     *  VAR that is unset is collected into {@code missing} so the caller can fail with a clear message. */
+    private String expandSecrets(String tpl, java.util.List<String> missing) {
+        if (tpl == null || tpl.isEmpty()) return tpl == null ? "" : tpl;
+        java.util.regex.Matcher m = SECRET.matcher(tpl);
+        StringBuilder sb = new StringBuilder();
+        while (m.find()) {
+            String var = m.group(1);
+            String val = Env.get(var);
+            if (val == null || val.isBlank()) { if (!missing.contains(var)) missing.add(var); val = ""; }
+            m.appendReplacement(sb, java.util.regex.Matcher.quoteReplacement(val));
+        }
+        m.appendTail(sb);
+        return sb.toString();
+    }
+
+    private static ToolResult secretFail(java.util.List<String> missing) {
+        return ToolResult.fail("missing secret" + (missing.size() == 1 ? "" : "s") + ": "
+            + String.join(", ", missing) + " — add " + (missing.size() == 1 ? "it" : "them")
+            + " to keys.env (KEY=value), then reload.");
     }
 
     private static String cap(String s) {
