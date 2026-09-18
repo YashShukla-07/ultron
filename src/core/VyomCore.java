@@ -177,7 +177,8 @@ public class VyomCore {
         registry.register(new ReadTool(access));
         registry.register(new ListTool(access));
         registry.register(new ShellTool(backends));
-        registry.register(new AskTool(router, conversation, registry, buddhi));   // the mind answers: reflex + knowledge + web + soul + episodic memory
+        timeline = new Timeline();   // built here (started + registered below) so AskTool can give Hetu the causal lead-up
+        registry.register(new AskTool(router, conversation, registry, buddhi, timeline));   // the mind answers: reflex + knowledge + web + soul + episodic + causal
         registry.register(new FindTool(access));
         registry.register(new GrepTool(access));   // content search (find locates names; grep locates text)
         registry.register(new PhotoShowTool(access));   // preview an existing photo in the HUD frame (stage 1)
@@ -234,8 +235,7 @@ public class VyomCore {
         registry.register(new EmailTool());                   // send mail via Mail.app
         scheduler = new Scheduler();                          // user-defined cron (persists + ticks)
         registry.register(new ScheduleTool(scheduler));
-        timeline = new Timeline();                            // local life-timeline (opt-in; samples only when on)
-        timeline.start();
+        timeline.start();                                     // local life-timeline (opt-in; constructed above, samples only when on)
         registry.register(new TimelineTool(timeline));
         registry.register(new WatchTool(access));             // filesystem change watchers
         registry.register(new MacTool());                     // defaults / keychain / automator / applescript

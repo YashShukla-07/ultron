@@ -52,6 +52,24 @@ public class KnowledgeTests {
             Kalpana.foresee("fs.write path=notes.txt content=x").risk == Kalpana.Risk.CAUTION);
         check("boundary: extractPaths finds every absolute path form (path=, quoted, bare)",
             Kalpana.extractPaths("fs.move {src=/a/b.txt, dst=\"/c/d.txt\"} /e/f").size() == 3);
+    }
+    // Hetu (causation): AskTool routes a "what led to X" question through the activity timeline into a hedged
+    // lead-up chain. This locks in the detection + target extraction + the pure chain builder end to end.
+    public static void hetu_causal_wiring() {
+        check("hetu: 'what led to X' reads as causal", AskTool.isCausal("what led to the build failing?"));
+        check("hetu: 'what was I doing before that' reads as causal", AskTool.isCausal("what was i doing before that?"));
+        check("hetu: an ordinary question is NOT causal", !AskTool.isCausal("what is the capital of France?"));
+        check("hetu: target is extracted after 'led to'", "the crash".equals(AskTool.causalTarget("what led to the crash?")));
+        check("hetu: 'led up to' also extracts the target", "the deploy".equals(AskTool.causalTarget("what led up to the deploy?")));
+        check("hetu: no clear target -> null (anchor at the latest activity)", AskTool.causalTarget("what came before?") == null);
+        // the pure chain builder over a newest-first activity list
+        java.util.List<String> hist = java.util.List.of(
+            "Terminal: build failed", "VS Code: Db.java", "VS Code: AskTool.java", "Chrome: docs");
+        String lead = Hetu.explain(hist, "build failed", 3);
+        check("hetu: lead-up ends at the target and is hedged (not a claimed cause)",
+            lead.contains("build failed") && lead.contains("→") && lead.toLowerCase().contains("not necessarily the cause"));
+        check("hetu: a target absent from history yields no lead-up",
+            Hetu.explain(hist, "nonexistent-activity-xyz", 3).isEmpty());
         // header/markdown style (the live-probe bug: risk as bold header + bullets on the FOLLOWING lines)
         check("kalpana: riskLine reads markdown-header + bullet risks (not the leftover '**')",
             "Deletes the build dir permanently. Removes all the logs.".equals(

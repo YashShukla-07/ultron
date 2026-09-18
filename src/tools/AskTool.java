@@ -14,19 +14,22 @@ public class AskTool implements Tool {
     private final Smriti smriti;               // episodic memory: grounds answers about what has happened before (may be null)
     private final Prerna prerna;               // reward/drive: his OWN inner state (self-mood) colours the voice (may be null)
     private final Antara antara;               // theory of mind: what YASH knows, so answer depth tracks him (may be null)
+    private final Timeline timeline;           // life-timeline that Hetu reads to trace a causal lead-up (may be null)
 
-    public AskTool(AiRouter router) { this(router, null, null, null); }
+    public AskTool(AiRouter router) { this(router, null, null, null, null); }
 
     /**
-     * The real constructor: the two externals it needs (recent {@code conversation} and the tool {@code registry}
-     * for web grounding) plus {@link Buddhi} - the mind - which AskTool reads its faculties from (bodh, knowledge,
-     * ahamkara, pratibha, atma, smriti). Passing the whole mind (instead of a long list of organs) means a new
-     * faculty wires in for free. All fields stay null-safe, so a bare {@code AskTool(router)} still works for tests.
+     * The real constructor: the externals it needs (recent {@code conversation}, the tool {@code registry} for web
+     * grounding, and the {@code timeline} Hetu traces a lead-up from) plus {@link Buddhi} - the mind - which AskTool
+     * reads its faculties from (bodh, knowledge, ahamkara, pratibha, atma, smriti, antara). Passing the whole mind
+     * (instead of a long list of organs) means a new faculty wires in for free. All fields stay null-safe, so a
+     * bare {@code AskTool(router)} still works for tests.
      */
-    public AskTool(AiRouter router, Conversation conversation, Registry registry, Buddhi buddhi) {
+    public AskTool(AiRouter router, Conversation conversation, Registry registry, Buddhi buddhi, Timeline timeline) {
         this.ai = new Ai(router);
         this.conversation = conversation;
         this.registry = registry;
+        this.timeline  = timeline;
         this.bodh      = buddhi == null ? null : buddhi.bodh;
         this.knowledge = buddhi == null ? null : buddhi.knowledge;
         this.ahamkara  = buddhi == null ? null : buddhi.ahamkara;
@@ -159,6 +162,22 @@ public class AskTool implements Tool {
                      + String.join("\n- ", episodes) + "\n\n" + task;
         }
 
+        // Hetu (हेतु - causation): for a "what led to X / what was I doing before that / how did I end up here"
+        // question, trace the lead-up from his own activity timeline - the ordered run of activities that came
+        // just before the target - and hand it over as HEDGED context (a sequence, never a claimed cause). Only
+        // when tracking is on and the history matches; otherwise it stays silent and the answer path is untouched.
+        if (!grounded && timeline != null && timeline.enabled() && isCausal(question.toString())) {
+            List<String[]> hist = timeline.recent(60);
+            if (!hist.isEmpty()) {
+                List<String> labels = new java.util.ArrayList<>();
+                for (String[] r : hist) labels.add(activityLabel(r));
+                String lead = Hetu.explain(labels, causalTarget(question.toString()), 4);
+                if (!lead.isBlank())
+                    task = "The lead-up from your own activity timeline (the order things happened - context, not a "
+                         + "proven cause):\n" + lead + "\n\n" + task;
+            }
+        }
+
         // Prerna (his own affective state): colour the voice by how HE has been serving lately - warm confidence
         // on a good run, extra care after a rough patch. Empty in the neutral band, so most turns are untouched.
         if (!grounded && prerna != null) {
@@ -286,6 +305,41 @@ public class AskTool implements Tool {
      *  not contain these; a fetch/search synthesis step always does. Keep in sync with the producers above. */
     private static final List<String> GROUNDING_MARKERS = List.of(
         "TABLE DATA FROM PAGE", "LIST ITEMS FROM PAGE", "DIRECT ANSWER:", "SEARCH RESULTS:", "PAGE:", "URL:");
+
+    /** true when a question asks about CAUSATION / the lead-up to something - so Hetu should trace the timeline. */
+    static boolean isCausal(String q) {
+        if (q == null) return false;
+        String g = q.toLowerCase();
+        return Words.hasAny(g, java.util.List.of(
+            "what led to", "led up to", "leading up to", "what led up", "what came before",
+            "what happened before", "what was i doing before", "what did i do before", "what preceded",
+            "how did i end up", "how did i get to", "how did i get here", "what were the steps before"));
+    }
+
+    /** The target activity a causal question points at (the text after "…to"/"before"), or null to anchor at the
+     *  latest activity. Hetu treats it as a substring to find in the timeline; a miss just yields no lead-up. */
+    static String causalTarget(String q) {
+        if (q == null) return null;
+        String g = q.toLowerCase().strip();
+        for (String key : java.util.List.of("led up to ", "led to ", "leading up to ", "happened before ",
+                                             "doing before ", "did i do before ", "preceded ", "end up ", "before ")) {
+            int i = g.indexOf(key);
+            if (i >= 0) {
+                String t = g.substring(i + key.length()).replaceAll("[?.!,]+$", "").strip();
+                if (!t.isBlank() && t.length() <= 60) return t;
+            }
+        }
+        return null;
+    }
+
+    /** a concise activity label ("App: window title") from a timeline row [when, app, title], for Hetu's chain. */
+    private static String activityLabel(String[] r) {
+        String app = (r.length > 1 && r[1] != null) ? r[1].strip() : "";
+        String title = (r.length > 2 && r[2] != null) ? r[2].strip() : "";
+        if (title.length() > 40) title = title.substring(0, 40).strip() + "…";
+        if (title.isEmpty()) return app;
+        return app.isEmpty() ? title : app + ": " + title;
+    }
 
     /** true when a question is about the shared PAST - so his episodic memory (Smriti) should ground the answer. */
     static boolean isEpisodic(String q) {
