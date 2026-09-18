@@ -110,12 +110,88 @@ public class Bodh {
                 + (propB == null || propB.isBlank() ? "" : "\n\nProposal B:\n" + propB.strip());
         if (SpeakStream.cancelled()) return null;
 
-        String critique = router.askClouds(critiquePrompt(question, combined, grounding, ctx), CRITIQUE_ORDER);
+        // INVESTIGATION: the bodh acts to CHECK ITSELF. Having drafted, it names the few factual claims most
+        // worth verifying and runs live read-only searches on them, then the critic and chair reason over that
+        // fresh evidence instead of only over model priors. Bounded + safe; "" when nothing needs checking.
+        String evidence = investigate(question, combined);
+        String groundingPlus = grounding + evidence;
         if (SpeakStream.cancelled()) return null;
 
-        String verdict = router.askCloudsStream(judgePrompt(question, combined, critique, grounding, ctx), CloudPicker.planOrder(), SpeakStream.current());
-        String transcript = combined + (critique == null || critique.isBlank() ? "" : "\n\nCRITIQUE:\n" + critique.strip());
+        String critique = router.askClouds(critiquePrompt(question, combined, groundingPlus, ctx), CRITIQUE_ORDER);
+        if (SpeakStream.cancelled()) return null;
+
+        String verdict = router.askCloudsStream(judgePrompt(question, combined, critique, groundingPlus, ctx), CloudPicker.planOrder(), SpeakStream.current());
+        String transcript = combined + (critique == null || critique.isBlank() ? "" : "\n\nCRITIQUE:\n" + critique.strip())
+                + (evidence.isBlank() ? "" : "\n" + evidence);
         return record(question, transcript, (verdict == null || verdict.isBlank()) ? propA : verdict);
+    }
+
+    // ---- INVESTIGATION: tool-using deliberation (the debate gathers its own evidence) --------------------
+
+    /** Tools the debate may invoke ON ITS OWN - strictly READ-ONLY and external, so an autonomous background
+     *  debate can never write, delete, send, or read local files it wasn't handed. Extending this set is the one
+     *  place to widen what Bodh can check with; every entry must be SAFE (verified again at call time). */
+    private static final java.util.Set<String> INVESTIGATE_TOOLS = java.util.Set.of("web.search");
+    private static final int MAX_CHECKS = 2;   // at most this many verification searches per debate (cost + latency)
+
+    /**
+     * Let the bodh verify its own drafts: ask which factual claims most need checking, then run the allowlisted
+     * read-only tool (web.search) on each and return a compact evidence block for the critic + chair. Safe by
+     * construction - only allowlisted SAFE tools, at most {@link #MAX_CHECKS} calls, cancel/offline aware, every
+     * failure swallowed - so it can never act on the world or slow a debate that shouldn't run. "" adds nothing.
+     */
+    private String investigate(String question, String drafts) {
+        if (registry == null || !cloudUsable() || SpeakStream.cancelled()) return "";
+        Tool search = registry.get("web.search");
+        if (search == null || !INVESTIGATE_TOOLS.contains(search.name()) || search.risk() != Tool.Risk.SAFE) return "";
+
+        List<String> queries = parseQueries(safeAsk(investigatePrompt(question, drafts), CRITIQUE_ORDER), MAX_CHECKS);
+        if (queries.isEmpty()) return "";
+
+        StringBuilder ev = new StringBuilder();
+        for (String q : queries) {
+            if (SpeakStream.cancelled()) break;
+            try {
+                ToolResult r = search.run(Map.of("query", q));
+                if (r != null && r.ok() && r.output() != null && !r.output().isBlank())
+                    ev.append("\n• ").append(q).append(" → ").append(trim(r.output(), 500));
+            } catch (Exception ignored) {
+                // a failed check just contributes no evidence; the debate proceeds on what it has.
+            }
+        }
+        return ev.length() == 0 ? "" : "\n\nVERIFIED EVIDENCE (the bodh checked these live - trust it over priors):" + ev;
+    }
+
+    /** the fact-checker prompt: name up to MAX_CHECKS claims worth a live search, or NONE. Pure + static. */
+    static String investigatePrompt(String question, String drafts) {
+        return "You are the fact-checker on an expert bodh. Below are draft answers to the user's question. List "
+             + "up to " + MAX_CHECKS + " SPECIFIC factual claims in them most worth verifying with a live web "
+             + "search - each as a short search query, one per line, no numbering or commentary. Only claims "
+             + "where being wrong would matter and a search could settle it (names, dates, numbers, current "
+             + "facts). If nothing needs checking, reply with exactly: NONE\n\nQuestion: " + question
+             + "\n\nDrafts:\n" + (drafts == null ? "" : drafts) + "\n";
+    }
+
+    /** parse the fact-checker's reply into clean search queries (bounded), stopping at NONE. Pure + static. */
+    static List<String> parseQueries(String raw, int max) {
+        List<String> out = new java.util.ArrayList<>();
+        if (raw == null) return out;
+        for (String line : raw.split("\\r?\\n")) {
+            String s = line.strip().replaceFirst("^[-*\\d.)\\s]+", "").strip();   // drop bullets / numbering
+            if (s.isEmpty()) continue;
+            if (s.equalsIgnoreCase("none") || s.toUpperCase().startsWith("NONE")) break;
+            s = s.replaceFirst("(?i)^query:\\s*", "").replaceAll("^[\"']+|[\"']+$", "").strip();   // strip label/quotes
+            if (s.length() < 3 || s.length() > 120) continue;
+            out.add(s);
+            if (out.size() >= max) break;
+        }
+        return out;
+    }
+
+    /** length-cap a tool's output so one noisy result can't swamp the debate prompt. Pure + static. */
+    static String trim(String s, int max) {
+        String t = s.strip().replaceAll("\\s+", " ");
+        return t.length() <= max ? t : t.substring(0, max) + " …";
     }
 
     /** can the debate run right now? It needs cloud brains: not when the user pinned LOCAL, none are keyed, or

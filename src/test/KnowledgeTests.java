@@ -647,4 +647,22 @@ public class KnowledgeTests {
             Antahkarana.pickTarget(java.util.List.of(), java.util.Set.of(), 0.5) == null
             && Antahkarana.pickTarget(null, java.util.Set.of(), 0.5) == null);
     }
+    // Bodh investigation (#6, tool-using deliberation): the debate names claims to verify, we run read-only
+    // searches, evidence flows back to the critic/chair. The pure parse/prompt/trim logic is tested here.
+    public static void bodh_investigation() {
+        java.util.List<String> qs = Bodh.parseQueries(
+            "1. \"SpaceX Starship first orbital flight date\"\n- Tesla 2024 revenue\n3) who is the CEO of OpenAI", 2);
+        check("bodh: parseQueries strips bullets/quotes and caps to max",
+            qs.size() == 2 && qs.get(0).equals("SpaceX Starship first orbital flight date")
+            && qs.get(1).equals("Tesla 2024 revenue"));
+        check("bodh: parseQueries stops at NONE",
+            Bodh.parseQueries("NONE", 2).isEmpty()
+            && Bodh.parseQueries("good query here\nNONE\nignored after", 3).size() == 1);
+        check("bodh: parseQueries drops too-short/blank lines",
+            Bodh.parseQueries("ok\n\nab\n  \nvalid query text", 3).equals(java.util.List.of("valid query text")));
+        String p = Bodh.investigatePrompt("who founded Tesla", "Draft: Tesla was founded by X in 2003.");
+        check("bodh: investigatePrompt asks to verify claims with a NONE escape hatch",
+            p.contains("verifying") && p.contains("NONE") && p.contains("Tesla"));
+        check("bodh: trim caps runaway output", Bodh.trim("a".repeat(1000), 100).length() <= 104);
+    }
 }
