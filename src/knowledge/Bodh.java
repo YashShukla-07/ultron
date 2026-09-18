@@ -35,7 +35,7 @@ public class Bodh {
     private static final List<String> CRITIQUE_ORDER = List.of("or-qwen", "magistral", "or-super", "gemini-3.1-pro", "or-lightning");
     // the chair uses the sharpest-first planning order (Claude leads when keyed, else gpt-oss-120b).
 
-    private static final int MAX_INSIGHTS = 20;
+    private static final int MAX_INSIGHTS = 200;
 
     private final AiRouter router;
     private final Knowledge knowledge;   // Gyan's refined knowledge, injected into the debate (may be null)

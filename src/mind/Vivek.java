@@ -16,18 +16,19 @@ import java.util.List;
  */
 public class Vivek {
 
-    public enum Level { SIMPLE, MEDIUM, HARD }
+    public enum Level { SIMPLE, MEDIUM, HARD, GOD_TIER }
 
     /**
      * How hard the user wants Vyom to think, as a manual override of Vivek's automatic call - the "effort knob".
      * AUTO (default) leaves the decision to {@link #classify}; the others bias it up or down. A real control,
-     * not a label: it changes the actual cognition tier (fast single model ↔ light debate ↔ full deep debate).
+     * not a label: it changes the actual cognition tier (fast single model ↔ light debate ↔ full deep debate ↔ multi-agent).
      */
     public enum Effort {
         QUICK,   // always the fast single-model path - snappy, no debate
         AUTO,    // Vivek decides per request (default)
         DEEP,    // think one tier harder than usual
-        MAX;     // full deep debate for any substantive request
+        MAX,     // full deep debate for any substantive request
+        GOD;     // god-tier multi-agent sub-loop spawn
         public Effort next() { Effort[] v = values(); return v[(ordinal() + 1) % v.length]; }
         public String label() { return name(); }
     }
@@ -107,6 +108,12 @@ public class Vivek {
     private static final List<String> PRONOUN_REFS = List.of(
         "it", "that", "them", "those", "the other", "the last one", "this one", "the same", "the previous");
 
+    /** massive scale cues -> GOD_TIER (multi-agent spawn). */
+    private static final List<String> GOD_WORDS = List.of(
+        "build a full app", "build an app", "create an entire", "massive project", "god tier",
+        "architect the whole", "break every limit", "unleash", "build a complete", "make a whole",
+        "build me a", "create a full");
+
     /**
      * Classify a request into the effort it deserves. Pure + static, word-bounded (via {@link Words}) so a cue
      * never fires inside another word. Order encodes intent, not just keywords: strong emotion on a short vent
@@ -119,6 +126,8 @@ public class Vivek {
         String g = goal.toLowerCase().strip();
         if (g.isEmpty()) return Level.SIMPLE;
         int words = g.split("\\s+").length;
+
+        if (Words.hasAny(g, GOD_WORDS) && words >= 4) return Level.GOD_TIER;
 
         boolean codey = Words.hasAny(g, CODE_TOKENS);
         boolean hardSignal = Words.hasAny(g, HARD_WORDS) || (codey && Words.hasAny(g, DEBUG_WORDS));
@@ -170,11 +179,12 @@ public class Vivek {
         int words = 0;
         if (goal != null) { String g = goal.strip(); if (!g.isEmpty()) words = g.split("\\s+").length; }
         if (words < 4) return base;                          // too trivial to force a debate
+        if (e == Effort.GOD) return Level.GOD_TIER;
         return (e == Effort.MAX) ? Level.HARD : bump(base);  // MAX -> full debate; DEEP -> one tier up
     }
 
     private static Level bump(Level l) {
-        return switch (l) { case SIMPLE -> Level.MEDIUM; case MEDIUM -> Level.HARD; case HARD -> Level.HARD; };
+        return switch (l) { case SIMPLE -> Level.MEDIUM; case MEDIUM -> Level.HARD; case HARD -> Level.GOD_TIER; case GOD_TIER -> Level.GOD_TIER; };
     }
 
     private static int commas(String g) {

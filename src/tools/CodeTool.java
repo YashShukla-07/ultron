@@ -38,7 +38,7 @@ public class CodeTool implements Tool {
     // directories that are noise, never source we wrote.
     private static final java.util.Set<String> SKIP_DIR = java.util.Set.of(
         ".git","node_modules","build","dist","out","target","bin","obj",".gradle",".idea","venv",".venv","__pycache__");
-    private static final int MAX_FILES = 800, MAX_FILE_BYTES = 2_000_000, MAX_OUT = 12000;
+    private static final int MAX_FILES = 5000, MAX_FILE_BYTES = 10_000_000, MAX_OUT = 100_000;
 
     // landmark patterns. Each captures the symbol name in a named/known group index.
     private static final Pattern TYPE   = Pattern.compile("\\b(class|interface|enum|record|struct|trait)\\s+([A-Za-z_]\\w*)");

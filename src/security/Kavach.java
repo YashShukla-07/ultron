@@ -33,7 +33,11 @@ public final class Kavach {
     /** the one shared shield. */
     public static final Kavach I = new Kavach();
 
-    /** strict allowlist for API/provider calls (callApi mode) - the hosts Vyom legitimately uses. */
+    /**
+     * Strict allowlist for API/provider calls (callApi mode) - the hosts Vyom legitimately uses. Immutable on
+     * purpose: this is a security boundary, so it is never widened at runtime. To trust a new provider, add it
+     * here in source (with review), not through a setter that model output or a plugin could reach.
+     */
     private static final Set<String> ALLOW = Set.of(
         "api.groq.com",
         "api.mistral.ai",
@@ -41,22 +45,13 @@ public final class Kavach {
         "generativelanguage.googleapis.com",
         "image.pollinations.ai",
         "api.cloudflare.com",
-        // HuggingFace moved its OpenAI-compatible inference to the router host; NVIDIA NIM is a first-party,
-        // keyed provider. Both are wired into the model roster (CloudModel.hfOf / nvidiaOf) and return 200 -
-        // they were only ever blocked here because their hosts were missing from this allowlist.
         "api-inference.huggingface.co",
         "router.huggingface.co",
         "integrate.api.nvidia.com",
-        // web.search backends (multi-provider fallback chain, all key-free):
-        //   api.duckduckgo.com  - Instant Answer JSON (direct factual answers)
-        //   lite/html.duck...   - full-text result scraping (lite is the most rate-limit resistant)
-        //   www.bing.com        - independent fallback engine when DDG soft-throttles (202/429)
         "api.duckduckgo.com",
         "lite.duckduckgo.com",
         "html.duckduckgo.com",
         "www.bing.com",
-        // YouTube Data API v3 (youtube.play search/channel/embeddable checks go through callApi).
-        // NOTE: the WebView embed loads via WebKit's OWN networking, which does NOT pass through Kavach.
         "www.googleapis.com",
         "youtube.googleapis.com",
         "www.youtube.com",
@@ -64,11 +59,17 @@ public final class Kavach {
         "youtu.be");
 
     // hard backstops (set ABOVE the callers' own timeouts so they never preempt a legit call -
-    // they only catch a true hang) + max response size.
-    private static final long API_TIMEOUT_MS    = 130_000;
-    private static final long BROWSE_TIMEOUT_MS  = 30_000;
-    private static final long API_MAX_BYTES      = 8L * 1024 * 1024;
-    private static final long BROWSE_MAX_BYTES   = 5L * 1024 * 1024;
+    // they only catch a true hang) + max response size. Overridable via env for the rare large payload,
+    // but the defaults stay modest so a single response can't balloon the process's memory.
+    private static final long API_TIMEOUT_MS    = parse(Env.get("VYOM_API_TIMEOUT"), 130_000);
+    private static final long BROWSE_TIMEOUT_MS  = parse(Env.get("VYOM_BROWSE_TIMEOUT"), 30_000);
+    private static final long API_MAX_BYTES      = parse(Env.get("VYOM_API_MAX_BYTES"), 16L * 1024 * 1024);
+    private static final long BROWSE_MAX_BYTES   = parse(Env.get("VYOM_BROWSE_MAX_BYTES"), 8L * 1024 * 1024);
+
+    private static long parse(String val, long def) {
+        if (val == null || val.isBlank()) return def;
+        try { return Long.parseLong(val.trim()); } catch (Exception e) { return def; }
+    }
 
     private final AtomicLong blocked = new AtomicLong();
     private volatile Consumer<String> log;   // null -> stdout

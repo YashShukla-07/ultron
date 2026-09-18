@@ -1,5 +1,3 @@
-
-
 /** Compact 3D simplex noise (public-domain style, after Stefan Gustavson / Ashima). */
 public final class SimplexNoise {
     private static final int[][] GRAD3 = {

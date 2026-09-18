@@ -18,10 +18,9 @@ import java.util.List;
  */
 public class Chetana {
 
-    /** the process-wide shared workspace - the single field the whole mind attends to. */
     public static final Chetana I = new Chetana();
 
-    private static final int STREAM = 50;   // how many recent foci to keep as the stream of consciousness
+    private static final int STREAM = 1000;  // God-Tier: massive working memory window
 
     /** one moment of awareness: what Vyom is attending to, enriched by faculties as the turn unfolds. */
     public static final class Focus {

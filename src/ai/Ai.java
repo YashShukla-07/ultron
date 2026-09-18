@@ -16,13 +16,13 @@ public class Ai {
         switch (FastRouter.complexity(goal)) {
             // Dedicated per-tier models (models/*.Modelfile: base + Vyom instructions, no
             // training). Their raw bases are deleted (weights live on inside the dedicated
-            // model - shared blob), so each falls back to the general qwen2.5:7b, never a base.
-            case CODE:    return java.util.List.of("vyom-code:7b",   "qwen2.5:7b");
-            case COMPLEX: return java.util.List.of("vyom-think:14b", "qwen2.5:7b");   // heavy offline -> big model
+            // model - shared blob), so each falls back to the general qwen2.5:14b, never a base.
+            case CODE:    return java.util.List.of("vyom-code:7b",   "qwen2.5:14b", "qwen2.5:7b");
+            case COMPLEX: return java.util.List.of("vyom-think:14b", "qwen2.5:14b", "qwen2.5:7b");   // heavy offline -> big model
             // SIMPLE = greetings / quick chit-chat, where VOICE is everything and no tool recall is needed:
             // use the LoRA-fine-tuned Vyom 3B (models/train/) - it speaks in his voice natively. Falls back to
             // the prompt-wrapped vyom-fast:3b, then the 7B, if the trained model isn't built on this machine.
-            case SIMPLE:  return java.util.List.of("vyom-fast-trained:3b", "vyom-fast:3b", "qwen2.5:7b");
+            case SIMPLE:  return java.util.List.of("vyom-fast-trained:3b", "vyom-fast:3b", "qwen2.5:14b", "qwen2.5:7b");
             default:      return java.util.List.of("qwen2.5:7b", "qwen2.5:7b");
         }
     }
@@ -57,7 +57,8 @@ public class Ai {
         // Under a LOCAL pin (cloudEnabled == false) we're on-device by choice: use the FULL local roster
         // (localFor includes the heavy 14B for complex asks), even though the network itself is still up.
         boolean online = router != null && router.online() && router.cloudEnabled();
-        java.util.List<String> models = online ? java.util.List.of("qwen2.5:7b") : localFor(goalHint);
+        boolean localAllowed = router == null || router.localEnabled();
+        java.util.List<String> models = !localAllowed ? java.util.List.of() : (online ? (FastRouter.complexity(goalHint) == FastRouter.Complexity.SIMPLE ? java.util.List.of("vyom-fast-trained:3b", "vyom-fast:3b") : java.util.List.of()) : localFor(goalHint));
         for (String model : models) {
             if (online && FastRouter.isOfflineOnly(model)) continue;
             String r = onPartial != null ? callOllamaStream(model, prompt, onPartial) : callOllama(model, prompt);
@@ -69,19 +70,20 @@ public class Ai {
     private String callOllama(String model, String prompt) {
         long t0 = System.nanoTime();
         try {
-            String body = "{"
-                    + "\"model\":\"" + model + "\","
-                    + "\"stream\":false,"
-                    + "\"keep_alive\":\"5m\","
-                    + "\"options\":{\"temperature\":0},"
-                    + "\"prompt\":\"" + escape(prompt) + "\""
-                    + "}";
+            com.google.gson.JsonObject body = new com.google.gson.JsonObject();
+            body.addProperty("model", model);
+            body.addProperty("stream", false);
+            body.addProperty("keep_alive", "5m");
+            com.google.gson.JsonObject opts = new com.google.gson.JsonObject();
+            opts.addProperty("temperature", 0);
+            body.add("options", opts);
+            body.addProperty("prompt", prompt);
 
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create("http://127.0.0.1:11434/api/generate"))
                     .timeout(Duration.ofMinutes(3))
                     .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(body))
+                    .POST(HttpRequest.BodyPublishers.ofString(new com.google.gson.Gson().toJson(body)))
                     .build();
 
             HttpResponse<String> response =
@@ -93,7 +95,7 @@ public class Ai {
                 System.out.println("  ollama error " + response.statusCode() + " (" + model + ")");
                 return "";
             }
-            return field(response.body(), "response");
+            return com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject().get("response").getAsString();
 
         } catch (Exception e) {
             FastRouter.record(model, (System.nanoTime() - t0) / 1_000_000, false);
@@ -105,18 +107,20 @@ public class Ai {
     private String callOllamaStream(String model, String prompt, java.util.function.Consumer<String> onPartial) {
         long t0 = System.nanoTime();
         try {
-            String body = "{"
-                    + "\"model\":\"" + model + "\","
-                    + "\"stream\":true,"
-                    + "\"keep_alive\":\"5m\","
-                    + "\"options\":{\"temperature\":0},"
-                    + "\"prompt\":\"" + escape(prompt) + "\""
-                    + "}";
+            com.google.gson.JsonObject body = new com.google.gson.JsonObject();
+            body.addProperty("model", model);
+            body.addProperty("stream", true);
+            body.addProperty("keep_alive", "5m");
+            com.google.gson.JsonObject opts = new com.google.gson.JsonObject();
+            opts.addProperty("temperature", 0);
+            body.add("options", opts);
+            body.addProperty("prompt", prompt);
+
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create("http://127.0.0.1:11434/api/generate"))
                     .timeout(Duration.ofMinutes(3))
                     .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(body))
+                    .POST(HttpRequest.BodyPublishers.ofString(new com.google.gson.Gson().toJson(body)))
                     .build();
             HttpResponse<java.util.stream.Stream<String>> response =
                     http.send(request, HttpResponse.BodyHandlers.ofLines());
@@ -144,40 +148,72 @@ public class Ai {
         }
     }
 
+    /** Escape a string for embedding in a JSON string value. Handles all JSON-mandated escapes:
+     *  quote, backslash, control characters U+0000-U+001F, and Unicode line/paragraph separators. */
     static String escape(String s) {
-        StringBuilder b = new StringBuilder();
-        for (char c : s.toCharArray()) {
-            if (c == '"') b.append("\\\"");
-            else if (c == '\\') b.append("\\\\");
-            else if (c == '\n') b.append("\\n");
-            else if (c == '\r') b.append("\\r");
-            else if (c == '\t') b.append("\\t");
-            else b.append(c);
+        if (s == null) return "";
+        StringBuilder b = new StringBuilder(s.length() + 16);
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '"':  b.append("\\\""); break;
+                case '\\': b.append("\\\\"); break;
+                case '\n': b.append("\\n"); break;
+                case '\r': b.append("\\r"); break;
+                case '\t': b.append("\\t"); break;
+                case '\b': b.append("\\b"); break;
+                case '\f': b.append("\\f"); break;
+                default:
+                    if (c < 0x20 || c == 0x2028 || c == 0x2029) {
+                        b.append(String.format("\\u%04x", (int) c));
+                    } else {
+                        b.append(c);
+                    }
+            }
         }
         return b.toString();
     }
 
+    /** Extract a string field value from a JSON object. Handles escaped characters including \\uXXXX.
+     *  Falls back gracefully: returns "" when the field is absent or not a string. */
     static String field(String json, String name) {
-        String key = "\"" + name + "\":\"";
-        int start = json.indexOf(key);
-        if (start < 0) return "";
-        start += key.length();
-
+        if (json == null || name == null) return "";
+        String key = "\"" + name + "\"";
+        int ki = json.indexOf(key);
+        if (ki < 0) return "";
+        // skip past the key, then past the colon and any whitespace
+        int ci = json.indexOf(':', ki + key.length());
+        if (ci < 0) return "";
+        int vi = ci + 1;
+        while (vi < json.length() && json.charAt(vi) <= ' ') vi++;
+        if (vi >= json.length() || json.charAt(vi) != '"') return "";   // not a string value
+        vi++;   // skip the opening quote
         StringBuilder b = new StringBuilder();
-        for (int i = start; i < json.length(); i++) {
+        for (int i = vi; i < json.length(); i++) {
             char c = json.charAt(i);
-            if (c == '\\') {
+            if (c == '\\' && i + 1 < json.length()) {
                 char n = json.charAt(++i);
-                if (n == 'n') b.append('\n');
-                else if (n == 't') b.append('\t');
-                else if (n == 'r') b.append('\r');
-                else if (n == 'u') { b.append((char) Integer.parseInt(json.substring(i + 1, i + 5), 16)); i += 4; }
-                else b.append(n);
-            } else if (c == '"') {
-                break;
-            } else {
-                b.append(c);
-            }
+                switch (n) {
+                    case 'n': b.append('\n'); break;
+                    case 't': b.append('\t'); break;
+                    case 'r': b.append('\r'); break;
+                    case 'b': b.append('\b'); break;
+                    case 'f': b.append('\f'); break;
+                    case '"': b.append('"'); break;
+                    case '\\': b.append('\\'); break;
+                    case '/': b.append('/'); break;
+                    case 'u':
+                        if (i + 4 < json.length()) {
+                            try {
+                                b.append((char) Integer.parseInt(json.substring(i + 1, i + 5), 16));
+                                i += 4;
+                            } catch (NumberFormatException e) { b.append('u'); }
+                        } else { b.append('u'); }
+                        break;
+                    default: b.append(n);
+                }
+            } else if (c == '"') break;
+            else b.append(c);
         }
         return b.toString();
     }

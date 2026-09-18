@@ -165,6 +165,11 @@ public final class FastRouter {
             }
         }
 
+        // ---- create a folder / directory -> fs.mkdir. Only a single clear target takes the reflex path;
+        // multi-part requests stay with the planner so it can sequence them safely. ----
+        String folder = after(g, "create folder ", "make folder ", "new folder ", "create directory ", "make directory ", "mkdir ");
+        if (folder != null) return one("fs.mkdir", "path", folder);
+
         // ---- show / open a PHOTO -> photo.show. Intent is read from CONTEXT, not a required command word: an
         //      image extension, OR a photo word ("photo/image/picture/pic/screenshot/…") naming a specific one -
         //      even without a "show" verb ("the beach photo", "my selfie"). Showing is read-only and reversible,
@@ -320,7 +325,7 @@ public final class FastRouter {
         "hi", "hey", "hello", "yo", "sup", "hiya", "howdy", "namaste",
         "good morning", "good evening", "good afternoon", "good night", "goodnight", "gnight", "nite", "gn",
         "thanks", "thank you", "thx", "how are you", "who are you", "what are you",
-        "your name", "how's it going", "hows it going", "what's up", "whats up"
+        "your name", "how's it going", "hows it going", "what's up", "whats up", "what's going on", "whats going on", "whats goingon", "doing"
     };
     private static final String[] CONCEPT_STARTS = {
         "explain ", "what is ", "what are ", "what's a ", "whats a ", "define ",

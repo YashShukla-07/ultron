@@ -2,7 +2,7 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 
 /**
- * Rolling short-term memory of the dialogue: the last {@value #MAX_TURNS} turns
+ * Rolling short-term memory of the dialogue: the last configurable turns
  * (each = what the user asked + what Vyom did/said). Each turn is COMPACTED (not
  * hard-truncated) so more real meaning survives per turn while it still fits in a
  * prompt. Two renderings:
@@ -11,26 +11,51 @@ import java.util.Deque;
  */
 public class Conversation {
 
-    private static final int MAX_TURNS = 20;
-    private static final int MAX_OUTCOME = 240;   // per-turn budget after compaction
-    private static final int MAX_USER = 200;
+    private static int maxTurns() {
+        String e = Env.get("VYOM_CONV_TURNS");
+        if (e != null && !e.isBlank()) try { return Integer.parseInt(e.trim()); } catch (Exception ignored) {}
+        return 40;
+    }
+    
+    private static int maxOutcome() {
+        String e = Env.get("VYOM_CONV_OUTCOME");
+        if (e != null && !e.isBlank()) try { return Integer.parseInt(e.trim()); } catch (Exception ignored) {}
+        return 2000;
+    }
+    
+    private static int maxUser() {
+        String e = Env.get("VYOM_CONV_USER");
+        if (e != null && !e.isBlank()) try { return Integer.parseInt(e.trim()); } catch (Exception ignored) {}
+        return 1000;
+    }
+    
+    private static int maxSummary() {
+        String e = Env.get("VYOM_CONV_SUMMARY");
+        if (e != null && !e.isBlank()) try { return Integer.parseInt(e.trim()); } catch (Exception ignored) {}
+        return 1200;
+    }
 
     private record Turn(String user, String outcome) {}
     private final Deque<Turn> turns = new ArrayDeque<>();
 
     // #5 compaction: turns evicted past the window aren't lost - they fold into a terse rolling summary
-    // (deterministic, no model call) so long sessions keep continuity beyond the last 20 turns.
-    private static final int MAX_SUMMARY = 1200;
+    // (deterministic, no model call) so long sessions keep continuity beyond the last turns.
     private final StringBuilder older = new StringBuilder();
 
+    /** Optional auto-save path. When set, the conversation is persisted after every add(). */
+    private volatile java.nio.file.Path savePath;
+    private volatile long lastSaveMs;
+    private static final long SAVE_DEBOUNCE_MS = 1000;
+
     public synchronized void add(String userGoal, String outcome) {
-        turns.addLast(new Turn(compact(userGoal, MAX_USER), compact(outcome, MAX_OUTCOME)));
-        while (turns.size() > MAX_TURNS) foldIntoSummary(turns.removeFirst());
+        turns.addLast(new Turn(compact(userGoal, maxUser()), compact(outcome, maxOutcome())));
+        while (turns.size() > maxTurns()) foldIntoSummary(turns.removeFirst());
+        autoSave();
     }
 
     private void foldIntoSummary(Turn t) {
         older.append("· ").append(compact(t.user(), 60)).append(" -> ").append(compact(t.outcome(), 60)).append('\n');
-        while (older.length() > MAX_SUMMARY) {          // keep only the most recent, drop oldest lines
+        while (older.length() > maxSummary()) {          // keep only the most recent, drop oldest lines
             int nl = older.indexOf("\n");
             if (nl < 0) { older.setLength(0); break; }
             older.delete(0, nl + 1);
@@ -67,10 +92,34 @@ public class Conversation {
 
     public synchronized void clear() { turns.clear(); older.setLength(0); }
 
+    /** Set the auto-save path. If the file already exists, its contents are loaded (resume from last session). */
+    public void setSavePath(java.nio.file.Path p) {
+        this.savePath = p;
+        if (p != null && java.nio.file.Files.exists(p)) {
+            try { importState(java.nio.file.Files.readString(p)); }
+            catch (Exception e) { System.out.println("conversation: could not load " + p + ": " + e.getMessage()); }
+        }
+    }
+
+    /** Debounced auto-save: writes at most once per second, crash-safe via AppDirs.writeAtomic. */
+    private void autoSave() {
+        java.nio.file.Path p = savePath;
+        if (p == null) return;
+        long now = System.currentTimeMillis();
+        if (now - lastSaveMs < SAVE_DEBOUNCE_MS) return;
+        lastSaveMs = now;
+        try {
+            java.nio.file.Files.createDirectories(p.getParent());
+            AppDirs.writeAtomic(p, export());
+        } catch (Exception e) {
+            System.out.println("conversation: auto-save failed: " + e.getMessage());
+        }
+    }
+
     /**
      * Manually compact the live window (the "/compact" shortcut): fold every current turn into the condensed
      * rolling summary and release the detailed turns — the SAME eviction that happens automatically past
-     * {@value #MAX_TURNS}, done on demand. Continuity survives (the summary is what later prompts still carry);
+     * configurable, done on demand. Continuity survives (the summary is what later prompts still carry);
      * the heavy per-turn context is freed. Returns a short human-readable report. Deterministic, no model call.
      */
     public synchronized String compact() {
@@ -100,7 +149,7 @@ public class Conversation {
             if (p[0].equals("OLDER") && p.length >= 2) older.append(unesc(p[1]));
             else if (p[0].equals("TURN") && p.length >= 3) turns.addLast(new Turn(unesc(p[1]), unesc(p[2])));
         }
-        while (turns.size() > MAX_TURNS) foldIntoSummary(turns.removeFirst());
+        while (turns.size() > maxTurns()) foldIntoSummary(turns.removeFirst());
     }
 
     private static String esc(String s) {
@@ -141,7 +190,7 @@ public class Conversation {
             return;
         }
         String h = (heard == null || heard.isBlank()) ? "(interrupted)" : heard;
-        turns.addLast(new Turn(t.user(), compact(h, MAX_OUTCOME)));
+        turns.addLast(new Turn(t.user(), compact(h, maxOutcome())));
     }
 
     /** planner view: resolve words like 'it', 'that', 'the file' against recent turns. */

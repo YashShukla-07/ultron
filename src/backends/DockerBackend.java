@@ -22,4 +22,12 @@ public class DockerBackend implements Backend {
             return ToolResult.fail("docker error (is the container running?): " + e.getMessage());
         }
     }
+    public boolean isReady() {
+        try {
+            Process p = new ProcessBuilder("docker", "inspect", "-f", "{{.State.Running}}", container).start();
+            p.waitFor(1, java.util.concurrent.TimeUnit.SECONDS);
+            String out = new String(p.getInputStream().readAllBytes()).trim();
+            return "true".equals(out);
+        } catch (Exception e) { return false; }
+    }
 }

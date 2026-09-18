@@ -61,7 +61,7 @@ public class VisionTool implements Tool {
         try {
             BufferedImage img = ImageIO.read(file.toFile());
             if (img == null) return ToolResult.fail("not a readable image file");
-            int maxSide = 1400;
+            int maxSide = 4096;
             int w = img.getWidth(), h = img.getHeight();
             double scale = Math.min(1.0, (double) maxSide / Math.max(w, h));
             int nw = Math.max(1, (int) (w * scale));

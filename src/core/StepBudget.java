@@ -23,7 +23,13 @@ public class StepBudget {
     public void tick() { used++; }
     public int used() { return used; }
 
-    public boolean exhausted() { return used >= maxSteps || System.nanoTime() > deadlineNanos; }
+    /** How many more tool invocations may start before the step cap is hit (zero once time is up). */
+    public int remaining() {
+        if (System.nanoTime() > deadlineNanos) return 0;
+        return Math.max(0, maxSteps - used);
+    }
+
+    public boolean exhausted() { return remaining() == 0; }
 
     public String reason() {
         if (used >= maxSteps) return "reached the step limit (" + maxSteps + ")";

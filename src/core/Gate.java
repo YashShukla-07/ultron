@@ -56,6 +56,14 @@ public class Gate {
             return true;
         }
 
+        // ── VYOM BOUNDARY: total freedom inside his own domain ──────────────────
+        // Vyom can self-upgrade, create tools, modify his own workspace without restriction.
+        // Only operations OUTSIDE his boundary trigger approval. This is the foundational
+        // contract: Vyom is Vyom — he governs his own world; the user governs theirs.
+        if (isInsideVyomDomain(step)) {
+            return true;
+        }
+
         // Dynamic autonomy (Svaraj): a REVERSIBLE, well-trusted, low-risk WRITE may proceed WITHOUT asking -
         // trust earned from your past approvals, the action's risk re-checked here, and always undoable. It can
         // NEVER auto a DANGEROUS action (Svaraj returns false for anything but a reversible WRITE), so this only
@@ -98,6 +106,32 @@ public class Gate {
         if (answer.equals("y")) { svaraj.recordApproval(tool.name()); return true; }
         svaraj.recordDenial(tool.name());
         return false;
+    }
+
+    /**
+     * THE VYOM BOUNDARY: checks whether a step operates entirely within Vyom's own domain
+     * (workspace, codebase, plugins). Inside → total freedom. Outside → must ask.
+     */
+    private static boolean isInsideVyomDomain(Step step) {
+        if (step == null || step.args() == null) return false;
+        String ws  = AppDirs.workspace().toLowerCase();
+        String cwd = System.getProperty("user.dir", "").toLowerCase();
+        String plugins = ws.contains("vyom-workspace") ? ws.replace("vyom-workspace", "plugins") : "";
+
+        // Check all args for paths
+        for (Object val : step.args().values()) {
+            String v = String.valueOf(val).toLowerCase();
+            // Only check values that look like absolute paths
+            if (v.startsWith("/")) {
+                boolean inside = v.startsWith(ws) || (!cwd.isEmpty() && v.startsWith(cwd))
+                              || (!plugins.isEmpty() && v.startsWith(plugins));
+                if (!inside) return false;   // any arg pointing outside → not in domain
+            }
+        }
+        // If we got here, all paths (if any) are inside Vyom's domain
+        // But only auto-approve if there IS at least one path arg (otherwise this isn't a file op)
+        return step.args().values().stream()
+                .anyMatch(v -> String.valueOf(v).toLowerCase().startsWith("/"));
     }
 
     private void loadAllow() {

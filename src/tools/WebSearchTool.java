@@ -70,7 +70,7 @@ public class WebSearchTool implements Tool {
         if (!results.isEmpty()) out.append(String.join("\n\n", results));
 
         if (out.length() == 0)
-            return ToolResult.fail("search failed: all providers unavailable (throttled/offline) " + diag.toString().strip());
+            return ToolResult.transientFail("search failed: all providers unavailable (throttled/offline) " + diag.toString().strip());
         return ToolResult.ok(out.toString().strip());
     }
 

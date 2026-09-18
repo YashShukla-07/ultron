@@ -73,7 +73,7 @@ public class VoiceOutput {
 
     // ---- Piper / espeak ----
     private final boolean usePiper, useEspeak;
-    private final String piperPy, piperVoice, piperSpeed;
+    private final String piperPy, piperVoice, piperVoiceHindi, piperSpeed;
     private final String espeakBin;
 
     public VoiceOutput() {
@@ -87,7 +87,7 @@ public class VoiceOutput {
         this.kokoroPy = kk != null ? kk[0] : null;
         this.kokoroScript = kk != null ? kk[1] : null;
         String kv = Env.get("VYOM_KOKORO_VOICE");
-        this.kokoroVoice = (kv != null && !kv.isBlank()) ? kv : "am_michael";
+        this.kokoroVoice = (kv != null && !kv.isBlank()) ? kv : "am_echo";
         String ks = Env.get("VYOM_KOKORO_SPEED");
         this.kokoroSpeed = (ks != null && !ks.isBlank()) ? ks : "0.95";
 
@@ -101,6 +101,7 @@ public class VoiceOutput {
         this.usePiper = pp != null;
         this.piperPy = pp != null ? pp[0] : null;
         this.piperVoice = pp != null ? pp[1] : null;
+        this.piperVoiceHindi = pp != null && pp.length > 2 ? pp[2] : null;
         String sp = Env.get("VYOM_VOICE_SPEED");
         this.piperSpeed = (sp != null && !sp.isBlank()) ? sp : "1.18";
 
@@ -149,9 +150,13 @@ public class VoiceOutput {
     }
 
     boolean callModel(String engine, String text, File wav) {
+        if (isHindi(text) && "kokoro".equals(engine) && usePiper && piperVoiceHindi != null) {
+            // Bypass Kokoro and force Piper for the authentic Indian male dataset
+            return piperSynth(text, wav, true);
+        }
         if ("kokoro".equals(engine)) return kokoroSynth(text, wav);
         if ("qwen".equals(engine)) return qwenSynth(text, wav);
-        if ("piper".equals(engine)) return piperSynth(text, wav);
+        if ("piper".equals(engine)) return piperSynth(text, wav, isHindi(text));
         if ("espeak".equals(engine)) return espeakSynth(text, wav);
         return false;
     }
@@ -202,7 +207,7 @@ public class VoiceOutput {
                     synchronized (kokoroLock) { ensureKokoro(); }
                 }
                 else if (useQwen) { synchronized (qwenLock) { ensureQwen(); } }
-                else if (usePiper) { File w = File.createTempFile("vyom-warm", ".wav"); piperSynth("Ready", w); w.delete(); }
+                else if (usePiper) { File w = File.createTempFile("vyom-warm", ".wav"); piperSynth("Ready", w, false); w.delete(); }
                 else if (useEspeak) { File w = File.createTempFile("vyom-warm", ".wav"); espeakSynth("Ready", w); w.delete(); }
             } catch (Exception ignored) {}
         }, "vyom-voice-warmup").start();
@@ -670,10 +675,19 @@ public class VoiceOutput {
         }
     }
 
+    private boolean isHindi(String text) {
+        if (text != null && (text.contains("🇮🇳") || text.matches(".*[\\u0900-\\u097F].*"))) return true;
+        if (fullScript != null && (fullScript.contains("🇮🇳") || fullScript.matches(".*[\\u0900-\\u097F].*"))) return true;
+        return false;
+    }
+
     private boolean kokoroExchange(BufferedWriter in, InputStream raw, String text, File wav, boolean stream)
             throws Exception {
-        String req = "{\"text\":\"" + jsonEsc(text) + "\",\"voice\":\"" + kokoroVoice
-                   + "\",\"speed\":" + kokoroSpeed + ",\"out\":\"" + jsonEsc(wav.getPath()) + "\""
+        boolean hi = isHindi(text);
+        String v = hi ? "hm_omega" : kokoroVoice;
+        String l = hi ? "hi" : "en-us";
+        String req = "{\"text\":\"" + jsonEsc(text) + "\",\"voice\":\"" + v
+                   + "\",\"speed\":" + kokoroSpeed + ",\"lang\":\"" + l + "\",\"out\":\"" + jsonEsc(wav.getPath()) + "\""
                    + (stream ? ",\"stream\":true" : "") + "}";
         in.write(req); in.write("\n"); in.flush();
         long deadline = System.currentTimeMillis() + TTS_REQ_TIMEOUT_MS;
@@ -688,6 +702,7 @@ public class VoiceOutput {
     /** stream first-clause PCM from Kokoro; false = use WAV synth instead (old daemon / fail). */
     private boolean tryKokoroStream(String text) {
         if (!useKokoro || text == null || text.isBlank() || cancel) return false;
+        if (isHindi(text) && usePiper && piperVoiceHindi != null) return false;
         lastTtsUseMs = System.currentTimeMillis();
         File wav;
         try { wav = File.createTempFile("vyom-tts", ".wav"); }
@@ -695,8 +710,11 @@ public class VoiceOutput {
         try {
             synchronized (kokoroLock) {
                 if (!ensureKokoro()) return false;
-                String req = "{\"text\":\"" + jsonEsc(text) + "\",\"voice\":\"" + kokoroVoice
-                           + "\",\"speed\":" + kokoroSpeed + ",\"out\":\"" + jsonEsc(wav.getPath())
+                boolean hi = isHindi(text);
+                String v = hi ? "hm_omega" : kokoroVoice;
+                String l = hi ? "hi" : "en-us";
+                String req = "{\"text\":\"" + jsonEsc(text) + "\",\"voice\":\"" + v
+                           + "\",\"speed\":" + kokoroSpeed + ",\"lang\":\"" + l + "\",\"out\":\"" + jsonEsc(wav.getPath())
                            + "\",\"stream\":true}";
                 kokoroIn.write(req); kokoroIn.write("\n"); kokoroIn.flush();
                 String line = readLine(kokoroRaw, System.currentTimeMillis() + TTS_REQ_TIMEOUT_MS);
@@ -969,10 +987,25 @@ public class VoiceOutput {
     }
 
     // ---- Piper (portable) ----
-    private boolean piperSynth(String text, File wav) {
+    private boolean piperSynth(String text, File wav, boolean isHindi) {
         try {
-            Process p = new ProcessBuilder(piperPy, "-m", "piper", "-m", piperVoice,
-                        "--length-scale", piperSpeed, "-f", wav.getPath())
+            String v = (isHindi && piperVoiceHindi != null) ? piperVoiceHindi : piperVoice;
+            String speed = isHindi ? "0.85" : piperSpeed; // 0.85 makes Rohan crisp and energetic
+            
+            java.util.List<String> cmd = new java.util.ArrayList<>();
+            cmd.add(piperPy);
+            if (isHindi && piperVoiceHindi != null) {
+                File wrapper = bundledPiperWrapper();
+                if (wrapper != null) cmd.add(wrapper.getAbsolutePath());
+                else { cmd.add("-m"); cmd.add("piper"); } // fallback if missing
+            } else {
+                cmd.add("-m"); cmd.add("piper");
+            }
+            cmd.add("-m"); cmd.add(v);
+            cmd.add("--length-scale"); cmd.add(speed);
+            cmd.add("-f"); cmd.add(wav.getPath());
+            
+            Process p = new ProcessBuilder(cmd)
                     .redirectErrorStream(true).start();
             try (OutputStreamWriter w = new OutputStreamWriter(p.getOutputStream(), StandardCharsets.UTF_8)) {
                 w.write(text); w.flush();
@@ -1085,6 +1118,19 @@ public class VoiceOutput {
         return cwd.isFile() ? cwd : null;
     }
 
+    private static File bundledPiperWrapper() {
+        try {
+            java.io.File jar = new java.io.File(
+                    VoiceOutput.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+            File next = new File(jar.getParentFile(), "piper_hindi_wrapper.py");
+            if (next.isFile()) return next;
+        } catch (Exception ignored) {}
+        File cwd = new File("scripts/piper_hindi_wrapper.py");
+        if (cwd.isFile()) return cwd;
+        File fallback = new File(System.getProperty("user.home") + "/ALPHAP/ultron/scripts/piper_hindi_wrapper.py");
+        return fallback.isFile() ? fallback : null;
+    }
+
     private static String[] resolveQwen() {
         String home = System.getProperty("user.home");
         File py = new File(home, "vyom-qwen-tts/bin/python");
@@ -1100,6 +1146,10 @@ public class VoiceOutput {
         if (!py.canExecute()) return null;
         File[] onnx = new File(home, "vyom-piper/voices").listFiles((d, n) -> n.endsWith(".onnx"));
         if (onnx == null || onnx.length == 0) return null;
+        
+        File bestHindi = null;
+        for (File f : onnx) if (f.getName().contains("hi_IN")) { bestHindi = f; break; }
+
         String env = Env.get("VYOM_PIPER_VOICE");
         String voicePath;
         if (env != null && new File(env).isFile()) {
@@ -1107,12 +1157,12 @@ public class VoiceOutput {
         } else {
             // prefer the most natural model available: a "-high" voice, else "-medium", else any
             File best = onnx[0];
-            for (File f : onnx) if (f.getName().contains("-high"))   { best = f; break; }
+            for (File f : onnx) if (f.getName().contains("-high") && !f.getName().contains("hi_IN"))   { best = f; break; }
             if (!best.getName().contains("-high"))
-                for (File f : onnx) if (f.getName().contains("-medium")) { best = f; break; }
+                for (File f : onnx) if (f.getName().contains("-medium") && !f.getName().contains("hi_IN")) { best = f; break; }
             voicePath = best.getPath();
         }
-        return new String[]{ py.getPath(), voicePath };
+        return new String[]{ py.getPath(), voicePath, bestHindi != null ? bestHindi.getPath() : null };
     }
 
     /** make text sound natural aloud: no markdown symbols, no raw URLs/paths. */
@@ -1134,6 +1184,7 @@ public class VoiceOutput {
                    .replaceAll("[{}$\\\\]", " ")                            // leftover braces / $ / backslashes
                    // --- markdown symbols ---
                    .replaceAll("[*_`#>|]", " ")
+                   .replaceAll("🇮🇳", " ")
                    .replaceAll("\\s+", " ")
                    .strip();
     }

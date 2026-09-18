@@ -45,10 +45,10 @@ public class RunContext {
         StringBuilder sb = new StringBuilder("\nSteps done so far this task (tool -> result):\n");
         int i = 1;
         for (Executed e : trace) {
-            String t = e.text() == null ? "" : e.text().replaceAll("\\s+", " ").strip();
-            if (t.length() > 300) t = t.substring(0, 300) + " …";
+            String t = e.text() == null ? "" : e.text().strip();
+            if (t.length() > 20000) t = t.substring(0, 20000) + "\n… [TRUNCATED - output too large]";
             sb.append(i++).append(". ").append(e.tool())
-              .append(e.ok() ? " -> " : " -> FAILED: ").append(t).append("\n");
+              .append(e.ok() ? " ->\n" : " -> FAILED:\n").append(t).append("\n\n");
         }
         return sb.toString();
     }

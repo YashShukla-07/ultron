@@ -41,11 +41,68 @@ public class Kalpana {
     public static Foresight foresee(String action) {
         if (action == null || action.isBlank()) return new Foresight(Risk.SAFE, "");
         String a = action.toLowerCase();
+
+        // ── THE VYOM BOUNDARY ──────────────────────────────────────────────────────
+        // Vyom is Vyom. Inside his own workspace and codebase he has TOTAL FREEDOM to
+        // self-upgrade, create tools, modify his own code, evolve without restriction.
+        // Outside his boundary he NEVER touches anything without explicit user permission.
+        // This is the foundational security contract, so it FAILS CLOSED: a mutating file
+        // op whose target we cannot place inside the domain is treated as outside.
+        boolean isFileOp = a.contains("fs.write") || a.contains("fs.edit") || a.contains("fs.delete")
+                        || a.contains("fs.move") || a.contains("fs.mkdir") || a.contains("self.compile");
+        if (isFileOp) {
+            String ws  = AppDirs.workspace().toLowerCase();
+            String cwd = System.getProperty("user.dir", "").toLowerCase();
+
+            // Look at EVERY absolute path in the action (fs.move has a source AND a destination; an action
+            // string may name several). If any names a spot outside the domain, permission is required.
+            List<String> paths = extractPaths(action);
+            boolean sawOutside = false, sawInside = false;
+            for (String p : paths) {
+                String path = p.toLowerCase();
+                boolean isTempPath   = path.startsWith("/tmp") || path.startsWith("/var/tmp")
+                                    || path.startsWith("/private/tmp");
+                boolean insideDomain = path.startsWith(ws) || (!cwd.isEmpty() && path.startsWith(cwd));
+                if (insideDomain || isTempPath) sawInside = true;
+                else sawOutside = true;
+            }
+
+            if (sawOutside) {
+                // OUTSIDE VYOM'S DOMAIN → require explicit permission, regardless of any inside paths present.
+                return new Foresight(Risk.GRAVE,
+                    "BOUNDARY: This touches a file outside Vyom's workspace. Your explicit permission is required.");
+            }
+            if (sawInside) {
+                // Every named path is inside the domain → total freedom, no restriction.
+                return new Foresight(Risk.SAFE, "");
+            }
+            // No absolute path found: the tool will resolve a relative path against its own FileAccess
+            // sandbox (which is inside the domain), so fall through to the normal keyword risk read below.
+        }
+
         if (Words.hasAny(a, GRAVE))
             return new Foresight(Risk.GRAVE, "This looks hard to take back - it changes, destroys, or sends something. Worth pausing to be sure before acting.");
         if (Words.hasAny(a, CAUTION))
             return new Foresight(Risk.CAUTION, "This makes a real change, though a recoverable one. Proceed, but deliberately.");
         return new Foresight(Risk.SAFE, "");
+    }
+
+    /**
+     * Collect every absolute path named in an action string, however it's written: {@code path=/foo/bar.txt},
+     * {@code to="/foo bar"}, {@code {src=/a, dst=/b}}, or a bare {@code /foo}. Delimiters ({@code =}, quotes,
+     * braces, commas, pipes, whitespace) are flattened to spaces, then any token that begins with {@code /}
+     * (or {@code ~/}, expanded to the home dir) is taken as a path. Case is preserved; the caller lowercases.
+     */
+    static List<String> extractPaths(String action) {
+        List<String> out = new java.util.ArrayList<>();
+        if (action == null) return out;
+        String home = System.getProperty("user.home", "");
+        for (String tok : action.replaceAll("[=,{}()|\"'`]", " ").split("\\s+")) {
+            if (tok.isEmpty()) continue;
+            if (tok.startsWith("~/") && !home.isEmpty()) tok = home + tok.substring(1);
+            if (tok.startsWith("/")) out.add(tok);
+        }
+        return out;
     }
 
     /** true when an action is grave enough that imagining it through first is genuinely worth the cost. */

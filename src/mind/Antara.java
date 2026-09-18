@@ -25,7 +25,7 @@ import java.util.Set;
  */
 public class Antara {
 
-    private static final int MAX_TOPICS   = 500;   // cap the profile
+    private static final int MAX_TOPICS   = 5000;   // cap the profile
     private static final int FAMILIAR_MIN = 3;     // a topic word seen this often is "established" for Yash
 
     private final Path file;

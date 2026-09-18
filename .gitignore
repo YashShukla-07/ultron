@@ -17,3 +17,27 @@ scripts/*
 !scripts/vaani_aec.py
 !scripts/setup-vaani-ear.sh
 !scripts/setup-vaani-aec.sh
+
+# --- build & runtime artifacts (regenerated; never commit) ---
+*.class
+*.log
+hs_err_pid*.log
+jstack.txt
+sources.txt
+# stray session/db scratch (e.g. a ":memory:.ses" left by an ad-hoc run)
+*.ses
+:memory:*
+
+# --- root-level one-off scratch: migration scripts + throwaway harnesses (kept locally, not committed) ---
+/fix_*.py
+/patch*.py
+/*rebuild*.py
+/split_tests*.py
+/package_migrator.py
+/revert_package.py
+/master_rebuild.py
+/perfect_rebuild*.py
+/clean_rebuild*.py
+/fix_summary.md
+/TestEngine.java
+/test_jcef.java

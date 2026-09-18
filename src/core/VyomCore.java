@@ -160,6 +160,7 @@ public class VyomCore {
         prahari.start();
 
         conversation = new Conversation();   // rolling short-term memory (last 20 turns)
+        conversation.setSavePath(java.nio.file.Path.of(AppDirs.workspace(), "conversation.tsv"));
 
         registry = new Registry();
 
@@ -170,6 +171,7 @@ public class VyomCore {
         Buddhi buddhi = new Buddhi(router, registry, memory, habits, playbook);
         registry.register(new ClockTool());
         registry.register(new WriteTool(access));
+        registry.register(new MkdirTool(access));  // create folders inside the same sandbox as file writes
         registry.register(new DocMakeTool(access)); // real PDF/RTF/CSV documents (never a fake-extension text dump)
         registry.register(new EditTool(access));   // surgical file edit (patch part of a file, not overwrite)
         registry.register(new ReadTool(access));
@@ -177,6 +179,7 @@ public class VyomCore {
         registry.register(new ShellTool(backends));
         registry.register(new AskTool(router, conversation, registry, buddhi));   // the mind answers: reflex + knowledge + web + soul + episodic memory
         registry.register(new FindTool(access));
+        registry.register(new GrepTool(access));   // content search (find locates names; grep locates text)
         registry.register(new PhotoShowTool(access));   // preview an existing photo in the HUD frame (stage 1)
         registry.register(new VideoShowTool(access));    // play an existing local video in the HUD frame (stage 2)
         registry.register(new YouTubeTool());            // play/search YouTube in the HUD frame (stage 3)
@@ -186,6 +189,8 @@ public class VyomCore {
         registry.register(new OpenAppTool(backends));
         registry.register(new CloseAppTool(backends));
         registry.register(new WebSearchTool());
+        registry.register(new WebImageTool());
+        registry.register(new SelfCodeTool(registry));
         registry.register(new MoveTool(access));
         registry.register(new DeleteTool(access));
         registry.register(new WebFetchTool());
@@ -270,20 +275,27 @@ public class VyomCore {
                 System.out.println("  self-tool skipped (would shadow an existing tool): " + st.name());
                 continue;
             }
-            registry.register(st);
-            pluginNames.add("self:" + st.name());
-            if (pluginNotice != null) pluginNotice.accept(st.name());
+            if (registry.register(st)) {
+                pluginNames.add("self:" + st.name());
+                if (pluginNotice != null) pluginNotice.accept(st.name());
+            }
         }
 
         for (PluginTool p : PluginLoader.load(backends)) {
-            registry.register(p);
-            pluginNames.add(p.name());
-            if (pluginNotice != null) pluginNotice.accept(p.name());
+            if (registry.register(p)) {
+                pluginNames.add(p.name());
+                if (pluginNotice != null) pluginNotice.accept(p.name());
+            } else {
+                System.out.println("  plugin skipped (name in use): " + p.name());
+            }
         }
         for (Tool t : PluginLoader.loadJars()) {              // hot-loaded jar plugins (no rebuild)
-            registry.register(t);
-            pluginNames.add("jar:" + t.name());
-            if (pluginNotice != null) pluginNotice.accept(t.name());
+            if (registry.register(t)) {
+                pluginNames.add("jar:" + t.name());
+                if (pluginNotice != null) pluginNotice.accept(t.name());
+            } else {
+                System.out.println("  jar plugin skipped (name in use): " + t.name());
+            }
         }
 
         gate = new Gate(in);

@@ -17,6 +17,11 @@ public class AiRouter {
             .connectTimeout(Duration.ofSeconds(5)).build();
     private final List<String> localModels = new ArrayList<>();
     private final List<CloudModel> clouds = new ArrayList<>();
+    
+    /** Shared daemon pool for concurrent cloud probing and racing — avoids per-call thread creation/teardown. */
+    private final ExecutorService ioPool = Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "vyom-net"); t.setDaemon(true); return t;
+    });
 
     private volatile String lastCloudWinner = "";
     /** name of the cloud model that produced the most recent race/askClouds answer. */
@@ -41,7 +46,14 @@ public class AiRouter {
 
     // ---- Brain pin: the user's manual override of local-vs-cloud MODEL routing (a real control, not a label) ----
     /** AUTO: use the cloud brains when they'd help. LOCAL: stay fully on-device (private, offline-capable). */
-    public enum Brain { AUTO, LOCAL; public Brain next() { return this == AUTO ? LOCAL : AUTO; } }
+    public enum Brain { 
+        ONLINE, AUTO, LOCAL; 
+        public Brain next() { 
+            if (this == ONLINE) return AUTO;
+            if (this == AUTO) return LOCAL;
+            return ONLINE; 
+        } 
+    }
 
     private final java.nio.file.Path brainFile;   // where the brain pin persists (test seam points it at a temp file)
     private volatile Brain brain;                 // set in the constructor, once brainFile is known
@@ -63,6 +75,9 @@ public class AiRouter {
 
     /** may cloud MODELS be used right now? False only when the user pinned LOCAL. Distinct from online(). */
     public boolean cloudEnabled() { return brain != Brain.LOCAL; }
+    
+    /** may local MODELS be used right now? False only when the user pinned ONLINE. */
+    public boolean localEnabled() { return brain != Brain.ONLINE; }
 
     private Brain loadBrain() {
         try { if (java.nio.file.Files.exists(brainFile)) return Brain.valueOf(java.nio.file.Files.readString(brainFile).strip()); }
@@ -122,12 +137,10 @@ public class AiRouter {
     private boolean probeAny(List<String> hosts) {
         if (hosts.isEmpty()) return false;
         if (hosts.size() == 1) return probe(hosts.get(0));
-        ExecutorService pool = Executors.newFixedThreadPool(hosts.size(),
-                r -> { Thread t = new Thread(r, "vyom-net-probe"); t.setDaemon(true); return t; });
         CompletableFuture<Boolean> up = new CompletableFuture<>();
         AtomicInteger remaining = new AtomicInteger(hosts.size());
         for (String h : hosts) {
-            pool.submit(() -> {
+            ioPool.submit(() -> {
                 if (probe(h)) up.complete(true);
                 if (remaining.decrementAndGet() == 0) up.complete(false);   // every host failed
             });
@@ -135,7 +148,6 @@ public class AiRouter {
         boolean result;
         try { result = up.get(PROBE_TIMEOUT_MS + 500L, TimeUnit.MILLISECONDS); }
         catch (Exception e) { result = false; }
-        pool.shutdownNow();
         return result;
     }
 
@@ -160,6 +172,11 @@ public class AiRouter {
     /** Ask a specific local model. */
     public String askModel(String model, String prompt) {
         return callOllama(model, prompt);
+    }
+
+    /** Ask a specific local model, streaming tokens to onToken as they arrive. */
+    public String askModel(String model, String prompt, java.util.function.Consumer<String> onToken) {
+        return callOllamaStream(model, prompt, onToken);
     }
 
     /** Default cloud order. */
@@ -242,12 +259,12 @@ public class AiRouter {
             return "";
         }
 
-        ExecutorService pool = Executors.newFixedThreadPool(cands.size());
         CompletableFuture<String> winner = new CompletableFuture<>();
         AtomicInteger remaining = new AtomicInteger(cands.size());
         System.out.println("  (racing " + cands.size() + " clouds: " + names(cands) + ")");
+        List<java.util.concurrent.Future<?>> futs = new ArrayList<>();
         for (CloudModel c : cands) {
-            pool.submit(() -> {
+            futs.add(ioPool.submit(() -> {
                 String reply = null;
                 long t0 = System.nanoTime();
                 try { reply = c.ask(prompt); } catch (Exception ignored) {}
@@ -257,12 +274,13 @@ public class AiRouter {
                     System.out.println("  (race won by cloud: " + c.name + ")");
                 }
                 if (remaining.decrementAndGet() == 0) winner.complete("");  // all done, none valid
-            });
+            }));
         }
         String result;
         try { result = winner.get(150, TimeUnit.SECONDS); }
         catch (Exception e) { result = ""; }
-        pool.shutdownNow();   // stop the losing calls
+        // cancel the losing calls using the Futures
+        for (java.util.concurrent.Future<?> f : futs) f.cancel(true);
         return result;
     }
 
@@ -314,54 +332,143 @@ public class AiRouter {
 
     private String callOllama(String model, String prompt) {
         try {
-            String body = "{"
-                    + "\"model\":\"" + model + "\","
-                    + "\"stream\":false,"
-                    + "\"keep_alive\":\"5m\","
-                    + "\"options\":{\"temperature\":0,\"num_ctx\":8192},"
-                    + "\"prompt\":\"" + escape(prompt) + "\""
-                    + "}";
+            com.google.gson.JsonObject body = new com.google.gson.JsonObject();
+            body.addProperty("model", model);
+            body.addProperty("stream", false);
+            body.addProperty("keep_alive", "5m");
+            com.google.gson.JsonObject opts = new com.google.gson.JsonObject();
+            opts.addProperty("temperature", 0);
+            int ctx = 8192; String envCtx = Env.get("VYOM_OLLAMA_CTX"); if (envCtx != null && !envCtx.isBlank()) try { ctx = Integer.parseInt(envCtx.trim()); } catch (Exception ignored) {} opts.addProperty("num_ctx", ctx);
+            body.add("options", opts);
+            body.addProperty("prompt", prompt);
+            
             HttpRequest req = HttpRequest.newBuilder()
                     .uri(URI.create("http://127.0.0.1:11434/api/generate"))
                     .timeout(Duration.ofMinutes(3))
                     .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(body))
+                    .POST(HttpRequest.BodyPublishers.ofString(new com.google.gson.Gson().toJson(body)))
                     .build();
             HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
             if (res.statusCode() != 200) return "";
-            return field(res.body(), "response");
+            return com.google.gson.JsonParser.parseString(res.body()).getAsJsonObject().get("response").getAsString();
         } catch (Exception e) {
             return "";
         }
     }
 
+    /**
+     * Stream a response from a local Ollama model. Each token is fed to {@code onToken} as it arrives,
+     * with the accumulated text so far (same contract as cloud streaming). Returns the full response.
+     * Falls back to the blocking path if the stream fails partway through.
+     */
+    String callOllamaStream(String model, String prompt, java.util.function.Consumer<String> onToken) {
+        if (onToken == null) return callOllama(model, prompt);
+        try {
+            com.google.gson.JsonObject body = new com.google.gson.JsonObject();
+            body.addProperty("model", model);
+            body.addProperty("stream", true);
+            body.addProperty("keep_alive", "5m");
+            com.google.gson.JsonObject opts = new com.google.gson.JsonObject();
+            opts.addProperty("temperature", 0);
+            int ctx = 8192; String envCtx = Env.get("VYOM_OLLAMA_CTX"); if (envCtx != null && !envCtx.isBlank()) try { ctx = Integer.parseInt(envCtx.trim()); } catch (Exception ignored) {} opts.addProperty("num_ctx", ctx);
+            body.add("options", opts);
+            body.addProperty("prompt", prompt);
+
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create("http://127.0.0.1:11434/api/generate"))
+                    .timeout(Duration.ofMinutes(5))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(new com.google.gson.Gson().toJson(body)))
+                    .build();
+            HttpResponse<java.io.InputStream> res = http.send(req, HttpResponse.BodyHandlers.ofInputStream());
+            if (res.statusCode() != 200) return callOllama(model, prompt);
+            StringBuilder full = new StringBuilder();
+            try (java.io.BufferedReader reader = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(res.body(), java.nio.charset.StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    if (Abort.stopped()) break;
+                    if (line.trim().isEmpty()) continue;
+                    
+                    com.google.gson.JsonObject json = com.google.gson.JsonParser.parseString(line).getAsJsonObject();
+                    if (json.has("response")) {
+                        String token = json.get("response").getAsString();
+                        if (!token.isEmpty()) {
+                            full.append(token);
+                            try { onToken.accept(full.toString()); } catch (Exception ignored) {}
+                        }
+                    }
+                    if (json.has("done") && json.get("done").getAsBoolean()) break;
+                }
+            }
+            return full.toString();
+        } catch (Exception e) {
+            return callOllama(model, prompt);
+        }
+    }
+
     static String escape(String s) {
-        StringBuilder b = new StringBuilder();
-        for (char c : s.toCharArray()) {
-            if (c == '"') b.append("\\\"");
-            else if (c == '\\') b.append("\\\\");
-            else if (c == '\n') b.append("\\n");
-            else if (c == '\r') b.append("\\r");
-            else if (c == '\t') b.append("\\t");
-            else b.append(c);
+        if (s == null) return "";
+        StringBuilder b = new StringBuilder(s.length() + 16);
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '"':  b.append("\\\""); break;
+                case '\\': b.append("\\\\"); break;
+                case '\n': b.append("\\n"); break;
+                case '\r': b.append("\\r"); break;
+                case '\t': b.append("\\t"); break;
+                case '\b': b.append("\\b"); break;
+                case '\f': b.append("\\f"); break;
+                default:
+                    if (c < 0x20 || c == 0x2028 || c == 0x2029) {
+                        b.append(String.format("\\u%04x", (int) c));
+                    } else {
+                        b.append(c);
+                    }
+            }
         }
         return b.toString();
     }
 
+    /** Extract a string field value from a JSON object. Handles escaped characters including \\uXXXX.
+     *  Falls back gracefully: returns "" when the field is absent or not a string. */
     static String field(String json, String name) {
-        String key = "\"" + name + "\":\"";
-        int start = json.indexOf(key);
-        if (start < 0) return "";
-        start += key.length();
+        if (json == null || name == null) return "";
+        String key = "\"" + name + "\"";
+        int ki = json.indexOf(key);
+        if (ki < 0) return "";
+        // skip past the key, then past the colon and any whitespace
+        int ci = json.indexOf(':', ki + key.length());
+        if (ci < 0) return "";
+        int vi = ci + 1;
+        while (vi < json.length() && json.charAt(vi) <= ' ') vi++;
+        if (vi >= json.length() || json.charAt(vi) != '"') return "";   // not a string value
+        vi++;   // skip the opening quote
         StringBuilder b = new StringBuilder();
-        for (int i = start; i < json.length(); i++) {
+        for (int i = vi; i < json.length(); i++) {
             char c = json.charAt(i);
-            if (c == '\\') {
+            if (c == '\\' && i + 1 < json.length()) {
                 char n = json.charAt(++i);
-                if (n == 'n') b.append('\n');
-                else if (n == 't') b.append('\t');
-                else if (n == 'r') b.append('\r');
-                else b.append(n);
+                switch (n) {
+                    case 'n': b.append('\n'); break;
+                    case 't': b.append('\t'); break;
+                    case 'r': b.append('\r'); break;
+                    case 'b': b.append('\b'); break;
+                    case 'f': b.append('\f'); break;
+                    case '"': b.append('"'); break;
+                    case '\\': b.append('\\'); break;
+                    case '/': b.append('/'); break;
+                    case 'u':
+                        if (i + 4 < json.length()) {
+                            try {
+                                b.append((char) Integer.parseInt(json.substring(i + 1, i + 5), 16));
+                                i += 4;
+                            } catch (NumberFormatException e) { b.append('u'); }
+                        } else { b.append('u'); }
+                        break;
+                    default: b.append(n);
+                }
             } else if (c == '"') break;
             else b.append(c);
         }

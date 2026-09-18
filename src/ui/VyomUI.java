@@ -74,7 +74,8 @@ public class VyomUI extends Application {
     private static final String STROKE = "rgba(240,144,46,0.28)"; // card border
     private static final String OKGRN  = "#57E389";
     private static final String OFFRED = "#E0603A";
-    private static final String MONO   = "'SF Mono','Menlo',monospace";
+    private static final String MONO   = "'SF Mono','Menlo',System-ui,Arial,monospace";
+    private static final String SANS   = "System-ui, 'San Francisco', 'Helvetica Neue', Arial, sans-serif";
 
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss");
 
@@ -215,7 +216,7 @@ public class VyomUI extends Application {
     private final Set<String> shownImages = new HashSet<>();
 
     @Override
-    public void start(Stage stage) {
+    public void start(Stage stage) { System.err.println("DEBUG: start(Stage) entered"); 
         this.stage = stage;
         ollama.ensureUp();
         orb = new Orb(760, 760);
@@ -236,50 +237,93 @@ public class VyomUI extends Application {
             }
         });
 
+        new Thread(() -> {
+            try { Thread.sleep(15000); } catch (Exception e) {}
+            System.err.println("=== THREAD DUMP ===");
+            for (java.util.Map.Entry<Thread, StackTraceElement[]> e : Thread.getAllStackTraces().entrySet()) {
+                if (e.getKey().getName().contains("vyom-engine-init") || e.getKey().getName().contains("main")) {
+                    System.err.println("Thread: " + e.getKey().getName() + " (" + e.getKey().getState() + ")");
+                    for (StackTraceElement ste : e.getValue()) {
+                        System.err.println("  " + ste);
+                    }
+                }
+            }
+            System.err.println("===================");
+        }).start();
+
+
         Scanner sharedIn = new Scanner(System.in);
         new Thread(() -> {
-            vyom = new VyomEngine(sharedIn);
-            // Vaani owns voice; SpeechToText/VoiceOutput are its executors. Wired here because the
-            // executors live in the GUI (not VyomCore). Injected into both + the engine (for the HUD).
-            Vaani vaani = new Vaani(stt, voiceOut, vyom.prahari());
-            stt.setVaani(vaani);
-            voiceOut.setVaani(vaani);
-            vyom.setVaani(vaani);
-            vyom.setListener(new VyomEngine.Listener() {
-                public void onStatus(String line){ Platform.runLater(() -> log(line)); }
-                public void onPhase(String phase){ Platform.runLater(() -> applyPhase(phase)); }
-                public void onStep(String tool, String label){
-                    Platform.runLater(() -> { if (work != null) work.step(label); });
-                }
-                public void onStepEnd(String tool, boolean ok){
-                    Platform.runLater(() -> { if (work != null) work.stepEnd(ok); });
-                }
-                public void onProactive(String goal, String result){
-                    Platform.runLater(() -> deliverProactive(goal, result));
-                }
-            });
-            vyom.setApprover(this::requestApproval);   // GUI approval dialog instead of stdin
-            // Kaal (prospective memory): a fired reminder must actually reach Yash - surface it in the
-            // transcript AND speak it, not just drop a line in the HUD log.
-            vyom.onReminderFired(text -> Platform.runLater(() -> {
-                String say = "Reminder — you asked me to " + text + ".";
-                addMsg("VYOM", say);
-                if (voiceOut != null) voiceOut.speak(say, d -> {});
-            }));
-            // Doot messaging agent: an inbound message (Telegram) -> transcript line + macOS banner. Sampark has
-            // already pointed "reply …" at this sender, so you can just say "reply <text>" to answer.
-            vyom.onMessageReceived((from, text) -> Platform.runLater(() -> {
-                addMsg("VYOM", "💬 " + from + ": " + text);
-                macNotify("Vyom · " + from, text.length() > 120 ? text.substring(0, 118) + "…" : text);
-            }));
-            Platform.runLater(() -> {
-                if (toolLabel!=null) toolLabel.setText(vyom.toolCount()+" TOOLS");
-                addMsg("VYOM", "Core online. " + vyom.toolCount() + " tools ready.");
-                log("engine ready - " + vyom.toolCount() + " tools");
-                applyPhase("idle");   // boot done -> leave "BOOTING", show READY/IDLE (don't wait for a command)
-                startWakeWord();
-                updateBrainDrop();   // engine is up now -> reflect the persisted brain pin
-            });
+            java.nio.file.Path logFile = java.nio.file.Paths.get(AppDirs.workspace(), "boot.log");
+            java.util.function.Consumer<String> step = msg -> {
+                try {
+                    java.nio.file.Files.writeString(logFile, msg + "\n", 
+                        java.nio.file.StandardOpenOption.CREATE, 
+                        java.nio.file.StandardOpenOption.APPEND);
+                    System.err.println(msg);
+                } catch (Exception e) {}
+            };
+            
+            try {
+                java.nio.file.Files.deleteIfExists(logFile);
+                step.accept("--- BOOT START ---");
+                step.accept("1. Creating VyomEngine");
+                vyom = new VyomEngine(sharedIn);
+                step.accept("2. VyomEngine created");
+                
+                step.accept("3. Creating Vaani");
+                Vaani vaani = new Vaani(stt, voiceOut, vyom != null ? vyom.prahari() : null);
+                step.accept("4. Vaani created");
+                
+                stt.setVaani(vaani);
+                voiceOut.setVaani(vaani);
+                vyom.setVaani(vaani);
+                
+                step.accept("5. Setting listener");
+                vyom.setListener(new VyomEngine.Listener() {
+                    public void onStatus(String line){ Platform.runLater(() -> log(line)); }
+                    public void onPhase(String phase){ Platform.runLater(() -> applyPhase(phase)); }
+                    public void onStep(String tool, String label){
+                        Platform.runLater(() -> { if (work != null) work.step(label); });
+                    }
+                    public void onStepEnd(String tool, boolean ok){
+                        Platform.runLater(() -> { if (work != null) work.stepEnd(ok); });
+                    }
+                    public void onProactive(String goal, String result){
+                        Platform.runLater(() -> deliverProactive(goal, result));
+                    }
+                });
+                vyom.setApprover(this::requestApproval);
+                vyom.onReminderFired(text -> Platform.runLater(() -> {
+                    String say = "Reminder — you asked me to " + text + ".";
+                    addMsg("VYOM", say);
+                    if (voiceOut != null) voiceOut.speak(say, d -> {});
+                }));
+                vyom.onMessageReceived((from, text) -> Platform.runLater(() -> {
+                    addMsg("VYOM", "💬 " + from + ": " + text);
+                    macNotify("Vyom · " + from, text.length() > 120 ? text.substring(0, 118) + "…" : text);
+                }));
+                
+                step.accept("6. Queuing Platform.runLater");
+                Platform.runLater(() -> {
+                    step.accept("7. Inside Platform.runLater");
+                    if (toolLabel!=null) toolLabel.setText(vyom.toolCount()+" TOOLS");
+                    addMsg("VYOM", "Core online. " + vyom.toolCount() + " tools ready.");
+                    log("engine ready - " + vyom.toolCount() + " tools");
+                    applyPhase("idle");
+                    startWakeWord();
+                    updateBrainDrop();
+                    step.accept("8. Boot fully complete");
+                });
+            } catch (Throwable t) {
+                step.accept("CRASH: " + t.toString());
+                for (StackTraceElement e : t.getStackTrace()) step.accept("  at " + e.toString());
+                Platform.runLater(() -> {
+                    addMsg("VYOM", "Engine crash: " + t.toString());
+                    log("engine crash: " + t.toString());
+                    applyPhase("idle");
+                });
+            }
         }, "vyom-engine-init").start();
 
         stage.setScene(buildScene());
@@ -607,16 +651,16 @@ public class VyomUI extends Application {
         // BRAIN — the same expanding toggle: AUTO (best cloud brain when it helps) vs LOCAL (fully on-device, private;
         // web search still works). The engine loads async, so this is null-safe here and repainted the moment it's up.
         // LOCAL tints teal to read as "off the cloud".
-        brainDrop = new MacToggle(new String[]{"AUTO", "LOCAL"},
-            (vyom != null && vyom.brain() == AiRouter.Brain.LOCAL) ? 1 : 0,
-            i -> i == 1,   // the LOCAL segment is teal
+        brainDrop = new MacToggle(new String[]{"ONLINE", "AUTO", "LOCAL"},
+            (vyom != null) ? (vyom.brain() == AiRouter.Brain.ONLINE ? 0 : vyom.brain() == AiRouter.Brain.LOCAL ? 2 : 1) : 1,
+            i -> i == 2,   // the LOCAL segment is teal
             idx -> {
                 if (vyom == null) { log("brain: engine still starting…"); return; }
-                vyom.setBrain(idx == 1 ? AiRouter.Brain.LOCAL : AiRouter.Brain.AUTO);
+                vyom.setBrain(idx == 0 ? AiRouter.Brain.ONLINE : idx == 2 ? AiRouter.Brain.LOCAL : AiRouter.Brain.AUTO);
                 log("brain: " + vyom.brain());
             });
         javafx.scene.control.Tooltip.install(brainDrop, new javafx.scene.control.Tooltip(
-            "Brain — AUTO uses the best cloud brains when they help; LOCAL stays fully on-device (private, offline-capable)."));
+            "Brain — ONLINE strictly disables local fallback; AUTO uses cloud with local 3B voice assist; LOCAL stays fully on-device."));
 
         // SHORTCUT — a "/shortcut" button beside BRAIN. Click it and a searchable dropdown of slash commands
         // appears; type to filter, click (or Enter on the top match) to run it. The "/" is compulsory — that's
@@ -1259,8 +1303,8 @@ public class VyomUI extends Application {
     /** repaint the BRAIN toggle; index 1 (LOCAL) when pinned. Null-safe until the engine is ready. */
     private void updateBrainDrop(){
         if (brainDrop == null) return;
-        boolean local = (vyom != null) && vyom.brain() == AiRouter.Brain.LOCAL;
-        brainDrop.setActive(local ? 1 : 0);
+        int active = (vyom != null) ? (vyom.brain() == AiRouter.Brain.ONLINE ? 0 : vyom.brain() == AiRouter.Brain.LOCAL ? 2 : 1) : 1;
+        brainDrop.setActive(active);
     }
 
     /** A macOS-style expanding segmented toggle for the mode bar with a frosted "clear glass" finish. Collapsed,
@@ -1816,7 +1860,7 @@ public class VyomUI extends Application {
         Label body = new Label(text);
         body.setWrapText(true);
         body.setMaxWidth(280);
-        body.setStyle("-fx-font-size:12px;-fx-font-family:"+MONO+";-fx-text-fill:"+(me?INK:BRIGHT)+";"
+        body.setStyle("-fx-font-size:12px;-fx-font-family:"+SANS+";-fx-text-fill:"+(me?INK:BRIGHT)+";"
             +"-fx-background-color:"+(me?"rgba(140,170,210,0.10)":"rgba(240,144,46,0.10)")+";"
             +"-fx-background-radius:12;-fx-padding:8 12;"
             +"-fx-border-color:"+(me?"rgba(140,170,210,0.25)":"rgba(240,144,46,0.30)")+";-fx-border-radius:12;");

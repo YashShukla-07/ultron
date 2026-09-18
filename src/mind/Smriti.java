@@ -25,7 +25,7 @@ import java.util.List;
  */
 public class Smriti {
 
-    private static final int MAX_EPISODES = 800;
+    private static final int MAX_EPISODES = 10000;
     private static final ZoneId ZONE = ZoneId.systemDefault();
 
     private static final class Episode {

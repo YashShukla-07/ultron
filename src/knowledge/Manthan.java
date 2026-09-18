@@ -23,9 +23,9 @@ import java.util.function.Consumer;
 public class Manthan {
 
     // ---- tuning (deterministic scheduling; the pass itself is a single cheap cloud call) ----
-    private static final long CHECK_INTERVAL_MS = 60_000;        // how often the daemon wakes to consider a pass
-    private static final long IDLE_MS           = 180_000;       // user must be idle this long before a pass
-    private static final long MIN_GAP_MS        = 20 * 60_000L;  // min time between consolidation passes
+    private static final long CHECK_INTERVAL_MS = 30_000;        // how often the daemon wakes to consider a pass
+    private static final long IDLE_MS           = 45_000;        // user must be idle this long before a pass
+    private static final long MIN_GAP_MS        = 2 * 60_000L;   // min time between consolidation passes (God-Tier rapid churn)
     private static final int  MIN_FACTS         = 5;             // nothing to churn below this
 
     private final Memory memory;
@@ -42,7 +42,7 @@ public class Manthan {
     // and refine them - now CONCURRENTLY (bounded), which is safe because CloudModel rotates through many keys
     // on a 429. One idle pass churns EVERY refinable field, not just one, so the growing pool stays refined.
     private static final int REFINE_BATCH       = 50;   // raw facts per model call - a digestible prompt
-    private static final int REFINE_CONCURRENCY = 4;    // parallel refine calls per pass (multi-key makes this safe)
+    private static final int REFINE_CONCURRENCY = 32;   // God-Tier: massive parallel refine calls per pass
     private static final List<String> REFINE_ORDER = List.of("mistral-small", "gemini", "groq");
     private static final int REFLECT_DELTA = 15;    // only mature the soul after this much genuine new knowledge
     private int lastReflectSize = 0;                // knowledge size at his last self-reflection

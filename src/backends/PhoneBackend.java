@@ -23,7 +23,6 @@ public class PhoneBackend implements Backend {
         try {
             Process p = new ProcessBuilder(
                     "ssh", "-p", port,
-                    "-o", "StrictHostKeyChecking=no",
                     "-o", "ConnectTimeout=10",
                     host, command)
                     .redirectErrorStream(true).start();
@@ -49,5 +48,9 @@ public class PhoneBackend implements Backend {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    public boolean isReady() {
+        return reachable();
     }
 }

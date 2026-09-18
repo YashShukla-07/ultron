@@ -24,7 +24,7 @@ import java.util.List;
  */
 public class Prerna {
 
-    private static final int MAX_WINS = 40;
+    private static final int MAX_WINS = 400;
     private static final double DECAY = 0.85;   // momentum is an EMA - recent outcomes matter most
 
     private final Path dir;

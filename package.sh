@@ -29,7 +29,7 @@ JDK="$(/usr/bin/dirname "$(/usr/bin/dirname "$(command -v jpackage)")")"
 BUILD=build
 DIST=dist
 APPNAME=Vyom
-MODULES="java.base,java.desktop,java.management,jdk.management,java.logging,java.net.http,jdk.unsupported,jdk.crypto.ec,jdk.httpserver,javafx.controls,javafx.graphics,javafx.media,javafx.web,javafx.swing"
+MODULES="java.base,java.desktop,java.management,jdk.management,java.logging,java.net.http,jdk.unsupported,jdk.crypto.ec,jdk.httpserver,java.sql,javafx.controls,javafx.graphics,javafx.media,javafx.web,javafx.swing"
 LIBCP="lib/*:lib/jcef/*"   # extra jars: PDFBox + JCEF (Chromium) subsystem
 
 echo "==> clean"
@@ -44,13 +44,14 @@ javac --module-path "$FXMP" --add-modules javafx.controls,javafx.graphics,javafx
       -d "$BUILD/classes" $(find src -name '*.java')
 
 echo "==> test (gate the build on the unit suite)"
-java -cp "$BUILD/classes:$LIBCP" Tests || { echo "!! tests failed - aborting build"; exit 1; }
+java -cp "$BUILD/classes:$LIBCP" TestRunner || { echo "!! tests failed - aborting build"; exit 1; }
+java -cp "$BUILD/classes:$LIBCP" ToolAudit 2>/dev/null || echo "   (ToolAudit skipped - needs Ollama running)"
 
 echo "==> jar (main class VyomUI + Class-Path to bundled libs)"
 cp lib/*.jar lib/jcef/*.jar "$BUILD/input"/       # ship the extra jars (PDFBox + JCEF) next to vyom.jar
 # voice sidecars are optional at runtime; bundle whichever are present (scripts/* is gitignored,
 # so a fresh checkout may not have them). Missing ones just degrade to the next STT/TTS fallback.
-for pyd in vaani_aec.py kokoro_daemon.py vaani_ear.py; do
+for pyd in vaani_aec.py kokoro_daemon.py vaani_ear.py piper_hindi_wrapper.py; do
   if [[ -f "scripts/$pyd" ]]; then cp "scripts/$pyd" "$BUILD/input/"; else echo "   (skip $pyd - not present)"; fi
 done
 CP_LINE="Class-Path:"; for j in lib/*.jar lib/jcef/*.jar; do CP_LINE="$CP_LINE $(basename "$j")"; done
@@ -134,6 +135,7 @@ jpackage --type app-image --name "$APPNAME" \
   --runtime-image "$BUILD/runtime" \
   --java-options "--add-modules=javafx.controls,javafx.graphics,javafx.media,javafx.web,javafx.swing" \
   --java-options "-Djava.awt.headless=false" \
+  --java-options "-Dsun.java2d.metal=false" \
   --java-options "--add-opens=java.desktop/sun.awt=ALL-UNNAMED" \
   --java-options "--add-opens=java.desktop/sun.lwawt=ALL-UNNAMED" \
   --java-options "--add-opens=java.desktop/sun.lwawt.macosx=ALL-UNNAMED" \

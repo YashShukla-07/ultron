@@ -35,7 +35,7 @@ public class VyomEngine {
     private final AiPlanner planner;
     private final PlanCache planCache;
     private final Sampark sampark = new Sampark();   // conversational messaging: default-WhatsApp, pick, reply
-    private Doot doot;                                // background messaging agent (Telegram receive), if configured
+    private Doot doot;                                // background messaging agent (Telegram / opt-in iMessage receive)
     private volatile java.util.function.BiConsumer<String,String> messageSink;   // inbound -> UI (set by the HUD)
 
     private Listener listener;
@@ -183,14 +183,14 @@ public class VyomEngine {
         engine.setRecovery((failed, error, resultsSoFar, idx) ->
             planner.recoverStep(activeGoal, failed.tool(), failed.args(), error));
 
-        // Doot: the background messaging agent. Polls inbound channels (Telegram today) and, on a new message,
-        // notifies the user + points Sampark's "reply" at that chat. Starts only when a channel is configured.
+        // Doot: the background messaging agent. Polls inbound Telegram and opt-in iMessage, notifies the user,
+        // and points Sampark's "reply" at that chat. Starts only when a source is actually accessible.
         doot = new Doot(sampark, (from, text) -> {
             java.util.function.BiConsumer<String,String> sink = messageSink;
             if (sink != null) sink.accept(from, text);
         });
         doot.start();
-        if (doot.active()) status("messaging agent listening (Telegram)");
+        if (doot.active()) status("messaging agent listening");
 
         status("vyom ready - " + registry.all().size() + " tools");
     }
@@ -380,11 +380,21 @@ public class VyomEngine {
         return out;
     }
 
-    /** "reply …" routes back to whoever you were last talking to, on THAT channel (Telegram or WhatsApp). */
+    /** Send an iMessage to an already-resolved handle (the reply path skips any Contacts lookup). */
+    private String sendIMessage(String name, String handle, String text){
+        Step step = new Step("imessage", java.util.Map.of("op", "send", "to", handle, "text", text));
+        String out = runGatedStep(step, "msg");
+        sampark.remember(name, handle, "imessage");
+        return out;
+    }
+
+    /** "reply …" routes back to whoever you were last talking to, on that channel. */
     private String replyToLast(String text){
-        return "telegram".equals(sampark.lastPlatform())
-                ? sendTelegram(sampark.lastName(), sampark.lastHandle(), text)
-                : sendWhatsApp(sampark.lastName(), sampark.lastHandle(), text);
+        return switch (sampark.lastPlatform()) {
+            case "telegram" -> sendTelegram(sampark.lastName(), sampark.lastHandle(), text);
+            case "imessage" -> sendIMessage(sampark.lastName(), sampark.lastHandle(), text);
+            default -> sendWhatsApp(sampark.lastName(), sampark.lastHandle(), text);
+        };
     }
 
     /** Run one step through the SAME gated machinery as a normal turn (a WRITE tool still hits the Gate). */
@@ -654,7 +664,8 @@ public class VyomEngine {
         // run through the normal engine path, instead of being crammed into one flat 6-step plan. The gate is
         // conservative and the model decomposition can decline (returns < 2 sub-goals) - either way it falls
         // straight through to the normal single-plan path below, so ordinary goals are completely unaffected.
-        if (Yojana.shouldDecompose(goal) && core.router.online()) {
+        boolean godTier = core.mastak.buddhi.tier(goal) == Vivek.Level.GOD_TIER;
+        if ((godTier || Yojana.shouldDecompose(goal)) && core.router.online()) {
             String hout = runHierarchical(goal);
             if (hout != null) {
                 conversation.add(goal, hout);
@@ -719,7 +730,7 @@ public class VyomEngine {
         // the observed results until the goal is DONE. Fast-path plans are deterministic - run them as-is,
         // no loop. Safety is the SAME as mine: every WRITE/DANGEROUS step still passes the Gate, and the
         // StepBudget hard-caps total steps + time so it can never run away. See docs/JARVIS-ROADMAP.md #1.
-        StepBudget budget = lastFastPath ? StepBudget.unlimited() : StepBudget.forLoop(6, 90);
+        StepBudget budget = lastFastPath ? StepBudget.unlimited() : StepBudget.forLoop(40, 600);
         RunContext ctx = new RunContext(journal.doneOutputs(), budget);
         boolean done = runAgentic(goal, plan, ctx, journal, !lastFastPath);
         boolean stopped = SpeakStream.cancelled() || "stopped".equals(engine.lastError());
@@ -730,8 +741,8 @@ public class VyomEngine {
         boolean cloudAnswered = !winnerAfter.isBlank() && !winnerAfter.equals(winnerBefore);
         lastTurnCloud = lastFastPath ? cloudAnswered : planner.lastPlanUsedCloud();
 
-        String lastOutput = journal.doneOutputs().values().stream()
-                .reduce((a, b) -> b).orElse("");
+        String rawLastOutput = journal.doneOutputs().values().stream().reduce((a, b) -> b).orElse("");
+        String lastOutput = (done && !ctx.trace().isEmpty() && ctx.trace().stream().allMatch(RunContext.Executed::ok)) ? synthesizeAnswer(goal, ctx, rawLastOutput) : rawLastOutput;
 
         if (stopped) {
             phase("idle");
@@ -865,7 +876,7 @@ public class VyomEngine {
                 : sub + "\n\n(Context from earlier parts of this objective:\n" + digest.toString().strip() + "\n)";
             String out = executeSubGoal(withCtx);
             boolean ok = out != null && !out.isBlank();
-            if (ok) { done++; digest.append("- ").append(sub).append(": ").append(clip(out, 220)).append("\n"); }
+            if (ok) { done++; digest.append("- ").append(sub).append(":\n").append(clip(out, 12000)).append("\n\n"); }
             else     { digest.append("- ").append(sub).append(": (couldn't complete)\n"); }
         }
         return synthesize(goal, digest.toString(), done, subs.size());
@@ -877,7 +888,7 @@ public class VyomEngine {
         Planned p = choosePlan(sub);
         if (p.plan() == null || p.plan().isEmpty()) return "";
         Journal j = new Journal("sub-" + System.currentTimeMillis());
-        StepBudget budget = p.fast() ? StepBudget.unlimited() : StepBudget.forLoop(6, 90);
+        StepBudget budget = p.fast() ? StepBudget.unlimited() : StepBudget.forLoop(40, 600);
         RunContext ctx = new RunContext(j.doneOutputs(), budget);
         boolean done = runAgentic(sub, p.plan(), ctx, j, !p.fast());
         // a fully-successful sub-goal still grows the skill repertoire (Kaushal), like a normal turn.
@@ -901,8 +912,8 @@ public class VyomEngine {
 
     /** trim a sub-result for the digest so a long output doesn't blow up the synthesis prompt. */
     private static String clip(String s, int n) {
-        String t = s == null ? "" : s.replaceAll("\\s+", " ").strip();
-        return t.length() > n ? t.substring(0, n) + " …" : t;
+        String t = s == null ? "" : s.strip();
+        return t.length() > n ? t.substring(0, n) + "\n… [TRUNCATED]" : t;
     }
 
     /**
@@ -932,10 +943,15 @@ public class VyomEngine {
         int i = 0;
         while (i < plan.size()) {
             if (SpeakStream.cancelled()) return false;
+            if (ctx.budget().exhausted()) {
+                status("stopped: " + ctx.budget().reason());
+                return false;
+            }
             int j = i;
             while (j < plan.size() && isParallelizable(plan.get(j))) j++;   // gather consecutive parallel-safe steps
-            if (j - i >= 2) {
-                java.util.List<Step> group = plan.subList(i, j);
+            int parallelEnd = Math.min(j, i + ctx.budget().remaining());
+            if (parallelEnd - i >= 2) {
+                java.util.List<Step> group = plan.subList(i, parallelEnd);
                 int base = ctx.nextIndex();
                 int[] idx = new int[group.size()];
                 for (int k = 0; k < group.size(); k++) { idx[k] = base + k; announce(group.get(k).tool()); }
@@ -946,8 +962,8 @@ public class VyomEngine {
                     announceEnd(group.get(k).tool(), ok ? WorkflowEngine.StepStatus.OK : WorkflowEngine.StepStatus.FAILED);
                     if (!ok) failed.add(idx[k]);   // route around: record the failure, keep the successful ones
                 }
-                if (s == WorkflowEngine.StepStatus.STOPPED) return false;
-                i = j;
+                if (s == WorkflowEngine.StepStatus.STOPPED || s == WorkflowEngine.StepStatus.BUDGET) return false;
+                i = parallelEnd;
             } else {
                 Step step = plan.get(i);
                 int n = ctx.nextIndex();
@@ -964,7 +980,7 @@ public class VyomEngine {
                 announce(step.tool());               // live, in-voice progress on the HUD + transcript
                 WorkflowEngine.StepStatus s = engine.runStep(step, ctx, journal, n);
                 announceEnd(step.tool(), s);
-                if (s == WorkflowEngine.StepStatus.STOPPED) return false;
+                if (s == WorkflowEngine.StepStatus.STOPPED || s == WorkflowEngine.StepStatus.BUDGET) return false;
                 if (s == WorkflowEngine.StepStatus.DECLINED) return false;   // the user said no - respect it
                 if (s == WorkflowEngine.StepStatus.FAILED) failed.add(n);    // route around, keep going
                 i++;
@@ -994,7 +1010,7 @@ public class VyomEngine {
             int n = ctx.nextIndex();
             WorkflowEngine.StepStatus s = engine.runStep(next, ctx, journal, n);
             announceEnd(next.tool(), s);
-            if (s == WorkflowEngine.StepStatus.STOPPED) return false;
+            if (s == WorkflowEngine.StepStatus.STOPPED || s == WorkflowEngine.StepStatus.BUDGET) return false;
             if (s == WorkflowEngine.StepStatus.DECLINED) return false;
             if (s == WorkflowEngine.StepStatus.FAILED) { if (++consecutiveFail >= 2) break; }   // stop adapting after repeated failures
             else consecutiveFail = 0;
@@ -1128,6 +1144,29 @@ public class VyomEngine {
     }
 
     /** JARVIS self-check: a task failed - produce a short honest, in-voice line (what broke + next step). */
+
+    /** 
+     * Agentic Synthesis: when a plan finishes successfully but the final output is raw machine data 
+     * (like a JSON web search or a raw file dump), we don't want to just vomit that onto the screen.
+     * We synthesize a clean, conversational answer using the execution trace.
+     */
+    private String synthesizeAnswer(String goal, RunContext ctx, String rawLastOutput) {
+        if (!core.router.online() || core.router.clouds().isEmpty()) return rawLastOutput;
+        // If the output is already short or it was an explicit chat/ask tool, keep it as is.
+        if (rawLastOutput.length() < 200 || ctx.trace().isEmpty()) return rawLastOutput;
+        String lastTool = ctx.trace().get(ctx.trace().size() - 1).tool();
+        if (lastTool.equals("ask") || lastTool.equals("echo.say") || lastTool.equals("notify.send")) return rawLastOutput;
+
+        String prompt = Personality.CORE + "\n\n"
+                + "You are summarizing the successful completion of a goal for Yash. The raw tool output below "
+                + "contains the answer to his request, but it's raw data (JSON, markdown, or huge text).\n"
+                + "Read it, extract the exact answer to his goal, and reply in 1-3 crisp sentences. "
+                + "Be direct. No fluff, no 'Here is the answer', just tell him what he asked for.\n\n"
+                + "His goal: " + goal + "\n"
+                + "Trace context:\n" + clip(ctx.renderTrace(), 4000) + "\n";
+        String reply = core.router.askClouds(prompt, CloudPicker.planOrder());
+        return (reply == null || reply.isBlank()) ? rawLastOutput : reply.strip();
+    }
     private String reflectOnFailure(String goal, java.util.List<Step> plan, String error) {
         if (!core.router.online() || core.router.clouds().isEmpty()) return null;
         StringBuilder attempted = new StringBuilder();

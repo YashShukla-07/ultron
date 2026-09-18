@@ -25,7 +25,7 @@ import java.util.Map;
 public class Kaushal {
 
     static final int  PROMOTE_AT = 3;                    // successes before a chain becomes a named skill
-    static final int  MAX        = 60;                   // cap distinct chains tracked
+    static final int  MAX        = 1000;                  // cap distinct chains tracked
     static final long STALE_MS   = 60L * 24 * 3600_000;  // prune a chain unused for ~60 days
 
     /** a proven approach, on its way to (or already) a named skill. */

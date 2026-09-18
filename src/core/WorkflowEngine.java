@@ -14,6 +14,11 @@ public class WorkflowEngine {
     private final Registry registry;
     private final Gate gate;
 
+    /** Shared daemon pool for parallel tool execution — avoids creating/destroying a pool per invocation. */
+    private final java.util.concurrent.ExecutorService parallelPool =
+        java.util.concurrent.Executors.newCachedThreadPool(
+            r -> { Thread t = new Thread(r, "vyom-parallel-tool"); t.setDaemon(true); return t; });
+
     public WorkflowEngine(Registry registry, Gate gate) {
         this.registry = registry;
         this.gate = gate;
@@ -37,7 +42,7 @@ public class WorkflowEngine {
     public void setRecovery(Recovery r) { this.recovery = r; }
 
     /** outcome of a single executed step. */
-    public enum StepStatus { OK, SKIPPED, FAILED, DECLINED, STOPPED }
+    public enum StepStatus { OK, SKIPPED, FAILED, DECLINED, STOPPED, BUDGET }
 
     /** Classic entry point: run a fixed plan to completion. Behavior identical to before the refactor. */
     public boolean run(List<Step> steps, Journal journal) {
@@ -64,6 +69,10 @@ public class WorkflowEngine {
         if (SpeakStream.cancelled()) {
             lastError = "stopped";
             return StepStatus.STOPPED;
+        }
+        if (ctx.budget().exhausted()) {
+            lastError = "step budget " + ctx.budget().reason();
+            return StepStatus.BUDGET;
         }
 
         if (results.containsKey(n)) {
@@ -124,10 +133,17 @@ public class WorkflowEngine {
             // connection, a rate limit, a transient 5xx) is retried a couple of times with a short backoff
             // before we give up. Only read-only tools are retried, so no side effect can double-apply; a STOP
             // cuts the wait instantly.
-            if (tool.risk() == Tool.Risk.SAFE && isTransient(err)) {
+            if (tool.risk() == Tool.Risk.SAFE && (result.retryable() || isTransient(err))) {
                 for (int attempt = 1; attempt <= MAX_RETRIES; attempt++) {
                     if (!backoff(attempt)) { lastError = "stopped"; return StepStatus.STOPPED; }
-                    ToolResult r = tool.run(filled.args());
+                    if (ctx.budget().exhausted()) {
+                        lastError = "step budget " + ctx.budget().reason();
+                        return StepStatus.BUDGET;
+                    }
+                    ctx.budget().tick();
+                    ToolResult r;
+                    try { r = tool.run(filled.args()); }
+                    catch (Throwable t) { r = ToolResult.fail(Fault.describe(t)); }
                     if (r != null && r.ok()) {
                         results.put(n, r.output());
                         journal.record(n, tool.name(), "DONE", r.output());
@@ -148,17 +164,23 @@ public class WorkflowEngine {
                     Step altFilled = fill(alt, results);
                     System.out.println("  step " + n + " failed - trying recovery: " + alt.tool());
                     if (gate.approve(altTool, altFilled)) {
+                        if (ctx.budget().exhausted()) {
+                            lastError = "step budget " + ctx.budget().reason();
+                            return StepStatus.BUDGET;
+                        }
                         ctx.budget().tick();
                         if (checkpoints != null) checkpoints.snapshotBefore(altTool.name(), altFilled.args());
-                        ToolResult r2 = altTool.run(altFilled.args());
-                        if (r2.ok()) {
+                        ToolResult r2;
+                        try { r2 = altTool.run(altFilled.args()); }
+                        catch (Throwable t) { r2 = ToolResult.fail(Fault.describe(t)); }
+                        if (r2 != null && r2.ok()) {
                             results.put(n, r2.output());
                             journal.record(n, altTool.name(), "DONE", r2.output());
                             ctx.record(altTool.name(), altFilled.args(), true, r2.output());
                             System.out.println("  step " + n + " recovered via " + altTool.name());
                             return StepStatus.OK;
                         }
-                        if (r2.error() != null && !r2.error().isBlank()) err = r2.error();
+                        if (r2 != null && r2.error() != null && !r2.error().isBlank()) err = r2.error();
                     }
                 }
             }
@@ -202,48 +224,68 @@ public class WorkflowEngine {
      */
     public StepStatus runParallelGroup(java.util.List<Step> group, RunContext ctx, Journal journal, int[] idx) {
         if (SpeakStream.cancelled()) { lastError = "stopped"; return StepStatus.STOPPED; }
-        Map<Integer, String> results = ctx.results();
-        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(
-            Math.min(group.size(), 4), r -> { Thread t = new Thread(r, "vyom-parallel-tool"); t.setDaemon(true); return t; });
-        try {
-            // 1) fire the read-only tool calls concurrently (independent args, so no fill/substitution)
-            java.util.List<java.util.concurrent.Future<ToolResult>> futs = new java.util.ArrayList<>();
-            for (Step s : group) {
-                Tool tool = registry.get(s.tool());
-                futs.add(pool.submit(() -> {
-                    try { return tool == null ? ToolResult.fail("unknown tool: " + s.tool()) : tool.run(s.args()); }
-                    catch (Exception e) { return ToolResult.fail(String.valueOf(e.getMessage())); }
-                }));
+        if (group == null || idx == null || group.isEmpty() || group.size() != idx.length)
+            return StepStatus.FAILED;
+        if (ctx.budget().remaining() < group.size()) {
+            lastError = "step budget " + ctx.budget().reason();
+            return StepStatus.BUDGET;
+        }
+        // This method is intentionally public for the engine, so preserve its safety contract here
+        // too.  A future caller must not accidentally run a WRITE/DANGEROUS tool without Gate approval
+        // merely by putting it in a "parallel" list.
+        for (Step s : group) {
+            Tool tool = s == null ? null : registry.get(s.tool());
+            if (tool == null) { lastError = "unknown tool in parallel group"; return StepStatus.FAILED; }
+            if (tool.risk() != Tool.Risk.SAFE) {
+                lastError = "only SAFE tools may run in parallel: " + tool.name();
+                return StepStatus.FAILED;
             }
-            // 2) merge outcomes SEQUENTIALLY on this thread - ctx/journal/results touched by one thread only
-            StepStatus agg = StepStatus.OK;
-            for (int i = 0; i < group.size(); i++) {
-                Step s = group.get(i); int n = idx[i];
-                // Backstop: tools self-bound (Proc/HTTP/browser all have timeouts), but one that somehow hangs
-                // must not wedge the whole turn. The cap is deliberately generous — far above any real read-only
-                // tool — so it only ever fires on a genuine hang, never on a slow-but-working call.
-                ToolResult r;
-                try { r = futs.get(i).get(300, java.util.concurrent.TimeUnit.SECONDS); }
-                catch (java.util.concurrent.TimeoutException te) { futs.get(i).cancel(true); r = ToolResult.fail("tool timed out: " + s.tool()); }
-                catch (Exception e) { r = ToolResult.fail(String.valueOf(e)); }
-                if (r != null && r.ok()) {
-                    results.put(n, r.output());
-                    journal.record(n, s.tool(), "DONE", r.output());
-                    ctx.record(s.tool(), s.args(), true, r.output());
-                    System.out.println("  step " + n + " ok (parallel) - " + r.output());
-                } else {
-                    String err = (r == null || r.error() == null) ? "" : r.error();
-                    lastError = err;
-                    journal.record(n, s.tool(), "FAILED", null);
-                    ctx.record(s.tool(), s.args(), false, err);
-                    System.out.println("  step " + n + " FAILED (parallel) - " + err);
-                    if (agg == StepStatus.OK) agg = StepStatus.FAILED;
+            for (Object value : s.args().values()) {
+                if (value != null && value.toString().contains("${")) {
+                    lastError = "dependent step cannot run in parallel: " + tool.name();
+                    return StepStatus.FAILED;
                 }
             }
-            return agg;
-        } finally {
-            pool.shutdown();
         }
+        Map<Integer, String> results = ctx.results();
+        // Use the shared daemon pool — no per-call pool creation/teardown.
+        java.util.concurrent.ExecutorService pool = parallelPool;
+        // 1) fire the read-only tool calls concurrently (independent args, so no fill/substitution)
+        java.util.List<java.util.concurrent.Future<ToolResult>> futs = new java.util.ArrayList<>();
+        for (Step s : group) {
+            Tool tool = registry.get(s.tool());
+            ctx.budget().tick();
+            futs.add(pool.submit(() -> {
+                try { return tool == null ? ToolResult.fail("unknown tool: " + s.tool()) : tool.run(s.args()); }
+                catch (Throwable t) { return ToolResult.fail(Fault.describe(t)); }
+            }));
+        }
+        // 2) merge outcomes SEQUENTIALLY on this thread - ctx/journal/results touched by one thread only
+        StepStatus agg = StepStatus.OK;
+        for (int i = 0; i < group.size(); i++) {
+            Step s = group.get(i); int n = idx[i];
+            // Backstop: tools self-bound (Proc/HTTP/browser all have timeouts), but one that somehow hangs
+            // must not wedge the whole turn. The cap is deliberately generous — far above any real read-only
+            // tool — so it only ever fires on a genuine hang, never on a slow-but-working call.
+            ToolResult r;
+            try { r = futs.get(i).get(300, java.util.concurrent.TimeUnit.SECONDS); }
+            catch (java.util.concurrent.TimeoutException te) { futs.get(i).cancel(true); r = ToolResult.fail("tool timed out: " + s.tool()); }
+            catch (Exception e) { r = ToolResult.fail(String.valueOf(e)); }
+            if (r != null && r.ok()) {
+                results.put(n, r.output());
+                journal.record(n, s.tool(), "DONE", r.output());
+                ctx.record(s.tool(), s.args(), true, r.output());
+                System.out.println("  step " + n + " ok (parallel) - " + r.output());
+            } else {
+                String err = (r == null || r.error() == null) ? "" : r.error();
+                lastError = err;
+                journal.record(n, s.tool(), "FAILED", null);
+                ctx.record(s.tool(), s.args(), false, err);
+                System.out.println("  step " + n + " FAILED (parallel) - " + err);
+                if (agg == StepStatus.OK) agg = StepStatus.FAILED;
+            }
+        }
+        return agg;
     }
 
     private static final int MAX_RETRIES = 2;

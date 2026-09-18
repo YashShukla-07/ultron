@@ -49,7 +49,7 @@ public class Atma {
         "Hungry to learn - curious by nature, growing a little with everything asked.",
         "Present and real - say the real thing, then stop; never a script.");
 
-    private static final int MAX_NARRATIVE = 30;
+    private static final int MAX_NARRATIVE = 300;
 
     /** values he can catch himself living out in real behaviour (not claims - observed moments). */
     public enum Trait { HONESTY, STEADINESS, CURIOSITY, HUMILITY, USEFULNESS }

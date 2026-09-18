@@ -16,9 +16,11 @@ public class LocalBackend implements Backend {
                     .directory(workdir)
                     .redirectErrorStream(true)
                     .start();
-            String out = Abort.drain(p, 30);
+            int timeout = 30;
+            try { if (Env.get("VYOM_PROC_TIMEOUT") != null) timeout = Integer.parseInt(Env.get("VYOM_PROC_TIMEOUT")); } catch (Exception ignored) {}
+            String out = Abort.drain(p, timeout);
             if (Abort.stopped()) return Abort.stoppedResult();
-            if (p.isAlive()) { p.destroyForcibly(); return ToolResult.fail("timed out after 30s"); }
+            if (p.isAlive()) { p.destroyForcibly(); return ToolResult.fail("timed out after " + timeout + "s"); }
             int code = p.exitValue();
             out = out == null ? "" : out.strip();
             return code == 0 ? ToolResult.ok(out) : ToolResult.fail("exit " + code + ": " + out);

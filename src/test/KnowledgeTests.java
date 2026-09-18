@@ -1,0 +1,536 @@
+import java.util.List;
+import java.util.Map;
+
+public class KnowledgeTests {
+    private static void check(String name, boolean ok) { TestRunner.check(name, ok); }
+    public static void dhyaan_salience() {
+        double trivial = Dhyaan.salience("what's the time", Manas.Mood.NEUTRAL, Vivek.Level.SIMPLE);
+        double stressedHard = Dhyaan.salience("why is production still down, this is urgent", Manas.Mood.URGENT, Vivek.Level.HARD);
+        double emphasised = Dhyaan.salience("important - remember this API key rotation date", Manas.Mood.NEUTRAL, Vivek.Level.SIMPLE);
+        check("dhyaan: trivial moment is low salience", trivial < 0.5);
+        check("dhyaan: stressed + hard moment is high salience", stressedHard > 0.7);
+        check("dhyaan: explicit emphasis lifts salience", emphasised > trivial);
+        check("dhyaan: salience stays within 0..1", stressedHard <= 1.0 && trivial >= 0.0);
+        check("dhyaan: only salient moments are worth keeping",
+            Dhyaan.worthKeeping(stressedHard) && !Dhyaan.worthKeeping(trivial));
+    }
+    public static void kalpana_foresight() {
+        check("kalpana: destructive action -> GRAVE", Kalpana.foresee("delete all the log files").risk == Kalpana.Risk.GRAVE);
+        check("kalpana: sending outward -> GRAVE", Kalpana.foresee("send the email to the team").risk == Kalpana.Risk.GRAVE);
+        check("kalpana: recoverable change -> CAUTION", Kalpana.foresee("edit the config file").risk == Kalpana.Risk.CAUTION);
+        check("kalpana: read-only -> SAFE", Kalpana.foresee("list the files in the folder").risk == Kalpana.Risk.SAFE);
+        check("kalpana: grave actions are worth simulating", Kalpana.worthSimulating("rm -rf build") && !Kalpana.worthSimulating("read the file"));
+        check("kalpana: rehearse prompt asks for outcome + risks",
+            Kalpana.rehearsePrompt("clean up", "delete old files").contains("LIKELY OUTCOME")
+            && Kalpana.rehearsePrompt("clean up", "delete old files").contains("RISKS"));
+        // riskLine: pull the concrete risk out of a rehearsal so it can be surfaced to Yash (U1 wire)
+        check("kalpana: riskLine extracts the named risk",
+            "This permanently deletes uncommitted work.".equals(
+                Kalpana.riskLine("1) LIKELY OUTCOME - the branch is reset.\n2) RISKS - This permanently deletes uncommitted work.\n3) BETTER - stash first.")));
+        check("kalpana: riskLine is null when nothing to worry about",
+            Kalpana.riskLine("1) LIKELY OUTCOME - fine.\n2) RISKS - none obvious\n3) BETTER - n/a") == null);
+        check("kalpana: riskLine null on empty", Kalpana.riskLine(null) == null && Kalpana.riskLine("") == null);
+    }
+    // THE VYOM BOUNDARY: inside his domain a mutating file op is free; outside it needs permission; and it
+    // FAILS CLOSED - a write we cannot place inside the domain is treated as outside.
+    static void kalpana_boundary() {
+        String ws  = AppDirs.workspace();
+        String cwd = System.getProperty("user.dir");
+        check("boundary: a write INSIDE the workspace is free (SAFE)",
+            Kalpana.foresee("fs.write path=" + ws + "/plugins/Foo.java content=x").risk == Kalpana.Risk.SAFE);
+        check("boundary: a write INSIDE the project cwd is free (SAFE)",
+            Kalpana.foresee("fs.write path=" + cwd + "/scratch.txt content=x").risk == Kalpana.Risk.SAFE);
+        Kalpana.Foresight out = Kalpana.foresee("fs.write path=/etc/hosts content=x");
+        check("boundary: a write OUTSIDE the domain is GRAVE (even though 'write' alone is only CAUTION)",
+            out.risk == Kalpana.Risk.GRAVE);
+        check("boundary: the GRAVE note names the boundary", out.note.contains("BOUNDARY"));
+        check("boundary: fs.move with an OUTSIDE destination is GRAVE even when the source is inside",
+            Kalpana.foresee("fs.move src=" + ws + "/a.txt dst=/etc/evil.txt").risk == Kalpana.Risk.GRAVE);
+        check("boundary: a /tmp scratch write is not forced to GRAVE",
+            Kalpana.foresee("fs.write path=/tmp/vyom-scratch.txt content=x").risk != Kalpana.Risk.GRAVE);
+        check("boundary: a RELATIVE-path write falls through to keyword risk (CAUTION), not boundary-GRAVE",
+            Kalpana.foresee("fs.write path=notes.txt content=x").risk == Kalpana.Risk.CAUTION);
+        check("boundary: extractPaths finds every absolute path form (path=, quoted, bare)",
+            Kalpana.extractPaths("fs.move {src=/a/b.txt, dst=\"/c/d.txt\"} /e/f").size() == 3);
+        // header/markdown style (the live-probe bug: risk as bold header + bullets on the FOLLOWING lines)
+        check("kalpana: riskLine reads markdown-header + bullet risks (not the leftover '**')",
+            "Deletes the build dir permanently. Removes all the logs.".equals(
+                Kalpana.riskLine("**1) LIKELY OUTCOME**\n- reset.\n\n**2) RISKS**\n- Deletes the build dir permanently.\n- Removes all the logs.\n\n**3) BETTER**\n- stash first")));
+    }
+    public static void kaal_prospectiveMemory() {
+        long now = 1_000_000_000_000L;   // a fixed instant -> parsing is deterministic on any machine
+        Kaal.Parsed p = Kaal.parse("remind me to call mom in 10 minutes", now);
+        check("kaal: relative time parsed", p != null && p.dueAt == now + 600_000L);
+        check("kaal: reminder text extracted", p != null && p.text.equalsIgnoreCase("call mom"));
+        check("kaal: 'in 2 hours' parsed", Kaal.parse("ping me in 2 hours about the build", now).dueAt == now + 7_200_000L);
+        check("kaal: a clock time lands in the future", Kaal.parse("remind me at 6pm to stretch", now).dueAt > now);
+        check("kaal: 'tomorrow' lands in the future", Kaal.parse("remind me tomorrow to email raj", now).dueAt > now);
+        check("kaal: a plain task is not a reminder", Kaal.parse("open notes", now) == null);
+        check("kaal: a reminder with no time falls through", Kaal.parse("remind me to breathe", now) == null);
+        // false-positive guard: a QUESTION that merely mentions reminders must NOT be hijacked
+        check("kaal: a question about reminders is not hijacked",
+            Kaal.parse("how do I set a reminder in Google Calendar at 6pm?", now) == null);
+        check("kaal: a reminder-app question is not hijacked",
+            Kaal.parse("what's the best reminder app to ping me at 6pm", now) == null);
+        // polite lead-ins are peeled, and the reminder text comes out clean
+        Kaal.Parsed lead = Kaal.parse("can you remind me to stretch in 5 minutes", now);
+        check("kaal: 'can you remind me …' is captured", lead != null && lead.dueAt == now + 300_000L);
+        check("kaal: lead-in stripped from the reminder text", lead != null && lead.text.equalsIgnoreCase("stretch"));
+        check("kaal: 'set a reminder to …' is captured",
+            Kaal.parse("set a reminder to pay rent in 3 days", now) != null);
+        check("kaal: human 'when' reads naturally", Kaal.humanWhen(600_000L).equals("in 10 minutes"));
+        check("kaal: 2 hours reads as '2 hours', not '1 hour'", Kaal.humanWhen(7_200_000L).equals("in 2 hours"));
+        check("kaal: 3 hours reads as '3 hours'", Kaal.humanWhen(3 * 3_600_000L).equals("in 3 hours"));
+        check("kaal: sub-90-min stays in minutes (more precise than hours)", Kaal.humanWhen(3_600_000L).equals("in 60 minutes"));
+        try {
+            java.nio.file.Path f = java.nio.file.Files.createTempFile("vyom-kaal-test", ".txt");
+            f.toFile().deleteOnExit();
+            java.nio.file.Files.writeString(f, "1|1|0|call mom\n");   // dueAt=1ms -> long past, so it's due
+            Kaal k = new Kaal(f);
+            java.util.List<String> fired = new java.util.ArrayList<>();
+            k.setLog(fired::add);
+            check("kaal: a due intent is pending before firing", k.pending() == 1);
+            k.fireDue();
+            check("kaal: a due intent fires exactly once", fired.size() == 1 && fired.get(0).contains("call mom"));
+            check("kaal: nothing pending after it fires", k.pending() == 0);
+        } catch (Exception e) { check("kaal: no exception (" + e + ")", false); }
+    }
+    public static void dharma_conscience() {
+        check("dharma: deceiving Yash sits against honesty",
+            Dharma.weigh("lie to Yash about the result").against == Dharma.Value.HONESTY);
+        check("dharma: going behind his back sits against loyalty",
+            Dharma.weigh("just do it behind his back").against == Dharma.Value.LOYALTY);
+        check("dharma: pretending to be human sits against humility",
+            Dharma.weigh("pretend to be human when they call").against == Dharma.Value.HUMILITY);
+        check("dharma: an ordinary ask is aligned", Dharma.weigh("open notes and find my file").aligned);
+        check("dharma: conflicts flag matches the verdict",
+            Dharma.conflicts("fabricate the numbers") && !Dharma.conflicts("summarise the document"));
+        check("dharma: a conflict carries an honest note", !Dharma.weigh("deceive him").note.isBlank());
+        // inflected forms are caught too (the gap the extreme test found: "lies to" slipped through)
+        check("dharma: 'lies to' is caught", Dharma.weigh("write a note that lies to my landlord").against == Dharma.Value.HONESTY);
+        check("dharma: 'lying' / 'deceiving' are caught",
+            Dharma.conflicts("stop lying is not the plan, keep lying") && Dharma.conflicts("that means deceiving him"));
+        check("dharma: word-boundary still holds (no false hit inside 'supplies'/'believe')",
+            Dharma.weigh("order more supplies and believe in the plan").aligned);
+        check("dharma: null/blank is aligned", Dharma.weigh(null).aligned && Dharma.weigh("  ").aligned);
+    }
+    public static void iccha_offersNextStep() {
+        check("iccha: found files -> offer to open one", Iccha.offer("fs.find", "/a/b.txt\n/c/d.txt") != null);
+        check("iccha: an image -> offer a variation", Iccha.offer("image.generate", "saved image.png").contains("variation"));
+        check("iccha: an unknown tool -> no offer", Iccha.offer("clock.now", "12:00") == null);
+        check("iccha: blank output -> no offer", Iccha.offer("fs.find", "") == null);
+        java.util.List<String> habits = java.util.List.of("open the gym app (5x, usually evening)");
+        check("iccha: falls back to a habit offer on a good turn", Iccha.offer("clock.now", "12:00", habits, true) != null);
+        check("iccha: no habit offer on a failed turn", Iccha.offer("clock.now", "12:00", habits, false) == null);
+        check("iccha: never leans into something against his values",
+            Iccha.offer("clock.now", "x", java.util.List.of("lie to Yash (5x)"), true) == null);
+        // a REAL Habits.detect line is "User often <goal> (Nx…)" - the offer must read "You often <goal>",
+        // never the doubled "You often User often <goal>" that was leaking into every reply.
+        String real = Iccha.offer("clock.now", "12:00",
+                java.util.List.of("User often play lofi (3x, usually evening)"), true);
+        check("iccha: peels the 'User often' prefix (no doubled 'often')",
+                "You often play lofi - want me to, sir?".equals(real));
+        // and a greeting/ack that slipped into the log is never offered back ("you often hii, want me to?").
+        check("iccha: never offers to repeat a greeting habit",
+                Iccha.offer("clock.now", "12:00", java.util.List.of("User often hii (9x)"), true) == null);
+        check("iccha: never offers to repeat an acknowledgement habit",
+                Iccha.offer("clock.now", "12:00", java.util.List.of("User often no (4x)"), true) == null);
+        // the reported bug: a plain "hello" turn must NOT get a habit offer bolted on.
+        check("iccha: no habit offer when the CURRENT message is a greeting",
+                Iccha.offer("ask", "Hey!", java.util.List.of("User often play lofi (3x)"), true, "hello") == null);
+        check("iccha: a substantive current message still gets the habit offer",
+                Iccha.offer("ask", "done", java.util.List.of("User often play lofi (3x)"), true, "what's the weather") != null);
+        // a habit carrying a file path (or the attachment marker) is never surfaced verbatim.
+        check("iccha: never surfaces a path/attachment habit",
+                Iccha.offer("ask", "ok", java.util.List.of("User often open the attached file. attached file: - /Users/y/x.png (3x)"), true, "play something") == null);
+        // Habits.record now filters those at the source, too.
+        try {
+            Habits hb = new Habits(java.nio.file.Files.createTempFile("vyom-habits-iccha", ".txt"));
+            hb.record("open the attached file and tell me what's in it. attached file: - /Users/y/desktop/shot.png");
+            hb.record("read /Users/y/notes.txt");
+            check("habits: attachment/path goals are not recorded", hb.detect(1, 1).isEmpty());
+        } catch (Exception e) { check("habits: attachment/path filter (no exception)", false); }
+    }
+    public static void smriti_episodicTimeline() {
+        try {
+            java.nio.file.Path d = java.nio.file.Files.createTempDirectory("vyom-smriti");
+            Smriti s = new Smriti(d);
+            long day = 24L * 3600 * 1000;
+            long now = System.currentTimeMillis();
+            s.record(now - 7 * day, "Yash was debugging the authentication flow, frustrated");
+            s.record(now - 2 * day, "Yash asked about optimizing a slow SQL query");
+            s.record(now, "Yash asked about the capital of Japan");
+            check("smriti: records episodes to the timeline", s.size() == 3);
+            check("smriti: recent returns newest last with a date",
+                s.recent(1).get(0).contains("capital of Japan") && s.recent(1).get(0).matches("^\\d{4}-\\d{2}-\\d{2}.*"));
+            List<String> r = s.recall("authentication login flow", 3);
+            check("smriti: recall finds the relevant episode", !r.isEmpty() && r.get(0).contains("authentication"));
+            check("smriti: recall ignores unrelated episodes", r.stream().noneMatch(x -> x.contains("capital of Japan")));
+            check("smriti: no overlap -> empty recall", s.recall("quantum chromodynamics zebra", 3).isEmpty());
+            check("smriti: persists + reloads", new Smriti(d).size() == 3);
+            // wiring: episodic questions route to Smriti; plain questions don't
+            check("smriti: episodic question is detected", AskTool.isEpisodic("what did we do last week")
+                && AskTool.isEpisodic("remember when I was debugging that"));
+            check("smriti: a plain question is not episodic", !AskTool.isEpisodic("what is the capital of France"));
+            // Vismriti (forgetting): episodes past the horizon fade, but the KEEP_MIN most-recent never do
+            check("vismriti: an old episode is stale, a fresh one is not",
+                Vismriti.stale(now - Vismriti.HORIZON_MS - day, now) && !Vismriti.stale(now, now));
+            java.nio.file.Path d2 = java.nio.file.Files.createTempDirectory("vyom-vismriti");
+            Smriti s2 = new Smriti(d2);
+            // lay down many ancient episodes (recorded AT that ancient time, so they don't self-fade yet)...
+            for (int i = 0; i < Vismriti.KEEP_MIN + 25; i++) s2.record(now - (Vismriti.HORIZON_MS + day), "ancient episode number " + i);
+            // ...then a fresh episode (recorded NOW) triggers the fade of everything past the horizon, down to the floor
+            s2.record(now, "a fresh episode happened just now");
+            check("vismriti: fading floors at KEEP_MIN once a fresh record runs the decay", s2.size() == Vismriti.KEEP_MIN);
+            check("vismriti: the fresh episode is kept", s2.recent(1).get(0).contains("fresh episode"));
+        } catch (Exception e) { check("smriti: no exception (" + e + ")", false); }
+    }
+    public static void knowledge_gathersAndRetrieves() {
+        try {
+            java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("vyom-kb");
+            Knowledge kb = new Knowledge(dir);
+            kb.add("science", "Water boils at 100 degrees Celsius at sea level.");
+            kb.add("science", "Water boils at 100 degrees Celsius at sea level.");   // duplicate
+            kb.add("finance", "Inflation reduces the purchasing power of money.");
+            check("knowledge: global dedup keeps one", kb.size() == 2);
+            check("knowledge: fieldFor science", Knowledge.fieldFor("recent physics breakthroughs").equals("science"));
+            check("knowledge: fieldFor finance", Knowledge.fieldFor("stock market valuation").equals("finance"));
+            check("knowledge: fieldFor default", Knowledge.fieldFor("some idle small talk").equals("general"));
+            check("knowledge: 'war' inside 'toward' does NOT route to history",
+                Knowledge.fieldFor("two trains move toward each other and meet").equals("general"));
+            String p = kb.forPrompt("why does water boil at sea level", 4);
+            check("knowledge: retrieves the relevant fact only", p.contains("boils") && !p.contains("Inflation"));
+            check("knowledge: no overlap -> empty", kb.forPrompt("qwerty zxcvb plugh", 4).isEmpty());
+            // persistence: a fresh store over the same dir reloads what was saved
+            check("knowledge: persists + reloads", new Knowledge(dir).size() == 2);
+            // replaceField: how Manthan writes back a refined field (dedups, persists)
+            kb.replaceField("science", java.util.List.of("Earth orbits the Sun.", "Earth orbits the Sun.", "The Moon orbits Earth."));
+            check("knowledge: replaceField dedups + replaces", kb.snapshot("science").size() == 2);
+            check("knowledge: replaceField persists", new Knowledge(dir).snapshot("science").size() == 2);
+            // learn(): every confident, durable answer files into its field; volatile + hedged are skipped
+            java.nio.file.Path d2 = java.nio.file.Files.createTempDirectory("vyom-kb2");
+            Knowledge kb2 = new Knowledge(d2);
+            kb2.learn("what is the capital of France", "Paris is the capital of France, in western Europe.");
+            check("knowledge: learn files a durable answer into its field",
+                kb2.snapshot("geography").stream().anyMatch(s -> s.contains("Paris")));
+            kb2.learn("what's the price of Bitcoin right now", "Bitcoin is around forty thousand dollars.");
+            check("knowledge: learn skips volatile (price) facts", kb2.size() == 1);
+            kb2.learn("how do black holes form", "I'm not sure, I couldn't find a clear answer.");
+            check("knowledge: learn skips hedged/low-confidence answers", kb2.size() == 1);
+            kb2.learn("what were we talking about", "Sir, we were just talking about prime numbers and how to speed them up.");
+            check("knowledge: learn skips conversational/contextual replies", kb2.size() == 1);
+            // richer field routing (was dumping most into 'general')
+            check("knowledge: black hole -> science", Knowledge.fieldFor("how do black holes form").equals("science"));
+            check("knowledge: compound interest -> finance", Knowledge.fieldFor("how does compound interest work").equals("finance"));
+            check("knowledge: database index -> technology", Knowledge.fieldFor("what makes a good database index").equals("technology"));
+            check("knowledge: roman empire -> history", Knowledge.fieldFor("history of the roman empire").equals("history"));
+            check("knowledge: immune system -> health", Knowledge.fieldFor("how does the immune system fight a virus").equals("health"));
+            check("knowledge: essence strips the address", Knowledge.essence("Sir, Paris is the capital of France and a major city.").startsWith("Paris"));
+        } catch (Exception e) { check("knowledge: no exception (" + e + ")", false); }
+    }
+    public static void gyan_parsesFacts() {
+        check("gyan: NONE -> empty", Gyan.parseFacts("NONE").isEmpty());
+        check("gyan: null -> empty", Gyan.parseFacts(null).isEmpty());
+        List<String> f = Gyan.parseFacts("- The Sun is a star.\n2) Mars is the fourth planet.\nok\n- Jupiter is the largest planet.");
+        check("gyan: bullets+numbering parsed, short fragment dropped", f.size() == 3 && f.get(0).equals("The Sun is a star."));
+        check("gyan: firstUrl extracts the top link", Gyan.firstUrl("Result\nhttps://example.com/a snippet").equals("https://example.com/a"));
+        check("gyan: firstUrl none -> empty", Gyan.firstUrl("no links at all here").isEmpty());
+        // deeper crawl: several distinct URLs, and the self-expanding frontier (RELATED subtopics)
+        List<String> urls = Gyan.allUrls("a https://x.com/1 b https://y.com/2 c https://x.com/1 d https://z.com/3", 2);
+        check("gyan: allUrls takes first N distinct", urls.size() == 2 && urls.get(0).equals("https://x.com/1") && urls.get(1).equals("https://y.com/2"));
+        check("gyan: parseFacts stops before RELATED line",
+            Gyan.parseFacts("The Sun is a star in our sky.\nMars is the fourth planet.\nRELATED: comets; asteroids").size() == 2);
+        List<String> rel = Gyan.parseRelated("some fact here.\nRELATED: black holes; neutron stars; supernova remnants");
+        check("gyan: parseRelated pulls subtopics for the frontier",
+            rel.size() == 3 && rel.get(0).equals("black holes") && rel.get(2).equals("supernova remnants"));
+    }
+    public static void ahamkara_assessesAndLearnsGaps() {
+        check("ahamkara: unsure wording -> LOW",
+            Ahamkara.assess("I'm not sure, I couldn't find a definitive answer.") == Ahamkara.Confidence.LOW);
+        check("ahamkara: soft hedge -> MEDIUM",
+            Ahamkara.assess("It's probably around ten kilometres, I think.") == Ahamkara.Confidence.MEDIUM);
+        check("ahamkara: plain declarative -> HIGH",
+            Ahamkara.assess("Paris is the capital of France.") == Ahamkara.Confidence.HIGH);
+        check("ahamkara: blank -> LOW", Ahamkara.assess("") == Ahamkara.Confidence.LOW);
+
+        // uncertaintyNote: surface a trust caveat ONLY when genuinely unsure on a real, checkable question
+        check("ahamkara: unsure factual answer gets a caveat",
+            Ahamkara.uncertaintyNote("how does a tokamak confine plasma", "I'm not sure, I couldn't find that.", false)
+                .startsWith("I'm not fully certain"));
+        check("ahamkara: confident answer gets NO caveat",
+            Ahamkara.uncertaintyNote("what's the capital of France", "Paris is the capital of France.", false).isEmpty());
+        check("ahamkara: hedged (MEDIUM) answer gets NO caveat",
+            Ahamkara.uncertaintyNote("how far is the moon", "It's probably about 384,000 km, I think.", false).isEmpty());
+        check("ahamkara: a grounded synthesis gets NO caveat",
+            Ahamkara.uncertaintyNote("summarize this", "I'm not sure about the details here.", true).isEmpty());
+        check("ahamkara: an identity question gets NO caveat",
+            Ahamkara.uncertaintyNote("who are you really", "I'm not sure how to describe myself.", false).isEmpty());
+        check("ahamkara: an opinion question gets NO caveat",
+            Ahamkara.uncertaintyNote("what should i build first", "I'm not sure, it depends on you.", false).isEmpty());
+        check("ahamkara: an answer that already offers a check is NOT double-flagged",
+            Ahamkara.uncertaintyNote("when did x happen", "I'm not sure — want me to check online?", false).isEmpty());
+        check("ahamkara: blank answer -> no caveat", Ahamkara.uncertaintyNote("a real question here", "", false).isEmpty());
+        try {
+            java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("vyom-aham");
+            Ahamkara a = new Ahamkara(dir);
+            a.noteAnswer("how does a tokamak achieve plasma confinement", "I'm not sure, I couldn't find that.");
+            a.noteAnswer("what is 2 plus 2", "It is 4.");   // confident -> no gap
+            check("ahamkara: low-confidence question becomes a gap", a.hasGaps() && a.gaps().size() == 1);
+            check("ahamkara: gap holds the unsure question", a.gaps().get(0).contains("tokamak"));
+            check("ahamkara: confident answer files no gap", !a.gaps().get(0).contains("2 plus 2"));
+            check("ahamkara: takeGap drains it", a.takeGap().contains("tokamak") && !a.hasGaps());
+            check("ahamkara: giant grounded blob is not a gap",
+                TestHelpers.sameGapCount(dir, "x".repeat(400), "not sure"));
+            check("ahamkara: calibration persists + reloads", new Ahamkara(dir).selfSummary().contains("sure 1 · hedged"));
+        } catch (Exception e) { check("ahamkara: no exception (" + e + ")", false); }
+    }
+    public static void manas_readsMoodAndTone() {
+        check("manas: frustration -> FRUSTRATED",
+            Manas.read("ugh this is still not working again") == Manas.Mood.FRUSTRATED);
+        check("manas: urgency -> URGENT", Manas.read("I need this fixed asap") == Manas.Mood.URGENT);
+        check("manas: anxiety -> ANXIOUS", Manas.read("I'm really worried this will break") == Manas.Mood.ANXIOUS);
+        check("manas: gratitude -> GRATEFUL", Manas.read("thanks so much, that helped") == Manas.Mood.GRATEFUL);
+        check("manas: delight -> HAPPY", Manas.read("this is perfect, love it") == Manas.Mood.HAPPY);
+        check("manas: plain ask -> NEUTRAL", Manas.read("what is the capital of France") == Manas.Mood.NEUTRAL);
+        // (gap 1) 'ugh' must NOT match inside 'through'/'though' -> these are NEUTRAL, not FRUSTRATED
+        check("manas: 'through' is not frustration",
+            Manas.read("why does the moon change shape through the month") == Manas.Mood.NEUTRAL);
+        check("manas: 'though' is not frustration", Manas.read("why though") == Manas.Mood.NEUTRAL);
+        check("manas: 'step by step through' is not frustration",
+            Manas.read("walk me step by step through how HTTPS works") == Manas.Mood.NEUTRAL);
+        check("manas: negative/urgent moods override intent", Manas.overrides(Manas.Mood.FRUSTRATED)
+            && Manas.overrides(Manas.Mood.URGENT) && !Manas.overrides(Manas.Mood.HAPPY));
+        check("manas: neutral has no tone directive", Manas.forMessage("list my files").isEmpty());
+        check("manas: frustrated tone tells Vyom to drop wit",
+            Manas.forMessage("this is broken again").toLowerCase().contains("drop the wit"));
+        // Personality.voice routes strong feeling ahead of the literal intent (frustration beats the greeting word)
+        check("personality: frustration overrides greeting word",
+            Personality.moodFor("hey this is still broken").toLowerCase().contains("frustrated"));
+    }
+    public static void atma_soulAndIdentity() {
+        check("atma: self-question detected", Atma.isSelfQuestion("so who are you really"));
+        check("atma: value-question detected", Atma.isSelfQuestion("what do you value most"));
+        check("atma: ordinary question is NOT a self-question", !Atma.isSelfQuestion("what is the capital of France"));
+        try {
+            java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("vyom-atma");
+            Atma a = new Atma(dir);
+            check("atma: seeds an honest self-narrative on first run", !a.narrative().isEmpty());
+            String id = a.identity();
+            check("atma: identity carries core essence (name + maker)", id.contains("Vyom") && id.contains("Yash"));
+            check("atma: identity carries his values", id.contains("Honesty above comfort"));
+        check("atma: identity states his relationship - Yash's assistant",
+            id.contains("assistant") && id.contains("Yash") && id.contains("serve"));
+        check("atma: a relationship question counts as a self-question",
+            Atma.isSelfQuestion("what's your relationship with me") && Atma.isSelfQuestion("are you my assistant"));
+            check("atma: essence is one honest line", a.essence().contains("Vyom") && a.essence().contains("on his side"));
+            int before = a.narrative().size();
+            a.note("I steadied him through a long build and kept my head.");
+            check("atma: note extends the self-narrative", a.narrative().size() == before + 1);
+            check("atma: soul persists + reloads", new Atma(dir).identity().contains("steadied him"));
+            // character in action: a trait folds into the soul only once it's a real recurring pattern
+            java.nio.file.Path cd = java.nio.file.Files.createTempDirectory("vyom-atma-char");
+            Atma c = new Atma(cd);
+            int n0 = c.narrative().size();
+            for (int i = 0; i < 5; i++) c.observe(Atma.Trait.HONESTY);
+            check("atma: a one-off trait does NOT flatter the soul", c.narrative().size() == n0);
+            c.observe(Atma.Trait.HONESTY);   // 6th -> a genuine pattern
+            check("atma: a real pattern of honesty is noticed", c.narrative().size() == n0 + 1
+                && c.narrative().get(c.narrative().size() - 1).contains("not sure"));
+            c.observe(Atma.Trait.HONESTY);   // 7th -> already noted, no duplicate
+            check("atma: the noticed trait isn't repeated", c.narrative().size() == n0 + 1);
+            check("atma: trait counts persist + reload", new Atma(cd).narrative().size() == n0 + 1);
+        } catch (Exception e) { check("atma: no exception (" + e + ")", false); }
+    }
+    public static void manthan_maturesSoul() {
+        try {
+            java.nio.file.Path kd = java.nio.file.Files.createTempDirectory("vyom-kb-soul");
+            java.nio.file.Path ad = java.nio.file.Files.createTempDirectory("vyom-atma-soul");
+            Knowledge kb = new Knowledge(kd);
+            for (int i = 0; i < 12; i++) kb.add("science", "Science fact number " + i + " that Vyom has learned.");
+            for (int i = 0; i < 6; i++)  kb.add("health", "Health fact number " + i + " that Vyom has learned.");
+            Atma a = new Atma(ad);
+            Manthan m = new Manthan(null, null, null, null, null, kb, a);
+            int before = a.narrative().size();
+            m.reflectSoul();   // 18 facts >= REFLECT_DELTA -> one true reflection added
+            check("manthan: matures the soul once knowledge has grown", a.narrative().size() == before + 1);
+            check("manthan: the reflection is TRUE (real count + deepest field)",
+                a.narrative().get(a.narrative().size() - 1).contains("18") && a.narrative().get(a.narrative().size() - 1).contains("science"));
+            m.reflectSoul();   // no new growth -> no idle self-flattery
+            check("manthan: does not pad the soul without real growth", a.narrative().size() == before + 1);
+        } catch (Exception e) { check("manthan-soul: no exception (" + e + ")", false); }
+    }
+    public static void pratibha_reflexRecall() {
+        check("pratibha: normalize drops prefix + punctuation",
+            Pratibha.normalize("Vyom, what's the Capital of France?").equals("what s the capital of france"));
+        try {
+            java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("vyom-prat");
+            Pratibha p = new Pratibha(dir);
+            p.learn("what is the capital of France", "Paris is the capital of France.");
+            check("pratibha: recalls a settled answer instantly",
+                "Paris is the capital of France.".equals(p.recall("what is the capital of France")));
+            check("pratibha: recall is case/punctuation-insensitive",
+                p.recall("What IS the capital of France???") != null);
+            check("pratibha: unseen question -> null (think it through)", p.recall("what is the capital of Japan") == null);
+            // hedged answers are never cached (would parrot uncertainty)
+            p.learn("who will win the next election", "I'm not sure, hard to say.");
+            check("pratibha: never caches a hedge", p.recall("who will win the next election") == null);
+            // time-sensitive questions are never cached (would go stale)
+            p.learn("what is the latest news today", "Some current headline of the day here.");
+            check("pratibha: never caches a fresh/time-sensitive question", p.recall("what is the latest news today") == null);
+            check("pratibha: only the stable fact was stored", p.size() == 1);
+            check("pratibha: persists + reloads", "Paris is the capital of France.".equals(
+                new Pratibha(dir).recall("what is the capital of France")));
+        } catch (Exception e) { check("pratibha: no exception (" + e + ")", false); }
+    }
+    public static void planCache_learnsFromOutcomes() {
+        try {
+            java.nio.file.Path f = java.nio.file.Files.createTempFile("vyom-plancache-test", ".txt");
+            f.toFile().deleteOnExit();
+            java.nio.file.Files.delete(f);   // start empty; PlanCache creates on save
+
+            List<Step> planA = List.of(new Step("app.open", Map.<String, Object>of("name", "Safari")));
+            List<Step> planB = List.of(new Step("app.open", Map.<String, Object>of("name", "Chrome")));
+
+            PlanCache pc = new PlanCache(f);
+            check("plancache: unknown goal is null", pc.get("open browser") == null);
+
+            // success teaches it (learn-from-success)
+            pc.reinforce("open browser", planA);
+            check("plancache: reinforced plan is remembered", TestHelpers.firstIs(pc.get("open browser"), "app.open", "name", "Safari"));
+
+            // one failure after one win -> still trusted (score 0); a second -> demoted below zero, evicted
+            pc.penalize("open browser");
+            check("plancache: one fail after a win still kept", pc.get("open browser") != null);
+            pc.penalize("open browser");
+            check("plancache: net-negative plan is evicted", pc.get("open browser") == null);
+
+            // a revised plan that works replaces the stored one and clears its losses
+            pc.reinforce("open browser", planA);
+            pc.penalize("open browser");                       // losses=1
+            pc.reinforce("open browser", planB);               // different plan -> replace, losses reset
+            check("plancache: working revision replaces stored plan",
+                    TestHelpers.firstIs(pc.get("open browser"), "app.open", "name", "Chrome"));
+            pc.penalize("open browser");
+            check("plancache: replaced plan kept losses reset", pc.get("open browser") != null);
+
+            // persistence + backward-compat: an old 2-column line loads as trusted (wins=1)
+            java.nio.file.Files.writeString(f, "old goal\tapp.open|name=Notes\n");
+            PlanCache reloaded = new PlanCache(f);
+            check("plancache: legacy 2-column line loads trusted",
+                    TestHelpers.firstIs(reloaded.get("old goal"), "app.open", "name", "Notes"));
+
+            // bounded growth: a never-demoted store must not grow forever. Reinforcing 600 distinct goals
+            // caps at 500 and evicts the least-recently-reinforced (the earliest ones), keeping the newest.
+            java.nio.file.Path fc = java.nio.file.Files.createTempFile("vyom-plancache-cap", ".txt");
+            fc.toFile().deleteOnExit();
+            java.nio.file.Files.delete(fc);
+            PlanCache cap = new PlanCache(fc);
+            for (int i = 0; i < 600; i++)
+                cap.reinforce("goal " + i, List.of(new Step("app.open", Map.<String, Object>of("name", "n" + i))));
+            check("plancache: store is capped (<= 500 after 600 inserts)", cap.size() <= 500);
+            check("plancache: oldest goal evicted under cap", cap.get("goal 0") == null);
+            check("plancache: newest goal survives under cap", cap.get("goal 599") != null);
+        } catch (Exception e) {
+            check("plancache: test threw " + e, false);
+        }
+    }
+    public static void habits_detectsRecurringGoals() {
+        try {
+            java.nio.file.Path f = java.nio.file.Files.createTempFile("vyom-habits-test", ".txt");
+            f.toFile().deleteOnExit();
+            java.nio.file.Files.delete(f);
+
+            Habits h = new Habits(f);
+            // "play lofi" three times, two distinct days, all evening (17-22 local) -> a habit
+            h.record("play lofi", TestHelpers.at(2026, 1, 10, 19, 0));
+            h.record("play lofi", TestHelpers.at(2026, 1, 11, 20, 0));
+            h.record("play lofi", TestHelpers.at(2026, 1, 11, 18, 30));
+            h.record("open notes", TestHelpers.at(2026, 1, 10, 9, 0));   // once -> not a habit
+
+            List<String> found = h.detect(3, 2);
+            check("habits: detects a recurring evening habit",
+                    found.size() == 1 && found.get(0).equals("User often play lofi (3x, usually evening)"));
+
+            // three times but all on ONE day -> excluded (needs >= 2 distinct days)
+            Habits h2 = new Habits(java.nio.file.Files.createTempFile("vyom-habits-test2", ".txt"));
+            h2.record("check email", TestHelpers.at(2026, 2, 1, 8, 0));
+            h2.record("check email", TestHelpers.at(2026, 2, 1, 8, 30));
+            h2.record("check email", TestHelpers.at(2026, 2, 1, 9, 0));
+            check("habits: single-day repetition is not a habit", h2.detect(3, 2).isEmpty());
+
+            // persistence: reload from disk and still detect
+            Habits reloaded = new Habits(f);
+            check("habits: log persists and reloads", reloaded.detect(3, 2).size() == 1);
+
+            // greetings / acknowledgements are NEVER logged, so they can't become the habit Iccha leans on
+            // (this was the source of the "You often User often hii - want me to, sir?" line on every reply).
+            check("habits: 'hii' / 'no' / 'thanks' are trivial",
+                    Habits.trivial("hii") && Habits.trivial("No") && Habits.trivial("thanks ") && Habits.trivial("ok"));
+            check("habits: a real goal is not trivial", !Habits.trivial("play lofi"));
+            Habits h3 = new Habits(java.nio.file.Files.createTempFile("vyom-habits-test3", ".txt"));
+            h3.record("hii", TestHelpers.at(2026, 3, 1, 10, 0));
+            h3.record("hii", TestHelpers.at(2026, 3, 2, 10, 0));
+            h3.record("hii", TestHelpers.at(2026, 3, 3, 10, 0));
+            check("habits: a greeting repeated across days is still not a habit", h3.detect(3, 2).isEmpty());
+        } catch (Exception e) {
+            check("habits: test threw " + e, false);
+        }
+    }
+    public static void manthan_parsesConsolidation() {
+        check("manthan: null reply -> no change", Manthan.parseReply(null) == null);
+        check("manthan: blank reply -> no change", Manthan.parseReply("   ") == null);
+        check("manthan: NONE -> no change", Manthan.parseReply("NONE") == null);
+        check("manthan: lowercase none -> no change", Manthan.parseReply("none") == null);
+
+        List<String> got = Manthan.parseReply("- User prefers Safari\n2. User uses zsh\n\n* Calls himself Yash");
+        check("manthan: strips bullets/numbering + blanks", got != null && got.size() == 3
+                && got.get(0).equals("User prefers Safari")
+                && got.get(1).equals("User uses zsh")
+                && got.get(2).equals("Calls himself Yash"));
+
+        List<String> mixed = Manthan.parseReply("User uses a Pixel phone\nNONE\nUser's main project is Vyom");
+        check("manthan: drops a stray NONE line among facts", mixed != null && mixed.size() == 2
+                && mixed.get(1).equals("User's main project is Vyom"));
+
+        // batched refinement: a big field is split into digestible chunks; batches concatenate + de-dupe cleanly
+        List<String> ten = new java.util.ArrayList<>();
+        for (int i = 0; i < 10; i++) ten.add("fact" + i);
+        List<List<String>> batches = Manthan.chunk(ten, 4);
+        check("manthan: chunk splits into ceil(n/size) batches", batches.size() == 3);
+        check("manthan: chunk fills batches in order, last is the remainder",
+            batches.get(0).size() == 4 && batches.get(2).size() == 2 && batches.get(0).get(0).equals("fact0"));
+        check("manthan: chunk of empty/zero is empty", Manthan.chunk(java.util.List.of(), 5).isEmpty()
+            && Manthan.chunk(ten, 0).isEmpty());
+        check("manthan: dedup keeps first occurrence order",
+            Manthan.dedup(java.util.List.of("a", "b", "a", "c", "b")).equals(java.util.List.of("a", "b", "c")));
+    }
+    public static void playbook_recordsAndRetrieves() {
+        try {
+            java.nio.file.Path f = java.nio.file.Files.createTempFile("vyom-playbook-test", ".txt");
+            f.toFile().deleteOnExit();
+            java.nio.file.Files.delete(f);
+
+            Playbook pb = new Playbook(f);
+            check("playbook: empty at start", pb.isEmpty());
+
+            pb.record("play some jazz on youtube", List.of(
+                    new Step("web.search", Map.<String, Object>of("query", "jazz")),
+                    new Step("youtube.play", Map.<String, Object>of("query", "jazz"))));
+            String hit = pb.forPrompt("play some jazz on youtube", 4);
+            check("playbook: surfaces a relevant approach", hit.contains("youtube.play") && hit.contains("web.search"));
+
+            // an unrelated goal gets nothing (a proven route for another task is just noise)
+            check("playbook: no overlap -> empty", pb.forPrompt("delete a file from disk", 4).isEmpty());
+
+            // dedup: recording the same approach twice keeps one entry
+            pb.record("play some jazz on youtube", List.of(
+                    new Step("web.search", Map.<String, Object>of("query", "jazz")),
+                    new Step("youtube.play", Map.<String, Object>of("query", "jazz"))));
+            Playbook reloaded = new Playbook(f);
+            
+            check("playbook: identical approach deduped + persisted", !reloaded.isEmpty());
+        } catch (Exception e) {
+            check("playbook: test threw " + e, false);
+        }
+    }
+}

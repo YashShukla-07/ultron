@@ -1,77 +1,67 @@
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.util.ArrayDeque;
-import java.util.Deque;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
 
-/**
- * Lessons - error-driven learning (docs/JARVIS-ROADMAP.md #6). When an attempt fails, Vyom records a short
- * lesson; those lessons are fed back into the planner so it avoids repeating the same mistake. Kept small
- * and recent (a rolling window) and persisted, separate from user Memory so the two never pollute each other.
- * Deterministic and instant - no model call to record a lesson.
- */
 public class Lessons {
 
-    private static final int MAX = 40;
-    private final Path file;
-    private final Deque<String> lessons = new ArrayDeque<>();
+    private static final int MAX = 1000;
 
     public Lessons() {
-        this.file = Paths.get(AppDirs.workspace(), "lessons.txt");
-        load();
+        Db.get();
     }
 
-    /** record a failure lesson (deduped, most-recent-wins, capped). */
     public synchronized void record(String lesson) {
         if (lesson == null) return;
         String l = lesson.strip().replaceAll("\\s+", " ");
-        if (l.isEmpty() || l.length() > 200) { if (l.length() > 200) l = l.substring(0, 200) + " …"; }
         if (l.isEmpty()) return;
-        lessons.remove(l);                       // move a repeat to the front instead of duplicating
-        lessons.addLast(l);
-        while (lessons.size() > MAX) lessons.removeFirst();
-        save();
+        if (l.length() > 200) l = l.substring(0, 200) + " …";
+        
+        try (Connection c = Db.get()) {
+            try (PreparedStatement rm = c.prepareStatement("DELETE FROM lessons WHERE content = ?")) {
+                rm.setString(1, l);
+                rm.executeUpdate();
+            }
+            try (PreparedStatement ins = c.prepareStatement("INSERT INTO lessons (content) VALUES (?)")) {
+                ins.setString(1, l);
+                ins.executeUpdate();
+            }
+            
+            try (Statement st = c.createStatement(); ResultSet rs = st.executeQuery("SELECT COUNT(*) FROM lessons")) {
+                if (rs.next() && rs.getInt(1) > MAX) {
+                    st.execute("DELETE FROM lessons WHERE id IN (SELECT id FROM lessons ORDER BY id ASC LIMIT " + (rs.getInt(1) - MAX) + ")");
+                }
+            }
+        } catch (Exception e) {}
     }
 
-    public synchronized boolean isEmpty() { return lessons.isEmpty(); }
+    public synchronized boolean isEmpty() {
+        try (Connection c = Db.get();
+             Statement st = c.createStatement();
+             ResultSet rs = st.executeQuery("SELECT COUNT(*) FROM lessons")) {
+            if (rs.next()) return rs.getInt(1) == 0;
+        } catch (Exception e) {}
+        return true;
+    }
 
     public String forPrompt() { return forPrompt(null, Integer.MAX_VALUE); }
 
-    /** #4 retrieval: the lessons most RELEVANT to the goal (by word overlap), not the whole store. */
-    public synchronized String forPrompt(String goal, int k) {
+    public synchronized String forPrompt(String goal, int max) {
+        List<String> lessons = new ArrayList<>();
+        try (Connection c = Db.get();
+             Statement st = c.createStatement();
+             ResultSet rs = st.executeQuery("SELECT content FROM lessons ORDER BY id ASC")) {
+            while (rs.next()) lessons.add(rs.getString(1));
+        } catch (Exception e) {}
+        
         if (lessons.isEmpty()) return "";
-        java.util.List<String> all = new java.util.ArrayList<>(lessons);
-        java.util.List<String> picked;
-        if (goal == null || goal.isBlank() || all.size() <= k) {
-            picked = all;
-        } else {
-            java.util.Set<String> q = Relevance.tokens(goal);
-            all.sort((a, b) -> Integer.compare(Relevance.score(b, q), Relevance.score(a, q)));
-            picked = Relevance.score(all.get(0), q) == 0
-                    ? new java.util.ArrayList<>(lessons).subList(Math.max(0, lessons.size() - k), lessons.size())
-                    : all.subList(0, k);
+        StringBuilder sb = new StringBuilder("\nPast failures to avoid:\n");
+        int start = Math.max(0, lessons.size() - max);
+        for (int i = start; i < lessons.size(); i++) {
+            sb.append("- ").append(lessons.get(i)).append("\n");
         }
-        StringBuilder sb = new StringBuilder("\nLessons from past attempts (avoid repeating these mistakes):\n");
-        for (String l : picked) sb.append("- ").append(l).append("\n");
         return sb.toString();
-    }
-
-    private void load() {
-        if (!Files.exists(file)) return;
-        try {
-            for (String line : Files.readAllLines(file)) if (!line.isBlank()) lessons.addLast(line.strip());
-            while (lessons.size() > MAX) lessons.removeFirst();
-        } catch (IOException e) {
-            System.out.println("  lessons load failed: " + e.getMessage());
-        }
-    }
-
-    private void save() {
-        try {
-            AppDirs.writeAtomic(file, String.join("\n", lessons) + (lessons.isEmpty() ? "" : "\n"));
-        } catch (IOException e) {
-            System.out.println("  lessons save failed: " + e.getMessage());
-        }
     }
 }

@@ -4,7 +4,7 @@ public class KaliBackend implements Backend {
 
     private final String host;
     private final String vmx;
-    private final String vmrun = "/Applications/VMware Fusion.app/Contents/Library/vmrun";
+    private final String vmrun = Env.get("VMWARE_VMRUN_PATH") != null ? Env.get("VMWARE_VMRUN_PATH") : "/Applications/VMware Fusion.app/Contents/Library/vmrun";
     /** user@ip after DHCP; may differ from KALI_HOST if the guest got a new address. */
     private volatile String liveTarget;
 
@@ -65,7 +65,7 @@ public class KaliBackend implements Backend {
         if (Abort.stopped()) return Abort.stoppedResult();
         try {
             Process p = new ProcessBuilder(
-                    "ssh", "-o", "StrictHostKeyChecking=no", "-o", "ConnectTimeout=10",
+                    "ssh", "-o", "ConnectTimeout=10",
                     sshTarget(), command)
                     .redirectErrorStream(true).start();
             String out = Abort.drain(p, 120);
@@ -92,5 +92,8 @@ public class KaliBackend implements Backend {
         } catch (Exception e) {
             return false;
         }
+    }
+    public boolean isReady() {
+        return reachable(configuredIp(), 400);
     }
 }

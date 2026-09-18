@@ -1,4 +1,3 @@
-
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -15,7 +14,13 @@ public class Journal {
     private final Path planFile;
 
     public Journal(String runId) {
-        Path dir = Paths.get(AppDirs.workspace(), "runs");
+        this(Paths.get(AppDirs.workspace(), "runs"), runId);
+    }
+
+    /** Test seam: isolate a run's files in an explicit directory. */
+    Journal(Path dir, String runId) {
+        if (dir == null) throw new IllegalArgumentException("journal directory is required");
+        if (runId == null || runId.isBlank()) throw new IllegalArgumentException("run id is required");
         this.logFile = dir.resolve(runId + ".log");
         this.planFile = dir.resolve(runId + ".plan");
     }

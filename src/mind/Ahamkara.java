@@ -45,7 +45,7 @@ public class Ahamkara {
         "generally", "typically", "roughly", "approximately", "as far as i", "if i recall", "seems to",
         "i'd guess", "i would guess", "to some extent");
 
-    private static final int MAX_GAPS = 40;
+    private static final int MAX_GAPS = 400;
 
     private final Path dir;
     private final Deque<String> gaps = new ArrayDeque<>();   // open questions Vyom was unsure about (Gyan drains)

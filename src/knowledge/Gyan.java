@@ -32,8 +32,8 @@ public class Gyan {
     private static final long IDLE_MS           = 25_000;        // brief idle is enough - then start grinding
     private static final long MIN_GAP_MS        = 15_000;        // fast cadence when passes are succeeding
     private static final long MAX_GAP_MS        = 5 * 60_000L;   // backoff cap when rate-limited (429) - self-throttle
-    private static final int  MAX_INTERESTS     = 60;
-    private static final int  MAX_FRONTIER      = 400;           // self-expanding topic queue (the "crawl outward")
+    private static final int  MAX_INTERESTS     = 1000;          // God-Tier: immense interest tracking
+    private static final int  MAX_FRONTIER      = 5000;          // God-Tier: massive topic crawl frontier
     private static final int  PAGES_PER_TOPIC   = 3;             // read several top results per topic, not just one
 
     /** the local Ollama model to distil with - NO API limit, so grinding runs unbounded when Ollama is up. */
@@ -147,6 +147,27 @@ public class Gyan {
         lastPass = System.currentTimeMillis();   // set first, so a failure doesn't cause a tight retry loop
         String topic = nextTopic();
         if (topic == null) return;
+
+        if (isVisual(topic) && registry.get("web.image") != null && registry.get("image.look") != null) {
+            try {
+                ToolResult imgRes = registry.get("web.image").run(Map.of("query", topic));
+                if (imgRes != null && imgRes.ok()) {
+                    String path = imgRes.output().replace("image downloaded from web: ", "").strip();
+                    ToolResult vRes = registry.get("image.look").run(Map.of("path", path, "question", "What are the core visual characteristics, structures, and factual components of this?"));
+                    if (vRes != null && vRes.ok()) {
+                        String facts = distillPrompt(topic, "VISUAL ANALYSIS:\n" + vRes.output());
+                        String reply = distill(facts);
+                        List<String> parsed = parseFacts(reply);
+                        enqueueFrontier(parseRelated(reply));
+                        if (!parsed.isEmpty()) {
+                            for (String f : parsed) knowledge.add("visual", f);
+                            adjustPace(true);
+                            return; // success on visual path!
+                        }
+                    }
+                }
+            } catch (Exception ignored) { }
+        }
 
         Tool search = registry.get("web.search");
         if (search == null) return;
@@ -340,4 +361,14 @@ public class Gyan {
     }
 
     private static String shorten(String s) { return s.length() <= 48 ? s : s.substring(0, 48) + "…"; }
+
+    private boolean isVisual(String topic) {
+        if (topic == null) return false;
+        String t = topic.toLowerCase();
+        return t.contains("ui") || t.contains("design") || t.contains("architecture") ||
+               t.contains("hardware") || t.contains("anatomy") || t.contains("layout") ||
+               t.contains("interface") || t.contains("schematic") || t.contains("diagram") ||
+               t.contains("look like") || t.contains("visual") || t.contains("photo") ||
+               t.contains("image") || t.contains("picture");
+    }
 }

@@ -23,10 +23,10 @@ import java.util.Map;
  */
 public class Pratibha {
 
-    private static final int  MAX_ENTRIES = 200;
-    private static final long TTL_MS = 30L * 24 * 60 * 60 * 1000;   // a cached reflex answer is fresh for ~30 days
-    private static final int  MIN_WORDS = 3, MAX_WORDS = 20;        // real questions, not fragments or huge blobs
-    private static final int  MAX_ANSWER = 500;                     // a reflex is a crisp answer, not an essay
+    private static final int  MAX_ENTRIES = 10000;
+    private static final long TTL_MS = 365L * 24 * 60 * 60 * 1000;  // God-Tier: reflex memory lasts a year
+    private static final int  MIN_WORDS = 3, MAX_WORDS = 100;       // allow larger intuition triggers
+    private static final int  MAX_ANSWER = 2000;                    // a reflex can be a full thought block
 
     private final Path dir;
     // access-order LRU: most-recently-used last, eldest evicted first.
