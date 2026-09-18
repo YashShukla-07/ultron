@@ -79,6 +79,20 @@ public class Pratibha {
 
     public synchronized int size() { return mem.size(); }
 
+    /**
+     * Immutable snapshot of settled question -> answer reflexes (non-expired). These are Vyom's SETTLED knowledge
+     * as clean Q&A pairs (only high-confidence, stable answers ever land here), which is exactly what the training
+     * flywheel ({@link Sadhana}) folds into the offline model - so what Vyom has come to know reaches his own
+     * weights, not just his RAG. Read-only copy.
+     */
+    public synchronized java.util.Map<String, String> entries() {
+        java.util.Map<String, String> out = new java.util.LinkedHashMap<>();
+        long now = System.currentTimeMillis();
+        for (Map.Entry<String, Entry> e : mem.entrySet())
+            if (now - e.getValue().ts <= TTL_MS) out.put(e.getKey(), e.getValue().answer);
+        return out;
+    }
+
     /** a question is cacheable when it's self-contained, a sensible length, and NOT time-sensitive. */
     private static boolean cacheable(String question) {
         if (question == null || question.isBlank()) return false;

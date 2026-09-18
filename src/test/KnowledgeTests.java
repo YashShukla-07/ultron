@@ -699,5 +699,29 @@ public class KnowledgeTests {
                 added == 1 && java.nio.file.Files.readString(data).contains("open safari and check the time"));
             check("sadhana: a second export is deduped (nothing new)", s.export() == 0);
         } catch (Exception e) { check("sadhana: export e2e threw " + e, false); }
+
+        // qualityAnswer gate + settled-knowledge (Pratibha Q&A) reaching the training set
+        check("sadhana: qualityAnswer keeps a real answer, drops fragments/blobs",
+            Sadhana.qualityAnswer("Canberra is the capital of Australia.")
+            && !Sadhana.qualityAnswer("ok") && !Sadhana.qualityAnswer("a".repeat(2000)));
+        try {
+            java.nio.file.Path prd  = java.nio.file.Files.createTempDirectory("vyom-prat");
+            java.nio.file.Path data = java.nio.file.Files.createTempFile("vyom-train2", ".jsonl");
+            Pratibha prat = new Pratibha(prd);
+            prat.learn("what is the capital of australia", "Canberra is the capital of Australia, not Sydney.");
+            Sadhana s = new Sadhana(null, prat, data);   // no plans; settled knowledge only
+            int added = s.export();
+            check("sadhana: settled Q&A knowledge is folded into the training set",
+                added == 1 && java.nio.file.Files.readString(data).contains("capital of australia"));
+        } catch (Exception e) { check("sadhana: Q&A export threw " + e, false); }
+    }
+    // Gyan's widened visual reach: far more concrete subjects now pull a real image, abstractions stay text.
+    public static void gyan_visual_reach() {
+        check("gyan: 'what does a red panda look like' is visual", Gyan.isVisual("what does a red panda look like"));
+        check("gyan: an animal topic is visual", Gyan.isVisual("red panda") || Gyan.isVisual("the red panda animal"));
+        check("gyan: a landmark is visual", Gyan.isVisual("the eiffel tower monument"));
+        check("gyan: a vehicle is visual", Gyan.isVisual("the SR-71 aircraft"));
+        check("gyan: an abstract topic stays text (not visual)",
+            !Gyan.isVisual("the causes of inflation") && !Gyan.isVisual("theories of justice"));
     }
 }

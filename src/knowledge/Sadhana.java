@@ -38,18 +38,27 @@ public final class Sadhana {
     private static final int MIN_SCORE = 1;      // a pair must be net-positive (wins > losses) to be trusted
     private static final int MAX_ROWS  = 2000;   // cap the dataset so it can't grow without bound
 
-    private final PlanCache planCache;
+    private final PlanCache planCache;   // proven tool plans (goal -> plan) - teaches FORMAT + behaviour
+    private final Pratibha pratibha;     // settled Q&A (question -> answer) - carries KNOWLEDGE into the weights (may be null)
     private final Path dataFile;
 
-    public Sadhana(PlanCache planCache) {
+    private static Path defaultData() {
         // The dataset lives in the project source tree (training is a dev/build-time activity). In a dev checkout
         // cwd is the project root; in a packaged app the folder is absent and export() is a graceful no-op.
-        this(planCache, Paths.get(System.getProperty("user.dir", "."), "models", "train", "data", "train.jsonl"));
+        return Paths.get(System.getProperty("user.dir", "."), "models", "train", "data", "train.jsonl");
     }
 
+    public Sadhana(PlanCache planCache) { this(planCache, null, defaultData()); }
+
+    /** the full flywheel: proven plans AND settled knowledge feed the offline model's training set. */
+    public Sadhana(PlanCache planCache, Pratibha pratibha) { this(planCache, pratibha, defaultData()); }
+
     /** test seam / explicit target: back the flywheel with a specific dataset file. */
-    public Sadhana(PlanCache planCache, Path dataFile) {
+    public Sadhana(PlanCache planCache, Path dataFile) { this(planCache, null, dataFile); }
+
+    public Sadhana(PlanCache planCache, Pratibha pratibha, Path dataFile) {
         this.planCache = planCache;
+        this.pratibha = pratibha;
         this.dataFile = dataFile;
     }
 
@@ -58,9 +67,7 @@ public final class Sadhana {
      * there is nothing new, the pipeline folder is absent, or on any I/O trouble - always a clean no-op).
      */
     public synchronized int export() {
-        if (planCache == null || dataFile == null) return 0;
-        Map<String, List<Step>> winners = planCache.winners(MIN_SCORE);
-        if (winners.isEmpty()) return 0;
+        if (dataFile == null) return 0;
 
         List<String> existing;
         try {
@@ -69,17 +76,38 @@ public final class Sadhana {
             return 0;
         }
         Set<String> have = existingGoals(existing);
+        int budget = MAX_ROWS - existing.size();
+        if (budget <= 0) return 0;   // dataset already at the cap
 
         List<String> add = new ArrayList<>();
-        for (Map.Entry<String, List<Step>> en : winners.entrySet()) {
-            if (existing.size() + add.size() >= MAX_ROWS) break;   // respect the dataset cap
-            String goal = en.getKey();
-            if (!qualityGoal(goal) || have.contains(norm(goal))) continue;
-            String assistant = renderPlan(en.getValue());
-            if (assistant.isBlank()) continue;
-            add.add(row(goal, assistant));
-            have.add(norm(goal));
+
+        // 1. proven tool PLANS (goal -> plan): teaches Vyom's own successful behaviour + exact step format.
+        if (planCache != null) {
+            for (Map.Entry<String, List<Step>> en : planCache.winners(MIN_SCORE).entrySet()) {
+                if (add.size() >= budget) break;
+                String goal = en.getKey();
+                if (!qualityGoal(goal) || have.contains(norm(goal))) continue;
+                String assistant = renderPlan(en.getValue());
+                if (assistant.isBlank()) continue;
+                add.add(row(goal, assistant));
+                have.add(norm(goal));
+            }
         }
+
+        // 2. settled Q&A (question -> answer): this is the FINAL DESTINATION of what Vyom has come to KNOW - his
+        // gathered/confirmed knowledge, distilled into stable high-confidence answers (Pratibha only ever holds
+        // those), folded into his own weights so he can answer it offline in his voice, not just retrieve it.
+        if (pratibha != null) {
+            for (Map.Entry<String, String> en : pratibha.entries().entrySet()) {
+                if (add.size() >= budget) break;
+                String q = en.getKey();
+                String a = en.getValue();
+                if (!qualityGoal(q) || !qualityAnswer(a) || have.contains(norm(q))) continue;
+                add.add(row(q, a.strip()));
+                have.add(norm(q));
+            }
+        }
+
         if (add.isEmpty()) return 0;
 
         try {
@@ -144,6 +172,13 @@ public final class Sadhana {
         if (g.length() < 8 || g.length() > 160) return false;
         if (g.split(" ").length < 2) return false;
         return !TRIVIAL.contains(g.replaceAll("[!.?,]+$", ""));
+    }
+
+    /** is this answer worth training on as a Q&A pair? non-blank and a sensible length (not a fragment/blob). */
+    static boolean qualityAnswer(String answer) {
+        if (answer == null) return false;
+        String s = answer.strip();
+        return s.length() >= 8 && s.length() <= 1200;
     }
 
     /** the user goals already present in the dataset (normalised), so we never add a duplicate. */

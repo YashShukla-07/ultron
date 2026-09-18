@@ -311,7 +311,7 @@ public class VyomCore {
         // Training-data flywheel: Vyom can grow his OWN offline training set from the plans that truly worked
         // (self.dataset on demand + the idle inner loop automatically). Prepares data only - never trains - and
         // writes inside his boundary.
-        Sadhana sadhana = new Sadhana(planCache);
+        Sadhana sadhana = new Sadhana(planCache, buddhi.pratibha);   // proven plans AND settled knowledge -> the model
         registry.register(new TrainDataTool(sadhana));
         registry.register(new TrainTool(sadhana));   // opt-in, DANGEROUS-gated retrain of the offline model (compute-heavy)
         buddhi.antahkarana.setSadhana(sadhana);   // fold proven plans into the dataset during idle mulling too

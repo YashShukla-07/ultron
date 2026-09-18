@@ -362,13 +362,41 @@ public class Gyan {
 
     private static String shorten(String s) { return s.length() <= 48 ? s : s.substring(0, 48) + "…"; }
 
-    private boolean isVisual(String topic) {
+    /**
+     * Is this topic one where actually SEEING an image teaches more than reading about it? Widened well beyond
+     * explicit "photo/diagram" cues to the whole space of concrete, visual subjects - living things, places and
+     * landmarks, objects and vehicles, people and art, symbols, and anything asked about by appearance - so Gyan
+     * reaches for a real image far more often. Word-bounded via {@link Words} so a cue never fires inside another
+     * word (e.g. "ui" must not match "building"). Abstract topics (economics, ethics) still take the text path.
+     */
+    static boolean isVisual(String topic) {
         if (topic == null) return false;
-        String t = topic.toLowerCase();
-        return t.contains("ui") || t.contains("design") || t.contains("architecture") ||
-               t.contains("hardware") || t.contains("anatomy") || t.contains("layout") ||
-               t.contains("interface") || t.contains("schematic") || t.contains("diagram") ||
-               t.contains("look like") || t.contains("visual") || t.contains("photo") ||
-               t.contains("image") || t.contains("picture");
+        return Words.hasAny(topic.toLowerCase(), VISUAL_CUES);
     }
+
+    /** cues that mark a topic as worth SEEING, not just reading - broad but still concrete/visual. */
+    private static final List<String> VISUAL_CUES = List.of(
+        // asked-by-appearance
+        "look like", "looks like", "appearance", "what does", "shape of", "color of", "colour of", "colored",
+        "coloured", "size of", "how big", "picture of", "photo of", "image of", "show me", "visual", "picture",
+        "photo", "image", "logo", "flag", "icon", "symbol", "emblem", "map of", "diagram", "schematic", "chart",
+        "blueprint", "layout", "screenshot",
+        // design / structure
+        "ui", "user interface", "interface", "design", "architecture", "architectural", "hardware", "anatomy",
+        "structure", "cross-section", "cutaway", "exploded view", "wiring", "circuit",
+        // living things
+        "animal", "bird", "fish", "insect", "reptile", "mammal", "dinosaur", "plant", "tree", "flower", "fungus",
+        "breed", "species", "creature", "dog", "cat",
+        // places & landmarks
+        "landmark", "monument", "building", "tower", "bridge", "temple", "palace", "castle", "statue", "city",
+        "mountain", "river", "lake", "island", "waterfall", "canyon", "desert", "planet", "galaxy", "nebula",
+        "constellation", "national park",
+        // objects / vehicles / tech
+        "car", "aircraft", "airplane", "plane", "rocket", "spacecraft", "ship", "train", "engine", "gadget",
+        "device", "machine", "tool", "weapon", "instrument", "phone", "chip", "processor",
+        // people / art / culture
+        "painting", "sculpture", "artwork", "artist", "costume", "outfit", "fashion", "uniform", "architecture of",
+        "portrait", "photograph", "famous", "celebrity", "actor", "player",
+        // food / nature phenomena
+        "dish", "food", "recipe", "cuisine", "fruit", "vegetable", "gemstone", "mineral", "crystal", "aurora");
 }
