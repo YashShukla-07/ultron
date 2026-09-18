@@ -33,6 +33,44 @@ public class SecurityTests {
             Seema.anyOutside(java.util.List.of(ws + "/a", "/etc/x")) && !Seema.anyOutside(java.util.List.of(ws + "/a")));
         check("seema: an empty list is vacuously inside", Seema.allInside(java.util.List.of()) && !Seema.anyOutside(java.util.List.of()));
     }
+    // self.train (#4 part B): the opt-in retrain trigger. DANGEROUS-gated (never autonomous), gated on
+    // Apple-Silicon macOS + an in-boundary pipeline + enough data; orchestration tested WITHOUT ever training.
+    public static void train_tool_gates() {
+        java.nio.file.Path anySh = java.nio.file.Path.of("/x/train.sh"), anyData = java.nio.file.Path.of("/x/d.jsonl");
+        check("train: non-macOS is blocked", TrainTool.preflight(anySh, anyData, "Linux", "amd64", 20) != null);
+        check("train: non-Apple-Silicon is blocked", TrainTool.preflight(anySh, anyData, "Mac OS X", "x86_64", 20) != null);
+        check("train: a missing pipeline is blocked", TrainTool.preflight(anySh, anyData, "Mac OS X", "aarch64", 20) != null);
+        try {
+            java.nio.file.Path data = java.nio.file.Files.createTempFile("vyom-train", ".jsonl");
+            StringBuilder rows = new StringBuilder();
+            for (int i = 0; i < 25; i++) rows.append("{\"messages\":[]}\n");
+            java.nio.file.Files.writeString(data, rows.toString());
+            check("train: countRows counts non-blank lines", TrainTool.countRows(data) == 25);
+        } catch (Exception e) { check("train: countRows threw " + e, false); }
+
+        // the REAL pipeline sits inside the boundary (project cwd): clear to run with a low floor, blocked with a high one
+        java.nio.file.Path realSh = java.nio.file.Path.of(System.getProperty("user.dir"), "models", "train", "train.sh");
+        java.nio.file.Path realData = java.nio.file.Path.of(System.getProperty("user.dir"), "models", "train", "data", "train.jsonl");
+        if (java.nio.file.Files.exists(realSh)) {
+            check("train: real in-boundary pipeline + enough rows -> clear to run",
+                TrainTool.preflight(realSh, realData, "Mac OS X", "aarch64", 20) == null);
+            check("train: too few rows is blocked (guidance to grow data)",
+                TrainTool.preflight(realSh, realData, "Mac OS X", "aarch64", 100000) != null);
+        }
+
+        Tool t = new TrainTool(null);
+        check("train: self.train is DANGEROUS (always gated, never autonomous)",
+            t.name().equals("self.train") && t.risk() == Tool.Risk.DANGEROUS);
+
+        // orchestration with a FAKE launcher - no real training ever runs
+        TrainTool tt = new TrainTool(null);
+        int[] calls = {0};
+        String okr = tt.runPipeline(p -> { calls[0]++; return 0; }, s -> {});
+        check("train: runPipeline runs fine-tune + fuse and reports done", calls[0] == 2 && okr.contains("done"));
+        int[] calls2 = {0};
+        String failr = tt.runPipeline(p -> { calls2[0]++; return calls2[0] == 1 ? 7 : 0; }, s -> {});
+        check("train: a failed fine-tune short-circuits (fuse NOT run)", calls2[0] == 1 && failr.contains("exit 7"));
+    }
     public static void checkpoints_snapshotAndRestore() {
         try {
             java.nio.file.Path store = java.nio.file.Files.createTempDirectory("vyom-ckpt");

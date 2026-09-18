@@ -313,6 +313,7 @@ public class VyomCore {
         // writes inside his boundary.
         Sadhana sadhana = new Sadhana(planCache);
         registry.register(new TrainDataTool(sadhana));
+        registry.register(new TrainTool(sadhana));   // opt-in, DANGEROUS-gated retrain of the offline model (compute-heavy)
         buddhi.antahkarana.setSadhana(sadhana);   // fold proven plans into the dataset during idle mulling too
 
         // Start the mind's background daemons (Gyan gathering + Manthan refining). Safe when offline (no-op)
