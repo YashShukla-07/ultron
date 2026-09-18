@@ -319,14 +319,23 @@ public class AskTool implements Tool {
     private static final List<String> GROUNDING_MARKERS = List.of(
         "TABLE DATA FROM PAGE", "LIST ITEMS FROM PAGE", "DIRECT ANSWER:", "SEARCH RESULTS:", "PAGE:", "URL:");
 
-    /** true when a question asks about CAUSATION / the lead-up to something - so Hetu should trace the timeline. */
+    /** the similarity floor a question must clear to be read (by MEANING) as a causal/episodic follow-up. */
+    private static final double CTX_MIN = 0.62;
+
+    private static final java.util.List<String> CAUSAL_KEYWORDS = java.util.List.of(
+        "what led to", "led up to", "leading up to", "what led up", "what came before",
+        "what happened before", "what was i doing before", "what did i do before", "what preceded",
+        "how did i end up", "how did i get to", "how did i get here", "what were the steps before");
+    private static final java.util.List<String> CAUSAL_ANCHORS = java.util.List.of(
+        "what led to this happening", "what was I doing right before that",
+        "how did I end up here", "what came just before this");
+
+    /** true when a question asks about CAUSATION / the lead-up to something - so Hetu should trace the timeline.
+     *  Keyword-first (fast + precise); when that misses, a semantic read catches paraphrases (a no-op offline). */
     static boolean isCausal(String q) {
         if (q == null) return false;
-        String g = q.toLowerCase();
-        return Words.hasAny(g, java.util.List.of(
-            "what led to", "led up to", "leading up to", "what led up", "what came before",
-            "what happened before", "what was i doing before", "what did i do before", "what preceded",
-            "how did i end up", "how did i get to", "how did i get here", "what were the steps before"));
+        if (Words.hasAny(q.toLowerCase(), CAUSAL_KEYWORDS)) return true;
+        return q.length() >= 12 && q.length() <= 200 && Vichar.matches(q, CAUSAL_ANCHORS, CTX_MIN);
     }
 
     /** The target activity a causal question points at (the text after "…to"/"before"), or null to anchor at the
@@ -354,14 +363,20 @@ public class AskTool implements Tool {
         return app.isEmpty() ? title : app + ": " + title;
     }
 
-    /** true when a question is about the shared PAST - so his episodic memory (Smriti) should ground the answer. */
+    private static final java.util.List<String> EPISODIC_KEYWORDS = java.util.List.of(
+        "last time", "earlier", "yesterday", "last week", "last month", "the other day",
+        "remember when", "do you remember", "we discussed", "we talked about", "you told me",
+        "i told you", "what did we", "what were we", "when did i", "when did we",
+        "recall when", "previously", "back then");
+    private static final java.util.List<String> EPISODIC_ANCHORS = java.util.List.of(
+        "what did we do together before", "remind me what happened last time",
+        "recall our earlier conversation about this", "you mentioned this to me before");
+
+    /** true when a question is about the shared PAST - so his episodic memory (Smriti) should ground the answer.
+     *  Keyword-first; a semantic fallback catches paraphrases the list misses (a no-op offline). */
     static boolean isEpisodic(String q) {
         if (q == null) return false;
-        String g = q.toLowerCase();
-        return Words.hasAny(g, java.util.List.of(
-            "last time", "earlier", "yesterday", "last week", "last month", "the other day",
-            "remember when", "do you remember", "we discussed", "we talked about", "you told me",
-            "i told you", "what did we", "what were we", "when did i", "when did we",
-            "recall when", "previously", "back then"));
+        if (Words.hasAny(q.toLowerCase(), EPISODIC_KEYWORDS)) return true;
+        return q.length() >= 12 && q.length() <= 200 && Vichar.matches(q, EPISODIC_ANCHORS, CTX_MIN);
     }
 }

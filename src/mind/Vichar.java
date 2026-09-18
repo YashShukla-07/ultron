@@ -44,7 +44,7 @@ public final class Vichar {
      */
     public static <L> L classify(String text, Map<L, List<String>> anchors, double minScore) {
         if (text == null || text.isBlank() || anchors == null || anchors.isEmpty()) return null;
-        float[] q = embedder.apply(text);
+        float[] q = embedQuery(text);
         if (q == null) return null;                         // embeddings unavailable -> keyword fallback
         L best = null;
         double bestScore = minScore;
@@ -66,7 +66,7 @@ public final class Vichar {
      */
     public static String nearest(String query, Collection<String> candidates, double minScore) {
         if (query == null || query.isBlank() || candidates == null || candidates.isEmpty()) return null;
-        float[] q = embedder.apply(query);
+        float[] q = embedQuery(query);
         if (q == null) return null;
         String best = null;
         double bestScore = minScore;
@@ -79,11 +79,41 @@ public final class Vichar {
         return best;
     }
 
+    /**
+     * A meaning-based BOOLEAN gate: true when {@code text} is semantically close (>= minScore) to ANY of the
+     * example {@code anchors}. For "is this an X kind of question?" checks where a keyword list misses paraphrases.
+     * Returns false when embeddings are unavailable, so every caller keeps its keyword result as the fallback.
+     */
+    public static boolean matches(String text, List<String> anchors, double minScore) {
+        if (text == null || text.isBlank() || anchors == null || anchors.isEmpty()) return false;
+        float[] q = embedQuery(text);
+        if (q == null) return false;
+        for (String a : anchors) {
+            float[] av = anchor(a);
+            if (av == null) return false;                   // an anchor won't embed -> bail to the keyword result
+            if (Embeddings.cosine(q, av) >= minScore) return true;
+        }
+        return false;
+    }
+
     /** raw meaning-similarity of two texts in 0..1, or -1 when embeddings are unavailable. */
     public static double similarity(String a, String b) {
         float[] va = embedder.apply(a), vb = embedder.apply(b);
         if (va == null || vb == null) return -1;
         return Embeddings.cosine(va, vb);
+    }
+
+    // A tiny 1-entry memo for the QUERY vector: several meaning-gates in a single turn run on the SAME text
+    // (the user's question), so this makes them share ONE embed call instead of one each.
+    private static volatile String lastText;
+    private static volatile float[] lastVec;
+
+    private static float[] embedQuery(String text) {
+        String t = text;
+        if (t != null && t.equals(lastText)) return lastVec;
+        float[] v = embedder.apply(text);
+        if (v != null) { lastText = t; lastVec = v; }
+        return v;
     }
 
     /** cached embed of an anchor/candidate phrase (each embedded once for the life of the process). */
@@ -97,5 +127,5 @@ public final class Vichar {
     }
 
     // ---- test seam helpers ----
-    static void clearCacheForTest() { anchorCache.clear(); }
+    static void clearCacheForTest() { anchorCache.clear(); lastText = null; lastVec = null; }
 }

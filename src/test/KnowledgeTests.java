@@ -737,4 +737,28 @@ public class KnowledgeTests {
         check("gyan: 'history of rome' is audio-learnable", Gyan.isAudioLearnable("history of rome"));
         check("gyan: a bare noun is not audio-learnable", !Gyan.isAudioLearnable("eiffel tower"));
     }
+    // Semantic conversion of the context gates: a paraphrase a keyword list MISSES is caught by meaning, while a
+    // plainly-different question still isn't - proven deterministically with an injected embedder.
+    public static void context_semantic_fallback() {
+        var saved = Vichar.embedder;
+        try {
+            Vichar.embedder = t -> {
+                String s = t.toLowerCase(); float[] v = new float[3];   // [causal, episodic, self]
+                if (s.contains("yourself") || s.contains("who are you") || s.contains("nature") || s.contains("real person") || s.contains("what are you") || s.contains("kind of thing")) { v[2] = 1; return v; }
+                if (s.contains("last time") || s.contains("recall") || s.contains("conversation") || s.contains("earlier") || s.contains("happened") || s.contains("we do") || s.contains("mentioned") || s.contains("reminisce")) { v[1] = 1; return v; }
+                if (s.contains("led") || s.contains("before") || s.contains("end up") || s.contains("unfold") || s.contains("prior") || s.contains("set in motion") || s.contains("came")) { v[0] = 1; return v; }
+                return new float[]{0.01f, 0.01f, 0.01f};   // non-null low vector: no anchor bails, nothing false-matches
+            };
+            Vichar.clearCacheForTest();
+            check("ctx: a causal PARAPHRASE (no keyword) is caught by meaning",
+                AskTool.isCausal("what set things in motion prior to the failure"));
+            check("ctx: an ordinary question is still NOT causal", !AskTool.isCausal("what is the capital of france"));
+            check("ctx: an episodic PARAPHRASE (no keyword) is caught by meaning",
+                AskTool.isEpisodic("reminisce about our past discussion on this"));
+            check("ctx: a self-question PARAPHRASE (no cue) is caught by meaning",
+                Atma.isSelfQuestion("describe your own nature to me"));
+            check("ctx: a plain factual ask is not a self-question",
+                !Atma.isSelfQuestion("describe the water cycle to me"));
+        } finally { Vichar.embedder = saved; Vichar.clearCacheForTest(); }
+    }
 }

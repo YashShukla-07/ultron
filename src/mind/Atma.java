@@ -138,10 +138,17 @@ public class Atma {
     /** immutable snapshot of the self-narrative (for the HUD / tests). */
     public synchronized List<String> narrative() { return new ArrayList<>(becoming); }
 
-    /** is this question about Vyom himself? -> answer it from his soul. Pure + static, word-bounded. */
+    /** example phrasings of an about-Vyom question, for a semantic fallback when the exact cues miss. */
+    private static final List<String> SELF_ANCHORS = List.of(
+        "who are you really", "tell me about yourself", "what kind of thing are you",
+        "are you a real person or a program", "what is your nature");
+
+    /** is this question about Vyom himself? -> answer it from his soul. Keyword-first (word-bounded), with a
+     *  semantic fallback that catches paraphrases the cue list misses (a no-op offline). */
     public static boolean isSelfQuestion(String goal) {
         if (goal == null) return false;
-        return Words.hasAny(goal.toLowerCase(), SELF_CUES);
+        if (Words.hasAny(goal.toLowerCase(), SELF_CUES)) return true;
+        return goal.length() >= 10 && goal.length() <= 160 && Vichar.matches(goal, SELF_ANCHORS, 0.62);
     }
 
     /** who Yash is to Vyom and what Vyom is to Yash - the bond, for the HUD or wherever the relation is asked. */
