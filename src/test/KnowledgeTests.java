@@ -724,4 +724,17 @@ public class KnowledgeTests {
         check("gyan: an abstract topic stays text (not visual)",
             !Gyan.isVisual("the causes of inflation") && !Gyan.isVisual("theories of justice"));
     }
+    // Gyan's new gathering modalities: video CAPTIONS (parsed to clean text) and detecting a talk-worthy topic.
+    public static void gyan_modalities() {
+        String vtt = "WEBVTT\nKind: captions\nLanguage: en\n\n"
+            + "1\n00:00:01.000 --> 00:00:04.000\n<c>the mitochondria</c>\nthe mitochondria\n\n"
+            + "2\n00:00:04.000 --> 00:00:06.000\nis the powerhouse of the cell\n";
+        check("gyan: parseVtt yields clean, deduped spoken text",
+            Gyan.parseVtt(vtt).equals("the mitochondria is the powerhouse of the cell"));
+        check("gyan: parseVtt on null/header-only -> empty",
+            Gyan.parseVtt(null).isEmpty() && Gyan.parseVtt("WEBVTT\n").isEmpty());
+        check("gyan: 'how a jet engine works' is audio-learnable", Gyan.isAudioLearnable("how a jet engine works"));
+        check("gyan: 'history of rome' is audio-learnable", Gyan.isAudioLearnable("history of rome"));
+        check("gyan: a bare noun is not audio-learnable", !Gyan.isAudioLearnable("eiffel tower"));
+    }
 }

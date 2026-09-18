@@ -1,3 +1,5 @@
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -169,6 +171,11 @@ public class Gyan {
             } catch (Exception ignored) { }
         }
 
+        // Video/audio: for a topic a talk or lecture teaches well, learn from the top video's CAPTIONS - yt-dlp
+        // fetches ONLY the subtitle text (no video download, no Whisper), which is distilled like any other
+        // source. A complete no-op when yt-dlp isn't installed, so it costs nothing until you enable it.
+        if (isAudioLearnable(topic) && tryVideoCaptions(topic)) return;
+
         Tool search = registry.get("web.search");
         if (search == null) return;
         ToolResult res = search.run(Map.of("query", topic));
@@ -195,6 +202,17 @@ public class Gyan {
             }
         }
         if (SpeakStream.cancelled()) return;
+
+        // Browser fallback: if plain fetch read NOTHING (a JS/SPA page web.fetch can't render), try ONE
+        // OFF-SCREEN browser read of the top result - the rendered text a real browser actually sees. Never
+        // pops a window (headless); a complete no-op when the browser tools aren't available (e.g. tests).
+        if (!gotPageContent(raw)) {
+            String rendered = browserRead(firstUrl(res.output()), topic);
+            if (rendered != null && !rendered.isBlank()) {
+                String pt = rendered.strip();
+                raw = raw + "\n\nPAGE CONTENT (rendered):\n" + (pt.length() > 2500 ? pt.substring(0, 2500) + " …" : pt);
+            }
+        }
 
         String reply = distill(distillPrompt(topic, raw));
         List<String> facts = parseFacts(reply);
@@ -369,6 +387,112 @@ public class Gyan {
      * reaches for a real image far more often. Word-bounded via {@link Words} so a cue never fires inside another
      * word (e.g. "ui" must not match "building"). Abstract topics (economics, ethics) still take the text path.
      */
+    // ---- browser + video/audio gathering ------------------------------------------------------------------
+
+    /** true once fetch (or a prior modality) has put real page content in the buffer, so browser fallback skips. */
+    private static boolean gotPageContent(String raw) { return raw != null && raw.contains("PAGE CONTENT"); }
+
+    /** One OFF-SCREEN browser read of a JS-rendered page via web.goto(headless)+web.read, or null when the
+     *  browser tools are unavailable or it fails. Never pops a window, so idle gathering stays invisible. */
+    private String browserRead(String url, String about) {
+        if (url == null || url.isBlank()) return null;
+        Tool go = registry.get("web.goto"), read = registry.get("web.read");
+        if (go == null || read == null) return null;
+        try {
+            ToolResult g = go.run(Map.of("url", url, "headless", "true"));
+            if (g == null || !g.ok()) return null;
+            ToolResult r = read.run(Map.of("about", about == null ? "" : about));
+            return (r != null && r.ok()) ? r.output() : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Learn from the captions of the top video for this topic: yt-dlp searches YouTube itself (ytsearch1:) and
+     *  writes ONLY the subtitle file (--skip-download), which is parsed to text and distilled. No video download
+     *  and no Whisper, so it's light. Returns true only when it actually produced facts; a no-op without yt-dlp. */
+    private boolean tryVideoCaptions(String topic) {
+        if (!hasYtDlp()) return false;
+        Path dir = null;
+        try {
+            dir = Files.createTempDirectory("vyom-cap");
+            Path out = dir.resolve("cap");
+            Proc.run(List.of("yt-dlp", "--skip-download", "--write-auto-sub", "--write-sub",
+                    "--sub-lang", "en.*", "--sub-format", "vtt", "-o", out.toString(),
+                    "ytsearch1:" + topic), 90);
+            String text = parseVtt(readFirstVtt(dir));
+            if (text.isBlank()) return false;
+            if (text.length() > 6000) text = text.substring(0, 6000) + " …";
+            String reply = distill(distillPrompt(topic, "VIDEO TRANSCRIPT (spoken):\n" + text));
+            List<String> facts = parseFacts(reply);
+            enqueueFrontier(parseRelated(reply));
+            if (facts.isEmpty()) return false;
+            for (String f : facts) knowledge.add(Knowledge.fieldFor(topic), f);
+            adjustPace(true);
+            return true;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (dir != null) deleteTree(dir);
+        }
+    }
+
+    private static volatile Boolean ytDlp;   // cached probe: is yt-dlp installed on this machine?
+    private static boolean hasYtDlp() {
+        Boolean v = ytDlp;
+        if (v != null) return v;
+        boolean ok;
+        try { ok = new ProcessBuilder("yt-dlp", "--version").redirectErrorStream(true).start().waitFor() == 0; }
+        catch (Exception e) { ok = false; }
+        ytDlp = ok;
+        return ok;
+    }
+
+    /** the first *.vtt caption file yt-dlp wrote into {@code dir}, as text (empty when none). */
+    private static String readFirstVtt(Path dir) {
+        try (var s = Files.list(dir)) {
+            Path vtt = s.filter(p -> p.toString().endsWith(".vtt")).findFirst().orElse(null);
+            return vtt == null ? "" : Files.readString(vtt);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static void deleteTree(Path dir) {
+        try (var s = Files.walk(dir)) {
+            s.sorted(java.util.Comparator.reverseOrder()).forEach(p -> { try { Files.deleteIfExists(p); } catch (Exception ignored) {} });
+        } catch (Exception ignored) {}
+    }
+
+    /**
+     * Plain text out of a WebVTT caption file: drop the header, the timestamp cues and cue indices, strip inline
+     * tags, and collapse the consecutive-duplicate lines auto-captions are full of. Pure + static, unit-testable.
+     */
+    static String parseVtt(String vtt) {
+        if (vtt == null) return "";
+        StringBuilder sb = new StringBuilder();
+        String last = "";
+        for (String line : vtt.split("\\r?\\n")) {
+            String s = line.strip();
+            if (s.isEmpty() || s.equals("WEBVTT") || s.startsWith("Kind:") || s.startsWith("Language:")) continue;
+            if (s.contains("-->") || s.matches("^\\d+$")) continue;              // timestamp cue / cue index
+            s = s.replaceAll("<[^>]+>", "").replace("&nbsp;", " ").strip();      // strip inline tags
+            if (s.isEmpty() || s.equals(last)) continue;                         // collapse repeated lines
+            sb.append(s).append(' ');
+            last = s;
+        }
+        return sb.toString().strip();
+    }
+
+    /** a topic a talk / lecture / tutorial teaches well, so a video's captions are worth learning from. */
+    static boolean isAudioLearnable(String topic) {
+        if (topic == null) return false;
+        return Words.hasAny(topic.toLowerCase(), List.of(
+            "how ", "how does", "how to", "how it works", "works", "explained", "explain", "tutorial",
+            "lecture", "history of", "documentary", "interview", "guide to", "introduction to", "intro to",
+            "basics of", "overview of", "walkthrough", "the story of", "why "));
+    }
+
     static boolean isVisual(String topic) {
         if (topic == null) return false;
         return Words.hasAny(topic.toLowerCase(), VISUAL_CUES);
