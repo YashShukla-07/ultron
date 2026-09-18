@@ -171,6 +171,11 @@ public class Gyan {
             } catch (Exception ignored) { }
         }
 
+        // Structured knowledge: prefer a CLEAN encyclopedic extract (Wikipedia's API, plain text) over scraped
+        // web snippets - higher signal, fewer distillation errors. A no-op when there's no matching article, so
+        // it falls through to the web scrape below for opinions / how-tos / anything Wikipedia doesn't cover.
+        if (tryStructured(topic)) return;
+
         // Video/audio: for a topic a talk or lecture teaches well, learn from the top video's CAPTIONS - yt-dlp
         // fetches ONLY the subtitle text (no video download, no Whisper), which is distilled like any other
         // source. A complete no-op when yt-dlp isn't installed, so it costs nothing until you enable it.
@@ -387,6 +392,57 @@ public class Gyan {
      * reaches for a real image far more often. Word-bounded via {@link Words} so a cue never fires inside another
      * word (e.g. "ui" must not match "building"). Abstract topics (economics, ethics) still take the text path.
      */
+    // ---- structured knowledge (clean encyclopedic extracts) -----------------------------------------------
+
+    /**
+     * Pull a clean, plain-text INTRO extract for the topic from Wikipedia's key-free API (the same endpoint
+     * web.image uses) and distil it. Structured, high-signal knowledge - far less noise than scraped snippets -
+     * so factual/entity topics learn from a reliable source. Returns true only when it actually produced facts;
+     * a no-op offline or when there's no matching article, so the caller falls through to the web scrape.
+     */
+    private boolean tryStructured(String topic) {
+        try {
+            String enc = java.net.URLEncoder.encode(topic, java.nio.charset.StandardCharsets.UTF_8);
+            String url = "https://en.wikipedia.org/w/api.php?action=query&format=json&prop=extracts"
+                       + "&exintro=1&explaintext=1&redirects=1&generator=search&gsrsearch=" + enc + "&gsrlimit=1";
+            java.net.http.HttpRequest req = java.net.http.HttpRequest.newBuilder()
+                    .uri(java.net.URI.create(url)).timeout(java.time.Duration.ofSeconds(10))
+                    .header("User-Agent", Http.nextUa()).GET().build();
+            java.net.http.HttpResponse<String> r = Http.CLIENT.send(req, java.net.http.HttpResponse.BodyHandlers.ofString());
+            if (r.statusCode() != 200) return false;
+            String extract = parseWikiExtract(r.body());
+            if (extract == null || extract.isBlank()) return false;
+            if (extract.length() > 4000) extract = extract.substring(0, 4000) + " …";
+            String reply = distill(distillPrompt(topic, "ENCYCLOPEDIA (Wikipedia) EXTRACT:\n" + extract));
+            List<String> facts = parseFacts(reply);
+            enqueueFrontier(parseRelated(reply));
+            if (facts.isEmpty()) return false;
+            for (String f : facts) knowledge.add(Knowledge.fieldFor(topic), f);
+            adjustPace(true);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** the plain-text intro extract from a Wikipedia query-extracts JSON response, or null. Pure + static. */
+    static String parseWikiExtract(String json) {
+        if (json == null) return null;
+        try {
+            com.google.gson.JsonObject o = com.google.gson.JsonParser.parseString(json).getAsJsonObject();
+            if (!o.has("query")) return null;
+            com.google.gson.JsonObject pages = o.getAsJsonObject("query").getAsJsonObject("pages");
+            for (java.util.Map.Entry<String, com.google.gson.JsonElement> e : pages.entrySet()) {
+                com.google.gson.JsonElement ex = e.getValue().getAsJsonObject().get("extract");
+                if (ex != null && !ex.isJsonNull()) {
+                    String s = ex.getAsString().strip();
+                    if (!s.isEmpty()) return s;
+                }
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
     // ---- browser + video/audio gathering ------------------------------------------------------------------
 
     /** true once fetch (or a prior modality) has put real page content in the buffer, so browser fallback skips. */

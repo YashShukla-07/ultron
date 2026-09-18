@@ -761,6 +761,16 @@ public class KnowledgeTests {
         check("gyan: 'history of rome' is audio-learnable", Gyan.isAudioLearnable("history of rome"));
         check("gyan: a bare noun is not audio-learnable", !Gyan.isAudioLearnable("eiffel tower"));
     }
+    // Gyan structured gathering: parse a clean encyclopedic extract from Wikipedia's API JSON.
+    public static void gyan_structured() {
+        String json = "{\"query\":{\"pages\":{\"12345\":{\"title\":\"Entropy\",\"extract\":\"Entropy is a measure of disorder in a system.\"}}}}";
+        check("gyan: parseWikiExtract pulls the extract text",
+            "Entropy is a measure of disorder in a system.".equals(Gyan.parseWikiExtract(json)));
+        check("gyan: parseWikiExtract is null on garbage / no-query / null",
+            Gyan.parseWikiExtract("{}") == null && Gyan.parseWikiExtract("not json") == null && Gyan.parseWikiExtract(null) == null);
+        check("gyan: parseWikiExtract is null when the extract is missing",
+            Gyan.parseWikiExtract("{\"query\":{\"pages\":{\"1\":{\"title\":\"X\"}}}}") == null);
+    }
     // Semantic conversion of the context gates: a paraphrase a keyword list MISSES is caught by meaning, while a
     // plainly-different question still isn't - proven deterministically with an injected embedder.
     public static void context_semantic_fallback() {
