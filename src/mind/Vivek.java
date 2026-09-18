@@ -160,8 +160,30 @@ public class Vivek {
         if (Words.hasAny(g, LOOKUP_WORDS) && !Words.hasAny(g, List.of("if ", "assuming", "suppose", "given that")))
             return Level.SIMPLE;
         if (c == FastRouter.Complexity.COMPLEX) return Level.HARD;
+        // Residual: no keyword cue fired and it isn't obviously code or a lookup - exactly where keyword triage
+        // is BLIND and the old code just guessed from length. Read the MEANING instead (a conceptually involved
+        // ask reads HARD/MEDIUM even with no signal word; a plain one reads SIMPLE). Null - embeddings absent or
+        // the read wasn't confident - falls through to the same length heuristic as before, so zero regression.
+        Level meant = semanticTier(goal);
+        if (meant != null) return meant;
         if (c == FastRouter.Complexity.NORMAL && words >= 5) return Level.MEDIUM;
         return Level.SIMPLE;
+    }
+
+    /** the similarity floor the semantic difficulty read must clear to be trusted over the length heuristic. */
+    private static final double TIER_MIN = 0.58;
+
+    /** example phrasings per difficulty tier, for {@link Vichar} to match a request's MEANING against. */
+    private static final java.util.Map<Level, List<String>> TIER_ANCHORS = java.util.Map.of(
+        Level.SIMPLE, List.of("a quick factual question with a short direct answer", "a simple lookup or a definition"),
+        Level.MEDIUM, List.of("a question that needs a little reasoning to explain", "weighing a couple of options briefly"),
+        Level.HARD,   List.of("a deep problem to reason through carefully from many angles",
+                              "designing or comparing complex options with real trade-offs"));
+
+    /** Semantic difficulty read for the ambiguous residual; null when embeddings are unavailable or unconfident,
+     *  so the caller falls back to the length heuristic. Not used for the keyword-decided cases above it. */
+    static Level semanticTier(String goal) {
+        return Vichar.classify(goal, TIER_ANCHORS, TIER_MIN);
     }
 
     /** the tier to ACTUALLY use for this goal, honoring the user's effort setting. Stateful wrapper. */

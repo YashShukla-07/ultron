@@ -3,6 +3,32 @@ import java.util.Map;
 
 public class AiTests {
     private static void check(String name, boolean ok) { TestRunner.check(name, ok); }
+    // Vivek's semantic tier: in the ambiguous RESIDUAL (no keyword cue), difficulty is read by MEANING via
+    // Vichar. Tested with an injected embedder so the wiring is exercised without a live model; every existing
+    // keyword case is unaffected because semanticTier returns null when embeddings are unavailable.
+    public static void vivek_semanticTier() {
+        // no-regression is covered by vivek_classifiesLevels (semanticTier is null offline). Here, with an
+        // injected embedder, prove the residual actually consults MEANING.
+        var saved = Vichar.embedder;
+        try {
+            // a fake embedder mapping difficulty tokens to 3 axes [simple, medium, hard]; SIMPLE checked first.
+            Vichar.embedder = t -> {
+                String s = t.toLowerCase(); float[] v = new float[3];
+                if (s.contains("quick") || s.contains("factual") || s.contains("simple") || s.contains("lookup") || s.contains("definition") || s.contains("short") || s.contains("direct")) v[0] = 1;
+                else if (s.contains("explain") || s.contains("reasoning") || s.contains("weigh") || s.contains("option")) v[1] = 1;
+                else if (s.contains("deep") || s.contains("design") || s.contains("compar") || s.contains("trade") || s.contains("carefully") || s.contains("angles") || s.contains("treatise") || s.contains("deliberat")) v[2] = 1;
+                else return null;
+                return v;
+            };
+            Vichar.clearCacheForTest();
+            // a residual goal (no HARD/MEDIUM/LOOKUP/DEBUG/META cue word, not code, not a follow-up) whose MEANING
+            // is involved -> now read as HARD by Vivek, where the old length heuristic would have guessed lower.
+            check("vivek: residual involved ask reads HARD by meaning",
+                Vivek.classify("ponder the treatise deliberations thoroughly please") == Vivek.Level.HARD);
+            check("vivek: semanticTier reads a plain lookup phrasing as SIMPLE",
+                Vivek.semanticTier("a quick factual thing, short and direct") == Vivek.Level.SIMPLE);
+        } finally { Vichar.embedder = saved; Vichar.clearCacheForTest(); }
+    }
     public static void vivek_classifiesLevels() {
         check("vivek: hard analytical -> HARD",
             Vivek.classify("compare the pros and cons of microservices versus a monolith in depth") == Vivek.Level.HARD);
