@@ -34,6 +34,7 @@ public class Buddhi {
     public final Antara antara;         // अन्तर - theory of mind: a model of what YASH knows, so depth tracks him
     public final Gyan gyan;             // background gatherer (fills Knowledge; prioritises Ahamkara's gaps, driven by Prerna)
     public final Manthan manthan;       // background refiner (churns Knowledge, consolidates Memory)
+    public final Antahkarana antahkarana;  // अन्तःकरण - the continuous inner life: mulls what mattered between turns
 
     // Dharma (धर्म - conscience) and Iccha (इच्छा - will) are pure + static faculties (no state to own): the
     // answer/action path calls Dharma.weigh to check an action against his values, and Iccha.offer to form an
@@ -56,6 +57,7 @@ public class Buddhi {
         this.antara    = new Antara();
         this.manthan   = new Manthan(memory, habits, router, playbook, bodh, knowledge, atma);   // Manthan matures Atma over time
         this.gyan      = new Gyan(registry, router, knowledge, ahamkara, prerna);   // gaps + Prerna's drive steer how hard Gyan grinds
+        this.antahkarana = new Antahkarana(ahamkara, prerna, gyan);   // the inner life points Gyan at what Chetana says mattered
     }
 
     /** Vivek: the cognition tier a request will ACTUALLY run at (SIMPLE→Bodh, MEDIUM→Uuch Bodh, HARD→Param
@@ -65,19 +67,22 @@ public class Buddhi {
     /** Manas: read how the user feels, so the reply's tone can adapt (neutral/frustrated/urgent/…). */
     public Manas.Mood feel(String message) { return Manas.read(message); }
 
-    /** start the mind's background daemons (gatherer + refiner + the prospective-memory alarm). Idempotent. */
-    public void start() { manthan.start(); gyan.start(); kaal.start(); }
+    /** start the mind's background daemons (gatherer + refiner + prospective-memory alarm + inner life). Idempotent. */
+    public void start() { manthan.start(); gyan.start(); kaal.start(); antahkarana.start(); }
 
     /** stop the background daemons cleanly (on app close). Idempotent + swallow-safe. */
     public void stop() {
         try { manthan.stop(); } catch (Throwable ignore) {}
         try { gyan.stop(); }   catch (Throwable ignore) {}
         try { kaal.stop(); }   catch (Throwable ignore) {}
+        try { antahkarana.stop(); } catch (Throwable ignore) {}
         try { chetana.clear(); } catch (Throwable ignore) {}   // let the working awareness go when the mind rests
     }
 
-    /** route the mind's background notices (consolidation, gathering, wins, fired reminders) to one log sink. */
-    public void setLog(Consumer<String> log) { manthan.setLog(log); gyan.setLog(log); prerna.setLog(log); kaal.setLog(log); }
+    /** route the mind's background notices (consolidation, gathering, wins, fired reminders, mulling) to one sink. */
+    public void setLog(Consumer<String> log) {
+        manthan.setLog(log); gyan.setLog(log); prerna.setLog(log); kaal.setLog(log); antahkarana.setLog(log);
+    }
 
     /** one-line read of the whole mind's live state, for the HUD / status. */
     public String mindSummary() {
@@ -89,10 +94,11 @@ public class Buddhi {
              + (kaal.pending() > 0 ? "  ·  " + kaal.pending() + " reminder" + (kaal.pending() == 1 ? "" : "s") : "");
     }
 
-    /** the user is active on this turn: defer the mind's background work. */
+    /** the user is active on this turn: defer the mind's background work (gather, refine, and inner mulling). */
     public void touch() {
         manthan.touch();
         gyan.touch();
+        antahkarana.touch();
     }
 
     /** seed Gyan's research with a real user goal, and deepen Antara's model of what Yash knows. */

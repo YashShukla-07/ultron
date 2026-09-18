@@ -623,4 +623,28 @@ public class KnowledgeTests {
             check("playbook: test threw " + e, false);
         }
     }
+    // Antahkarana (अन्तःकरण): the continuous inner life. Its selection core picks the most salient UNRESOLVED
+    // recent focus to keep turning over, skipping what's resolved or already mulled - so Vyom chews on what
+    // mattered and stayed open, not on settled trivia or the same thing forever.
+    public static void antahkarana_innerlife() {
+        Chetana.Focus a = new Chetana.Focus("optimise the db layer", Manas.Mood.NEUTRAL, Vivek.Level.HARD);
+        a.salience = 0.9; a.confidence = Ahamkara.Confidence.LOW;        // mattered + unresolved -> a candidate
+        Chetana.Focus b = new Chetana.Focus("what is 2 plus 2", Manas.Mood.NEUTRAL, Vivek.Level.SIMPLE);
+        b.salience = 0.95; b.confidence = Ahamkara.Confidence.HIGH;       // resolved with confidence -> skip
+        Chetana.Focus c = new Chetana.Focus("plan the trip", Manas.Mood.NEUTRAL, Vivek.Level.MEDIUM);
+        c.salience = 0.6; c.confidence = Ahamkara.Confidence.MEDIUM;      // mattered + unresolved, lower salience
+        java.util.List<Chetana.Focus> recent = java.util.List.of(a, b, c);
+
+        check("antahkarana: picks the most salient UNRESOLVED focus",
+            "optimise the db layer".equals(Antahkarana.pickTarget(recent, java.util.Set.of(), 0.5)));
+        check("antahkarana: skips a resolved (HIGH-confidence) focus even though it's most salient",
+            !"what is 2 plus 2".equals(Antahkarana.pickTarget(recent, java.util.Set.of(), 0.5)));
+        check("antahkarana: skips a topic already being mulled (no looping)",
+            "plan the trip".equals(Antahkarana.pickTarget(recent, java.util.Set.of("optimise the db layer"), 0.5)));
+        check("antahkarana: below the salience floor -> nothing worth mulling",
+            Antahkarana.pickTarget(recent, java.util.Set.of(), 0.99) == null);
+        check("antahkarana: empty / null stream yields null",
+            Antahkarana.pickTarget(java.util.List.of(), java.util.Set.of(), 0.5) == null
+            && Antahkarana.pickTarget(null, java.util.Set.of(), 0.5) == null);
+    }
 }
