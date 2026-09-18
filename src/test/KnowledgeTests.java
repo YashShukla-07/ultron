@@ -761,4 +761,26 @@ public class KnowledgeTests {
                 !Atma.isSelfQuestion("describe the water cycle to me"));
         } finally { Vichar.embedder = saved; Vichar.clearCacheForTest(); }
     }
+    // Samiksha (परीक्षा): cross-examination. A different model judges a confident answer AGREE/DISAGREE; the pure
+    // verdict parser + prompt + the worth-checking gate are tested here (the model call is integration).
+    public static void samiksha_verification() {
+        check("samiksha: AGREE parsed", Samiksha.parseVerdict("AGREE").verdict == Samiksha.Verdict.AGREE);
+        Samiksha.Check d = Samiksha.parseVerdict("DISAGREE - the capital is Canberra, not Sydney.");
+        check("samiksha: DISAGREE parsed with the correction extracted",
+            d.verdict == Samiksha.Verdict.DISAGREE && d.correction.equals("the capital is Canberra, not Sydney."));
+        check("samiksha: UNSURE parsed", Samiksha.parseVerdict("UNSURE").verdict == Samiksha.Verdict.UNSURE);
+        check("samiksha: an embedded verdict is still found",
+            Samiksha.parseVerdict("Well, I DISAGREE with that").verdict == Samiksha.Verdict.DISAGREE);
+        check("samiksha: junk/null -> UNSURE (no change to the answer)",
+            Samiksha.parseVerdict("hmm").verdict == Samiksha.Verdict.UNSURE
+            && Samiksha.parseVerdict(null).verdict == Samiksha.Verdict.UNSURE);
+        String p = Samiksha.judgePrompt("what is the capital of australia", "Sydney");
+        check("samiksha: judgePrompt is a strict verdict prompt carrying the Q and the A",
+            p.contains("AGREE") && p.contains("DISAGREE") && p.contains("capital of australia") && p.contains("Sydney"));
+        check("samiksha: a real factual question is worth checking",
+            AskTool.worthChecking("what is the boiling point of water"));
+        check("samiksha: chatter / opinion / self-question is NOT worth checking",
+            !AskTool.worthChecking("hi there") && !AskTool.worthChecking("what do you think about this")
+            && !AskTool.worthChecking("who are you"));
+    }
 }

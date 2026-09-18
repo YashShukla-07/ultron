@@ -14,6 +14,7 @@ public class AskTool implements Tool {
     private final Smriti smriti;               // episodic memory: grounds answers about what has happened before (may be null)
     private final Prerna prerna;               // reward/drive: his OWN inner state (self-mood) colours the voice (may be null)
     private final Antara antara;               // theory of mind: what YASH knows, so answer depth tracks him (may be null)
+    private final Samiksha samiksha;           // cross-examination: a different model judges a confident answer (may be null)
     private final Timeline timeline;           // life-timeline that Hetu reads to trace a causal lead-up (may be null)
 
     public AskTool(AiRouter router) { this(router, null, null, null, null); }
@@ -38,6 +39,7 @@ public class AskTool implements Tool {
         this.smriti    = buddhi == null ? null : buddhi.smriti;
         this.prerna    = buddhi == null ? null : buddhi.prerna;
         this.antara    = buddhi == null ? null : buddhi.antara;
+        this.samiksha  = buddhi == null ? null : buddhi.samiksha;
     }
 
     public String name() { return "ask"; }
@@ -249,6 +251,21 @@ public class AskTool implements Tool {
             if (reconsidered != null && !reconsidered.isBlank()) answer = reconsidered;
         }
 
+        // Samiksha (cross-examination): when the fast answer came out CONFIDENT on a checkable fact, don't trust
+        // it blind - a DIFFERENT model judges it (a different cloud family online, a second LOCAL model offline),
+        // and a genuine disagreement corrects or flags it. This is calibration by evidence, not by wording, and
+        // it hardens the OFFLINE path too (two local reasoners beat one). Guarded to the non-streaming path so a
+        // live GUI reply is never delayed, and to a real factual question so it never second-guesses chatter.
+        if (!grounded && samiksha != null && SpeakStream.current() == null && !SpeakStream.cancelled()
+                && Ahamkara.assess(answer) == Ahamkara.Confidence.HIGH && worthChecking(question.toString())) {
+            Samiksha.Check chk = samiksha.verify(question.toString(), answer);
+            if (chk.verdict == Samiksha.Verdict.DISAGREE) {
+                answer = chk.correction.isBlank()
+                    ? answer + "\n\n(On a second check I'm not fully certain of this — worth verifying.)"
+                    : chk.correction;
+            }
+        }
+
         // Ahamkara watches Vyom's own answer: grade the confidence, and if he hedged/was unsure, file this
         // question as a gap for Gyan to research - so he learns exactly where he was weak. Skipped for a
         // web-grounded synthesis step (the "question" there is a data blob, not a researchable question).
@@ -329,6 +346,17 @@ public class AskTool implements Tool {
     private static final java.util.List<String> CAUSAL_ANCHORS = java.util.List.of(
         "what led to this happening", "what was I doing right before that",
         "how did I end up here", "what came just before this");
+
+    /** a real, checkable factual question worth cross-examining - not chatter, an opinion, or an about-Vyom ask
+     *  (identity/feelings aren't external facts a second model should overrule). */
+    static boolean worthChecking(String q) {
+        if (q == null) return false;
+        String s = q.strip();
+        if (s.length() < 12) return false;
+        if (Atma.isSelfQuestion(q)) return false;
+        String l = s.toLowerCase();
+        return !l.matches(".*\\b(what do you think|in your opinion|should i|how do you feel|do you like)\\b.*");
+    }
 
     /** true when a question asks about CAUSATION / the lead-up to something - so Hetu should trace the timeline.
      *  Keyword-first (fast + precise); when that misses, a semantic read catches paraphrases (a no-op offline). */

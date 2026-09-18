@@ -24,6 +24,7 @@ public class Buddhi {
     public final Chetana chetana = Chetana.I;   // चेतना - the global workspace: the shared "now" every faculty reads/writes
     public final Knowledge knowledge;   // world-knowledge base (per field)
     public final Bodh bodh;             // the three cognition tiers: bodh / uuchBodh / paramBodh
+    public final Samiksha samiksha;     // समीक्षा - cross-examination: a DIFFERENT model judges a confident answer
     public final Atma atma;             // आत्मा - the soul/identity: who Vyom is, his values, his self-narrative
     public final Ahamkara ahamkara;     // अहंकार - metacognition/ego: grades confidence, files gaps to learn
     public final Pratibha pratibha;     // प्रतिभा - intuition/System-1 reflex: instant recall of settled answers
@@ -47,6 +48,7 @@ public class Buddhi {
     public Buddhi(AiRouter router, Registry registry, Memory memory, Habits habits, Playbook playbook) {
         this.knowledge = new Knowledge();
         this.bodh      = new Bodh(router, knowledge, registry);
+        this.samiksha  = new Samiksha(router);   // a second opinion - a different cloud family online, a second local model offline
         this.atma      = new Atma();
         this.ahamkara  = new Ahamkara();
         this.pratibha  = new Pratibha();
