@@ -136,7 +136,7 @@ public class CloudModel {
     }
     public static CloudModel orDeepseek() {     // free OpenRouter key
         return new CloudModel("or-deepseek", "OPENROUTER_API_KEY",
-            "https://openrouter.ai/api/v1/chat/completions", "minimax/minimax-m3:free", false);
+            "https://openrouter.ai/api/v1/chat/completions", "deepseek/deepseek-v4-flash-0731:free", false);
     }
     public static CloudModel orQwen() {         // free OpenRouter key (currently GLM-5.2)
         return new CloudModel("or-qwen", "OPENROUTER_API_KEY",
@@ -155,7 +155,7 @@ public class CloudModel {
     }
     public static CloudModel orMinimax27() {    // OpenRouter free - MiniMax M2.7 (196k)
         return new CloudModel("or-minimax27", "OPENROUTER_API_KEY",
-            "https://openrouter.ai/api/v1/chat/completions", "minimax/minimax-m2.7:free", false);
+            "https://openrouter.ai/api/v1/chat/completions", "qwen/qwen3.8-27b:free", false);
     }
     public static CloudModel orGemmaFlash() {   // OpenRouter free - Gemma 4 26B A4B (MoE, faster than 31B)
         return new CloudModel("or-gemma-flash", "OPENROUTER_API_KEY",
