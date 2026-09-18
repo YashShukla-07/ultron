@@ -37,7 +37,11 @@ public class Antahkarana {
     private final Ahamkara ahamkara;   // his open gaps - what he knows he was unsure about (may be null)
     private final Prerna prerna;       // his drive - mull more eagerly when things haven't been landing (may be null)
     private final Gyan gyan;           // the gatherer he points at what mattered (may be null)
+    private final Kalpana kalpana;     // imagination - rehearse a hard unresolved problem ahead of time (may be null)
     private volatile Sadhana sadhana;  // the training-data flywheel: fold proven plans into the offline dataset (may be null)
+
+    private static final int MAX_FORESIGHTS = 16;   // keep only a handful of pre-thought problems
+    private final java.util.LinkedHashMap<String, String> foresights = new java.util.LinkedHashMap<>();   // goal -> prior thinking
 
     private final Deque<String> mulled = new ArrayDeque<>();   // recently turned-over topics, to avoid looping
     private volatile long lastActivity = System.currentTimeMillis();
@@ -47,10 +51,13 @@ public class Antahkarana {
     private Thread thread;
     private Consumer<String> log = s -> {};
 
-    public Antahkarana(Ahamkara ahamkara, Prerna prerna, Gyan gyan) {
+    public Antahkarana(Ahamkara ahamkara, Prerna prerna, Gyan gyan) { this(ahamkara, prerna, gyan, null); }
+
+    public Antahkarana(Ahamkara ahamkara, Prerna prerna, Gyan gyan, Kalpana kalpana) {
         this.ahamkara = ahamkara;
         this.prerna = prerna;
         this.gyan = gyan;
+        this.kalpana = kalpana;
     }
 
     /** route the inner life's notices ("still turning over …") to a sink such as the HUD activity feed. */
@@ -117,10 +124,49 @@ public class Antahkarana {
         }
         if (target == null) return;   // truly nothing to chew on right now - stay quiet
         if (gyan != null) gyan.noteGoal(target);   // think-only: bias the existing gatherer toward what mattered
+        rehearse(target);             // and actually think the hard ones through ahead of time
         remember(target);
         lastMull = System.currentTimeMillis();
         log.accept("mulling — still turning over \"" + shorten(target) + "\"");
     }
+
+    /**
+     * Forethought: rehearse a hard, unresolved goal via {@link Kalpana} while idle and KEEP the foresight, so
+     * when Yash returns to it Vyom has already turned it over instead of starting cold. Only for a goal worth the
+     * cost (Kalpana.worthSimulating), only once per goal, and self-gating - {@code simulate} is a no-op offline,
+     * so this never spends a model call it shouldn't. A best-effort no-op when imagination isn't wired.
+     */
+    private void rehearse(String goal) {
+        if (kalpana == null || goal == null || !Kalpana.worthSimulating(goal)) return;
+        if (foresights.containsKey(norm(goal))) return;   // already thought this one through
+        try {
+            String fs = kalpana.simulate(goal, goal);
+            if (fs != null && !fs.isBlank()) {
+                recordForesight(goal, fs);
+                log.accept("thought ahead about \"" + shorten(goal) + "\"");
+            }
+        } catch (Exception ignored) {
+            // rehearsal is best-effort; a failed simulation never disturbs the inner life.
+        }
+    }
+
+    /** the prior thinking Vyom did on this (or a near-identical) goal while idle, or null. Exact match first,
+     *  then a high-threshold semantic match (a near-paraphrase) when embeddings are available. */
+    public synchronized String preparedThought(String goal) {
+        if (goal == null || foresights.isEmpty()) return null;
+        String k = norm(goal);
+        if (foresights.containsKey(k)) return foresights.get(k);
+        String near = Vichar.nearest(goal, foresights.keySet(), 0.80);
+        return near == null ? null : foresights.get(near);
+    }
+
+    synchronized void recordForesight(String goal, String foresight) {
+        foresights.remove(norm(goal));
+        foresights.put(norm(goal), foresight.strip());
+        while (foresights.size() > MAX_FORESIGHTS) foresights.remove(foresights.keySet().iterator().next());
+    }
+
+    private static String norm(String s) { return s == null ? "" : s.strip().toLowerCase().replaceAll("\\s+", " "); }
 
     /**
      * The goal worth turning over: the MOST SALIENT recent focus that is still UNRESOLVED (Vyom's confidence was

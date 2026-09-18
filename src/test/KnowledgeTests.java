@@ -647,6 +647,18 @@ public class KnowledgeTests {
             Antahkarana.pickTarget(java.util.List.of(), java.util.Set.of(), 0.5) == null
             && Antahkarana.pickTarget(null, java.util.Set.of(), 0.5) == null);
     }
+    // Antahkarana forethought: idle rehearsal keeps prior thinking, retrievable when the goal returns.
+    public static void antahkarana_forethought() {
+        Antahkarana a = new Antahkarana(null, null, null, null);
+        check("antahkarana: no prepared thought before any rehearsal", a.preparedThought("anything") == null);
+        a.recordForesight("optimise the database indexing strategy",
+            "Likely: faster reads; Risk: write overhead; Better: add a covering index.");
+        check("antahkarana: prior thinking is retrieved by the same goal",
+            a.preparedThought("optimise the database indexing strategy") != null
+            && a.preparedThought("optimise the database indexing strategy").contains("covering index"));
+        check("antahkarana: an unrelated goal has no prepared thought",
+            a.preparedThought("what is the capital of France") == null);
+    }
     // Bodh investigation (#6, tool-using deliberation): the debate names claims to verify, we run read-only
     // searches, evidence flows back to the critic/chair. The pure parse/prompt/trim logic is tested here.
     public static void bodh_investigation() {

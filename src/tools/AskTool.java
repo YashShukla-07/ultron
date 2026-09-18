@@ -15,6 +15,7 @@ public class AskTool implements Tool {
     private final Prerna prerna;               // reward/drive: his OWN inner state (self-mood) colours the voice (may be null)
     private final Antara antara;               // theory of mind: what YASH knows, so answer depth tracks him (may be null)
     private final Samiksha samiksha;           // cross-examination: a different model judges a confident answer (may be null)
+    private final Antahkarana antahkarana;     // inner life: prior thinking Vyom did on this while idle (may be null)
     private final Timeline timeline;           // life-timeline that Hetu reads to trace a causal lead-up (may be null)
 
     public AskTool(AiRouter router) { this(router, null, null, null, null); }
@@ -40,6 +41,7 @@ public class AskTool implements Tool {
         this.prerna    = buddhi == null ? null : buddhi.prerna;
         this.antara    = buddhi == null ? null : buddhi.antara;
         this.samiksha  = buddhi == null ? null : buddhi.samiksha;
+        this.antahkarana = buddhi == null ? null : buddhi.antahkarana;
     }
 
     public String name() { return "ask"; }
@@ -231,6 +233,14 @@ public class AskTool implements Tool {
         }
 
         // speak as Vyom: warm, capable, honest, occasionally witty
+        // Antahkarana (forethought): if Vyom already turned this over while idle, lead with that prior thinking
+        // so he continues it instead of starting cold - the inner life actually paying off on the next turn.
+        if (!grounded && antahkarana != null) {
+            String prior = antahkarana.preparedThought(question.toString());
+            if (prior != null && !prior.isBlank())
+                task = "(You already turned this over while idle — your earlier thinking:\n" + prior + ")\n" + task;
+        }
+
         String prompt = Personality.voice(question.toString(), task);
         String answer = ai.ask(prompt, question.toString(), SpeakStream.current());
 

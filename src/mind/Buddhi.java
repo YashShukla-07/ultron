@@ -59,7 +59,7 @@ public class Buddhi {
         this.antara    = new Antara();
         this.manthan   = new Manthan(memory, habits, router, playbook, bodh, knowledge, atma);   // Manthan matures Atma over time
         this.gyan      = new Gyan(registry, router, knowledge, ahamkara, prerna);   // gaps + Prerna's drive steer how hard Gyan grinds
-        this.antahkarana = new Antahkarana(ahamkara, prerna, gyan);   // the inner life points Gyan at what Chetana says mattered
+        this.antahkarana = new Antahkarana(ahamkara, prerna, gyan, kalpana);   // inner life: points Gyan + rehearses hard problems
     }
 
     /** Vivek: the cognition tier a request will ACTUALLY run at (SIMPLE→Bodh, MEDIUM→Uuch Bodh, HARD→Param
