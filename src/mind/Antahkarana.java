@@ -37,6 +37,7 @@ public class Antahkarana {
     private final Ahamkara ahamkara;   // his open gaps - what he knows he was unsure about (may be null)
     private final Prerna prerna;       // his drive - mull more eagerly when things haven't been landing (may be null)
     private final Gyan gyan;           // the gatherer he points at what mattered (may be null)
+    private volatile Sadhana sadhana;  // the training-data flywheel: fold proven plans into the offline dataset (may be null)
 
     private final Deque<String> mulled = new ArrayDeque<>();   // recently turned-over topics, to avoid looping
     private volatile long lastActivity = System.currentTimeMillis();
@@ -54,6 +55,9 @@ public class Antahkarana {
 
     /** route the inner life's notices ("still turning over …") to a sink such as the HUD activity feed. */
     public void setLog(Consumer<String> log) { if (log != null) this.log = log; }
+
+    /** attach the training-data flywheel so idle mulling also grows Vyom's offline dataset from proven plans. */
+    public void setSadhana(Sadhana s) { this.sadhana = s; }
 
     /** the front end calls this every user turn: the user is active, so hold the inner mulling and defer. */
     public void touch() { lastActivity = System.currentTimeMillis(); }
@@ -103,6 +107,7 @@ public class Antahkarana {
 
     /** one turn of the inner life: find the thing worth turning over, point Gyan at it, and note that he's mulling. */
     private synchronized void mull() {
+        growTrainingData();   // flywheel: fold proven plans into the offline dataset (a no-op outside a dev checkout)
         String target = pickTarget(Chetana.I.recent(12), mulled, MIN_SALIENCE);
         if (target == null) {
             // nothing salient is unresolved - fall back to an open gap he knows he was unsure about, if any.
@@ -133,6 +138,18 @@ public class Antahkarana {
             if (best == null || f.salience > best.salience) best = f;
         }
         return best == null ? null : best.goal;
+    }
+
+    /** grow the offline training set from the plans that truly worked - data only, never trains; no-op when the
+     *  flywheel isn't attached or the pipeline folder is absent (the packaged app). Failures are swallowed. */
+    private void growTrainingData() {
+        if (sadhana == null) return;
+        try {
+            int n = sadhana.export();
+            if (n > 0) log.accept("learned " + n + " new example" + (n == 1 ? "" : "s") + " from what worked");
+        } catch (Exception ignored) {
+            // the flywheel is best-effort; a bad export never disturbs the inner life.
+        }
     }
 
     private void remember(String goal) {

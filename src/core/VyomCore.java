@@ -308,6 +308,12 @@ public class VyomCore {
 
         planner   = new AiPlanner(registry, memory, lessons, playbook, router, conversation);
         planCache = new PlanCache();
+        // Training-data flywheel: Vyom can grow his OWN offline training set from the plans that truly worked
+        // (self.dataset on demand + the idle inner loop automatically). Prepares data only - never trains - and
+        // writes inside his boundary.
+        Sadhana sadhana = new Sadhana(planCache);
+        registry.register(new TrainDataTool(sadhana));
+        buddhi.antahkarana.setSadhana(sadhana);   // fold proven plans into the dataset during idle mulling too
 
         // Start the mind's background daemons (Gyan gathering + Manthan refining). Safe when offline (no-op)
         // and never block a turn; started here like the Prahari guardian.

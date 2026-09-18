@@ -124,6 +124,21 @@ public class PlanCache {
 
     public int size() { return cache.size(); }
 
+    /**
+     * Proven goal -> plan pairs: entries that have really worked (at least one win and a net score >= minScore).
+     * This is the raw material the training-data flywheel ({@link Sadhana}) learns Vyom's own successful
+     * behaviour from. Read-only snapshot (a copy of the map); the Step plans are shared and never mutated here.
+     */
+    public synchronized Map<String, List<Step>> winners(int minScore) {
+        Map<String, List<Step>> out = new LinkedHashMap<>();
+        for (Map.Entry<String, Entry> e : cache.entrySet()) {
+            Entry en = e.getValue();
+            if (en.wins >= 1 && en.score() >= minScore && en.plan != null && !en.plan.isEmpty())
+                out.put(e.getKey(), en.plan);
+        }
+        return out;
+    }
+
     /** Drop least-recently-replayed entries until the store is within {@link #MAX_ENTRIES}. O(n) per
      *  eviction, but only runs when actually over the cap (i.e. after a fresh insert, or a legacy file). */
     private void evictIfOverCap() {

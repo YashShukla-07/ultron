@@ -665,4 +665,39 @@ public class KnowledgeTests {
             p.contains("verifying") && p.contains("NONE") && p.contains("Tesla"));
         check("bodh: trim caps runaway output", Bodh.trim("a".repeat(1000), 100).length() <= 104);
     }
+    // Sadhana (साधना): the training-data flywheel. Turns PlanCache's PROVEN goal->plan pairs into MLX chat rows,
+    // deduped + quality-gated, appended to the offline dataset. Prepares data only - never trains.
+    public static void sadhana_flywheel() {
+        java.util.Map<String, Object> a1 = new java.util.LinkedHashMap<>(); a1.put("name", "Safari");
+        java.util.Map<String, Object> a2 = new java.util.LinkedHashMap<>();
+        java.util.List<Step> plan = java.util.List.of(new Step("app.open", a1), new Step("clock.now", a2));
+
+        check("sadhana: renderPlan formats 'tool | key=value', one per line",
+            Sadhana.renderPlan(plan).equals("app.open | name=Safari\nclock.now"));
+
+        String r = Sadhana.row("open safari please", "app.open | name=Safari");
+        check("sadhana: row is a valid single-line MLX chat JSON carrying the goal",
+            r.contains("\"role\":\"user\"") && r.contains("open safari please") && r.contains("\"messages\"")
+            && r.indexOf('\n') < 0);
+
+        check("sadhana: qualityGoal keeps a real task", Sadhana.qualityGoal("find my notes file and read it"));
+        check("sadhana: qualityGoal drops greetings/short/one-word",
+            !Sadhana.qualityGoal("hi") && !Sadhana.qualityGoal("thanks")
+            && !Sadhana.qualityGoal("safari") && !Sadhana.qualityGoal("ok"));
+
+        check("sadhana: existingGoals extracts the user goal (ignoring bad lines)",
+            Sadhana.existingGoals(java.util.List.of(r, "garbage-not-json")).contains("open safari please"));
+
+        try {
+            java.nio.file.Path pcf  = java.nio.file.Files.createTempFile("vyom-pc", ".txt");
+            java.nio.file.Path data = java.nio.file.Files.createTempFile("vyom-train", ".jsonl");
+            PlanCache pc = new PlanCache(pcf);
+            pc.put("open safari and check the time", plan);   // put -> wins=1 -> a proven winner
+            Sadhana s = new Sadhana(pc, data);
+            int added = s.export();
+            check("sadhana: export writes a proven plan as one training row",
+                added == 1 && java.nio.file.Files.readString(data).contains("open safari and check the time"));
+            check("sadhana: a second export is deduped (nothing new)", s.export() == 0);
+        } catch (Exception e) { check("sadhana: export e2e threw " + e, false); }
+    }
 }
