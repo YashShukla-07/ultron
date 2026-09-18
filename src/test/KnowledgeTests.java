@@ -677,6 +677,18 @@ public class KnowledgeTests {
             p.contains("verifying") && p.contains("NONE") && p.contains("Tesla"));
         check("bodh: trim caps runaway output", Bodh.trim("a".repeat(1000), 100).length() <= 104);
     }
+    // Offline debate (local Bodh): the gate that it never runs when local models are pinned off or the question
+    // is empty. The actual two-local-model debate is integration (real Ollama calls), not unit-tested here.
+    public static void bodh_local_offline() {
+        try {
+            AiRouter r = new AiRouter(java.nio.file.Files.createTempFile("vyom-brain", ".txt"));   // temp, not the real brain
+            r.setBrain(AiRouter.Brain.ONLINE);   // local models pinned OFF
+            Bodh b = new Bodh(r, null, null);
+            check("bodh: localBodh is null when local models are pinned off", b.localBodh("what is entropy", "") == null);
+            check("bodh: localBodh is null on a blank/null question",
+                b.localBodh(null, "") == null && b.localBodh("   ", "") == null);
+        } catch (Exception e) { check("bodh: localBodh gate threw " + e, false); }
+    }
     // Sadhana (साधना): the training-data flywheel. Turns PlanCache's PROVEN goal->plan pairs into MLX chat rows,
     // deduped + quality-gated, appended to the offline dataset. Prepares data only - never trains.
     public static void sadhana_flywheel() {

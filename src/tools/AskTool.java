@@ -104,6 +104,8 @@ public class AskTool implements Tool {
             String verdict = (level == Vivek.Level.HARD)
                     ? bodh.paramBodh(question.toString(), flow)
                     : bodh.uuchBodh(question.toString(), flow);
+            if ((verdict == null || verdict.isBlank()) && !SpeakStream.cancelled())
+                verdict = bodh.localBodh(question.toString(), flow);   // OFFLINE (or cloud failed): debate across LOCAL models
             if (verdict != null && !verdict.isBlank() && !SpeakStream.cancelled()) {
                 var sink = SpeakStream.current();
                 if (sink != null) sink.accept(verdict.strip());

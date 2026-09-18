@@ -194,6 +194,43 @@ public class Bodh {
         return t.length() <= max ? t : t.substring(0, max) + " …";
     }
 
+    // ---- OFFLINE debate: a real cross-check across LOCAL models when the cloud can't run -------------------
+
+    /** a smaller/faster local model drafts; the first reachable one wins. */
+    private static final List<String> LOCAL_PROPOSERS = List.of("qwen2.5:7b", "vyom-fast-trained:3b", "vyom-code:7b");
+    /** a DIFFERENT, stronger local model reviews + finalises - the cross-check that makes it a debate, not one voice. */
+    private static final String LOCAL_CHAIR = "qwen2.5:14b";
+
+    /**
+     * LOCAL BODH - the offline debate. When the cloud can't run (offline, LOCAL pin, or every cloud failed), Vyom
+     * still doesn't answer a hard question with a single model: a smaller local model PROPOSES, then a different,
+     * stronger local model ({@link #LOCAL_CHAIR}) reviews and finalises it, grounded in local Knowledge (no web
+     * offline). Two local minds cross-checking beat one - the honest way offline reasoning gets DEEPER, not just
+     * more reliable. Returns null when local models are pinned off or unreachable, so the caller falls back to a
+     * single-model answer.
+     */
+    public String localBodh(String question, String flow) {
+        if (router == null || question == null || question.isBlank() || !router.localEnabled()) return null;
+        if (SpeakStream.cancelled()) return null;
+        String grounding = (knowledge != null ? knowledge.forPrompt(question, 6) : "");   // local RAG only; no web offline
+        String ctx = flow == null ? "" : flow;
+
+        String proposal = null;
+        for (String m : LOCAL_PROPOSERS) {
+            if (SpeakStream.cancelled()) return null;
+            try { proposal = router.askModel(m, proposePrompt(question, ctx, grounding)); }
+            catch (Exception e) { proposal = null; }
+            if (proposal != null && !proposal.isBlank()) break;   // first reachable proposer wins
+        }
+        if (proposal == null || proposal.isBlank() || SpeakStream.cancelled()) return null;
+
+        String verdict;
+        try { verdict = router.askModel(LOCAL_CHAIR, judgePrompt(question, proposal, "", grounding, ctx)); }
+        catch (Exception e) { verdict = null; }
+        return record(question, "LOCAL PROPOSAL:\n" + proposal.strip(),
+                      (verdict == null || verdict.isBlank()) ? proposal : verdict);
+    }
+
     /** can the debate run right now? It needs cloud brains: not when the user pinned LOCAL, none are keyed, or
      *  we're offline. When false the caller answers locally instead. */
     private boolean cloudUsable() {
