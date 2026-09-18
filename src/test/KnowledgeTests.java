@@ -70,6 +70,78 @@ public class KnowledgeTests {
             lead.contains("build failed") && lead.contains("→") && lead.toLowerCase().contains("not necessarily the cause"));
         check("hetu: a target absent from history yields no lead-up",
             Hetu.explain(hist, "nonexistent-activity-xyz", 3).isEmpty());
+    }
+    // Vichar (विचार): the semantic layer - understanding by meaning. Tested with a deterministic injected
+    // embedder (3 orthonormal axes keyed by a token) so the classify/nearest/threshold logic is exercised
+    // without a live model, plus the unavailable path that every caller falls back from.
+    public static void vichar_semantic() {
+        var saved = Vichar.embedder;
+        try {
+            Vichar.embedder = t -> {
+                String s = t.toLowerCase(); float[] v = new float[3];
+                if (s.contains("cat") || s.contains("kitten") || s.contains("feline")) v[0] = 1;
+                else if (s.contains("car") || s.contains("engine") || s.contains("drive")) v[1] = 1;
+                else if (s.contains("bank") || s.contains("money") || s.contains("loan")) v[2] = 1;
+                else return null;   // unknown -> "can't embed", like the model being absent
+                return v;
+            };
+            Vichar.clearCacheForTest();
+            java.util.Map<String, java.util.List<String>> anchors = java.util.Map.of(
+                "ANIMAL",  java.util.List.of("a small cat"),
+                "VEHICLE", java.util.List.of("a fast car"),
+                "FINANCE", java.util.List.of("a bank loan"));
+            check("vichar: classify picks the label the text MEANS", "ANIMAL".equals(Vichar.classify("my kitten is cute", anchors, 0.5)));
+            check("vichar: classify reads money talk as FINANCE", "FINANCE".equals(Vichar.classify("I need a big loan", anchors, 0.5)));
+            check("vichar: a score floor above any match -> null", Vichar.classify("my kitten is cute", anchors, 1.1) == null);
+            check("vichar: text that cannot embed -> null (keyword fallback)", Vichar.classify("zzz mystery token", anchors, 0.5) == null);
+            check("vichar: nearest finds the closest candidate", "a bank loan".equals(
+                Vichar.nearest("I need money", java.util.List.of("a small cat", "a fast car", "a bank loan"), 0.5)));
+            check("vichar: same-meaning similarity is ~1", Vichar.similarity("cat", "feline") > 0.99);
+        } finally { Vichar.embedder = saved; Vichar.clearCacheForTest(); }
+        var saved2 = Vichar.embedder;
+        try {
+            Vichar.embedder = t -> null; Vichar.clearCacheForTest();
+            check("vichar: unavailable -> classify null", Vichar.classify("x", java.util.Map.of("A", java.util.List.of("a")), 0.5) == null);
+            check("vichar: unavailable -> nearest null", Vichar.nearest("x", java.util.List.of("a"), 0.5) == null);
+            check("vichar: unavailable -> similarity -1", Vichar.similarity("a", "b") == -1);
+        } finally { Vichar.embedder = saved2; Vichar.clearCacheForTest(); }
+    }
+    // Manas semantic mood: keyword path stays precise; the semantic fallback catches distress the lists miss
+    // (only the negative band, so a false read is harmless), and stays NEUTRAL when nothing matches.
+    public static void manas_semantic_distress() {
+        check("manas: keyword frustration reads FRUSTRATED", Manas.read("ugh this is so annoying") == Manas.Mood.FRUSTRATED);
+        check("manas: a plain factual question is NEUTRAL", Manas.read("what is the capital of Japan") == Manas.Mood.NEUTRAL);
+        var saved = Vichar.embedder;
+        try {
+            Vichar.embedder = t -> {
+                String s = t.toLowerCase(); float[] v = new float[4];   // [urgent, frustrated, anxious, sad]
+                if (s.contains("work") || s.contains("fail") || s.contains("cooperate")) v[1] = 1;
+                else if (s.contains("no time") || s.contains("immediately") || s.contains("right now") || s.contains("critical") || s.contains("hurry") || s.contains("emergency")) v[0] = 1;
+                else if (s.contains("worried") || s.contains("nervous") || s.contains("stress") || s.contains("wrong")) v[2] = 1;
+                else if (s.contains("low") || s.contains("exhausted") || s.contains("miserable") || s.contains("worn")) v[3] = 1;
+                else return null;
+                return v;
+            };
+            Vichar.clearCacheForTest();
+            check("manas: semantic reads distress the keyword lists miss",
+                Manas.read("the build workflow refuses to cooperate at all today") == Manas.Mood.FRUSTRATED);
+            check("manas: a neutral request stays NEUTRAL under semantics",
+                Manas.read("please summarise this paragraph for me") == Manas.Mood.NEUTRAL);
+        } finally { Vichar.embedder = saved; Vichar.clearCacheForTest(); }
+    }
+    // Ahamkara evidence-aware calibration: wording alone is fooled by a confident hallucination and by an
+    // over-hedged but grounded answer; the support signal corrects both a little.
+    public static void ahamkara_evidence_aware() {
+        String confident = "The capital of France is Paris.";
+        String hedged    = "I think it might be around 40, but I'm not sure.";
+        check("ahamkara: confident + UNsupported is capped at MEDIUM", Ahamkara.assess(confident, false) == Ahamkara.Confidence.MEDIUM);
+        check("ahamkara: confident + supported stays HIGH", Ahamkara.assess(confident, true) == Ahamkara.Confidence.HIGH);
+        check("ahamkara: hedged + supported is lifted to MEDIUM", Ahamkara.assess(hedged, true) == Ahamkara.Confidence.MEDIUM);
+        check("ahamkara: hedged + UNsupported stays LOW", Ahamkara.assess(hedged, false) == Ahamkara.Confidence.LOW);
+        check("ahamkara: a supported hedge no longer nags",
+            Ahamkara.uncertaintyNote("what is the population of that city", hedged, false, true).isEmpty());
+        check("ahamkara: an unsupported hedge still flags",
+            !Ahamkara.uncertaintyNote("what is the population of that city", hedged, false, false).isEmpty());
         // header/markdown style (the live-probe bug: risk as bold header + bullets on the FOLLOWING lines)
         check("kalpana: riskLine reads markdown-header + bullet risks (not the leftover '**')",
             "Deletes the build dir permanently. Removes all the logs.".equals(

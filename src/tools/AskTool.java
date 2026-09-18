@@ -111,6 +111,13 @@ public class AskTool implements Tool {
             }
         }
 
+        // Evidence gathered for a non-grounded answer - refined knowledge (Gyan/Manthan) + live web when the
+        // question needs it - kept as locals so Ahamkara can tell whether a confident answer actually had any
+        // backing (evidence-aware calibration: confident-but-unbacked is not the same as confident-and-grounded).
+        String kFacts  = (!grounded && knowledge != null) ? knowledge.forPrompt(question.toString(), 6) : "";
+        String webData = !grounded ? Grounding.web(registry, question.toString()) : "";
+        boolean backed = !kFacts.isBlank() || !webData.isBlank();
+
         String today = java.time.LocalDate.now().toString();   // e.g. 2026-08-31
         String task = grounded
             ? "Today's date is " + today + ". Treat this as the present moment - do NOT rely on any date "
@@ -142,8 +149,8 @@ public class AskTool implements Tool {
               + "NEVER claim you cannot access his files, folders, screen, or the internet - that is false. If "
               + "fulfilling this needs a tool and no tool result is shown here, don't refuse or say you lack "
               + "access: say you'll do it, and ask only for the specific file or target if it's genuinely unclear."
-              + (knowledge != null ? knowledge.forPrompt(question.toString(), 6) : "")   // refined knowledge (Gyan/Manthan)
-              + Grounding.web(registry, question.toString())                              // + live web when the question needs it
+              + kFacts        // refined knowledge (Gyan/Manthan), gathered above
+              + webData       // + live web when the question needs it, gathered above
               + flow
               + "\n\nQuestion: " + question;
 
@@ -252,7 +259,7 @@ public class AskTool implements Tool {
         if (knowledge != null) knowledge.learn(question.toString(), answer);
         noticeCharacter(question.toString(), answer);   // catch a value lived out in this answer (honesty / steadiness)
         Chetana.I.reachedConfidence(Ahamkara.assess(answer));   // close the loop into the shared workspace
-        String finalAnswer = withUncertainty(question.toString(), answer.strip(), grounded);
+        String finalAnswer = withUncertainty(question.toString(), answer.strip(), grounded, backed);
         if (grounded) finalAnswer = withSources(finalAnswer, question.toString());   // Praman: cite the web sources
         return ToolResult.ok(finalAnswer);
     }
@@ -281,6 +288,12 @@ public class AskTool implements Tool {
      *  answer carries a reliable trust signal. A no-op for a confident or grounded answer. */
     private static String withUncertainty(String question, String answer, boolean grounded) {
         String note = Ahamkara.uncertaintyNote(question, answer, grounded);
+        return note.isEmpty() ? answer : answer + "\n\n" + note;
+    }
+
+    /** Evidence-aware variant: a hedged-but-grounded answer no longer nags; a confident-but-unbacked one still does. */
+    private static String withUncertainty(String question, String answer, boolean grounded, boolean supported) {
+        String note = Ahamkara.uncertaintyNote(question, answer, grounded, supported);
         return note.isEmpty() ? answer : answer + "\n\n" + note;
     }
 

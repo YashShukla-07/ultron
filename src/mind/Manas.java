@@ -67,8 +67,28 @@ public class Manas {
         if (Words.hasAny(m, SAD)) return Mood.SAD;
         if (Words.hasAny(m, GRATEFUL)) return Mood.GRATEFUL;
         if (Words.hasAny(m, HAPPY)) return Mood.HAPPY;
+        // Keywords found nothing. Fall back to MEANING for DISTRESS the lists missed ("nothing I try works and
+        // I've been at this for hours") - but only for the negative/urgent band, because a false read there is
+        // harmless (Vyom just gets gentler or quicker), whereas a false positive/grateful read would wrongly
+        // reward Prerna. Only for a plausibly-affective length, and a no-op whenever embeddings are unavailable.
+        if (m.length() >= 12 && m.length() <= 400) {
+            Mood felt = Vichar.classify(message, DISTRESS_ANCHORS, DISTRESS_MIN);
+            if (felt != null) return felt;
+        }
         return Mood.NEUTRAL;
     }
+
+    /** the similarity floor a message must clear to be read as distress by meaning (tunable; deliberately high). */
+    private static final double DISTRESS_MIN = 0.62;
+
+    /** example phrasings per distress mood, for {@link Vichar} to match a message's meaning against. */
+    private static final java.util.Map<Mood, List<String>> DISTRESS_ANCHORS = java.util.Map.of(
+        Mood.URGENT, List.of("I need this right now, there is no time", "hurry, this is an emergency",
+                             "get it done immediately, it is critical"),
+        Mood.FRUSTRATED, List.of("this is so annoying, nothing I try works", "I am fed up, it keeps failing on me",
+                                 "why will this thing just not work"),
+        Mood.ANXIOUS, List.of("I am really worried this is going to go wrong", "I am stressed and nervous about this"),
+        Mood.SAD, List.of("I am feeling really low and exhausted today", "I am miserable and worn down"));
 
     /** true when the message carries strong negative or urgent feeling that should override the literal ask. */
     public static boolean overrides(Mood mood) {

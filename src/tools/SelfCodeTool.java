@@ -35,6 +35,10 @@ public class SelfCodeTool implements Tool {
 
         try {
             Path pluginDir = Paths.get(AppDirs.workspace(), "plugins");
+            // Self-upgrade must stay INSIDE Vyom's boundary (Seema) - he grows himself freely here, but a
+            // compile can never write out onto Yash's Mac. This holds by construction; assert it anyway.
+            if (Seema.outside(pluginDir.toAbsolutePath().toString()))
+                return ToolResult.fail("refused: self-compile target is outside Vyom's boundary");
             Files.createDirectories(pluginDir);
             
             Path javaFile = pluginDir.resolve(className + ".java");

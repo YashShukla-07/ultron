@@ -16,6 +16,23 @@ public class SecurityTests {
         check("fileaccess: relative 'src' resolves to the existing project src (not a non-existent root)",
             resolvedSrc != null && java.nio.file.Files.exists(resolvedSrc) && resolvedSrc.toString().equals(cwd + "/src"));
     }
+    // Seema (सीमा): the self-upgrade boundary - Vyom is free INSIDE his own domain, needs permission OUTSIDE.
+    public static void seema_boundary() {
+        String ws   = AppDirs.workspace();
+        String cwd  = System.getProperty("user.dir");
+        String home = System.getProperty("user.home");
+        check("seema: a workspace path is inside", Seema.inside(ws + "/plugins/Foo.java"));
+        check("seema: the project's own source (cwd) is inside", Seema.inside(cwd + "/src/mind/Atma.java"));
+        check("seema: /tmp scratch is inside", Seema.inside("/tmp/vyom-x") && Seema.inside("/private/tmp/y"));
+        check("seema: a home path outside the project is OUTSIDE", Seema.outside(home + "/Desktop/secret.txt"));
+        check("seema: system paths are OUTSIDE", Seema.outside("/Applications/Safari.app") && Seema.outside("/etc/hosts"));
+        check("seema: null/blank fails closed (outside)", Seema.outside(null) && Seema.outside(""));
+        check("seema: allInside is true only when every path is inside",
+            Seema.allInside(java.util.List.of(ws + "/a", cwd + "/b")) && !Seema.allInside(java.util.List.of(ws + "/a", "/etc/x")));
+        check("seema: anyOutside catches a single outside path",
+            Seema.anyOutside(java.util.List.of(ws + "/a", "/etc/x")) && !Seema.anyOutside(java.util.List.of(ws + "/a")));
+        check("seema: an empty list is vacuously inside", Seema.allInside(java.util.List.of()) && !Seema.anyOutside(java.util.List.of()));
+    }
     public static void checkpoints_snapshotAndRestore() {
         try {
             java.nio.file.Path store = java.nio.file.Files.createTempDirectory("vyom-ckpt");

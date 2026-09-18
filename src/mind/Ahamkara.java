@@ -73,6 +73,21 @@ public class Ahamkara {
         return Confidence.HIGH;
     }
 
+    /**
+     * Evidence-aware confidence: grade the wording, then correct it against whether the answer actually had
+     * SUPPORT (grounded knowledge / live web / cited sources). Wording alone is fooled by a confident
+     * hallucination and by an over-hedged but well-grounded answer; this closes both gaps a little:
+     *   - reads HIGH but had NO support  -> capped at MEDIUM (a confident claim with nothing behind it),
+     *   - reads LOW  but WAS supported   -> lifted to MEDIUM (hedged, yet actually grounded - trust it more).
+     * Pure + static, so the calibration is unit-testable without a model.
+     */
+    public static Confidence assess(String answer, boolean supported) {
+        Confidence base = assess(answer);
+        if (base == Confidence.HIGH && !supported) return Confidence.MEDIUM;
+        if (base == Confidence.LOW  &&  supported) return Confidence.MEDIUM;
+        return base;
+    }
+
     /** a rough 0..1 confidence, derived from {@link #assess} - handy for callers that want a number. */
     public static double score(String answer) {
         switch (assess(answer)) {
@@ -93,6 +108,21 @@ public class Ahamkara {
     public static String uncertaintyNote(String question, String answer, boolean grounded) {
         if (grounded || answer == null || answer.isBlank()) return "";
         if (assess(answer) != Confidence.LOW) return "";
+        if (!worthFlagging(question)) return "";
+        String a = answer.toLowerCase();
+        if (a.contains("verify") || a.contains("double-check") || a.contains("double check")
+                || a.contains("look it up") || a.contains("confirm this") || a.contains("want me to check")) return "";
+        return "I'm not fully certain of this, so I'd double-check it before relying on it.";
+    }
+
+    /**
+     * Evidence-aware surfacing: like {@link #uncertaintyNote(String, String, boolean)}, but an answer that only
+     * read LOW from hedging yet WAS actually supported (grounded knowledge / live web) is lifted and no longer
+     * nags the user, while a confident-but-unbacked claim still gets the honest caveat. Pure + static.
+     */
+    public static String uncertaintyNote(String question, String answer, boolean grounded, boolean supported) {
+        if (grounded || answer == null || answer.isBlank()) return "";
+        if (assess(answer, supported) != Confidence.LOW) return "";
         if (!worthFlagging(question)) return "";
         String a = answer.toLowerCase();
         if (a.contains("verify") || a.contains("double-check") || a.contains("double check")

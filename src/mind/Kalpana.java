@@ -42,37 +42,23 @@ public class Kalpana {
         if (action == null || action.isBlank()) return new Foresight(Risk.SAFE, "");
         String a = action.toLowerCase();
 
-        // ── THE VYOM BOUNDARY ──────────────────────────────────────────────────────
-        // Vyom is Vyom. Inside his own workspace and codebase he has TOTAL FREEDOM to
-        // self-upgrade, create tools, modify his own code, evolve without restriction.
-        // Outside his boundary he NEVER touches anything without explicit user permission.
-        // This is the foundational security contract, so it FAILS CLOSED: a mutating file
-        // op whose target we cannot place inside the domain is treated as outside.
+        // ── THE VYOM BOUNDARY (Seema) ───────────────────────────────────────────────
+        // Vyom is Vyom. Inside his own domain he has TOTAL FREEDOM to self-upgrade, create tools, modify his
+        // own code, evolve without restriction. Outside it he NEVER touches anything without explicit user
+        // permission. {@link Seema} is the single source of truth for "inside vs outside"; this reads it and
+        // FAILS CLOSED - a mutating file op whose target is outside the domain requires permission.
         boolean isFileOp = a.contains("fs.write") || a.contains("fs.edit") || a.contains("fs.delete")
                         || a.contains("fs.move") || a.contains("fs.mkdir") || a.contains("self.compile");
         if (isFileOp) {
-            String ws  = AppDirs.workspace().toLowerCase();
-            String cwd = System.getProperty("user.dir", "").toLowerCase();
-
             // Look at EVERY absolute path in the action (fs.move has a source AND a destination; an action
             // string may name several). If any names a spot outside the domain, permission is required.
             List<String> paths = extractPaths(action);
-            boolean sawOutside = false, sawInside = false;
-            for (String p : paths) {
-                String path = p.toLowerCase();
-                boolean isTempPath   = path.startsWith("/tmp") || path.startsWith("/var/tmp")
-                                    || path.startsWith("/private/tmp");
-                boolean insideDomain = path.startsWith(ws) || (!cwd.isEmpty() && path.startsWith(cwd));
-                if (insideDomain || isTempPath) sawInside = true;
-                else sawOutside = true;
-            }
-
-            if (sawOutside) {
+            if (Seema.anyOutside(paths)) {
                 // OUTSIDE VYOM'S DOMAIN → require explicit permission, regardless of any inside paths present.
                 return new Foresight(Risk.GRAVE,
                     "BOUNDARY: This touches a file outside Vyom's workspace. Your explicit permission is required.");
             }
-            if (sawInside) {
+            if (!paths.isEmpty()) {
                 // Every named path is inside the domain → total freedom, no restriction.
                 return new Foresight(Risk.SAFE, "");
             }
