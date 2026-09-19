@@ -816,6 +816,10 @@ public class KnowledgeTests {
         check("samiksha: chatter / opinion / self-question is NOT worth checking",
             !AskTool.worthChecking("hi there") && !AskTool.worthChecking("what do you think about this")
             && !AskTool.worthChecking("who are you"));
+        String fp = Samiksha.faithfulPrompt("SEARCH RESULTS: Canberra is the capital", "The capital is Sydney");
+        check("samiksha: faithfulPrompt carries the data + the answer and demands source-only grounding",
+            fp.contains("SEARCH RESULTS: Canberra is the capital") && fp.contains("The capital is Sydney")
+            && fp.contains("SOURCE DATA ONLY") && fp.contains("AGREE") && fp.contains("DISAGREE"));
         nirnay();
     }
 

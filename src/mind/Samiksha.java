@@ -61,7 +61,48 @@ public class Samiksha {
         }
     }
 
+    /**
+     * Faithfulness check for a WEB-GROUNDED answer: does it actually follow from the fetched data, or did the
+     * model drift beyond it (misread a table, invent a figure the page never stated)? This is a DIFFERENT check
+     * from {@link #verify} - here the judge must use ONLY the supplied data, never its own memory (the data is
+     * fresher than any model's training), so it's the safest kind of verification: the ground truth is in hand.
+     * DISAGREE carries a correction drawn from the data. Fail-safe: UNSURE (no change) offline or on any error.
+     */
+    public Check faithful(String dataQuestion, String answer) {
+        if (router == null || dataQuestion == null || answer == null || answer.isBlank())
+            return new Check(Verdict.UNSURE, "");
+        String prompt = faithfulPrompt(dataQuestion, answer);
+        try {
+            String second;
+            if (router.online() && router.cloudEnabled() && !router.clouds().isEmpty())
+                second = router.askClouds(prompt, JUDGE_ORDER);
+            else if (router.localEnabled())
+                second = router.askModel(JUDGE_LOCAL, prompt);
+            else
+                return new Check(Verdict.UNSURE, "");
+            return parseVerdict(second);
+        } catch (Exception e) {
+            Fault.note("samiksha.faithful", e);   // grounded cross-check failed - say so; the answer stands
+            return new Check(Verdict.UNSURE, "");
+        }
+    }
+
     // ---- pure logic (unit-tested without a model) --------------------------------------------------------
+
+    /** the grounded-faithfulness prompt: judge the answer against the SUPPLIED DATA ONLY. Pure + static. */
+    static String faithfulPrompt(String dataQuestion, String answer) {
+        return "Below is a request that includes SOURCE DATA fetched from the web, then an answer someone gave "
+             + "from it.\n\n=== REQUEST + SOURCE DATA ===\n" + dataQuestion.strip()
+             + "\n\n=== ANSWER GIVEN ===\n" + answer.strip()
+             + "\n\nCheck the answer against the SOURCE DATA ONLY - not your own knowledge (the data is more "
+             + "current than anything you remember). Does every factual claim in the answer follow from the data? "
+             + "Reply on ONE line beginning with exactly one word:\n"
+             + "  AGREE     - every claim is supported by the data, or\n"
+             + "  DISAGREE  - a claim is unsupported, misread or invented; then give the corrected answer using "
+             + "ONLY the data, or\n"
+             + "  UNSURE    - the data doesn't clearly settle it.\n"
+             + "Do not explain; reply with just the verdict (and, for DISAGREE, the correction).";
+    }
 
     /**
      * The cross-examination prompt: the judge ANSWERS THE QUESTION ITSELF FIRST (an independent solve), then

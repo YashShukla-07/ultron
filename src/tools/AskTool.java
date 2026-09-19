@@ -309,6 +309,18 @@ public class AskTool implements Tool {
             }
         }
 
+        // Faithfulness (grounded answers): a web-synthesis answer must FOLLOW FROM the fetched data, not drift
+        // beyond it - the model can misread a table or state a figure the page never gave. The world-fact check
+        // above is wrong here (the data is fresher than any model's memory), so this is a separate check: a second
+        // model reads the SAME data and confirms every claim is supported, correcting FROM THE DATA on a mismatch.
+        // Ground truth is in hand, so this is the safest verification there is. On DISAGREE we only swap in a
+        // data-backed correction (never nag), and only for a substantial answer so a one-line fact isn't over-checked.
+        if (grounded && samiksha != null && !SpeakStream.cancelled() && answer.strip().length() >= 40) {
+            Samiksha.Check chk = samiksha.faithful(question.toString(), answer);
+            if (chk.verdict == Samiksha.Verdict.DISAGREE && !chk.correction.isBlank())
+                answer = chk.correction;
+        }
+
         // Ahamkara watches Vyom's own answer: grade the confidence, and if he hedged/was unsure, file this
         // question as a gap for Gyan to research - so he learns exactly where he was weak. Skipped for a
         // web-grounded synthesis step (the "question" there is a data blob, not a researchable question).
