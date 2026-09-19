@@ -1045,7 +1045,8 @@ public class VyomEngine {
     /** Tools that are stateless AND read-only - safe to run concurrently (U5). NB: `ask` is excluded on purpose
      *  (it writes the shared Chetana workspace), as is anything that opens/writes/executes. */
     private static final java.util.Set<String> PARALLEL_SAFE = java.util.Set.of(
-        "fs.read", "fs.find", "fs.list", "web.search", "web.fetch");
+        "fs.read", "fs.find", "fs.list", "fs.grep", "web.search", "web.fetch",
+        "image.look", "clock.now", "code", "journal");   // all SAFE + stateless reads (verified no side effects)
 
     /** true when a step can run in parallel with its neighbours: a stateless read-only tool AND no ${n} data
      *  dependency on an earlier step. Pure + static so the grouping is unit-testable. */

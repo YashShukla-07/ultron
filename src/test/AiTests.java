@@ -358,6 +358,14 @@ public class AiTests {
             !VyomEngine.isParallelizable(new Step("ask", java.util.Map.of("question", "hi"))));
         check("u5: a ${n}-dependent read step stays sequential",
             !VyomEngine.isParallelizable(new Step("fs.read", java.util.Map.of("path", "${1}"))));
+        check("u5: broadened set - fs.grep / image.look / clock.now / code / journal parallelize",
+            VyomEngine.isParallelizable(new Step("fs.grep", java.util.Map.of("query", "TODO")))
+            && VyomEngine.isParallelizable(new Step("image.look", java.util.Map.of("path", "a.png")))
+            && VyomEngine.isParallelizable(new Step("clock.now", java.util.Map.of()))
+            && VyomEngine.isParallelizable(new Step("code", java.util.Map.of("op", "map")))
+            && VyomEngine.isParallelizable(new Step("journal", java.util.Map.of("op", "list"))));
+        check("u5: a broadened tool with a ${n} dep is STILL sequential",
+            !VyomEngine.isParallelizable(new Step("fs.grep", java.util.Map.of("path", "${2}", "query", "x"))));
 
         // ---- Self-debugging: transient-error retry policy + route-around dependency check ----
         check("selfdebug: a connection reset is transient", WorkflowEngine.isTransient("Connection reset by peer"));
