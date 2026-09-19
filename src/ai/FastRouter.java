@@ -376,10 +376,37 @@ public final class FastRouter {
         return g.endsWith("remember that") || g.endsWith("remember this");
     }
 
+    /**
+     * Hindi / Hinglish greetings and "how are you" equivalents, matched loosely because STT romanizes
+     * the same phrase many ways ("kaise ho" / "kaisе ho" / "kaise hain") and may hand back Devanagari.
+     * These are conversational, so - like the English GREET list - they answer directly (SIMPLE tier,
+     * no planner, no web, no cross-check). Without this a spoken "kya chal raha hai" fell through to the
+     * full planner and took a minute-plus of stacked model calls to answer a hello.
+     */
+    private static final String[] GREET_HI = {
+        // romanized
+        "kaise ho", "kaisе ho", "kaise hain", "kaisi ho", "kaisa hai", "kaise hai", "kese ho",
+        "kya haal", "kya hal", "kya haal hai", "kya chal raha", "kya chal rha", "kya chalra",
+        "kya kar raha", "kya kar rahe", "kya kar rahi", "kya scene", "kya scene hai",
+        "sab theek", "sab thik", "sab badhiya", "sab changa", "kya hua", "kya hua bhai",
+        "namaste", "namaskar", "kaise chal raha", "aur sunao", "aur batao", "kya khabar",
+        // devanagari
+        "कैसे हो", "कैसे हैं", "कैसी हो", "क्या हाल", "क्या चल रहा", "क्या कर रहे", "क्या कर रहा",
+        "सब ठीक", "क्या हुआ", "नमस्ते", "नमस्कार", "और सुनाओ", "और बताओ", "क्या खबर", "क्या स्सीन"
+    };
+
+    /** a Hindi/Hinglish greeting or "how's it going" - conversational, answered directly. Pure + static. */
+    static boolean isHindiGreeting(String g) {
+        if (g == null) return false;
+        for (String w : GREET_HI) if (g.contains(w)) return true;
+        return false;
+    }
+
     /** true if the goal is a simple greeting/social line or a general-concept question we can
      *  answer directly without planning or a web lookup. Anything factual/specific -> false. */
     private static boolean isDirectAsk(String g) {
         for (String w : GREET) if (g.equals(w) || g.startsWith(w + " ") || g.startsWith(w + ",")) return true;
+        if (isHindiGreeting(g)) return true;
         boolean concept = false;
         for (String s : CONCEPT_STARTS) if (g.startsWith(s)) { concept = true; break; }
         if (!concept) return false;

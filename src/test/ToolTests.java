@@ -231,6 +231,18 @@ public class ToolTests {
                 TestHelpers.tool(FastRouter.fastPlan("read example.com")).equals("web.fetch"));
         check("route: 'read the live page <url>' -> web.read (rendered)",
                 TestHelpers.tool(FastRouter.fastPlan("read the live rendered page at example.com")).equals("web.read"));
+        // Hindi/Hinglish greetings must fast-path to a direct answer, exactly like English ones - the fix for
+        // a spoken "kya chal raha hai" falling through to the full planner and taking a minute-plus to reply.
+        check("route: hinglish 'kya chal raha hai' -> ask (instant)",
+                TestHelpers.tool(FastRouter.fastPlan("kya chal raha hai")).equals("ask"));
+        check("route: hinglish 'kaise ho bro' -> ask (instant)",
+                TestHelpers.tool(FastRouter.fastPlan("kaise ho bro")).equals("ask"));
+        check("route: devanagari 'कैसे हो' -> ask (instant)",
+                TestHelpers.tool(FastRouter.fastPlan("कैसे हो")).equals("ask"));
+        check("route: a real hindi question is NOT treated as a greeting",
+                FastRouter.fastPlan("mumbai ki aabadi kitni hai") == null
+                || !TestHelpers.tool(FastRouter.fastPlan("mumbai ki aabadi kitni hai")).equals("ask"));
+
         // read/summarize a URL must SYNTHESIZE (fetch + ask), not dump raw page/table content - the fix for
         // "summarize <wikipedia url>" spitting back an infobox table.
         List<Step> sum = FastRouter.fastPlan("summarize https://en.wikipedia.org/wiki/Mars");
