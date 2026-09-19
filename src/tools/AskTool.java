@@ -248,6 +248,12 @@ public class AskTool implements Tool {
                 task = "(You already turned this over while idle — your earlier thinking:\n" + prior + ")\n" + task;
         }
 
+        // Depth calibration: make the answer match (or exceed) the question's level. Uses the TRUE question
+        // level even when grounded (grounding forces `level` to SIMPLE to skip the debate, but a grounded factual
+        // question can still be a deep one that deserves a complete answer).
+        Vivek.Level depth = grounded ? Vivek.effective(question.toString()) : level;
+        task = depthRubric(depth) + task;
+
         String prompt = Personality.voice(question.toString(), task);
         String answer = ai.ask(prompt, question.toString(), SpeakStream.current());
 
@@ -268,12 +274,15 @@ public class AskTool implements Tool {
             if (reconsidered != null && !reconsidered.isBlank()) answer = reconsidered;
         }
 
-        // Samiksha (cross-examination): when the fast answer came out CONFIDENT on a checkable fact, don't trust
-        // it blind - a DIFFERENT model judges it (a different cloud family online, a second LOCAL model offline),
-        // and a genuine disagreement corrects or flags it. This is calibration by evidence, not by wording, and
-        // it hardens the OFFLINE path too (two local reasoners beat one). Guarded to the non-streaming path so a
-        // live GUI reply is never delayed, and to a real factual question so it never second-guesses chatter.
-        if (!grounded && samiksha != null && SpeakStream.current() == null && !SpeakStream.cancelled()
+        // Samiksha (cross-examination): when the answer came out CONFIDENT on a checkable fact, don't trust it
+        // blind - a DIFFERENT model judges it (a different cloud family online, a second LOCAL model offline) and
+        // a genuine disagreement corrects or flags it. This is calibration by evidence, not by wording, and it
+        // hardens the OFFLINE path too. This now runs on the LIVE (streaming) path as well, because the app
+        // renders the tool's RETURNED text as the authoritative answer - so a correction here reaches the final
+        // reply even though a draft was streamed as a live preview. Gated to a real, confident factual question so
+        // it never second-guesses chatter and only spends the extra call where being wrong actually matters.
+        // (Live-test note: on a DISAGREE the spoken preview may differ from the corrected text - watch this once.)
+        if (!grounded && samiksha != null && !SpeakStream.cancelled()
                 && Ahamkara.assess(answer) == Ahamkara.Confidence.HIGH && worthChecking(question.toString())) {
             Samiksha.Check chk = samiksha.verify(question.toString(), answer);
             if (chk.verdict == Samiksha.Verdict.DISAGREE) {
@@ -316,6 +325,29 @@ public class AskTool implements Tool {
         Ahamkara.Confidence c = Ahamkara.assess(answer);
         if (c == Ahamkara.Confidence.LOW) atma.observe(Atma.Trait.HONESTY);
         else if (c == Ahamkara.Confidence.HIGH && Manas.overrides(Manas.read(question))) atma.observe(Atma.Trait.STEADINESS);
+    }
+
+    /**
+     * Depth calibration - the answer must MEET OR EXCEED the level of the question. A demanding, multi-part or
+     * analytical question answered shallowly is a failure even if what it says is correct as far as it goes.
+     * Vivek has already graded the question's level; this turns that grade into an explicit instruction so the
+     * answer is generated at the right depth from the first token - it works on the live streaming path and
+     * costs no extra model call. SIMPLE stays crisp on purpose (a padded greeting is its own kind of failure).
+     */
+    private static String depthRubric(Vivek.Level level) {
+        if (level == null) return "";
+        switch (level) {
+            case GOD_TIER: case HARD:
+                return "DEPTH: this is a demanding question - answer it COMPLETELY and at full depth. Address "
+                     + "every part it asks; give the real reasoning, the specifics, the trade-offs and the "
+                     + "caveats, not a surface summary. Do not stop short. A shallow or partial answer to a hard "
+                     + "question is a failure.\n";
+            case MEDIUM:
+                return "DEPTH: this question has real substance - cover every part it asks and give the key "
+                     + "reasoning and specifics, not a one-line gloss, while staying focused and free of filler.\n";
+            default:
+                return "";   // SIMPLE: a crisp, direct answer is exactly right - don't pad it.
+        }
     }
 
     /** Surface Vyom's uncertainty: append Ahamkara's honest caveat when he was genuinely unsure, so the written
