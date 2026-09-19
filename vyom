@@ -17,10 +17,21 @@ fi
 
 cd "$HOME/ALPHAP/ultron" || { echo "Vyom must live at ~/ALPHAP/ultron"; exit 1; }
 
-# build + install the app the first time (package.sh installs to /Applications and is idempotent)
-if [ ! -d /Applications/Vyom.app ]; then
-    echo "First run - building Vyom (takes a minute)…"
-    ./package.sh
+# Build + install when the app is missing OR the source has changed since it was built. Without the
+# staleness check, a code change never reaches the app you launch: /Applications/Vyom.app kept running
+# a frozen build and every fix looked like it "didn't work". VYOM_NO_REBUILD=1 skips the check (launch
+# whatever is installed); ./package.sh always forces a fresh build.
+APP="/Applications/Vyom.app"
+needs_build=0
+if [ ! -d "$APP" ]; then
+    needs_build=1
+elif [ -z "$VYOM_NO_REBUILD" ]; then
+    # any .java / voice script / launch.json newer than the installed bundle -> rebuild
+    if [ -n "$(find src scripts package.sh -newer "$APP/Contents/MacOS/Vyom" 2>/dev/null | head -1)" ]; then
+        echo "Source changed since the last build - rebuilding Vyom (takes a minute)…"
+        needs_build=1
+    fi
 fi
+[ "$needs_build" = 1 ] && ./package.sh
 
 open -n /Applications/Vyom.app
