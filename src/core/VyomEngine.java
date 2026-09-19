@@ -334,6 +334,30 @@ public class VyomEngine {
         return null;
     }
 
+    /** Signals that a from-memory answer ADMITTED it fell short in a way TOOLS could fix - lack of access, no
+     *  data, couldn't find, or a training-cutoff hedge. Deliberately about capability/availability, NOT ordinary
+     *  hedging ("I think", "probably"): those are honest calibration on a real answer, not a failure to escalate. */
+    private static final String[] INSUFFICIENT = {
+        "i don't have access", "i do not have access", "i can't access", "i cannot access",
+        "don't have real-time", "do not have real-time", "no access to real-time", "not have real time",
+        "as of my last", "as of my knowledge", "as of my training", "my training data", "my knowledge cutoff",
+        "up to my last update", "i can't browse", "i cannot browse", "i'm not able to browse", "unable to browse",
+        "i couldn't find", "i could not find", "couldn't find any", "could not find any", "wasn't able to find",
+        "was not able to find", "i don't have information", "don't have that information", "don't have enough information",
+        "i'm unable to", "i am unable to", "i'm not able to", "i am not able to", "no results found" };
+
+    /**
+     * True when a FAST-PATH answer openly admits it fell short in a way a real tool run could fix (no access, no
+     * data, couldn't find, a training-cutoff hedge) - so the mis-route should escalate to the full tool loop.
+     * Capped so it reads only a compact self-report, and matched on lowercase substrings. Pure + static.
+     */
+    static boolean looksInsufficient(String out) {
+        if (out == null) return false;
+        String s = out.toLowerCase();
+        for (String sig : INSUFFICIENT) if (s.contains(sig)) return true;
+        return false;
+    }
+
     /** Short push-back phrases that mean "the last answer was wrong — redo it". */
     private static final String[] CORRECTION = {
         "that's wrong", "thats wrong", "that is wrong", "you're wrong", "youre wrong", "you are wrong",
@@ -774,25 +798,34 @@ public class VyomEngine {
         RunContext ctx = new RunContext(journal.doneOutputs(), budget);
         boolean done = runAgentic(goal, plan, ctx, journal, !lastFastPath);
 
-        // Adapt on a wrong guess (the "a mis-route isn't a dead end" quality): FastRouter is a keyword router
-        // that runs BEFORE any model, so it can send a real task down a one-shot deterministic route that then
-        // produces NOTHING. Rather than dead-end on a blank quick answer, escalate ONCE into the full planner +
-        // agentic loop - now the model, not a keyword, works the problem with tools. Guarded to fire ONLY on an
-        // empty fast-path result, so a good quick answer is never second-guessed and trivial requests stay
-        // instant. Not recursive (it re-plans + re-runs inline, not via run()), so the finalization below still
-        // runs exactly once; clearing lastFastPath means the escalated real plan is learned/attributed correctly.
-        if (lastFastPath && !SpeakStream.cancelled()
-                && journal.doneOutputs().values().stream().reduce((a, b) -> b).orElse("").isBlank()) {
-            List<Step> full = planner.plan(goal);
-            if (full != null && !full.isEmpty()) {
-                status("that quick route came back empty — working it properly…");
-                lastFastPath = false;
-                plan = full;
-                journal = new Journal("run-" + System.currentTimeMillis());
-                journal.savePlan(plan);
-                budget = StepBudget.forLoop(40, 600);
-                ctx = new RunContext(journal.doneOutputs(), budget);
-                done = runAgentic(goal, plan, ctx, journal, true);
+        // Adapt on a wrong guess (the "a mis-route isn't a dead end" quality): FastRouter is a keyword router that
+        // runs BEFORE any model, so it can send a real task down a one-shot deterministic route that then falls
+        // short - it either produces NOTHING, or the quick answer openly ADMITS it couldn't do the thing ("I don't
+        // have access", "I couldn't find that", "as of my training…"). Rather than dead-end on that, escalate ONCE
+        // into the full planner + agentic loop - now the model, not a keyword, works the problem WITH TOOLS.
+        // A BLANK result escalates unconditionally (even a re-ask can recover a dropped answer). A non-blank
+        // INSUFFICIENT one escalates only if the fresh plan actually brings tools to bear - re-asking the same
+        // question with no tools would just reproduce the same "I couldn't", and a genuinely unanswerable/opinion
+        // ask stays put. Not recursive (re-plans + re-runs inline), so the finalization below still runs once;
+        // clearing lastFastPath means the escalated real plan is learned/attributed correctly.
+        if (lastFastPath && !SpeakStream.cancelled()) {
+            String fastOut = journal.doneOutputs().values().stream().reduce((a, b) -> b).orElse("");
+            boolean blank = fastOut.isBlank();
+            boolean weak  = !blank && looksInsufficient(fastOut);
+            if (blank || weak) {
+                List<Step> full = planner.plan(goal);
+                boolean usesTools = full != null && !(full.size() == 1 && full.get(0).tool().equals("ask"));
+                if (full != null && !full.isEmpty() && (blank || usesTools)) {
+                    status(blank ? "that quick route came back empty — working it properly…"
+                                 : "that quick answer fell short — verifying with tools…");
+                    lastFastPath = false;
+                    plan = full;
+                    journal = new Journal("run-" + System.currentTimeMillis());
+                    journal.savePlan(plan);
+                    budget = StepBudget.forLoop(40, 600);
+                    ctx = new RunContext(journal.doneOutputs(), budget);
+                    done = runAgentic(goal, plan, ctx, journal, true);
+                }
             }
         }
 

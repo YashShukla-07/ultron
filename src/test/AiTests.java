@@ -388,6 +388,28 @@ public class AiTests {
         check("selfdebug: nothing failed -> nothing skipped",
             !VyomEngine.dependsOnFailed(new Step("fs.read", java.util.Map.<String, Object>of("path", "${2}")), new java.util.HashSet<>()));
 
+        // ---- Escalation: a fast-path answer that ADMITS it fell short (in a tool-fixable way) triggers a redo ----
+        check("escalate: 'I don't have access' is insufficient",
+            VyomEngine.looksInsufficient("I'm sorry, I don't have access to your files."));
+        check("escalate: a training-cutoff hedge is insufficient",
+            VyomEngine.looksInsufficient("As of my last update in 2023, the CEO was X.")
+            && VyomEngine.looksInsufficient("I don't have real-time data on that."));
+        check("escalate: 'I couldn't find' is insufficient",
+            VyomEngine.looksInsufficient("I couldn't find any results for that query."));
+        check("escalate: a real, complete answer is NOT insufficient",
+            !VyomEngine.looksInsufficient("Photosynthesis converts light into chemical energy in chloroplasts."));
+        check("escalate: ordinary hedging ('I think', 'probably') is NOT insufficient",
+            !VyomEngine.looksInsufficient("I think it's probably around 300 km, but check to be sure."));
+        check("escalate: null/blank are safe", !VyomEngine.looksInsufficient(null) && !VyomEngine.looksInsufficient(""));
+
+        // ---- Correction: a short push-back re-works the previous question; a real request is never hijacked ----
+        check("correction: 'that's wrong' / bare 'no' / 'try again' are corrections",
+            VyomEngine.isCorrection("that's wrong") && VyomEngine.isCorrection("no")
+            && VyomEngine.isCorrection("try again") && VyomEngine.isCorrection("nope, incorrect"));
+        check("correction: a real request that merely mentions 'wrong' is NOT a correction",
+            !VyomEngine.isCorrection("explain why my code is wrong and how to fix the off-by-one")
+            && !VyomEngine.isCorrection("what does it mean when a proof is not right"));
+
         // ---- Pariksha (Verify): a tool can return ok while the real outcome is empty/absent ----
         check("verify: absOrNull expands ~", Pariksha.absOrNull("~/x").equals(System.getProperty("user.home") + "/x"));
         check("verify: absOrNull passes an absolute path", "/tmp/a".equals(Pariksha.absOrNull("/tmp/a")));
