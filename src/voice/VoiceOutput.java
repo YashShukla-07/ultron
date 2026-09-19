@@ -14,8 +14,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.LinkedBlockingDeque;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.DoubleConsumer;
 
 /**
@@ -44,9 +48,11 @@ public class VoiceOutput {
     // ---- Kokoro (persistent daemon) ----
     private final boolean useKokoro;
     private final String kokoroPy, kokoroScript, kokoroVoice, kokoroSpeed;
+    /** per-language Kokoro voices; each may also be a blend spec. */
+    private final String kokoroVoiceHindi, kokoroVoiceJa, kokoroVoiceZh;
     private Process kokoroProc;
-    private BufferedWriter kokoroIn;
-    private InputStream kokoroRaw;
+    private java.io.BufferedWriter kokoroIn;
+    private java.io.InputStream kokoroRaw;
     private final Object kokoroLock = new Object();
     /** second Kokoro process: synth the next clause while the primary streams PCM. */
     private Process kokoroPreProc;
@@ -74,6 +80,17 @@ public class VoiceOutput {
     // ---- Piper / espeak ----
     private final boolean usePiper, useEspeak;
     private final String piperPy, piperVoice, piperVoiceHindi, piperSpeed;
+    // Vyom's locked Hindi voice: Rohan, tuned steady + confident + a touch deep. Each is
+    // Env-overridable so the voice can be re-tuned without a rebuild, but these are the values
+    // chosen by ear. pitch < 1.0 lowers the register (and lengthens slightly) via resampling -
+    // Piper has no pitch control, so it is applied to the synthesized WAV. See deepenPitch.
+    private final String hiLength   = envOr("VYOM_HI_LENGTH",   "0.77");
+    private final String hiNoise    = envOr("VYOM_HI_NOISE",    "0.55");
+    private final String hiNoiseW   = envOr("VYOM_HI_NOISE_W",  "0.7");
+    private final String hiSilence  = envOr("VYOM_HI_SILENCE",  "0.2");
+    private final double hiPitch    = envD("VYOM_HI_PITCH", 0.94);
+    /** language -> Piper voice path, filled by resolvePiper() at construction. */
+    private static Map<String, String> PIPER_BY_LANG = Map.of();
     private final String espeakBin;
 
     public VoiceOutput() {
@@ -86,10 +103,16 @@ public class VoiceOutput {
         this.useKokoro = kk != null;
         this.kokoroPy = kk != null ? kk[0] : null;
         this.kokoroScript = kk != null ? kk[1] : null;
+        // Either a voice name or a blend the daemon mixes - "am_echo:0.6+hm_omega:0.4" gives an
+        // Indian-English lilt, "af_heart:2+am_echo:1" a softer read. Each Kokoro voice is just a
+        // style array, so a weighted average of several is a real voice at no extra cost.
         String kv = Env.get("VYOM_KOKORO_VOICE");
         this.kokoroVoice = (kv != null && !kv.isBlank()) ? kv : "am_echo";
+        this.kokoroVoiceHindi = envVoice("VYOM_KOKORO_VOICE_HI", "hm_omega");
+        this.kokoroVoiceJa    = envVoice("VYOM_KOKORO_VOICE_JA", "jm_kumo");
+        this.kokoroVoiceZh    = envVoice("VYOM_KOKORO_VOICE_ZH", "zm_yunxi");
         String ks = Env.get("VYOM_KOKORO_SPEED");
-        this.kokoroSpeed = (ks != null && !ks.isBlank()) ? ks : "0.95";
+        this.kokoroSpeed = (ks != null && !ks.isBlank()) ? ks : "1.15";
 
         String[] qq = forceEspeak || forcePiper ? null : resolveQwen();
         this.useQwen = qq != null;
@@ -103,7 +126,7 @@ public class VoiceOutput {
         this.piperVoice = pp != null ? pp[1] : null;
         this.piperVoiceHindi = pp != null && pp.length > 2 ? pp[2] : null;
         String sp = Env.get("VYOM_VOICE_SPEED");
-        this.piperSpeed = (sp != null && !sp.isBlank()) ? sp : "1.18";
+        this.piperSpeed = (sp != null && !sp.isBlank()) ? sp : "0.95";
 
         this.espeakBin = (forceKokoro && useKokoro) || (forcePiper && usePiper) ? null : resolveEspeak();
         this.useEspeak = espeakBin != null;
@@ -150,13 +173,15 @@ public class VoiceOutput {
     }
 
     boolean callModel(String engine, String text, File wav) {
-        if (isHindi(text) && "kokoro".equals(engine) && usePiper && piperVoiceHindi != null) {
-            // Bypass Kokoro and force Piper for the authentic Indian male dataset
-            return piperSynth(text, wav, true);
-        }
+        // Piper speaks only what it is given - it has no transliterator - so it gets text that is
+        // already in the right script, and romanized Hinglish stays with Kokoro, whose daemon
+        // converts it first. Where Kokoro has no voice at all (Arabic, Russian, Korean...), Piper
+        // takes the reply if a voice for that language has been downloaded.
+        String foreign = foreignPiperVoice(text);
+        if (foreign != null && "kokoro".equals(engine)) return piperSynth(text, wav, true);
         if ("kokoro".equals(engine)) return kokoroSynth(text, wav);
         if ("qwen".equals(engine)) return qwenSynth(text, wav);
-        if ("piper".equals(engine)) return piperSynth(text, wav, isHindi(text));
+        if ("piper".equals(engine)) return piperSynth(text, wav, foreignPiperVoice(text) != null);
         if ("espeak".equals(engine)) return espeakSynth(text, wav);
         return false;
     }
@@ -204,7 +229,15 @@ public class VoiceOutput {
                     // Only pre-warm the MAIN daemon (first-reply latency). The prefetch daemon is a second full
                     // model copy; it spins up on demand at the first multi-clause reply and is reaped when idle,
                     // so we don't hold ~0.5 GB of second model for a session that may never need overlap synth.
-                    synchronized (kokoroLock) { ensureKokoro(); }
+                    synchronized (kokoroLock) {
+                        if (ensureKokoro()) {
+                            try {
+                                File w = File.createTempFile("vyom-warm", ".wav");
+                                kokoroWav("Ready.", w, false);
+                                w.delete();
+                            } catch (Exception ignored) {}
+                        }
+                    }
                 }
                 else if (useQwen) { synchronized (qwenLock) { ensureQwen(); } }
                 else if (usePiper) { File w = File.createTempFile("vyom-warm", ".wav"); piperSynth("Ready", w, false); w.delete(); }
@@ -286,7 +319,7 @@ public class VoiceOutput {
         aborted = false;
         speakEpoch++;
         liveGen = SpeakStream.epoch();
-        liveSentClauses = 0;
+        liveSentChars = 0;
         playedSoFar = "";
         fullScript = "";
         firstAudio = true;
@@ -307,18 +340,20 @@ public class VoiceOutput {
         vaani().setSpoken(spoken);
         List<String> clauses = SmartTurn.liveReady(spoken);
         if (clauses.isEmpty()) return;
-        int n = clauses.size();
-        int sent = liveSentClauses;
-        while (sent < n && sent < clauses.size()) {
-            String c = clauses.get(sent);
+        // Walk through clauses, skip any whose text is entirely within already-dispatched range.
+        int offset = 0;
+        for (String c : clauses) {
+            int clauseEnd = offset + c.length();
+            if (clauseEnd <= liveSentChars) { offset = clauseEnd; continue; }
             if (liveQ.offer(c)) {
-                liveSentClauses = ++sent;
+                liveSentChars = clauseEnd;
                 liveSpoke = true;
             } else break;
+            offset = clauseEnd;
         }
     }
 
-    private volatile int liveSentClauses;
+    private volatile int liveSentChars;
     private volatile long liveGen;
 
     public void endLive() {
@@ -326,16 +361,18 @@ public class VoiceOutput {
         if (!aborted && liveGen == SpeakStream.epoch()) {
             String rest = fullScript;
             List<String> all = SmartTurn.clauses(rest);
-            int sent = liveSentClauses;
-            for (int i = sent; i < all.size(); i++) {
-                // stop at the first clause that will not fit: skipping one and queueing the
-                // next would speak the reply with a hole in the middle.
-                if (!liveQ.offer(all.get(i))) break;
+            // Walk through clauses, skip any whose text falls within already-dispatched range.
+            int offset = 0;
+            for (String c : all) {
+                int clauseEnd = offset + c.length();
+                if (clauseEnd <= liveSentChars) { offset = clauseEnd; continue; }
+                if (!liveQ.offer(c)) break;
                 liveSpoke = true;
+                offset = clauseEnd;
             }
         }
         endSentinel();
-        liveSentClauses = 0;
+        liveSentChars = 0;
         if (!liveSpoke) {
             Thread t = liveThread;
             if (t != null) {
@@ -379,7 +416,11 @@ public class VoiceOutput {
                 }
                 waitIfParked();
                 if (aborted || liveGen != SpeakStream.epoch()) continue;
-                if (cancel && !parked) continue;
+                if (cancel && !parked) {
+                    if (ready != null) try { ready.delete(); } catch (Exception ignored) {}
+                    ready = null;
+                    continue;
+                }
                 if (!started) {
                     started = true;
                     livePump = true;
@@ -396,16 +437,22 @@ public class VoiceOutput {
                         final String upcoming = nxt;
                         prefetch = new Thread(() -> synthPartInto(upcoming, into), "vyom-tts-live-prefetch");
                         prefetch.setDaemon(true);
-                        prefetch.start();
+                        // Do NOT start here. CPU contention delays the current audio.
                     } catch (Exception e) { nf = null; }
                 }
-                boolean done = playOne(part, null, ready);
+                Prefetch release = new Prefetch(prefetch);
+                boolean done = playOne(part, null, ready, release);
                 ready = null;
                 if (prefetch != null) {
-                    try { prefetch.join(20_000); } catch (InterruptedException e) { break; }
-                    ready = nf;
-                } else if (nf != null) {
-                    try { nf.delete(); } catch (Exception ignored) {}
+                    // Nothing ever reached the speaker (synth failed, or the clause was cut): there is
+                    // no playback to contend with, so let the prefetch run now rather than skipping it.
+                    if (!cancel && !aborted) release.releaseNow();
+                    try { prefetch.join(20_000); }
+                    catch (InterruptedException e) { try { nf.delete(); } catch (Exception ignored) {} break; }
+                    // An empty file means the synth failed: carrying it forward would only make the
+                    // next playOne skip it and drop it on the floor. Hand on a real WAV or nothing.
+                    if (nf.length() > 0) ready = nf;
+                    else try { nf.delete(); } catch (Exception ignored) {}
                 }
                 if (parked && !aborted && !done) {
                     double frac = currentPartMs <= 0 ? 0 : currentPartPlayedMs / currentPartMs;
@@ -455,12 +502,13 @@ public class VoiceOutput {
                         File nf = File.createTempFile("vyom-tts", ".wav");
                         prefetch = new Thread(() -> synthPartInto(upcoming, nf), "vyom-tts-prefetch");
                         prefetch.setDaemon(true);
-                        prefetch.start();
+                        // Do NOT start here. CPU contention delays the current audio.
                         next = nf;
                     }
                     boolean finished;
+                    Prefetch onPlaybackStarted = new Prefetch(prefetch);
                     if (wav != null && wav.length() > 0) {
-                        finished = playWav(wav, part);
+                        finished = playWav(wav, part, onPlaybackStarted);
                         try { wav.delete(); } catch (Exception ignored) {}
                         if (finished && !cancel) {
                             playedSoFar = (playedSoFar + " " + part).strip();
@@ -473,13 +521,14 @@ public class VoiceOutput {
                         // prefetch produced nothing (synth failed) - drop its temp file
                         // before falling back, or it is orphaned in /tmp.
                         if (wav != null) try { wav.delete(); } catch (Exception ignored) {}
-                        finished = playOne(part, null, null);
+                        finished = playOne(part, null, null, onPlaybackStarted);
                     }
                     if (!finished || cancel) {
                         if (parked) stashRest(parts, i);
                         break;
                     }
                     if (prefetch != null) {
+                        if (!cancel) onPlaybackStarted.releaseNow();   // no audio started: nothing to contend with
                         try { prefetch.join(20_000); } catch (InterruptedException e) { break; }
                     }
                 }
@@ -507,15 +556,36 @@ public class VoiceOutput {
         return false;
     }
 
-    private boolean playOne(String part, DoubleConsumer onStart, File ready) {
+    /**
+     * Releases the prefetch synth for the NEXT clause at the moment this clause's audio actually
+     * starts, so the synth never competes for CPU with the first audio the user hears.
+     *
+     * One-shot on purpose: {@link #playOne} can reach more than one playback entry point in a
+     * single call - a Kokoro PCM stream that begins and then aborts (barge-in, desync, a truncated
+     * frame) falls through to a WAV fallback that starts a second line. Firing twice would call
+     * {@link Thread#start()} on a running thread, and the IllegalThreadStateException lands after
+     * the line is open but before it is tracked, leaking an open SourceDataLine and dropping the
+     * clause. {@link #releaseNow()} covers the opposite case: no audio ever started, so there is
+     * nothing to contend with and the prefetch should just run.
+     */
+    static final class Prefetch implements Runnable {
+        private final Thread t;
+        private final AtomicBoolean fired = new AtomicBoolean();
+        Prefetch(Thread t) { this.t = t; }
+        @Override public void run() { if (t != null && fired.compareAndSet(false, true)) t.start(); }
+        void releaseNow() { run(); }
+    }
+
+    private boolean playOne(String part, DoubleConsumer onStart, File ready, Runnable onPlaybackStarted) {
         if (part == null || part.isBlank()) {
             if (ready != null) try { ready.delete(); } catch (Exception ignored) {}
+            if (onPlaybackStarted != null) onPlaybackStarted.run();
             return true;
         }
         if (ready != null && ready.length() > 0) {
             try {
                 if (onStart != null) onStart.accept(estimateMs(part));
-                boolean finished = playWav(ready, part);
+                boolean finished = playWav(ready, part, onPlaybackStarted);
                 if (finished && !cancel) {
                     playedSoFar = (playedSoFar + " " + part).strip();
                     vaani().setSpoken(playedSoFar);
@@ -530,14 +600,17 @@ public class VoiceOutput {
                 try { ready.delete(); } catch (Exception ignored) {}
             }
         }
-        if (tryKokoroStream(part)) {
+        // Prefetch produced nothing (synth failed, or it never got to run). Drop the empty temp
+        // file here - the caller has already let go of it - and synthesize this clause inline.
+        if (ready != null) try { ready.delete(); } catch (Exception ignored) {}
+        if (tryKokoroStream(part, onPlaybackStarted)) {
             if (onStart != null) onStart.accept(estimateMs(part));
             return finishedPlay(part);
         }
         File wav = synthPart(part);
         try {
             if (onStart != null) onStart.accept(estimateMs(part));
-            boolean finished = wav != null && wav.length() > 0 && playWav(wav, part);
+            boolean finished = wav != null && wav.length() > 0 && playWav(wav, part, onPlaybackStarted);
             if (finished && !cancel) {
                 playedSoFar = (playedSoFar + " " + part).strip();
                 vaani().setSpoken(playedSoFar);
@@ -616,7 +689,6 @@ public class VoiceOutput {
 
     private void synthPartInto(String part, File wav) {
         if (useKokoro && kokoroWav(part, wav, true)) return;
-        if (useKokoro) return;
         try { vaani().synth(part, wav); } catch (Exception ignored) {}
     }
 
@@ -675,17 +747,90 @@ public class VoiceOutput {
         }
     }
 
+    private static String envOr(String key, String dflt) {
+        String v = Env.get(key);
+        return (v != null && !v.isBlank()) ? v.trim() : dflt;
+    }
+
+    private static double envD(String key, double dflt) {
+        String v = Env.get(key);
+        if (v == null || v.isBlank()) return dflt;
+        try { return Double.parseDouble(v.trim()); } catch (Exception e) { return dflt; }
+    }
+
+    private static String envVoice(String key, String dflt) {
+        String v = Env.get(key);
+        return (v != null && !v.isBlank()) ? v : dflt;
+    }
+
+    /**
+     * The Kokoro voice and language code to speak this reply with: {voice, lang}.
+     *
+     * Kokoro ships voices for nine languages but takes espeak's codes, not ISO ones - Mandarin is
+     * "cmn" and "zh" is rejected outright - so the mapping is explicit rather than derived. Hindi
+     * also covers romanized Hinglish, which the daemon transliterates before it phonemizes.
+     * Anything we cannot identify from its script reads as English, which is the right default for
+     * a reply that is mostly English.
+     */
+    private String[] kokoroVoiceFor(String text) {
+        String lang = isHindi(text) ? "hi" : VaaniLex.language(text);
+        if (lang == null && fullScript != null) lang = VaaniLex.language(fullScript);
+        if (lang == null) return new String[]{ kokoroVoice, "en-us" };
+        return switch (lang) {
+            case "hi" -> new String[]{ kokoroVoiceHindi, "hi"  };
+            case "ja" -> new String[]{ kokoroVoiceJa,    "ja"  };
+            case "zh" -> new String[]{ kokoroVoiceZh,    "cmn" };
+            default   -> new String[]{ kokoroVoice,      "en-us" };
+        };
+    }
+
+    /**
+     * The Piper voice for this reply's language, or null to let Kokoro handle it.
+     *
+     * Kokoro is preferred wherever it has a voice - it streams, so Vyom starts talking sooner.
+     * Piper only takes over for a language Kokoro cannot speak, and only when that voice is
+     * actually on disk. Hindi is the exception: Kokoro speaks it, but Piper's hi_IN-rohan is the
+     * richer Indian voice, so Devanagari goes there while romanized Hinglish stays with Kokoro
+     * (which transliterates first).
+     */
+    private String foreignPiperVoice(String text) {
+        if (!usePiper) return null;
+        String lang = VaaniLex.language(text);
+        if (lang == null && fullScript != null) lang = VaaniLex.language(fullScript);
+        if (lang == null) return null;
+        if ("hi".equals(lang))
+            return isDevanagari(text) ? piperVoiceHindi : null;   // Hinglish -> Kokoro
+        if (KOKORO_LANGS.contains(lang) && useKokoro) return null;
+        return PIPER_BY_LANG.get(lang);
+    }
+
+    /** languages Kokoro v1.0 ships voices for; anything else has to find a Piper voice. */
+    private static final java.util.Set<String> KOKORO_LANGS =
+            java.util.Set.of("en", "es", "fr", "hi", "it", "pt", "ja", "zh");
+
+    /** Devanagari on the page. Piper's hi_IN voice needs this: it has no transliterator. */
+    private boolean isDevanagari(String text) {
+        if (text != null && text.matches(".*[\\u0900-\\u097F].*")) return true;
+        return fullScript != null && fullScript.matches(".*[\\u0900-\\u097F].*");
+    }
+
+    /**
+     * Hindi in either script. Vyom answers Hinglish in Latin letters, so the script test alone
+     * misses most of it and the reply comes out in an American accent. Kokoro's daemon converts
+     * romanized Hinglish to Devanagari itself, so it is safe to call this Hindi and let Kokoro
+     * pick a native voice - see {@link #kokoroExchange}.
+     */
     private boolean isHindi(String text) {
-        if (text != null && (text.contains("🇮🇳") || text.matches(".*[\\u0900-\\u097F].*"))) return true;
-        if (fullScript != null && (fullScript.contains("🇮🇳") || fullScript.matches(".*[\\u0900-\\u097F].*"))) return true;
+        if (isDevanagari(text)) return true;
+        if (text != null && VaaniLex.isHinglish(text)) return true;
+        if (fullScript != null && VaaniLex.isHinglish(fullScript)) return true;
         return false;
     }
 
     private boolean kokoroExchange(BufferedWriter in, InputStream raw, String text, File wav, boolean stream)
             throws Exception {
-        boolean hi = isHindi(text);
-        String v = hi ? "hm_omega" : kokoroVoice;
-        String l = hi ? "hi" : "en-us";
+        String[] vl = kokoroVoiceFor(text);
+        String v = vl[0], l = vl[1];
         String req = "{\"text\":\"" + jsonEsc(text) + "\",\"voice\":\"" + v
                    + "\",\"speed\":" + kokoroSpeed + ",\"lang\":\"" + l + "\",\"out\":\"" + jsonEsc(wav.getPath()) + "\""
                    + (stream ? ",\"stream\":true" : "") + "}";
@@ -700,9 +845,9 @@ public class VoiceOutput {
     }
 
     /** stream first-clause PCM from Kokoro; false = use WAV synth instead (old daemon / fail). */
-    private boolean tryKokoroStream(String text) {
+    private boolean tryKokoroStream(String text, Runnable onPlaybackStarted) {
         if (!useKokoro || text == null || text.isBlank() || cancel) return false;
-        if (isHindi(text) && usePiper && piperVoiceHindi != null) return false;
+        if (foreignPiperVoice(text) != null) return false;   // an engine below speaks it better
         lastTtsUseMs = System.currentTimeMillis();
         File wav;
         try { wav = File.createTempFile("vyom-tts", ".wav"); }
@@ -724,10 +869,10 @@ public class VoiceOutput {
                         String rest = line.substring(3).strip();
                         if (!rest.isBlank()) sr = Integer.parseInt(rest.split("\\s+")[0]);
                     } catch (Exception ignored) {}
-                    return playPcmStream(kokoroRaw, sr, text);
+                    return playPcmStream(kokoroRaw, sr, text, onPlaybackStarted);
                 }
                 if (line != null && line.startsWith("OK"))
-                    return wav.length() > 0 && playWav(wav, text);
+                    return wav.length() > 0 && playWav(wav, text, onPlaybackStarted);
                 return false;
             }
         } catch (Exception e) {
@@ -738,7 +883,7 @@ public class VoiceOutput {
         }
     }
 
-    private boolean playPcmStream(InputStream in, int sampleRate, String part) throws Exception {
+    private boolean playPcmStream(InputStream in, int sampleRate, String part, Runnable onPlaybackStarted) throws Exception {
         AudioFormat fmt = new AudioFormat(sampleRate, 16, 1, true, false);
         currentPart = part == null ? "" : part;
         currentPartPlayedMs = 0;
@@ -754,6 +899,7 @@ public class VoiceOutput {
         line.open(fmt, bufBytes); line.start();
         playLine = line;
         applyDuck(line);
+        if (onPlaybackStarted != null) onPlaybackStarted.run();
         double bytesPerMs = fmt.getFrameRate() * fmt.getFrameSize() / 1000.0;
         boolean finished = true, desync = false;
         long total = 0;
@@ -987,24 +1133,27 @@ public class VoiceOutput {
     }
 
     // ---- Piper (portable) ----
-    private boolean piperSynth(String text, File wav, boolean isHindi) {
+    private boolean piperSynth(String text, File wav, boolean foreign) {
         try {
-            String v = (isHindi && piperVoiceHindi != null) ? piperVoiceHindi : piperVoice;
-            String speed = isHindi ? "0.85" : piperSpeed; // 0.85 makes Rohan crisp and energetic
-            
+            String picked = foreign ? foreignPiperVoice(text) : null;
+            boolean isHindi = picked != null && picked.equals(piperVoiceHindi);
+            String v = picked != null ? picked : piperVoice;
+
             java.util.List<String> cmd = new java.util.ArrayList<>();
             cmd.add(piperPy);
-            if (isHindi && piperVoiceHindi != null) {
-                File wrapper = bundledPiperWrapper();
-                if (wrapper != null) cmd.add(wrapper.getAbsolutePath());
-                else { cmd.add("-m"); cmd.add("piper"); } // fallback if missing
-            } else {
-                cmd.add("-m"); cmd.add("piper");
-            }
+            cmd.add("-m"); cmd.add("piper");
             cmd.add("-m"); cmd.add(v);
-            cmd.add("--length-scale"); cmd.add(speed);
+            if (isHindi) {
+                // Rohan, tuned by ear: steady intonation, confident, slightly deepened afterward.
+                cmd.add("--length-scale");   cmd.add(hiLength);
+                cmd.add("--noise-scale");    cmd.add(hiNoise);
+                cmd.add("--noise-w-scale");  cmd.add(hiNoiseW);
+                cmd.add("--sentence-silence"); cmd.add(hiSilence);
+            } else {
+                cmd.add("--length-scale"); cmd.add(piperSpeed);
+            }
             cmd.add("-f"); cmd.add(wav.getPath());
-            
+
             Process p = new ProcessBuilder(cmd)
                     .redirectErrorStream(true).start();
             try (OutputStreamWriter w = new OutputStreamWriter(p.getOutputStream(), StandardCharsets.UTF_8)) {
@@ -1012,11 +1161,53 @@ public class VoiceOutput {
             }
             p.getInputStream().readAllBytes();   // drain so it doesn't block
             p.waitFor();
+            if (wav.length() == 0) return false;
+            if (isHindi && hiPitch > 0 && hiPitch != 1.0) deepenPitch(wav, hiPitch);
             return wav.length() > 0;
         } catch (Exception e) { return false; }
     }
 
-    private boolean playWav(File f, String part) throws Exception {
+    /**
+     * Lowers a WAV's pitch by {@code factor} (0.94 = a touch deeper) by resampling: interpolating
+     * to 1/factor as many samples and keeping the sample rate stretches the waveform, which drops
+     * the pitch and lengthens the audio slightly. Piper exposes no pitch control, so Vyom's Hindi
+     * voice gets its register here, on the finished WAV. 16-bit PCM only; anything else is left as
+     * is (the voice still plays, just at Piper's native pitch).
+     */
+    private static void deepenPitch(File wav, double factor) {
+        try (AudioInputStream in = AudioSystem.getAudioInputStream(wav)) {
+            AudioFormat fmt = in.getFormat();
+            if (fmt.getSampleSizeInBits() != 16 || fmt.getChannels() != 1) return;
+            byte[] raw = in.readAllBytes();
+            int n = raw.length / 2;
+            if (n < 2) return;
+            boolean big = fmt.isBigEndian();
+            short[] src = new short[n];
+            for (int i = 0; i < n; i++) {
+                int lo = raw[2 * i] & 0xff, hi = raw[2 * i + 1] & 0xff;
+                src[i] = (short) (big ? (lo << 8) | hi : (hi << 8) | lo);
+            }
+            int tgt = (int) Math.round(n / factor);
+            if (tgt < 2) return;
+            byte[] out = new byte[tgt * 2];
+            for (int i = 0; i < tgt; i++) {
+                double pos = i * (double) (n - 1) / (tgt - 1);
+                int i0 = (int) pos, i1 = Math.min(i0 + 1, n - 1);
+                double f = pos - i0;
+                int val = (int) Math.round(src[i0] * (1 - f) + src[i1] * f);
+                if (val > 32767) val = 32767; else if (val < -32768) val = -32768;
+                if (big) { out[2 * i] = (byte) (val >> 8); out[2 * i + 1] = (byte) val; }
+                else     { out[2 * i] = (byte) val; out[2 * i + 1] = (byte) (val >> 8); }
+            }
+            AudioFormat mono = new AudioFormat(fmt.getSampleRate(), 16, 1, true, big);
+            try (AudioInputStream ais = new AudioInputStream(
+                    new java.io.ByteArrayInputStream(out), mono, tgt)) {
+                AudioSystem.write(ais, javax.sound.sampled.AudioFileFormat.Type.WAVE, wav);
+            }
+        } catch (Exception ignored) { /* leave the WAV at native pitch */ }
+    }
+
+    private boolean playWav(File f, String part, Runnable onPlaybackStarted) throws Exception {
         currentPart = part == null ? "" : part;
         currentPartPlayedMs = 0;
         currentPartMs = 1;
@@ -1031,6 +1222,7 @@ public class VoiceOutput {
             // Barge-in stays instant: cutPlayback() flushes the line, which is O(1) regardless of size.
             int bufBytes = playbackBufBytes(fmt, 0.3);
             line.open(fmt, bufBytes); line.start();
+            if (onPlaybackStarted != null) onPlaybackStarted.run();
             playLine = line;
             applyDuck(line);
             byte[] buf = new byte[1024]; int n;
@@ -1118,19 +1310,6 @@ public class VoiceOutput {
         return cwd.isFile() ? cwd : null;
     }
 
-    private static File bundledPiperWrapper() {
-        try {
-            java.io.File jar = new java.io.File(
-                    VoiceOutput.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-            File next = new File(jar.getParentFile(), "piper_hindi_wrapper.py");
-            if (next.isFile()) return next;
-        } catch (Exception ignored) {}
-        File cwd = new File("scripts/piper_hindi_wrapper.py");
-        if (cwd.isFile()) return cwd;
-        File fallback = new File(System.getProperty("user.home") + "/ALPHAP/ultron/scripts/piper_hindi_wrapper.py");
-        return fallback.isFile() ? fallback : null;
-    }
-
     private static String[] resolveQwen() {
         String home = System.getProperty("user.home");
         File py = new File(home, "vyom-qwen-tts/bin/python");
@@ -1140,13 +1319,35 @@ public class VoiceOutput {
         return null;
     }
 
+    /**
+     * Every Piper voice on disk, keyed by its two-letter language ("hi" -> hi_IN-rohan-medium.onnx).
+     *
+     * Piper ships voices for dozens of languages and they are named xx_YY-name-quality.onnx, so the
+     * set Vyom can speak is simply whatever has been dropped in the voices folder - adding a language
+     * is a download, not a code change. Kokoro still wins where it has a voice; this covers the rest.
+     */
+    static Map<String, String> piperVoicesByLang(File[] onnx) {
+        Map<String, String> best = new HashMap<>();
+        Map<String, Integer> rank = new HashMap<>();
+        for (File f : onnx) {
+            String n = f.getName();
+            if (n.length() < 5 || n.charAt(2) != '_') continue;
+            String lang = n.substring(0, 2).toLowerCase(Locale.ROOT);
+            if (!lang.chars().allMatch(Character::isLetter)) continue;
+            int q = n.contains("-high") ? 3 : n.contains("-medium") ? 2 : 1;
+            if (q > rank.getOrDefault(lang, 0)) { rank.put(lang, q); best.put(lang, f.getPath()); }
+        }
+        return best;
+    }
+
     private static String[] resolvePiper() {
         String home = System.getProperty("user.home") + "/ALPHAP/ultron/runtime";
         File py = new File(home, "vyom-piper/bin/python");
         if (!py.canExecute()) return null;
         File[] onnx = new File(home, "vyom-piper/voices").listFiles((d, n) -> n.endsWith(".onnx"));
         if (onnx == null || onnx.length == 0) return null;
-        
+
+        PIPER_BY_LANG = piperVoicesByLang(onnx);
         File bestHindi = null;
         for (File f : onnx) if (f.getName().contains("hi_IN")) { bestHindi = f; break; }
 
@@ -1184,7 +1385,7 @@ public class VoiceOutput {
                    .replaceAll("[{}$\\\\]", " ")                            // leftover braces / $ / backslashes
                    // --- markdown symbols ---
                    .replaceAll("[*_`#>|]", " ")
-                   .replaceAll("🇮🇳", " ")
+                   .replaceAll("[\\p{So}\\p{Cs}]+", " ")
                    .replaceAll("\\s+", " ")
                    .strip();
     }
