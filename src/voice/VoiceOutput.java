@@ -80,6 +80,15 @@ public class VoiceOutput {
     // ---- Piper / espeak ----
     private final boolean usePiper, useEspeak;
     private final String piperPy, piperVoice, piperVoiceHindi, piperSpeed;
+    // Vyom's locked Hindi voice: Rohan, tuned steady + confident + a touch deep. Each is
+    // Env-overridable so the voice can be re-tuned without a rebuild, but these are the values
+    // chosen by ear. pitch < 1.0 lowers the register (and lengthens slightly) via resampling -
+    // Piper has no pitch control, so it is applied to the synthesized WAV. See deepenPitch.
+    private final String hiLength   = envOr("VYOM_HI_LENGTH",   "0.77");
+    private final String hiNoise    = envOr("VYOM_HI_NOISE",    "0.55");
+    private final String hiNoiseW   = envOr("VYOM_HI_NOISE_W",  "0.7");
+    private final String hiSilence  = envOr("VYOM_HI_SILENCE",  "0.2");
+    private final double hiPitch    = envD("VYOM_HI_PITCH", 0.94);
     /** language -> Piper voice path, filled by resolvePiper() at construction. */
     private static Map<String, String> PIPER_BY_LANG = Map.of();
     private final String espeakBin;
@@ -738,6 +747,17 @@ public class VoiceOutput {
         }
     }
 
+    private static String envOr(String key, String dflt) {
+        String v = Env.get(key);
+        return (v != null && !v.isBlank()) ? v.trim() : dflt;
+    }
+
+    private static double envD(String key, double dflt) {
+        String v = Env.get(key);
+        if (v == null || v.isBlank()) return dflt;
+        try { return Double.parseDouble(v.trim()); } catch (Exception e) { return dflt; }
+    }
+
     private static String envVoice(String key, String dflt) {
         String v = Env.get(key);
         return (v != null && !v.isBlank()) ? v : dflt;
@@ -1118,21 +1138,22 @@ public class VoiceOutput {
             String picked = foreign ? foreignPiperVoice(text) : null;
             boolean isHindi = picked != null && picked.equals(piperVoiceHindi);
             String v = picked != null ? picked : piperVoice;
-            String speed = isHindi ? "0.85" : piperSpeed; // 0.85 makes Rohan crisp and energetic
-            
+
             java.util.List<String> cmd = new java.util.ArrayList<>();
             cmd.add(piperPy);
-            if (isHindi && piperVoiceHindi != null) {
-                File wrapper = bundledPiperWrapper();
-                if (wrapper != null) cmd.add(wrapper.getAbsolutePath());
-                else { cmd.add("-m"); cmd.add("piper"); } // fallback if missing
-            } else {
-                cmd.add("-m"); cmd.add("piper");
-            }
+            cmd.add("-m"); cmd.add("piper");
             cmd.add("-m"); cmd.add(v);
-            cmd.add("--length-scale"); cmd.add(speed);
+            if (isHindi) {
+                // Rohan, tuned by ear: steady intonation, confident, slightly deepened afterward.
+                cmd.add("--length-scale");   cmd.add(hiLength);
+                cmd.add("--noise-scale");    cmd.add(hiNoise);
+                cmd.add("--noise-w-scale");  cmd.add(hiNoiseW);
+                cmd.add("--sentence-silence"); cmd.add(hiSilence);
+            } else {
+                cmd.add("--length-scale"); cmd.add(piperSpeed);
+            }
             cmd.add("-f"); cmd.add(wav.getPath());
-            
+
             Process p = new ProcessBuilder(cmd)
                     .redirectErrorStream(true).start();
             try (OutputStreamWriter w = new OutputStreamWriter(p.getOutputStream(), StandardCharsets.UTF_8)) {
@@ -1140,8 +1161,50 @@ public class VoiceOutput {
             }
             p.getInputStream().readAllBytes();   // drain so it doesn't block
             p.waitFor();
+            if (wav.length() == 0) return false;
+            if (isHindi && hiPitch > 0 && hiPitch != 1.0) deepenPitch(wav, hiPitch);
             return wav.length() > 0;
         } catch (Exception e) { return false; }
+    }
+
+    /**
+     * Lowers a WAV's pitch by {@code factor} (0.94 = a touch deeper) by resampling: interpolating
+     * to 1/factor as many samples and keeping the sample rate stretches the waveform, which drops
+     * the pitch and lengthens the audio slightly. Piper exposes no pitch control, so Vyom's Hindi
+     * voice gets its register here, on the finished WAV. 16-bit PCM only; anything else is left as
+     * is (the voice still plays, just at Piper's native pitch).
+     */
+    private static void deepenPitch(File wav, double factor) {
+        try (AudioInputStream in = AudioSystem.getAudioInputStream(wav)) {
+            AudioFormat fmt = in.getFormat();
+            if (fmt.getSampleSizeInBits() != 16 || fmt.getChannels() != 1) return;
+            byte[] raw = in.readAllBytes();
+            int n = raw.length / 2;
+            if (n < 2) return;
+            boolean big = fmt.isBigEndian();
+            short[] src = new short[n];
+            for (int i = 0; i < n; i++) {
+                int lo = raw[2 * i] & 0xff, hi = raw[2 * i + 1] & 0xff;
+                src[i] = (short) (big ? (lo << 8) | hi : (hi << 8) | lo);
+            }
+            int tgt = (int) Math.round(n / factor);
+            if (tgt < 2) return;
+            byte[] out = new byte[tgt * 2];
+            for (int i = 0; i < tgt; i++) {
+                double pos = i * (double) (n - 1) / (tgt - 1);
+                int i0 = (int) pos, i1 = Math.min(i0 + 1, n - 1);
+                double f = pos - i0;
+                int val = (int) Math.round(src[i0] * (1 - f) + src[i1] * f);
+                if (val > 32767) val = 32767; else if (val < -32768) val = -32768;
+                if (big) { out[2 * i] = (byte) (val >> 8); out[2 * i + 1] = (byte) val; }
+                else     { out[2 * i] = (byte) val; out[2 * i + 1] = (byte) (val >> 8); }
+            }
+            AudioFormat mono = new AudioFormat(fmt.getSampleRate(), 16, 1, true, big);
+            try (AudioInputStream ais = new AudioInputStream(
+                    new java.io.ByteArrayInputStream(out), mono, tgt)) {
+                AudioSystem.write(ais, javax.sound.sampled.AudioFileFormat.Type.WAVE, wav);
+            }
+        } catch (Exception ignored) { /* leave the WAV at native pitch */ }
     }
 
     private boolean playWav(File f, String part, Runnable onPlaybackStarted) throws Exception {
@@ -1245,19 +1308,6 @@ public class VoiceOutput {
         } catch (Exception ignored) {}
         File cwd = new File("scripts/kokoro_daemon.py");
         return cwd.isFile() ? cwd : null;
-    }
-
-    private static File bundledPiperWrapper() {
-        try {
-            java.io.File jar = new java.io.File(
-                    VoiceOutput.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-            File next = new File(jar.getParentFile(), "piper_hindi_wrapper.py");
-            if (next.isFile()) return next;
-        } catch (Exception ignored) {}
-        File cwd = new File("scripts/piper_hindi_wrapper.py");
-        if (cwd.isFile()) return cwd;
-        File fallback = new File(System.getProperty("user.home") + "/ALPHAP/ultron/scripts/piper_hindi_wrapper.py");
-        return fallback.isFile() ? fallback : null;
     }
 
     private static String[] resolveQwen() {
