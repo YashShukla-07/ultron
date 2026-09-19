@@ -803,7 +803,7 @@ public class VoiceOutput {
         if (lang == null && fullScript != null) lang = VaaniLex.language(fullScript);
         if (lang == null) return null;
         if ("hi".equals(lang))
-            return isDevanagari(text) ? piperVoiceHindi : null;   // Hinglish -> Kokoro
+            return piperVoiceHindi;   // Hindi AND Hinglish -> Rohan; the wrapper transliterates romanized text
         if (KOKORO_LANGS.contains(lang) && useKokoro) return null;
         return PIPER_BY_LANG.get(lang);
     }
@@ -1145,7 +1145,13 @@ public class VoiceOutput {
 
             java.util.List<String> cmd = new java.util.ArrayList<>();
             cmd.add(piperPy);
-            cmd.add("-m"); cmd.add("piper");
+            // The Hindi voice goes through the wrapper, which transliterates romanized Hinglish to Devanagari
+            // (Rohan's beauty needs clean Devanagari) before handing off to Piper. Devanagari passes through
+            // untouched. If the wrapper is missing we fall back to plain piper (Devanagari still fine; raw
+            // Hinglish just won't be as clean). English uses plain piper.
+            File wrapper = isHindi ? bundledPiperWrapper() : null;
+            if (wrapper != null) { cmd.add(wrapper.getAbsolutePath()); }
+            else { cmd.add("-m"); cmd.add("piper"); }
             cmd.add("-m"); cmd.add(v);
             if (isHindi) {
                 // Rohan, tuned by ear: steady intonation, confident, slightly deepened afterward.
@@ -1312,6 +1318,21 @@ public class VoiceOutput {
         } catch (Exception ignored) {}
         File cwd = new File("scripts/kokoro_daemon.py");
         return cwd.isFile() ? cwd : null;
+    }
+
+    /** The Hindi TTS wrapper (transliterates romanized Hinglish to Devanagari before Piper). Next to the jar
+     *  when packaged, else scripts/ during dev, else the repo path. null -> piperSynth falls back to plain piper. */
+    private static File bundledPiperWrapper() {
+        try {
+            java.io.File jar = new java.io.File(
+                    VoiceOutput.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+            File next = new File(jar.getParentFile(), "piper_hindi_wrapper.py");
+            if (next.isFile()) return next;
+        } catch (Exception ignored) {}
+        File cwd = new File("scripts/piper_hindi_wrapper.py");
+        if (cwd.isFile()) return cwd;
+        File home = new File(System.getProperty("user.home") + "/ALPHAP/ultron/scripts/piper_hindi_wrapper.py");
+        return home.isFile() ? home : null;
     }
 
     private static String[] resolveQwen() {

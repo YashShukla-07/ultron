@@ -51,7 +51,7 @@ echo "==> jar (main class VyomUI + Class-Path to bundled libs)"
 cp lib/*.jar lib/jcef/*.jar "$BUILD/input"/       # ship the extra jars (PDFBox + JCEF) next to vyom.jar
 # voice sidecars are optional at runtime; bundle whichever are present (scripts/* is gitignored,
 # so a fresh checkout may not have them). Missing ones just degrade to the next STT/TTS fallback.
-for pyd in vaani_aec.py kokoro_daemon.py vaani_ear.py; do
+for pyd in vaani_aec.py kokoro_daemon.py vaani_ear.py piper_hindi_wrapper.py; do
   if [[ -f "scripts/$pyd" ]]; then cp "scripts/$pyd" "$BUILD/input/"; else echo "   (skip $pyd - not present)"; fi
 done
 CP_LINE="Class-Path:"; for j in lib/*.jar lib/jcef/*.jar; do CP_LINE="$CP_LINE $(basename "$j")"; done
