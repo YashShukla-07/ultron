@@ -253,7 +253,8 @@ public class AiRouter {
             CloudModel c = cands.get(0);
             long t0 = System.nanoTime();
             String reply = null;
-            try { reply = c.ask(prompt); } catch (Exception ignored) {}
+            try { reply = c.ask(prompt); }
+            catch (Exception e) { Fault.note("cloud:" + c.name, e); }   // why THIS provider went silent (401/429/timeout)
             reportOutcome(c.name, reply, (System.nanoTime() - t0) / 1_000_000);
             if (reply != null && !reply.isBlank()) { lastCloudWinner = c.name; return reply; }
             return "";
@@ -267,7 +268,13 @@ public class AiRouter {
             futs.add(ioPool.submit(() -> {
                 String reply = null;
                 long t0 = System.nanoTime();
-                try { reply = c.ask(prompt); } catch (Exception ignored) {}
+                // In a race the LOSERS get cancelled (Future.cancel(true) -> interrupt), which is expected and must
+                // NOT be logged as a fault - only a real, non-cancellation failure is worth recording here.
+                try { reply = c.ask(prompt); }
+                catch (Exception e) {
+                    if (!Thread.currentThread().isInterrupted() && !(e instanceof InterruptedException))
+                        Fault.note("cloud:" + c.name, e);
+                }
                 reportOutcome(c.name, reply, (System.nanoTime() - t0) / 1_000_000);   // stats + Prahari, per racer
                 if (reply != null && !reply.isBlank() && winner.complete(reply)) {
                     lastCloudWinner = c.name;
@@ -297,7 +304,8 @@ public class AiRouter {
         for (CloudModel c : cands) {
             if (!c.available() || !c.supportsOpenAiStream()) continue;   // OpenAI-shaped only (excludes gemini/anthropic)
             String body = "";
-            try { body = c.askWithTools(prompt, toolsJson); } catch (Exception ignored) {}
+            try { body = c.askWithTools(prompt, toolsJson); }
+            catch (Exception e) { Fault.note("cloud:" + c.name + " (tools)", e); }
             if (body != null && !body.isBlank()) { lastCloudWinner = c.name; return body; }
         }
         return "";

@@ -62,11 +62,12 @@ public class Samiksha {
     }
 
     /**
-     * Faithfulness check for a WEB-GROUNDED answer: does it actually follow from the fetched data, or did the
-     * model drift beyond it (misread a table, invent a figure the page never stated)? This is a DIFFERENT check
-     * from {@link #verify} - here the judge must use ONLY the supplied data, never its own memory (the data is
-     * fresher than any model's training), so it's the safest kind of verification: the ground truth is in hand.
-     * DISAGREE carries a correction drawn from the data. Fail-safe: UNSURE (no change) offline or on any error.
+     * Grounded check for a WEB-GROUNDED answer, on two axes at once: FAITHFUL (does it follow from the fetched
+     * data, or did the model misread a table / invent a figure?) AND COMPLETE (did it answer every part the data
+     * can, or silently leave half the question out?). A DIFFERENT check from {@link #verify} - the judge uses ONLY
+     * the supplied data, never its own memory (the data is fresher than any training), so it's the safest kind of
+     * verification: the ground truth is in hand. DISAGREE carries a corrected answer that is faithful AND complete.
+     * Fail-safe: UNSURE (no change) offline or on any error.
      */
     public Check faithful(String dataQuestion, String answer) {
         if (router == null || dataQuestion == null || answer == null || answer.isBlank())
@@ -89,19 +90,26 @@ public class Samiksha {
 
     // ---- pure logic (unit-tested without a model) --------------------------------------------------------
 
-    /** the grounded-faithfulness prompt: judge the answer against the SUPPLIED DATA ONLY. Pure + static. */
+    /**
+     * The grounded-check prompt: judge the answer against the SUPPLIED DATA ONLY, on BOTH axes at once (one call,
+     * no extra latency) - faithfulness (every claim follows from the data) AND coverage (the answer actually
+     * addresses every part of the question the data can answer). A web synthesis fails either way: by stating
+     * something the page didn't say, OR by silently leaving half the question unanswered. Pure + static.
+     */
     static String faithfulPrompt(String dataQuestion, String answer) {
         return "Below is a request that includes SOURCE DATA fetched from the web, then an answer someone gave "
              + "from it.\n\n=== REQUEST + SOURCE DATA ===\n" + dataQuestion.strip()
              + "\n\n=== ANSWER GIVEN ===\n" + answer.strip()
-             + "\n\nCheck the answer against the SOURCE DATA ONLY - not your own knowledge (the data is more "
-             + "current than anything you remember). Does every factual claim in the answer follow from the data? "
-             + "Reply on ONE line beginning with exactly one word:\n"
-             + "  AGREE     - every claim is supported by the data, or\n"
-             + "  DISAGREE  - a claim is unsupported, misread or invented; then give the corrected answer using "
-             + "ONLY the data, or\n"
+             + "\n\nJudge the answer against the SOURCE DATA ONLY - not your own knowledge (the data is more "
+             + "current than anything you remember), on BOTH: (1) FAITHFUL - does every factual claim follow from "
+             + "the data? and (2) COMPLETE - does it address every part of the request the data can answer, at the "
+             + "depth asked, without leaving parts out? Reply on ONE line beginning with exactly one word:\n"
+             + "  AGREE     - faithful AND complete, or\n"
+             + "  DISAGREE  - a claim is unsupported/misread/invented, OR part of the request was left unanswered; "
+             + "then give a corrected answer that is complete and uses ONLY the data, or\n"
              + "  UNSURE    - the data doesn't clearly settle it.\n"
-             + "Do not explain; reply with just the verdict (and, for DISAGREE, the correction).";
+             + "Do not pad a genuinely complete answer. Do not explain; reply with just the verdict (and, for "
+             + "DISAGREE, the corrected answer).";
     }
 
     /**
