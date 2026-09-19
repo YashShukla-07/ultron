@@ -1178,7 +1178,14 @@ public class VyomEngine {
                 + "His goal: " + goal + "\n"
                 + "Trace context:\n" + clip(ctx.renderTrace(), 4000) + "\n";
         String reply = core.router.askClouds(prompt, CloudPicker.planOrder());
-        return (reply == null || reply.isBlank()) ? rawLastOutput : reply.strip();
+        if (reply == null || reply.isBlank()) {
+            // Fail loud: the cloud synthesis didn't come back, so the user is about to see RAW tool output
+            // (JSON / a table dump) instead of a clean answer. Say why - don't let output quality drop silently.
+            Fault.note("synthesis", "cloud synthesis unavailable — showing the raw tool output");
+            status("couldn't distill that into a clean answer (cloud didn't respond) — showing the raw result");
+            return rawLastOutput;
+        }
+        return reply.strip();
     }
     private String reflectOnFailure(String goal, java.util.List<Step> plan, String error) {
         if (!core.router.online() || core.router.clouds().isEmpty()) return null;
@@ -1192,7 +1199,13 @@ public class VyomEngine {
                 + "Tools attempted: " + attempted.toString().trim() + "\n"
                 + "The failure: " + error + "\n";
         String reply = core.router.askClouds(prompt, CloudPicker.planOrder());
-        return (reply == null || reply.isBlank()) ? null : reply.strip();
+        if (reply == null || reply.isBlank()) {
+            // the honest-failure explanation itself failed to come back; the caller falls back to the raw
+            // error text. Record it so a doubly-degraded reply isn't a total mystery.
+            Fault.note("reflect", "couldn't put the failure in plain words — the cloud didn't respond");
+            return null;
+        }
+        return reply.strip();
     }
 
     /**
@@ -1236,7 +1249,7 @@ public class VyomEngine {
                     if (f.equalsIgnoreCase(fact) || f.toLowerCase().contains(fact.toLowerCase())) return;
                 memory.remember(fact);
                 status("noted: " + fact);
-            } catch (Exception ignored) {}
+            } catch (Exception e) { Fault.note("learn", e); }   // background learning failed — record, don't vanish
         }, "vyom-learn");
         t.setDaemon(true);
         t.start();
