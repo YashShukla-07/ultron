@@ -1,9 +1,11 @@
 /**
  * Samiksha (समीक्षा - "examination / verification") - Vyom's real second opinion. Where {@link Ahamkara} reads
- * an answer's WORDING to guess confidence, Samiksha actually CHECKS the claim: it hands the question and the
- * answer to a DIFFERENT model and asks it to judge - AGREE if the answer is right, DISAGREE (with the correction)
- * if it's wrong. Agreement is earned confidence; a disagreement is a genuine signal the answer may be a confident
- * mistake, so the answer is corrected or flagged. This is calibration by cross-examination, not by hedge-words.
+ * an answer's WORDING to guess confidence, Samiksha actually CHECKS the claim: it gives the question to a
+ * DIFFERENT model, has it ANSWER INDEPENDENTLY first, then compare with Vyom's answer and return a verdict -
+ * AGREE if they match, DISAGREE (with the correction) if it's confident Vyom's is wrong, UNSURE if it can't tell.
+ * Solving first (not just grading the shown answer) makes a disagreement a genuine two-minds-diverged signal
+ * rather than lazy agreement; the answer is then corrected or flagged. Calibration by cross-examination, not by
+ * hedge-words. UNSURE is the safe default, so an uncertain judge never overrules a possibly-correct answer.
  *
  * Crucially it works OFFLINE too: the judge is a DIFFERENT LOCAL model (Ollama), so even with no cloud a
  * confident answer is checked by a second reasoner instead of trusted blind - two local minds beat one. Online,
@@ -61,15 +63,28 @@ public class Samiksha {
 
     // ---- pure logic (unit-tested without a model) --------------------------------------------------------
 
-    /** the cross-examination prompt: a strict judge decides if the answer is right. Pure + static. */
+    /**
+     * The cross-examination prompt: the judge ANSWERS THE QUESTION ITSELF FIRST (an independent solve), then
+     * compares its own answer with the colleague's and returns a verdict. Independent-solve-then-compare is a
+     * stronger check than "grade this answer" - the latter anchors the judge to the answer it's shown and drifts
+     * toward lazy agreement, whereas solving first makes disagreement mean two reasoners genuinely diverged. The
+     * UNSURE rung is deliberately the safe default: a judge that isn't confident must NOT overrule a possibly-
+     * correct answer (this is what stops a stale/uncertain judge from "correcting" a right answer to a wrong one).
+     * Pure + static.
+     */
     static String judgePrompt(String question, String answer) {
-        return "A colleague was asked this question:\n\"" + question.strip() + "\"\n\n"
-             + "They answered:\n\"" + answer.strip() + "\"\n\n"
-             + "Judge it strictly on FACTS. Reply on ONE line beginning with exactly one word:\n"
-             + "  AGREE     - the answer is correct and not misleading, or\n"
-             + "  DISAGREE  - it is wrong or misleading; then give the correct answer after it, or\n"
-             + "  UNSURE    - you genuinely cannot tell.\n"
-             + "Do not explain your choice; just the verdict (and, for DISAGREE, the correction).";
+        return "First, answer this question YOURSELF, using only facts you are genuinely sure of:\n\""
+             + question.strip() + "\"\n\n"
+             + "A colleague answered the same question:\n\"" + answer.strip() + "\"\n\n"
+             + "Now compare your own answer with theirs, judging strictly on FACTS. Reply on ONE line beginning "
+             + "with exactly one word:\n"
+             + "  AGREE     - your answer matches theirs (they are correct and not misleading), or\n"
+             + "  DISAGREE  - your answer differs AND you are confident theirs is wrong or misleading; then give "
+             + "the correct answer after it, or\n"
+             + "  UNSURE    - you cannot be confident either way. If you are not sure, choose UNSURE rather than "
+             + "overruling a possibly-correct answer.\n"
+             + "Do not show your working or explain your choice; reply with just the verdict (and, for DISAGREE, "
+             + "the correction).";
     }
 
     /** parse a judge's reply into a verdict + any correction. Pure + static; defaults to UNSURE (no change). */
