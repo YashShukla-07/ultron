@@ -1147,13 +1147,15 @@ public class VyomEngine {
         }
     }
 
-    /** no-progress guard: true if the proposed step is identical to the one that just ran. */
+    /** no-progress guard: true if the proposed step exactly repeats ANY step already run this task (same tool +
+     *  same args). Scanning the whole trace - not just the last step - stops the loop re-running something it did
+     *  three steps ago (an exact duplicate yields no new information by definition; a genuine retry after a fix
+     *  goes through recoverStep, which forbids a no-op retry, not through here). */
     private boolean isRepeat(Step next, RunContext ctx) {
-        java.util.List<RunContext.Executed> tr = ctx.trace();
-        if (tr.isEmpty()) return false;
-        RunContext.Executed last = tr.get(tr.size() - 1);
-        return next.tool().equals(last.tool())
-            && String.valueOf(next.args()).equals(String.valueOf(last.args()));
+        String nt = next.tool(), na = String.valueOf(next.args());
+        for (RunContext.Executed e : ctx.trace())
+            if (nt.equals(e.tool()) && na.equals(String.valueOf(e.args()))) return true;
+        return false;
     }
 
     /** JARVIS self-check: a task failed - produce a short honest, in-voice line (what broke + next step). */
