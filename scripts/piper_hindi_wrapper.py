@@ -12,7 +12,30 @@ Usage: python piper_hindi_wrapper.py <all the normal `python -m piper` args>   (
 """
 import sys, os, re, subprocess
 
-hinglish_dict = {
+def _load_lexicon():
+    """A large romanized-Hindi -> Devanagari lexicon, built from Google's Dakshina dataset
+    (CC BY-SA 4.0). Sits next to this script as hinglish_lexicon.tsv (roman<TAB>devanagari). It is
+    the BASE vocabulary; the hand-curated dict below is applied on top so verified spellings win.
+    Missing file -> just the hand-curated dict, so the voice never depends on it."""
+    d = {}
+    here = os.path.dirname(os.path.abspath(__file__))
+    for path in (os.path.join(here, "hinglish_lexicon.tsv"),
+                 os.path.join(os.path.expanduser("~"), "ALPHAP/ultron/scripts/hinglish_lexicon.tsv")):
+        try:
+            with open(path, encoding="utf-8") as f:
+                for line in f:
+                    parts = line.rstrip("\n").split("\t")
+                    if len(parts) >= 2 and parts[0] and parts[1]:
+                        d.setdefault(parts[0], parts[1])
+            if d:
+                break
+        except Exception:
+            continue
+    return d
+
+hinglish_dict = _load_lexicon()
+
+hinglish_dict.update({
         "main": "मैं", "hoon": "हूँ", "hun": "हूँ", "hai": "है", "hain": "हैं",
         "theek": "ठीक", "thik": "ठीक", "kaise": "कैसे", "kaisa": "कैसा",
         "ho": "हो", "tum": "तुम", "aap": "आप", "kya": "क्या", "kyun": "क्यों",
@@ -34,7 +57,7 @@ hinglish_dict = {
         "thi": "थी", "the": "थे", "yaar": "यार", "kaam": "काम", "naam": "नाम",
         "achha": "अच्छा", "acha": "अच्छा", "achaa": "अच्छा", "samajh": "समझ",
         "aaya": "आया", "diya": "दिया", "liya": "लिया", "koi": "कोई"
-    }
+    })
 
 # More common conversational words the rule fallback still gets wrong (internal आ, nasals, final ई/ऊ).
 # Dict entries are exact, so the frequent words are always right; the heuristic covers the long tail.
@@ -74,6 +97,9 @@ ENGLISH_DEVA = {
     "photo":"फ़ोटो","camera":"कैमरा","music":"म्यूज़िक","song":"सॉन्ग","volume":"वॉल्यूम",
     "meeting":"मीटिंग","project":"प्रोजेक्ट","report":"रिपोर्ट","data":"डेटा","network":"नेटवर्क",
     "sir":"सर","low":"लो","high":"हाई","full":"फुल","save":"सेव","send":"सेंड","delete":"डिलीट",
+    "detail":"डिटेल","details":"डिटेल्स","interesting":"इंटरेस्टिंग","minute":"मिनट","second":"सेकंड",
+    "problem":"प्रॉब्लम","solution":"सोल्यूशन","idea":"आइडिया","plan":"प्लान","list":"लिस्ट",
+    "folder":"फ़ोल्डर","password":"पासवर्ड","account":"अकाउंट","setting":"सेटिंग","settings":"सेटिंग्स",
 }
 # Acronyms/identifiers said letter-by-letter. A Hindi voice can't read Latin cleanly, so instead of
 # leaving them in Latin we SPELL them in Devanagari the way they're said aloud (API -> "ए पी आई").
@@ -98,8 +124,8 @@ def _rule_deva(core):
     from indic_transliteration.sanscript import transliterate
     s = core.lower()
     # future-tense nasal endings people write plainly: karunga->करूँगा, jaaunga->जाऊँगा, rakhungi->रखूँगी
-    s = re.sub(r'aunga$', 'AU~gA', s); s = re.sub(r'aungi$', 'AU~gI', s)
-    s = re.sub(r'unga$', 'U~gA', s);   s = re.sub(r'ungi$', 'U~gI', s);  s = re.sub(r'unge$', 'U~ge', s)
+    s = re.sub(r'aunga$', 'AU.NgA', s); s = re.sub(r'aungi$', 'AU.NgI', s)
+    s = re.sub(r'unga$', 'U.NgA', s);   s = re.sub(r'ungi$', 'U.NgI', s);  s = re.sub(r'unge$', 'U.Nge', s)
     s = s.replace("ee", "I").replace("oo", "U").replace("aa", "A")   # long vowels
     s = re.sub(r'([bcdfghjklmnpqrstvwxyz])a$', r'\1A', s)            # written final 'a' = आ
     s = re.sub(r'([bcdfghjklmnpqrstvwxyz])i$', r'\1I', s)            # written final 'i' = ई (puri->पूरी)

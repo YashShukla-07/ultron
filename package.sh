@@ -54,6 +54,7 @@ cp lib/*.jar lib/jcef/*.jar "$BUILD/input"/       # ship the extra jars (PDFBox 
 for pyd in vaani_aec.py kokoro_daemon.py vaani_ear.py piper_hindi_wrapper.py; do
   if [[ -f "scripts/$pyd" ]]; then cp "scripts/$pyd" "$BUILD/input/"; else echo "   (skip $pyd - not present)"; fi
 done
+[[ -f scripts/hinglish_lexicon.tsv ]] && cp scripts/hinglish_lexicon.tsv "$BUILD/input/"   # Hindi voice lexicon
 CP_LINE="Class-Path:"; for j in lib/*.jar lib/jcef/*.jar; do CP_LINE="$CP_LINE $(basename "$j")"; done
 printf 'Main-Class: VyomUI\n%s\n' "$CP_LINE" > "$BUILD/manifest.txt"
 jar --create --file "$BUILD/input/vyom.jar" --manifest "$BUILD/manifest.txt" -C "$BUILD/classes" .

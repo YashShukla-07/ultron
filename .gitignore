@@ -15,6 +15,7 @@ scripts/*
 !scripts/vaani_ear.py
 !scripts/kokoro_daemon.py
 !scripts/piper_hindi_wrapper.py
+!scripts/hinglish_lexicon.tsv
 !scripts/vaani_aec.py
 !scripts/setup-vaani-ear.sh
 !scripts/setup-vaani-aec.sh
