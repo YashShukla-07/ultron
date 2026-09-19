@@ -27,7 +27,11 @@ public class Grounding {
         "2025", "2026", "2027", "news", "breaking news", "headline", "trending",
         "price", "stock price", "share price", "exchange rate", "how much is", "cost of",
         "score", "standings", "ranking", "rankings", "leaderboard", "weather", "forecast",
-        "who won", "who is winning", "who is the current", "release date", "just released", "latest version");
+        "who won", "who is winning", "who is the current", "release date", "just released", "latest version",
+        // present-tense office/role holders imply NOW, not a training-era prior (the "current president" bug):
+        // deliberately kept to "who is the …" phrasings so a historical "who was the first …" never matches.
+        "who is the president", "who is the prime minister", "who is the pm", "who is the ceo",
+        "who is the chief minister", "who is the mayor", "who is the leader of", "incumbent");
 
     /**
      * Patterns that should NEVER trigger a web lookup even if a stray cue slips in - social pleasantries, self/
