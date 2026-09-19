@@ -53,16 +53,30 @@ hinglish_dict.update({
     "aapko":"आपको","aapke":"आपके","aapka":"आपका","aapse":"आपसे","mujhko":"मुझको","usko":"उसको",
     "maine":"मैंने","tumne":"तुमने","usne":"उसने","humne":"हमने","rakhunga":"रखूँगा","dunga":"दूँगा",
     "jaunga":"जाऊँगा","aaunga":"आऊँगा","jayega":"जाएगा","jayegi":"जाएगी","aayega":"आएगा",
+    "lijiye":"लीजिए","dijiye":"दीजिए","kijiye":"कीजिए","dono":"दोनों","donon":"दोनों","rakhna":"रखना",
 })
 
-# Genuine English words to LEAVE in Latin so Rohan voices them as Indian-English, not mangled Devanagari.
-KEEP_ENGLISH = {
-    "deploy","logs","log","server","file","files","folder","check","update","code","app","apps",
-    "system","build","run","test","tests","email","message","link","browser","screen","download",
-    "upload","ok","okay","yes","no","sir","online","offline","error","status","commit","push","pull",
-    "api","key","keys","model","voice","git","branch","merge","laptop","phone","wifi","internet",
-    "battery","volume","play","pause","stop","start","open","close","search","google","chrome","safari",
+# Common English loanwords, spelled the way they're SPOKEN in Hindi. A Hindi voice reading the English
+# spelling ("battery") mumbles through Hindi phonemes; written as बैटरी it says them crisply and naturally,
+# exactly as an Indian speaker does. So these are converted, not kept in Latin.
+ENGLISH_DEVA = {
+    "battery":"बैटरी","charge":"चार्ज","charging":"चार्जिंग","file":"फ़ाइल","files":"फ़ाइल्स",
+    "folder":"फ़ोल्डर","check":"चेक","update":"अपडेट","deploy":"डिप्लॉय","logs":"लॉग्स","log":"लॉग",
+    "server":"सर्वर","system":"सिस्टम","code":"कोड","app":"ऐप","apps":"ऐप्स","link":"लिंक",
+    "message":"मैसेज","email":"ईमेल","screen":"स्क्रीन","download":"डाउनलोड","upload":"अपलोड",
+    "browser":"ब्राउज़र","online":"ऑनलाइन","offline":"ऑफ़लाइन","error":"एरर","status":"स्टेटस",
+    "laptop":"लैपटॉप","phone":"फ़ोन","wifi":"वाईफ़ाई","internet":"इंटरनेट","volume":"वॉल्यूम",
+    "play":"प्ले","pause":"पॉज़","stop":"स्टॉप","start":"स्टार्ट","open":"ओपन","close":"क्लोज़",
+    "search":"सर्च","google":"गूगल","chrome":"क्रोम","safari":"सफ़ारी","test":"टेस्ट","run":"रन",
+    "build":"बिल्ड","commit":"कमिट","push":"पुश","pull":"पुल","branch":"ब्रांच","merge":"मर्ज",
+    "model":"मॉडल","voice":"वॉइस","ready":"रेडी","please":"प्लीज़","sorry":"सॉरी","ok":"ओके",
+    "okay":"ओके","yes":"यस","done":"डन","message":"मैसेज","call":"कॉल","video":"वीडियो",
+    "photo":"फ़ोटो","camera":"कैमरा","music":"म्यूज़िक","song":"सॉन्ग","volume":"वॉल्यूम",
+    "meeting":"मीटिंग","project":"प्रोजेक्ट","report":"रिपोर्ट","data":"डेटा","network":"नेटवर्क",
+    "sir":"सर","low":"लो","high":"हाई","full":"फुल","save":"सेव","send":"सेंड","delete":"डिलीट",
 }
+# Truly keep in Latin: acronyms/identifiers a Hindi rendering would only garble.
+KEEP_LATIN = {"api","url","id","ai","ok","pdf","html","css","js","json","http","https","sql","gpu","cpu","ram"}
 
 def _rule_deva(core):
     """Rule fallback for a word not in the dict. Tuned for how Hindi is ACTUALLY romanized (loose),
@@ -91,10 +105,12 @@ def to_devanagari(text):
             out.append(w); continue
         pre, core, post = m.groups()
         lc = core.lower()
-        if lc in KEEP_ENGLISH:
-            out.append(w)               # keep English in Latin (Indian-English accent)
+        if lc in KEEP_LATIN:
+            out.append(w)               # acronym/identifier -> leave as-is
         elif lc in hinglish_dict:
             out.append(pre + hinglish_dict[lc] + post)
+        elif lc in ENGLISH_DEVA:
+            out.append(pre + ENGLISH_DEVA[lc] + post)   # English loanword, spoken the Indian way
         else:
             try:
                 out.append(pre + _rule_deva(core) + post)
