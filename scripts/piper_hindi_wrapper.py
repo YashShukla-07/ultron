@@ -75,8 +75,18 @@ ENGLISH_DEVA = {
     "meeting":"मीटिंग","project":"प्रोजेक्ट","report":"रिपोर्ट","data":"डेटा","network":"नेटवर्क",
     "sir":"सर","low":"लो","high":"हाई","full":"फुल","save":"सेव","send":"सेंड","delete":"डिलीट",
 }
-# Truly keep in Latin: acronyms/identifiers a Hindi rendering would only garble.
-KEEP_LATIN = {"api","url","id","ai","ok","pdf","html","css","js","json","http","https","sql","gpu","cpu","ram"}
+# Acronyms/identifiers said letter-by-letter. A Hindi voice can't read Latin cleanly, so instead of
+# leaving them in Latin we SPELL them in Devanagari the way they're said aloud (API -> "ए पी आई").
+SPELL_LATIN = {"api","url","id","ai","pdf","html","css","http","https","sql","gpu","cpu","ram","ui","ux","os","ip"}
+# a few said as words, not spelled out
+WORD_ACRONYM = {"js":"जेएस","json":"जेसन","jpeg":"जेपेग","png":"पीएनजी","wifi":"वाईफ़ाई","gui":"गूई"}
+# Latin letter -> how it's pronounced in Devanagari (for spelling out an acronym).
+LETTER_DEVA = {"a":"ए","b":"बी","c":"सी","d":"डी","e":"ई","f":"एफ़","g":"जी","h":"एच","i":"आई",
+    "j":"जे","k":"के","l":"एल","m":"एम","n":"एन","o":"ओ","p":"पी","q":"क्यू","r":"आर","s":"एस",
+    "t":"टी","u":"यू","v":"वी","w":"डब्ल्यू","x":"एक्स","y":"वाई","z":"ज़ेड"}
+
+def _spell(core):
+    return "".join(LETTER_DEVA.get(ch, "") for ch in core.lower())
 
 def _rule_deva(core):
     """Rule fallback for a word not in the dict. Tuned for how Hindi is ACTUALLY romanized (loose),
@@ -105,17 +115,23 @@ def to_devanagari(text):
             out.append(w); continue
         pre, core, post = m.groups()
         lc = core.lower()
-        if lc in KEEP_LATIN:
-            out.append(w)               # acronym/identifier -> leave as-is
-        elif lc in hinglish_dict:
-            out.append(pre + hinglish_dict[lc] + post)
+        if lc in hinglish_dict:
+            piece = hinglish_dict[lc]
         elif lc in ENGLISH_DEVA:
-            out.append(pre + ENGLISH_DEVA[lc] + post)   # English loanword, spoken the Indian way
+            piece = ENGLISH_DEVA[lc]                     # English loanword, spoken the Indian way
+        elif lc in WORD_ACRONYM:
+            piece = WORD_ACRONYM[lc]
+        elif lc in SPELL_LATIN or (core.isupper() and len(core) <= 4):
+            piece = _spell(core)                         # acronym -> spelled out in Devanagari
         else:
             try:
-                out.append(pre + _rule_deva(core) + post)
+                piece = _rule_deva(core)
             except Exception:
-                out.append(w)           # lib missing -> leave as-is rather than fail the voice
+                piece = _spell(core)                     # last resort: spell it, never leave Latin
+        # Safety net: NO Latin reaches the Hindi voice. Anything that slipped through gets spelled out.
+        if re.search(r'[A-Za-z]', piece):
+            piece = _spell(re.sub(r'[^A-Za-z]', '', core)) or piece
+        out.append(pre + piece + post)
     return " ".join(out)
 
 def main():
