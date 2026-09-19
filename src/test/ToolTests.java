@@ -239,6 +239,15 @@ public class ToolTests {
                 TestHelpers.tool(FastRouter.fastPlan("kaise ho bro")).equals("ask"));
         check("route: devanagari 'कैसे हो' -> ask (instant)",
                 TestHelpers.tool(FastRouter.fastPlan("कैसे हो")).equals("ask"));
+        // Lite path: casual chat is detected narrowly - greetings yes, anything with a lookup cue no.
+        check("lite: 'kya chal raha hai' is casual chat", FastRouter.isCasualChat("kya chal raha hai"));
+        check("lite: 'how are you' is casual chat", FastRouter.isCasualChat("how are you"));
+        check("lite: 'thanks bro' is casual chat", FastRouter.isCasualChat("thanks bro"));
+        check("lite: 'कैसे हो' is casual chat", FastRouter.isCasualChat("कैसे हो"));
+        check("lite: 'who is the pm right now' is NOT casual", !FastRouter.isCasualChat("who is the pm right now"));
+        check("lite: 'what is the latest iphone' is NOT casual", !FastRouter.isCasualChat("what is the latest iphone"));
+        check("lite: a message with a number is NOT casual", !FastRouter.isCasualChat("call me at 5"));
+
         check("route: a real hindi question is NOT treated as a greeting",
                 FastRouter.fastPlan("mumbai ki aabadi kitni hai") == null
                 || !TestHelpers.tool(FastRouter.fastPlan("mumbai ki aabadi kitni hai")).equals("ask"));

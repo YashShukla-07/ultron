@@ -395,6 +395,25 @@ public final class FastRouter {
         "सब ठीक", "क्या हुआ", "नमस्ते", "नमस्कार", "और सुनाओ", "और बताओ", "क्या खबर", "क्या स्सीन"
     };
 
+    /**
+     * Genuine small talk - a greeting, thanks, or social line, in English or Hindi - that should be answered
+     * INSTANTLY and LOCALLY: no cloud call, no web grounding, no cross-check, no re-triage. This is the "lite
+     * path" gate. Deliberately narrow: anything carrying a lookup signal ("latest", "who is", a number, a URL)
+     * is NOT casual and still takes the full grounded pipeline, so we never trade correctness for speed on a
+     * real question. Pure + static.
+     */
+    public static boolean isCasualChat(String goalRaw) {
+        if (goalRaw == null) return false;
+        String g = goalRaw.strip().toLowerCase();
+        if (g.isEmpty() || g.length() > 80) return false;      // a long message is rarely just chit-chat
+        for (String s : LOOKUP_SIGNALS) if (g.contains(s)) return false;   // needs data -> not casual
+        if (extractUrl(g) != null) return false;
+        if (g.matches(".*\\d.*")) return false;                 // a number -> likely specific, not chatter
+        if (isHindiGreeting(g)) return true;
+        for (String w : GREET) if (g.equals(w) || g.startsWith(w + " ") || g.startsWith(w + ",")) return true;
+        return false;
+    }
+
     /** a Hindi/Hinglish greeting or "how's it going" - conversational, answered directly. Pure + static. */
     static boolean isHindiGreeting(String g) {
         if (g == null) return false;

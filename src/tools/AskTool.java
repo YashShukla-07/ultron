@@ -88,6 +88,12 @@ public class AskTool implements Tool {
         // today's date + that 'present/incumbent/most-recent-date' wins gives it the anchor to TRUST the
         // data over its memory for time-sensitive facts.
         boolean grounded = looksGrounded(question.toString());
+        // LITE PATH: genuine small talk (a greeting, thanks, "kya chal raha hai") is answered by the local
+        // voice model in ONE call - no model re-triage, no web grounding, no cross-check. Those passes exist
+        // to make HARD, checkable answers trustworthy; on chit-chat they only add latency and burn cloud
+        // quota. Narrow by design (FastRouter.isCasualChat excludes anything with a lookup cue), so a real
+        // question still gets the full grounded pipeline.
+        boolean casual = !grounded && FastRouter.isCasualChat(question.toString());
 
         // Vivek (discernment layer): decide the cognition tier BEFORE answering, then route. The three tiers,
         // ascending: BODH (basic, the fast single-model path below) < UUCH BODH (higher, a light debate) <
@@ -103,7 +109,7 @@ public class AskTool implements Tool {
         // explicit "stay snappy" instruction and it outranks the router), for a grounded synthesis step, and for
         // anything too short to be worth the round-trip. Cached, and a no-op offline or on any failure.
         boolean forceFresh = false;
-        if (!grounded && Vivek.effort() != Vivek.Effort.QUICK) {
+        if (!grounded && !casual && Vivek.effort() != Vivek.Effort.QUICK) {
             Nirnay.Read nr = Nirnay.check(question.toString(), level,
                                           Grounding.needsFresh(question.toString()), router);
             level = nr.level();
@@ -138,7 +144,7 @@ public class AskTool implements Tool {
         // question needs it - kept as locals so Ahamkara can tell whether a confident answer actually had any
         // backing (evidence-aware calibration: confident-but-unbacked is not the same as confident-and-grounded).
         String kFacts  = (!grounded && knowledge != null) ? knowledge.forPrompt(question.toString(), 6) : "";
-        String webData = !grounded ? Grounding.web(registry, question.toString(), forceFresh) : "";
+        String webData = (!grounded && !casual) ? Grounding.web(registry, question.toString(), forceFresh) : "";
         boolean backed = !kFacts.isBlank() || !webData.isBlank();
 
         String today = java.time.LocalDate.now().toString();   // e.g. 2026-08-31
@@ -284,7 +290,7 @@ public class AskTool implements Tool {
         // for LATER - reconsider NOW via a light Bodh debate (grounded + cross-checked) and take the better one.
         // "I wasn't sure, let me think harder," in the moment. Guarded to the non-streaming path (no live sink)
         // so the GUI's already-streamed reply is never double-spoken; a streaming revise-in-place is a follow-up.
-        if (!grounded && bodh != null && level == Vivek.Level.SIMPLE
+        if (!grounded && !casual && bodh != null && level == Vivek.Level.SIMPLE
                 && SpeakStream.current() == null && !SpeakStream.cancelled()
                 && Ahamkara.assess(answer) == Ahamkara.Confidence.LOW) {
             String reconsidered = bodh.uuchBodh(question.toString(), flow);
@@ -306,7 +312,7 @@ public class AskTool implements Tool {
         // Both are gated to a real, confident, checkable question (never chatter) and run on the live streaming path
         // too (the app renders the RETURNED text as authoritative). Live-test note: on a correction the spoken
         // preview can differ from the final text.
-        boolean confidentCheckable = !grounded && samiksha != null && !SpeakStream.cancelled()
+        boolean confidentCheckable = !grounded && !casual && samiksha != null && !SpeakStream.cancelled()
                 && Ahamkara.assess(answer) == Ahamkara.Confidence.HIGH && worthChecking(question.toString());
         if (confidentCheckable && !backed && registry != null) {
             String web = Grounding.web(registry, question.toString(), true);   // FORCE a lookup even w/o a fresh cue

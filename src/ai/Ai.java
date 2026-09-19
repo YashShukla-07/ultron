@@ -58,7 +58,16 @@ public class Ai {
         // (localFor includes the heavy 14B for complex asks), even though the network itself is still up.
         boolean online = router != null && router.online() && router.cloudEnabled();
         boolean localAllowed = router == null || router.localEnabled();
-        java.util.List<String> models = !localAllowed ? java.util.List.of() : (online ? (FastRouter.complexity(goalHint) == FastRouter.Complexity.SIMPLE ? java.util.List.of("vyom-fast-trained:3b", "vyom-fast:3b") : java.util.List.of()) : localFor(goalHint));
+        // When online, the cloud is the primary brain and the local roster is only a FALLBACK for when every
+        // cloud key is rate-limited or unreachable. For SIMPLE/chit-chat that fallback used to be the 3B alone,
+        // whose Hindi is broken ("कै. इत्या कोई भी, सर."); adding the 7B means a cloud-exhausted greeting still
+        // gets a coherent reply fast instead of gibberish or a hang. Heavier asks keep no online fallback (the
+        // cloud is far better there, and a wrong local answer is worse than retrying the cloud).
+        java.util.List<String> models = !localAllowed ? java.util.List.of()
+                : (online ? (FastRouter.complexity(goalHint) == FastRouter.Complexity.SIMPLE
+                        ? java.util.List.of("vyom-fast-trained:3b", "vyom-fast:3b", "qwen2.5:7b")
+                        : java.util.List.of())
+                   : localFor(goalHint));
         for (String model : models) {
             if (online && FastRouter.isOfflineOnly(model)) continue;
             String r = onPartial != null ? callOllamaStream(model, prompt, onPartial) : callOllama(model, prompt);
