@@ -4,6 +4,7 @@ import java.util.Map;
 public class AskTool implements Tool {
 
     private final Ai ai;
+    private final AiRouter router;             // for Nirnay's model-backed triage check (may be null in tests)
     private final Conversation conversation;   // recent dialogue, for continuity (may be null)
     private final Bodh bodh;             // multi-model deliberation for hard questions (may be null)
     private final Knowledge knowledge;         // Vyom's gathered world-knowledge base, for grounding (may be null)
@@ -29,6 +30,7 @@ public class AskTool implements Tool {
      */
     public AskTool(AiRouter router, Conversation conversation, Registry registry, Buddhi buddhi, Timeline timeline) {
         this.ai = new Ai(router);
+        this.router = router;
         this.conversation = conversation;
         this.registry = registry;
         this.timeline  = timeline;
@@ -93,6 +95,21 @@ public class AskTool implements Tool {
         // paramBodh. Skipped for a web-grounded synthesis step (must answer strictly from the fetched data).
         Vivek.Level level = grounded ? Vivek.Level.SIMPLE : Vivek.effective(question.toString());
 
+        // Nirnay: have a MODEL second-opinion the keyword triage before anything downstream inherits it. Vivek and
+        // Grounding are word lists - fast and usually right, but they fail FALSE-SIMPLE: a hard question phrased
+        // plainly hits no cue, is graded SIMPLE, and is then locked out of the debate, the depth rubric AND the web
+        // grounding all at once. Nirnay can only ever RAISE the verdict, so the worst case is a little extra
+        // thinking; it can never make an answer shallower. Skipped when the user pinned effort to QUICK (that's an
+        // explicit "stay snappy" instruction and it outranks the router), for a grounded synthesis step, and for
+        // anything too short to be worth the round-trip. Cached, and a no-op offline or on any failure.
+        boolean forceFresh = false;
+        if (!grounded && Vivek.effort() != Vivek.Effort.QUICK) {
+            Nirnay.Read nr = Nirnay.check(question.toString(), level,
+                                          Grounding.needsFresh(question.toString()), router);
+            level = nr.level();
+            forceFresh = nr.fresh();
+        }
+
         // Chetana (global workspace): make this the shared "now" - the goal, how it feels, how hard it is - so
         // every faculty acts with awareness of the whole turn, not just its own narrow input. Dhyaan weighs how
         // much it matters, into the same shared focus.
@@ -121,7 +138,7 @@ public class AskTool implements Tool {
         // question needs it - kept as locals so Ahamkara can tell whether a confident answer actually had any
         // backing (evidence-aware calibration: confident-but-unbacked is not the same as confident-and-grounded).
         String kFacts  = (!grounded && knowledge != null) ? knowledge.forPrompt(question.toString(), 6) : "";
-        String webData = !grounded ? Grounding.web(registry, question.toString()) : "";
+        String webData = !grounded ? Grounding.web(registry, question.toString(), forceFresh) : "";
         boolean backed = !kFacts.isBlank() || !webData.isBlank();
 
         String today = java.time.LocalDate.now().toString();   // e.g. 2026-08-31

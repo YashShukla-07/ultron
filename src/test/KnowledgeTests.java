@@ -816,5 +816,45 @@ public class KnowledgeTests {
         check("samiksha: chatter / opinion / self-question is NOT worth checking",
             !AskTool.worthChecking("hi there") && !AskTool.worthChecking("what do you think about this")
             && !AskTool.worthChecking("who are you"));
+        nirnay();
+    }
+
+    // Nirnay (निर्णय): a model second-opinions the keyword triage, UPGRADE-ONLY. The gate and the parser are pure,
+    // so the whole routing decision is testable with no model in the loop.
+    static void nirnay() {
+        // the gate: only substantial requests in the cheap-verdict quadrant are worth a classification call
+        check("nirnay: a short greeting is never worth a triage call",
+            !Nirnay.worthAsking("hey there", Vivek.Level.SIMPLE, false)
+            && !Nirnay.worthAsking("thanks", Vivek.Level.SIMPLE, false));
+        check("nirnay: a substantial request IS worth a triage call",
+            Nirnay.worthAsking("is this the right way to structure my app", Vivek.Level.SIMPLE, false));
+        check("nirnay: nothing to upgrade (already hard AND already fresh) -> skip",
+            !Nirnay.worthAsking("compare the latest framework options in depth", Vivek.Level.HARD, true));
+        check("nirnay: a huge payload is not a question being triaged",
+            !Nirnay.worthAsking("x".repeat(Nirnay.MAX_CHARS + 1), Vivek.Level.SIMPLE, false));
+        check("nirnay: null/blank are safe", !Nirnay.worthAsking(null, Vivek.Level.SIMPLE, false)
+            && !Nirnay.worthAsking("   ", Vivek.Level.SIMPLE, false));
+
+        // the parser: strictly one-way. It may raise the verdict, never lower it.
+        check("nirnay: HARD upgrades a keyword SIMPLE",
+            Nirnay.parse("LEVEL=HARD FRESH=NO", Vivek.Level.SIMPLE, false).level() == Vivek.Level.HARD);
+        check("nirnay: MEDIUM upgrades a keyword SIMPLE",
+            Nirnay.parse("LEVEL=MEDIUM FRESH=NO", Vivek.Level.SIMPLE, false).level() == Vivek.Level.MEDIUM);
+        check("nirnay: SIMPLE can NEVER pull a keyword HARD back down",
+            Nirnay.parse("LEVEL=SIMPLE FRESH=NO", Vivek.Level.HARD, false).level() == Vivek.Level.HARD);
+        check("nirnay: FRESH=YES turns grounding on",
+            Nirnay.parse("LEVEL=SIMPLE FRESH=YES", Vivek.Level.SIMPLE, false).fresh());
+        check("nirnay: FRESH=NO can NEVER turn grounding off",
+            Nirnay.parse("LEVEL=SIMPLE FRESH=NO", Vivek.Level.SIMPLE, true).fresh());
+        check("nirnay: junk / null reply leaves the keyword verdict untouched",
+            Nirnay.parse("i'm not sure what you mean", Vivek.Level.MEDIUM, true).level() == Vivek.Level.MEDIUM
+            && Nirnay.parse(null, Vivek.Level.MEDIUM, true).fresh()
+            && Nirnay.parse("", Vivek.Level.SIMPLE, false).level() == Vivek.Level.SIMPLE);
+        check("nirnay: a verdict buried in chatter is still read exactly",
+            Nirnay.parse("Sure! LEVEL=HARD FRESH=YES — hope that helps", Vivek.Level.SIMPLE, false).level()
+                == Vivek.Level.HARD);
+        check("nirnay: prompt carries the request and demands the strict one-line format",
+            Nirnay.prompt("why is my build slow").contains("why is my build slow")
+            && Nirnay.prompt("x").contains("LEVEL=") && Nirnay.prompt("x").contains("FRESH="));
     }
 }

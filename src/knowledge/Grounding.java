@@ -53,8 +53,16 @@ public class Grounding {
      * Fresh web results for a question as an untrusted-data block, or "" when not needed / unavailable / on
      * error (so the caller simply proceeds on knowledge + model priors). One web.search, capped.
      */
-    public static String web(Registry registry, String question) {
-        if (registry == null || !needsFresh(question)) return "";
+    public static String web(Registry registry, String question) { return web(registry, question, false); }
+
+    /**
+     * As {@link #web(Registry,String)}, but {@code force} runs the lookup even when the freshness KEYWORDS didn't
+     * fire - for when a model-backed read ({@link Nirnay}) judged the answer time-sensitive on meaning rather than
+     * on cue words. That is the whole point: the word list can't be exhaustive, so a real reader gets to override
+     * it in the safe direction (ground something that didn't look fresh), never the other way.
+     */
+    public static String web(Registry registry, String question, boolean force) {
+        if (registry == null || (!force && !needsFresh(question))) return "";
         Tool search = registry.get("web.search");
         if (search == null) return "";
         try {
