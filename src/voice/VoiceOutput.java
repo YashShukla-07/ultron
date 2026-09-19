@@ -688,7 +688,11 @@ public class VoiceOutput {
     }
 
     private void synthPartInto(String part, File wav) {
-        if (useKokoro && kokoroWav(part, wav, true)) return;
+        // Route Devanagari (and any other language Piper owns) to Rohan here too - NOT just on the live
+        // stream and the direct callModel path. This prefetch is what synthesizes most clauses of a multi-
+        // clause reply; without the guard a Hindi answer came out in Kokoro's hm_omega for every clause after
+        // the first, so Vyom's voice audibly switched away from Rohan mid-reply.
+        if (useKokoro && foreignPiperVoice(part) == null && kokoroWav(part, wav, true)) return;
         try { vaani().synth(part, wav); } catch (Exception ignored) {}
     }
 
