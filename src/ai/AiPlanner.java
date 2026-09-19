@@ -242,7 +242,12 @@ public class AiPlanner {
                 + "step per line, no commentary and no numbering.\n"
                 + "Do NOT add destructive or out-of-scope steps the goal did not ask for.\n";
         String reply = router.askClouds(prompt, CloudPicker.planOrder());
-        if (reply == null || reply.isBlank()) return null;
+        if (reply == null || reply.isBlank()) {
+            // critique only runs on a CLOUD plan, so a blank reply means the reviewer call failed - the plan
+            // now runs UN-reviewed. That's a real quality drop; record it instead of skipping review in silence.
+            Fault.note("plan-critique", "plan review skipped — the cloud reviewer didn't respond");
+            return null;
+        }
         if (reply.strip().equalsIgnoreCase("OK")) return null;
         List<Step> revised = parse(reply);
         if (revised.isEmpty()) return null;
@@ -278,6 +283,7 @@ public class AiPlanner {
                 + "into a self-contained request (e.g. after ISRO, 'about mission mars' -> search 'ISRO Mars "
                 + "mission Mangalyaan', not a bare 'mars mission'). Put the specific subject into your tool args.\n"
                 + "Available tools:\n" + catalog() + "\n"
+                + envBlock()
                 + memory.forPrompt(goal, 8)
                 + lessons.forPrompt(goal, 6)
                 + playbook.forPrompt(goal, 4)
@@ -366,6 +372,27 @@ public class AiPlanner {
             "Guidance for additional/registered tools (choose these when the situation matches):\n" + g;
     }
 
+    /**
+     * Live environment for the PLANNER seat. The planner decides every action, yet used to plan blind to the
+     * machine's real state - it knew no date, no time of day, nothing about the running world - so it couldn't
+     * judge freshness or that "it's late". Jagat's CACHED snapshot (time + part of day, app in focus, online/
+     * offline, battery) plus today's date give it that footing, so plans land in the real moment instead of a
+     * vacuum. Cheap: the snapshot is read from cache with no I/O, and it never throws onto the planning path.
+     */
+    private static String envBlock() {
+        try {
+            String today = java.time.LocalDate.now().toString();
+            StringBuilder sb = new StringBuilder("## ENVIRONMENT\n- Today's date is " + today
+                + " — treat this as the present moment; do NOT rely on any date you recall from training.\n");
+            String world = Jagat.I.forPrompt();
+            if (world != null && !world.isBlank()) sb.append("- ").append(world.strip()).append("\n");
+            return sb.append("\n").toString();
+        } catch (Throwable t) {
+            Fault.note("planner.env", t);   // env is a helper, never worth failing a plan over — but say so
+            return "";
+        }
+    }
+
     private String buildPrompt(String catalog, String goal, String errorNote) {
         String scripts = AppDirs.scripts();
         return "You are Vyom, an advanced, highly autonomous AI reasoning engine. You convert user goals into "
@@ -381,6 +408,7 @@ public class AiPlanner {
                 + (FileAccess.accessibleFolders().isBlank() ? "" :
                    "For file tools, use REAL paths under these folders. NEVER invent paths:\n  "
                  + FileAccess.accessibleFolders() + "\n\n")
+                + envBlock()
                 + memory.forPrompt(goal, 8)
                 + lessons.forPrompt(goal, 6)
                 + playbook.forPrompt(goal, 4)
@@ -549,7 +577,9 @@ public class AiPlanner {
             String body = router.askWithTools(prompt, tools, CloudPicker.planOrder());
             Step s = ToolSchema.parseToolCall(body);
             if (s != null && registry.get(s.tool()) != null) return s;
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            Fault.note("native-plan", e);   // last-resort fallback failed — don't lose the reason into the void
+        }
         return null;
     }
 

@@ -229,7 +229,11 @@ public class Conversation {
         int window = strong ? Math.max(1, maxTurns) : Math.min(6, turns.size());
         java.util.List<Turn> recent = new java.util.ArrayList<>(turns);
         int from = Math.max(0, recent.size() - window);
-        StringBuilder sb = new StringBuilder(strong ? summaryBlock() : "");   // older summary only when it matters
+        // Always carry the condensed older thread (it's "" until the window overflows, so it costs nothing early
+        // and stays terse after). The keyword gate that sets `strong` is brittle - a real follow-up it misreads as
+        // non-contextual must NOT be planned blind to everything before the last few turns. `strong` still widens
+        // the DETAILED recency window below; the summary is now unconditional so continuity never silently drops.
+        StringBuilder sb = new StringBuilder(summaryBlock());
         sb.append(
             "\n\nRecent conversation (oldest first) - this is the thread you're in. UNDERSTAND the new message "
           + "as part of it: resolve references ('it', 'that', 'the last one') AND terse topic follow-ups (after "

@@ -733,6 +733,29 @@ public class VyomEngine {
         StepBudget budget = lastFastPath ? StepBudget.unlimited() : StepBudget.forLoop(40, 600);
         RunContext ctx = new RunContext(journal.doneOutputs(), budget);
         boolean done = runAgentic(goal, plan, ctx, journal, !lastFastPath);
+
+        // Adapt on a wrong guess (the "a mis-route isn't a dead end" quality): FastRouter is a keyword router
+        // that runs BEFORE any model, so it can send a real task down a one-shot deterministic route that then
+        // produces NOTHING. Rather than dead-end on a blank quick answer, escalate ONCE into the full planner +
+        // agentic loop - now the model, not a keyword, works the problem with tools. Guarded to fire ONLY on an
+        // empty fast-path result, so a good quick answer is never second-guessed and trivial requests stay
+        // instant. Not recursive (it re-plans + re-runs inline, not via run()), so the finalization below still
+        // runs exactly once; clearing lastFastPath means the escalated real plan is learned/attributed correctly.
+        if (lastFastPath && !SpeakStream.cancelled()
+                && journal.doneOutputs().values().stream().reduce((a, b) -> b).orElse("").isBlank()) {
+            List<Step> full = planner.plan(goal);
+            if (full != null && !full.isEmpty()) {
+                status("that quick route came back empty — working it properly…");
+                lastFastPath = false;
+                plan = full;
+                journal = new Journal("run-" + System.currentTimeMillis());
+                journal.savePlan(plan);
+                budget = StepBudget.forLoop(40, 600);
+                ctx = new RunContext(journal.doneOutputs(), budget);
+                done = runAgentic(goal, plan, ctx, journal, true);
+            }
+        }
+
         boolean stopped = SpeakStream.cancelled() || "stopped".equals(engine.lastError());
 
         // cloud vs local for the HUD: fast path -> did a cloud actually answer this turn;
@@ -1147,13 +1170,15 @@ public class VyomEngine {
         }
     }
 
-    /** no-progress guard: true if the proposed step is identical to the one that just ran. */
+    /** no-progress guard: true if the proposed step exactly repeats ANY step already run this task (same tool +
+     *  same args). Scanning the whole trace - not just the last step - stops the loop re-running something it did
+     *  three steps ago (an exact duplicate yields no new information by definition; a genuine retry after a fix
+     *  goes through recoverStep, which forbids a no-op retry, not through here). */
     private boolean isRepeat(Step next, RunContext ctx) {
-        java.util.List<RunContext.Executed> tr = ctx.trace();
-        if (tr.isEmpty()) return false;
-        RunContext.Executed last = tr.get(tr.size() - 1);
-        return next.tool().equals(last.tool())
-            && String.valueOf(next.args()).equals(String.valueOf(last.args()));
+        String nt = next.tool(), na = String.valueOf(next.args());
+        for (RunContext.Executed e : ctx.trace())
+            if (nt.equals(e.tool()) && na.equals(String.valueOf(e.args()))) return true;
+        return false;
     }
 
     /** JARVIS self-check: a task failed - produce a short honest, in-voice line (what broke + next step). */
@@ -1178,7 +1203,14 @@ public class VyomEngine {
                 + "His goal: " + goal + "\n"
                 + "Trace context:\n" + clip(ctx.renderTrace(), 4000) + "\n";
         String reply = core.router.askClouds(prompt, CloudPicker.planOrder());
-        return (reply == null || reply.isBlank()) ? rawLastOutput : reply.strip();
+        if (reply == null || reply.isBlank()) {
+            // Fail loud: the cloud synthesis didn't come back, so the user is about to see RAW tool output
+            // (JSON / a table dump) instead of a clean answer. Say why - don't let output quality drop silently.
+            Fault.note("synthesis", "cloud synthesis unavailable — showing the raw tool output");
+            status("couldn't distill that into a clean answer (cloud didn't respond) — showing the raw result");
+            return rawLastOutput;
+        }
+        return reply.strip();
     }
     private String reflectOnFailure(String goal, java.util.List<Step> plan, String error) {
         if (!core.router.online() || core.router.clouds().isEmpty()) return null;
@@ -1192,7 +1224,13 @@ public class VyomEngine {
                 + "Tools attempted: " + attempted.toString().trim() + "\n"
                 + "The failure: " + error + "\n";
         String reply = core.router.askClouds(prompt, CloudPicker.planOrder());
-        return (reply == null || reply.isBlank()) ? null : reply.strip();
+        if (reply == null || reply.isBlank()) {
+            // the honest-failure explanation itself failed to come back; the caller falls back to the raw
+            // error text. Record it so a doubly-degraded reply isn't a total mystery.
+            Fault.note("reflect", "couldn't put the failure in plain words — the cloud didn't respond");
+            return null;
+        }
+        return reply.strip();
     }
 
     /**
@@ -1236,7 +1274,7 @@ public class VyomEngine {
                     if (f.equalsIgnoreCase(fact) || f.toLowerCase().contains(fact.toLowerCase())) return;
                 memory.remember(fact);
                 status("noted: " + fact);
-            } catch (Exception ignored) {}
+            } catch (Exception e) { Fault.note("learn", e); }   // background learning failed — record, don't vanish
         }, "vyom-learn");
         t.setDaemon(true);
         t.start();

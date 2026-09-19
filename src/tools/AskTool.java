@@ -143,7 +143,12 @@ public class AskTool implements Tool {
               + "SPECIFIC thing it refers to (after discussing ISRO, 'mars mission' means ISRO's Mars mission), "
               + "not a generic survey."
               + flow + "\n\n" + question
-            : "First understand precisely what the user really wants - the intent behind the words, not just "
+            : "Today's date is " + today + " - treat this as the present moment; do NOT assume an earlier year "
+              + "from your training. If the honest answer depends on something that CHANGES over time (a current "
+              + "office-holder, a price, a version, standings, 'the latest X') and no fresh data is provided below, "
+              + "answer with what you know but plainly flag that it may be out of date and offer to look it up - "
+              + "never assert a possibly-stale fact as if it were definitely current.\n"
+              + "First understand precisely what the user really wants - the intent behind the words, not just "
               + "the literal phrasing. If it is a short or vague follow-up, resolve it against the recent "
               + "conversation and answer the SPECIFIC thing it refers to - e.g. after discussing ISRO, 'about "
               + "mars mission' means ISRO's Mars mission (Mangalyaan), NOT a generic list of every country's Mars "

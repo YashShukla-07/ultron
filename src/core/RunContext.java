@@ -39,16 +39,39 @@ public class RunContext {
         trace.add(new Executed(tool, args, ok, text == null ? "" : text));
     }
 
-    /** compact, model-facing summary of what has happened so far this task (for nextAction's context). */
+    /**
+     * Compact, model-facing summary of what has happened so far this task (for nextAction + synthesizeAnswer).
+     * Each line carries the tool AND its arguments (query, path, command, …), not just the tool name: the
+     * loop's next-step reasoner is a fresh prompt each iteration, so without the inputs it can't tell what it
+     * already tried - it would blindly re-search the same query or re-read the same file. Showing "what I did
+     * (with which inputs) -> what came back" is what lets it observe its OWN history and build on it instead of
+     * thrashing. Values are clipped so a giant text/${n} arg can't blow up the prompt. Pure + unit-testable.
+     */
     public String renderTrace() {
         if (trace.isEmpty()) return "";
-        StringBuilder sb = new StringBuilder("\nSteps done so far this task (tool -> result):\n");
+        StringBuilder sb = new StringBuilder("\nSteps done so far this task (tool + inputs -> result):\n");
         int i = 1;
         for (Executed e : trace) {
             String t = e.text() == null ? "" : e.text().strip();
             if (t.length() > 20000) t = t.substring(0, 20000) + "\n… [TRUNCATED - output too large]";
-            sb.append(i++).append(". ").append(e.tool())
-              .append(e.ok() ? " ->\n" : " -> FAILED:\n").append(t).append("\n\n");
+            String a = renderArgs(e.args());
+            sb.append(i++).append(". ").append(e.tool());
+            if (!a.isEmpty()) sb.append(" | ").append(a);
+            sb.append(e.ok() ? " ->\n" : " -> FAILED:\n").append(t).append("\n\n");
+        }
+        return sb.toString();
+    }
+
+    /** the step's args as "key=value | key=value", each value clipped, empties skipped. Pure + static. */
+    static String renderArgs(Map<String, Object> args) {
+        if (args == null || args.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<String, Object> en : args.entrySet()) {
+            String v = en.getValue() == null ? "" : en.getValue().toString().replaceAll("\\s+", " ").strip();
+            if (v.isEmpty()) continue;
+            if (v.length() > 200) v = v.substring(0, 200) + "…";
+            if (sb.length() > 0) sb.append(" | ");
+            sb.append(en.getKey()).append("=").append(v);
         }
         return sb.toString();
     }
