@@ -291,16 +291,34 @@ public class AskTool implements Tool {
             if (reconsidered != null && !reconsidered.isBlank()) answer = reconsidered;
         }
 
-        // Samiksha (cross-examination): when the answer came out CONFIDENT on a checkable fact, don't trust it
-        // blind - a DIFFERENT model judges it (a different cloud family online, a second LOCAL model offline) and
-        // a genuine disagreement corrects or flags it. This is calibration by evidence, not by wording, and it
-        // hardens the OFFLINE path too. This now runs on the LIVE (streaming) path as well, because the app
-        // renders the tool's RETURNED text as the authoritative answer - so a correction here reaches the final
-        // reply even though a draft was streamed as a live preview. Gated to a real, confident factual question so
-        // it never second-guesses chatter and only spends the extra call where being wrong actually matters.
-        // (Live-test note: on a DISAGREE the spoken preview may differ from the corrected text - watch this once.)
-        if (!grounded && samiksha != null && !SpeakStream.cancelled()
-                && Ahamkara.assess(answer) == Ahamkara.Confidence.HIGH && worthChecking(question.toString())) {
+        // A confident, checkable, factual answer gets a second opinion - but HOW depends on whether it had any
+        // external backing, because that determines which "fundamental" failure is in play:
+        //
+        //  * UNBACKED (answered purely from model memory, no web/knowledge behind it) -> the danger is a SHARED
+        //    BLIND SPOT: model-vs-model checking can't catch an error the two models make the SAME way, and a
+        //    confident hallucination is exactly that. The only escape is a source OUTSIDE their shared training,
+        //    so verify against the LIVE WEB and reconcile - correct to the web-backed fact on a conflict, leave it
+        //    if the web can't settle it. This is the strongest honest mitigation for the "you can't self-detect a
+        //    confident hallucination" limit: don't ask the models, ask the world.
+        //  * BACKED (already grounded in web/knowledge evidence) -> a different-family model cross-check is enough;
+        //    the evidence already broke the parametric blind spot.
+        //
+        // Both are gated to a real, confident, checkable question (never chatter) and run on the live streaming path
+        // too (the app renders the RETURNED text as authoritative). Live-test note: on a correction the spoken
+        // preview can differ from the final text.
+        boolean confidentCheckable = !grounded && samiksha != null && !SpeakStream.cancelled()
+                && Ahamkara.assess(answer) == Ahamkara.Confidence.HIGH && worthChecking(question.toString());
+        if (confidentCheckable && !backed && registry != null) {
+            String web = Grounding.web(registry, question.toString(), true);   // FORCE a lookup even w/o a fresh cue
+            if (web != null && !web.isBlank()) {
+                Samiksha.Check chk = samiksha.faithful("Question: " + question + "\n" + web, answer);
+                if (chk.verdict == Samiksha.Verdict.DISAGREE && !chk.correction.isBlank()) answer = chk.correction;
+            } else {
+                // web unreachable/silent -> fall back to the model cross-check (better than no check at all)
+                Samiksha.Check chk = samiksha.verify(question.toString(), answer);
+                if (chk.verdict == Samiksha.Verdict.DISAGREE && !chk.correction.isBlank()) answer = chk.correction;
+            }
+        } else if (confidentCheckable) {
             Samiksha.Check chk = samiksha.verify(question.toString(), answer);
             if (chk.verdict == Samiksha.Verdict.DISAGREE) {
                 answer = chk.correction.isBlank()
