@@ -5157,6 +5157,12 @@ public class VyomUI extends Application {
     private Node helpServersSection(){
         VBox box = new VBox(8);
         box.getChildren().add(helpSectionTitle("SERVERS  (start / stop)"));
+        // Background learning: keep Vyom gathering + consolidating knowledge even with the app closed, until
+        // turned off or the Mac shuts down. Start installs a login agent (headless VyomLearn); Stop removes it.
+        box.getChildren().add(serverRow("Background learning  (learn 24/7, even app-closed)",
+            BackgroundLearning::enabled,
+            () -> BackgroundLearning.setEnabled(true),
+            () -> BackgroundLearning.setEnabled(false)));
         box.getChildren().add(serverRow("Ollama  (local LLM)",
             () -> ollama.isUp(),
             () -> ollama.ensureUp(),

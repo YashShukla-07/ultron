@@ -218,6 +218,20 @@ public class CoreTests {
         check("direct: unknown tool falls through", p.directSteps("frobnicate | x=1") == null);
         check("direct: null/blank is safe", p.directSteps(null) == null && p.directSteps("  ") == null);
     }
+    // Background learning: the LaunchAgent plist is generated purely (no side effects). NOT calling setEnabled
+    // here - that would really install a login agent on the test machine.
+    public static void background_learning_plist() {
+        String p = BackgroundLearning.plist("/jre/bin/java", "vyom.jar:lib/*", java.nio.file.Path.of("/ws"));
+        check("bg-learn: plist carries the label", p.contains("<string>com.vyom.learn</string>"));
+        check("bg-learn: plist runs 'java -cp <cp> VyomLearn'",
+            p.contains("/jre/bin/java") && p.contains("<string>-cp</string>")
+            && p.contains("<string>vyom.jar:lib/*</string>") && p.contains("<string>VyomLearn</string>"));
+        check("bg-learn: plist starts at login (RunAtLoad)", p.contains("<key>RunAtLoad</key><true/>"));
+        check("bg-learn: plist XML-escapes special chars",
+            BackgroundLearning.plist("/j&b", "a<b", java.nio.file.Path.of("/w")).contains("&amp;"));
+        check("bg-learn: java binary + classpath resolve non-null",
+            BackgroundLearning.javaBin() != null && BackgroundLearning.classpath() != null);
+    }
     // The knowledge stores share ONE SQLite connection. Several use try-with-resources, which closes the handle
     // they were given - so the shared connection must be close-proof, or the first store to run would poison
     // every other store's next query. This locks in that guarantee.

@@ -314,6 +314,7 @@ public class VyomCore {
         Sadhana sadhana = new Sadhana(planCache, buddhi.pratibha);   // proven plans AND settled knowledge -> the model
         registry.register(new TrainDataTool(sadhana));
         registry.register(new TrainTool(sadhana));   // opt-in, DANGEROUS-gated retrain of the offline model (compute-heavy)
+        registry.register(new LearnTool());           // toggle constant background learning (headless daemon + login agent)
         buddhi.antahkarana.setSadhana(sadhana);   // fold proven plans into the dataset during idle mulling too
 
         // Start the mind's background daemons (Gyan gathering + Manthan refining). Safe when offline (no-op)
