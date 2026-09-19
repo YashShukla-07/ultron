@@ -218,6 +218,54 @@ public class CoreTests {
         check("direct: unknown tool falls through", p.directSteps("frobnicate | x=1") == null);
         check("direct: null/blank is safe", p.directSteps(null) == null && p.directSteps("  ") == null);
     }
+    // Yukti (युक्ति): the DAG plan scheduler. Proves waves respect ${n} data deps + write barriers, and that
+    // independent reads batch even across a dependent step. Pure - tested before it's wired into the executor.
+    public static void yukti_schedule() {
+        java.util.function.Predicate<Step> par = s -> s.tool().equals("read") && !String.valueOf(s.args()).contains("${");
+        java.util.function.Predicate<Step> bar = s -> s.tool().equals("write");
+        java.util.List<Step> p1 = java.util.List.of(
+            new Step("read", java.util.Map.of("q", "a")),
+            new Step("read", java.util.Map.of("path", "${1}")),   // a dependent read
+            new Step("read", java.util.Map.of("q", "b")));
+        int[] w1 = Yukti.schedule(p1, par, bar);
+        check("yukti: independent reads batch ACROSS a dependent read", w1[0] == 0 && w1[1] == 1 && w1[2] == 0);
+
+        java.util.List<Step> p2 = java.util.List.of(
+            new Step("read", java.util.Map.of("q", "a")),
+            new Step("write", java.util.Map.of("path", "x")),
+            new Step("read", java.util.Map.of("q", "b")));
+        int[] w2 = Yukti.schedule(p2, par, bar);
+        check("yukti: a write is a hard barrier (reads ordered before/after)", w2[0] == 0 && w2[1] == 1 && w2[2] == 2);
+
+        java.util.List<Step> p3 = java.util.List.of(
+            new Step("read", java.util.Map.of("q", "a")), new Step("read", java.util.Map.of("q", "b")),
+            new Step("read", java.util.Map.of("q", "c")));
+        check("yukti: all-independent reads collapse to one wave",
+            Yukti.waves(p3, par, bar).size() == 1 && Yukti.waves(p3, par, bar).get(0).size() == 3);
+
+        java.util.List<Step> p4 = java.util.List.of(
+            new Step("read", java.util.Map.of("q", "a")), new Step("read", java.util.Map.of("p", "${1}")),
+            new Step("read", java.util.Map.of("p", "${2}")));
+        int[] w4 = Yukti.schedule(p4, par, bar);
+        check("yukti: a ${n} chain increases the wave by level", w4[0] == 0 && w4[1] == 1 && w4[2] == 2);
+
+        check("yukti: refs maps 1-based ${n} to 0-based positions",
+            Yukti.refs(new Step("read", java.util.Map.of("a", "${3}", "b", "${1}"))).containsAll(java.util.List.of(2, 0)));
+
+        // with the ENGINE's real predicates: two independent web.search steps batch even across a dependent fs.read
+        int[] rw = Yukti.schedule(java.util.List.of(
+            new Step("web.search", java.util.Map.of("query", "a")),
+            new Step("fs.read", java.util.Map.of("path", "${1}")),
+            new Step("web.search", java.util.Map.of("query", "b"))),
+            VyomEngine::isParallelizable, VyomEngine::isBarrier);
+        check("yukti+engine: two searches batch across a dependent read", rw[0] == 0 && rw[1] == 1 && rw[2] == 0);
+        int[] ww = Yukti.schedule(java.util.List.of(
+            new Step("web.search", java.util.Map.of("query", "a")),
+            new Step("fs.write", java.util.Map.of("path", "x", "content", "y")),
+            new Step("web.search", java.util.Map.of("query", "b"))),
+            VyomEngine::isParallelizable, VyomEngine::isBarrier);
+        check("yukti+engine: a write barrier pushes the later search to a new wave", ww[0] == 0 && ww[1] == 1 && ww[2] == 2);
+    }
     // Background learning: the LaunchAgent plist is generated purely (no side effects). NOT calling setEnabled
     // here - that would really install a login agent on the test machine.
     public static void background_learning_plist() {

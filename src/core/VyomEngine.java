@@ -939,34 +939,43 @@ public class VyomEngine {
         // Self-debugging: a failed NON-CRITICAL step no longer aborts the whole plan - it's recorded and the run
         // routes AROUND it, skipping only the later steps that actually depend on its output (so a bad write can
         // never run on a literal "${n}"), so 4-of-5 still gets done. A user DECLINE or a STOP still stops the run.
+        // DAG-scheduled (Yukti): independent read-only steps run in parallel WAVES - even across a dependent step,
+        // which the old consecutive-only grouping couldn't. Indices are POSITION-based (i+1); for an in-order plan
+        // that equals the old execution-order index, so ${n} resolution is unchanged and only independent reads
+        // batch more. Writes/side-effects are hard barriers, kept in order; a dependent read waits only for its data.
         java.util.Set<Integer> failed = new java.util.HashSet<>();
-        int i = 0;
-        while (i < plan.size()) {
+        for (java.util.List<Integer> wave : Yukti.waves(plan, VyomEngine::isParallelizable, VyomEngine::isBarrier)) {
             if (SpeakStream.cancelled()) return false;
-            if (ctx.budget().exhausted()) {
-                status("stopped: " + ctx.budget().reason());
-                return false;
-            }
-            int j = i;
-            while (j < plan.size() && isParallelizable(plan.get(j))) j++;   // gather consecutive parallel-safe steps
-            int parallelEnd = Math.min(j, i + ctx.budget().remaining());
-            if (parallelEnd - i >= 2) {
-                java.util.List<Step> group = plan.subList(i, parallelEnd);
-                int base = ctx.nextIndex();
-                int[] idx = new int[group.size()];
-                for (int k = 0; k < group.size(); k++) { idx[k] = base + k; announce(group.get(k).tool()); }
+            if (ctx.budget().exhausted()) { status("stopped: " + ctx.budget().reason()); return false; }
+
+            // split the wave: a parallel group (eligible, no-${n}) races; everything else runs sequentially
+            java.util.List<Integer> par = new java.util.ArrayList<>(), seq = new java.util.ArrayList<>();
+            for (int pi : wave) (isParallelizable(plan.get(pi)) ? par : seq).add(pi);
+
+            if (par.size() >= 2) {
+                java.util.List<Step> group = new java.util.ArrayList<>();
+                int[] idx = new int[par.size()];
+                for (int k = 0; k < par.size(); k++) {
+                    int pi = par.get(k); group.add(plan.get(pi)); idx[k] = pi + 1; announce(plan.get(pi).tool());
+                }
                 status("running " + group.size() + " independent read-only steps in parallel");
                 WorkflowEngine.StepStatus s = engine.runParallelGroup(group, ctx, journal, idx);
-                for (int k = 0; k < group.size(); k++) {
+                for (int k = 0; k < par.size(); k++) {
                     boolean ok = ctx.results().containsKey(idx[k]);
                     announceEnd(group.get(k).tool(), ok ? WorkflowEngine.StepStatus.OK : WorkflowEngine.StepStatus.FAILED);
-                    if (!ok) failed.add(idx[k]);   // route around: record the failure, keep the successful ones
+                    if (!ok) failed.add(idx[k]);   // route around: keep the successes
                 }
                 if (s == WorkflowEngine.StepStatus.STOPPED || s == WorkflowEngine.StepStatus.BUDGET) return false;
-                i = parallelEnd;
             } else {
-                Step step = plan.get(i);
-                int n = ctx.nextIndex();
+                seq.addAll(par);   // a lone eligible step just runs sequentially like any single step
+            }
+
+            java.util.Collections.sort(seq);   // dependent reads / writes / a lone read, in plan order
+            for (int pi : seq) {
+                if (SpeakStream.cancelled()) return false;
+                if (ctx.budget().exhausted()) { status("stopped: " + ctx.budget().reason()); return false; }
+                Step step = plan.get(pi);
+                int n = pi + 1;
                 // skip a step whose input came from a step that already failed - running it with a literal
                 // "${x}" would corrupt it (a bad write especially); its own output is then failed for downstream.
                 if (dependsOnFailed(step, failed)) {
@@ -974,7 +983,6 @@ public class VyomEngine {
                     journal.record(n, step.tool(), "SKIPPED", null);
                     ctx.record(step.tool(), step.args(), false, "skipped: an earlier step it needed failed");
                     failed.add(n);
-                    i++;
                     continue;
                 }
                 announce(step.tool());               // live, in-voice progress on the HUD + transcript
@@ -983,7 +991,6 @@ public class VyomEngine {
                 if (s == WorkflowEngine.StepStatus.STOPPED || s == WorkflowEngine.StepStatus.BUDGET) return false;
                 if (s == WorkflowEngine.StepStatus.DECLINED) return false;   // the user said no - respect it
                 if (s == WorkflowEngine.StepStatus.FAILED) failed.add(n);    // route around, keep going
-                i++;
             }
         }
         if (!allowLoop) return true;
@@ -1056,6 +1063,11 @@ public class VyomEngine {
             if (v != null && v.toString().contains("${")) return false;   // depends on an earlier result -> sequential
         return true;
     }
+
+    /** true when a step is NOT a stateless read - a hard scheduling barrier (a write / side-effect / ask keeps its
+     *  order, and a read after it must run later). A dependent READ (a PARALLEL_SAFE tool with ${n}) is NOT a
+     *  barrier - it only waits for its data. Pure + static, for {@link Yukti}. */
+    static boolean isBarrier(Step s) { return s == null || !PARALLEL_SAFE.contains(s.tool()); }
 
     /** JARVIS error-driven learning: record a compact lesson from a failed attempt (deterministic, no LLM). */
     private void recordLesson(String goal, RunContext ctx, String err) {
