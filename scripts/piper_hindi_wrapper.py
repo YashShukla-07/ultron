@@ -36,6 +36,25 @@ hinglish_dict = {
         "aaya": "आया", "diya": "दिया", "liya": "लिया", "koi": "कोई"
     }
 
+# More common conversational words the rule fallback still gets wrong (internal आ, nasals, final ई/ऊ).
+# Dict entries are exact, so the frequent words are always right; the heuristic covers the long tail.
+hinglish_dict.update({
+    "bataya":"बताया","banaya":"बनाया","banao":"बनाओ","chahiye":"चाहिए","chahiyе":"चाहिए",
+    "dhyan":"ध्यान","samjha":"समझा","samjhe":"समझे","zaroori":"ज़रूरी","zaruri":"ज़रूरी",
+    "puri":"पूरी","poori":"पूरी","karunga":"करूँगा","karungi":"करूँगी","karenge":"करेंगे",
+    "milega":"मिलेगा","milegi":"मिलेगी","socha":"सोचा","soch":"सोच","dekha":"देखा","dekha":"देखा",
+    "dekhta":"देखता","dekhte":"देखते","raha":"रहा","rahi":"रही","rahe":"रहे","gaya":"गया","gayi":"गयी",
+    "kaam":"काम","baat":"बात","raat":"रात","subah":"सुबह","sham":"शाम","aaj":"आज","kal":"कल",
+    "abhi":"अभी","phir":"फिर","tumhara":"तुम्हारा","tumhari":"तुम्हारी","aapka":"आपका","aapki":"आपकी",
+    "kyunki":"क्योंकि","isliye":"इसलिए","matlab":"मतलब","bilkul":"बिलकुल","zaroor":"ज़रूर","zarur":"ज़रूर",
+    "koshish":"कोशिश","tarah":"तरह","waqt":"वक़्त","waqat":"वक़्त","dost":"दोस्त","dosto":"दोस्तो",
+    "zindagi":"ज़िंदगी","suniye":"सुनिए","kijiye":"कीजिए","batao":"बताओ","dikhao":"दिखाओ","chaliye":"चलिए",
+    "ready":"रेडी","haan":"हाँ","nahi":"नहीं","theek":"ठीक","accha":"अच्छा","sahi":"सही",
+    "aapko":"आपको","aapke":"आपके","aapka":"आपका","aapse":"आपसे","mujhko":"मुझको","usko":"उसको",
+    "maine":"मैंने","tumne":"तुमने","usne":"उसने","humne":"हमने","rakhunga":"रखूँगा","dunga":"दूँगा",
+    "jaunga":"जाऊँगा","aaunga":"आऊँगा","jayega":"जाएगा","jayegi":"जाएगी","aayega":"आएगा",
+})
+
 # Genuine English words to LEAVE in Latin so Rohan voices them as Indian-English, not mangled Devanagari.
 KEEP_ENGLISH = {
     "deploy","logs","log","server","file","files","folder","check","update","code","app","apps",
@@ -44,6 +63,25 @@ KEEP_ENGLISH = {
     "api","key","keys","model","voice","git","branch","merge","laptop","phone","wifi","internet",
     "battery","volume","play","pause","stop","start","open","close","search","google","chrome","safari",
 }
+
+def _rule_deva(core):
+    """Rule fallback for a word not in the dict. Tuned for how Hindi is ACTUALLY romanized (loose),
+    not the strict OPTITRANS scheme: map doubled vowels to long ones, read a written final 'a' as the
+    long आ (socha->सोचा, not सोच), then drop the trailing halant OPTITRANS leaves on a consonant-final
+    word (raat->रात, not रात्). Not perfect - romanized Hindi is ambiguous - but it kills the bare-
+    consonant, missing-matra sound the strict scheme produced."""
+    from indic_transliteration import sanscript
+    from indic_transliteration.sanscript import transliterate
+    s = core.lower()
+    # future-tense nasal endings people write plainly: karunga->करूँगा, jaaunga->जाऊँगा, rakhungi->रखूँगी
+    s = re.sub(r'aunga$', 'AU~gA', s); s = re.sub(r'aungi$', 'AU~gI', s)
+    s = re.sub(r'unga$', 'U~gA', s);   s = re.sub(r'ungi$', 'U~gI', s);  s = re.sub(r'unge$', 'U~ge', s)
+    s = s.replace("ee", "I").replace("oo", "U").replace("aa", "A")   # long vowels
+    s = re.sub(r'([bcdfghjklmnpqrstvwxyz])a$', r'\1A', s)            # written final 'a' = आ
+    s = re.sub(r'([bcdfghjklmnpqrstvwxyz])i$', r'\1I', s)            # written final 'i' = ई (puri->पूरी)
+    dev = transliterate(s, sanscript.OPTITRANS, sanscript.DEVANAGARI)
+    dev = dev.replace('्ग', 'ग')                     # stray halant before ग (…्ग -> …ग)
+    return re.sub(r'्$', '', dev)                              # strip a trailing halant
 
 def to_devanagari(text):
     out = []
@@ -59,9 +97,7 @@ def to_devanagari(text):
             out.append(pre + hinglish_dict[lc] + post)
         else:
             try:
-                from indic_transliteration import sanscript
-                from indic_transliteration.sanscript import transliterate
-                out.append(pre + transliterate(core, sanscript.OPTITRANS, sanscript.DEVANAGARI) + post)
+                out.append(pre + _rule_deva(core) + post)
             except Exception:
                 out.append(w)           # lib missing -> leave as-is rather than fail the voice
     return " ".join(out)
