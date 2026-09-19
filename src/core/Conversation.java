@@ -90,6 +90,10 @@ public class Conversation {
 
     public synchronized boolean isEmpty() { return turns.isEmpty(); }
 
+    /** the most recent user message (the last turn's goal), or null when there's none - so a correction
+     *  ("no, that's wrong") can re-work the PREVIOUS question with tools instead of being answered as fresh chat. */
+    public synchronized String lastUserGoal() { return turns.isEmpty() ? null : turns.peekLast().user(); }
+
     public synchronized void clear() { turns.clear(); older.setLength(0); }
 
     /** Set the auto-save path. If the file already exists, its contents are loaded (resume from last session). */

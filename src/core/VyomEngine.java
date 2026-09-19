@@ -334,6 +334,29 @@ public class VyomEngine {
         return null;
     }
 
+    /** Short push-back phrases that mean "the last answer was wrong — redo it". */
+    private static final String[] CORRECTION = {
+        "that's wrong", "thats wrong", "that is wrong", "you're wrong", "youre wrong", "you are wrong",
+        "wrong answer", "that's incorrect", "thats incorrect", "that is incorrect", "incorrect",
+        "not correct", "that's not right", "thats not right", "not right", "that's not it", "thats not it",
+        "that's false", "thats false", "it's false", "that's a lie", "nope", "no that's wrong",
+        "try again", "look it up", "check again", "double check", "double-check", "verify that", "recheck" };
+
+    /**
+     * True when this turn is a SHORT correction of the previous answer (not a fresh request that merely mentions
+     * "wrong"). Length-capped so "explain why my code is wrong" - a real task - is never mistaken for push-back,
+     * and matched against the exact push-back phrases above. Pure + static.
+     */
+    static boolean isCorrection(String goal) {
+        if (goal == null) return false;
+        String g = goal.toLowerCase().strip().replaceAll("[.!,]+$", "");
+        if (g.isEmpty() || g.length() > 40) return false;   // a long message is a new request, not a bare "no, wrong"
+        if (g.equals("no") || g.equals("nope") || g.equals("nah") || g.equals("wrong") || g.equals("false"))
+            return true;
+        for (String c : CORRECTION) if (g.equals(c) || g.startsWith(c + " ") || g.contains(c)) return true;
+        return false;
+    }
+
     /** True if the goal explicitly names a NON-WhatsApp channel, so Sampark stays out of its way. */
     private static boolean namesOtherPlatform(String lo){
         return lo.contains("imessage") || lo.contains("i message") || lo.contains("on messages")
@@ -631,6 +654,23 @@ public class VyomEngine {
         // messaging goal, so ordinary requests fall straight through to normal planning below.
         String messaging = handleMessaging(goal);
         if (messaging != null) { conversation.add(goal, messaging); phase("idle"); return messaging; }
+
+        // Correction (the human-in-the-loop rescue for a CONFIDENTLY-WRONG answer): no system can reliably
+        // detect its own hallucination, so the one trustworthy "that was wrong" signal is YOU saying so. When
+        // this turn is a short push-back ("that's wrong", "incorrect", "try again", "look it up") and there's a
+        // previous question to redo, re-run THAT question through the full pipeline with an explicit "verify,
+        // don't answer from memory" instruction - turning your correction into the trigger that makes Vyom work
+        // the problem with tools instead of repeating the mistake. Reentrant (synchronized is re-lockable on this
+        // thread); the rework text isn't itself a correction and isn't fast-path-able, so it can't loop or short-
+        // circuit. The wrong turn is left in context on purpose, so the redo can see what to avoid.
+        if (isCorrection(goal)) {
+            String prev = conversation.lastUserGoal();
+            if (prev != null && !prev.isBlank() && !isCorrection(prev)) {
+                status("got it — that was wrong. Let me verify this properly…");
+                return run(prev + "\n\n(My previous answer to this was wrong. Do NOT answer from memory — "
+                         + "verify with tools/web and give the corrected answer.)");
+            }
+        }
 
         // ---- normal goal: plan then run (mirrors Main.java) ----
         activeGoal = goal;   // for the self-correct recovery hook
