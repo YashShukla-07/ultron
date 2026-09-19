@@ -733,6 +733,29 @@ public class VyomEngine {
         StepBudget budget = lastFastPath ? StepBudget.unlimited() : StepBudget.forLoop(40, 600);
         RunContext ctx = new RunContext(journal.doneOutputs(), budget);
         boolean done = runAgentic(goal, plan, ctx, journal, !lastFastPath);
+
+        // Adapt on a wrong guess (the "a mis-route isn't a dead end" quality): FastRouter is a keyword router
+        // that runs BEFORE any model, so it can send a real task down a one-shot deterministic route that then
+        // produces NOTHING. Rather than dead-end on a blank quick answer, escalate ONCE into the full planner +
+        // agentic loop - now the model, not a keyword, works the problem with tools. Guarded to fire ONLY on an
+        // empty fast-path result, so a good quick answer is never second-guessed and trivial requests stay
+        // instant. Not recursive (it re-plans + re-runs inline, not via run()), so the finalization below still
+        // runs exactly once; clearing lastFastPath means the escalated real plan is learned/attributed correctly.
+        if (lastFastPath && !SpeakStream.cancelled()
+                && journal.doneOutputs().values().stream().reduce((a, b) -> b).orElse("").isBlank()) {
+            List<Step> full = planner.plan(goal);
+            if (full != null && !full.isEmpty()) {
+                status("that quick route came back empty — working it properly…");
+                lastFastPath = false;
+                plan = full;
+                journal = new Journal("run-" + System.currentTimeMillis());
+                journal.savePlan(plan);
+                budget = StepBudget.forLoop(40, 600);
+                ctx = new RunContext(journal.doneOutputs(), budget);
+                done = runAgentic(goal, plan, ctx, journal, true);
+            }
+        }
+
         boolean stopped = SpeakStream.cancelled() || "stopped".equals(engine.lastError());
 
         // cloud vs local for the HUD: fast path -> did a cloud actually answer this turn;
