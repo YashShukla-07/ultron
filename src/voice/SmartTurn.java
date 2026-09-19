@@ -24,9 +24,13 @@ public final class SmartTurn {
             "remind", "call", "send", "tell", "what's", "what", "who", "where");
     public static final int HARD_CAP_MS = 900;
     public static final int MIN_WAIT_MS = 240;
-    /** prefix-stable live windows: long enough to sound like speech, short enough for first audio. */
-    private static final int LIVE_WORDS = 12;
-    private static final int COMMA_SPLIT_WORDS = 18;
+    /** prefix-stable live windows: long enough to sound like speech, short enough for first audio.
+     *  The first window is short so the first audio lands fast; the rest are wide enough to carry
+     *  prosody. Both are fixed, so a window that has already been spoken never changes width. */
+    private static final int FIRST_WORDS = 5;
+    private static final int LIVE_WORDS = 15;
+    /** never cut a clause shorter than this at a comma - a one-word clause is a stutter, not a pause. */
+    private static final int MIN_CLAUSE_WORDS = 3;
 
     private SmartTurn() {}
 
@@ -107,31 +111,36 @@ public final class SmartTurn {
         return out;
     }
 
+    /**
+     * Cut one sentence into speakable windows.
+     *
+     * Every boundary is decided from text at or before it, so windows are append-only: a clause
+     * already handed to TTS can never be re-partitioned when more tokens arrive. (The old version
+     * switched a whole sentence to comma-splitting once it grew past a word count, which moved
+     * boundaries under text that had already been spoken - the reply then repeated a phrase.)
+     */
     private static void chunk(List<String> out, String s, boolean includeTail) {
-        ArrayList<String> bits = new ArrayList<>();
-        if (s.contains(", ") && s.split("\\s+").length > COMMA_SPLIT_WORDS) {
-            int cut = s.indexOf(", ");
-            while (cut > 0) {
-                String head = s.substring(0, cut + 1).strip();
-                if (!head.isEmpty()) bits.add(head);
-                s = s.substring(cut + 1).strip();
-                cut = s.indexOf(", ");
-                if (bits.size() > 6) break;
-            }
+        String[] words = s.split("\\s+");
+        int i = 0;
+        while (true) {
+            int window = out.isEmpty() ? FIRST_WORDS : LIVE_WORDS;
+            if (i + window > words.length) break;     // hold until a full window has arrived
+            int end = commaCut(words, i, i + window);
+            out.add(join(words, i, end));
+            i = end;
         }
-        if (!s.isEmpty()) bits.add(s);
-        for (int b = 0; b < bits.size(); b++) {
-            String bit = bits.get(b);
-            String[] words = bit.split("\\s+");
-            int i = 0;
-            while (i + LIVE_WORDS <= words.length) {
-                out.add(join(words, i, i + LIVE_WORDS));
-                i += LIVE_WORDS;
-            }
-            boolean lastBit = b == bits.size() - 1;
-            if (i < words.length && (includeTail || !lastBit || words.length - i >= LIVE_WORDS))
-                out.add(join(words, i, words.length));
-        }
+        if (i < words.length && includeTail) out.add(join(words, i, words.length));
+    }
+
+    /**
+     * End a window at the sentence's own pause when there is one inside it, so the clause break
+     * lands on a comma instead of mid-phrase. Looks only within the window, which is already
+     * fixed by the time it is emitted - so the cut never moves.
+     */
+    private static int commaCut(String[] w, int from, int to) {
+        for (int i = from + MIN_CLAUSE_WORDS - 1; i < to - 1; i++)
+            if (w[i].endsWith(",")) return i + 1;
+        return to;
     }
 
     private static String join(String[] w, int from, int to) {

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Persistent Kokoro TTS. WAV per request, or streamed PCM chunks when stream=true.
 
+"voice" takes a name ("am_echo") or a blend ("am_echo:0.6+hm_omega:0.4") - see resolve_voice.
+
 Protocol (stdin JSON lines):
   {"text","voice","speed","out"}              -> writes WAV, then OK / ERR
   {..., "stream": true}                       -> PCM <sr>\\n + uint32-le length-prefixed
@@ -36,6 +38,55 @@ sys.stdout.write("READY\n")
 sys.stdout.flush()
 
 
+_VOICE_CACHE = {}
+
+
+def resolve_voice(spec):
+    """Turn a voice field into something k.create/_create_audio accepts.
+
+    A plain name ("am_echo") passes straight through. A blend spec mixes the style
+    vectors of several voices - each Kokoro voice IS just an array, so a weighted
+    average of two is a real third voice, at no extra cost and no extra latency.
+
+        "am_echo+hm_omega"              -> half and half
+        "am_echo:0.6+hm_omega:0.4"      -> weighted
+        "af_heart:2+am_echo:1"          -> weights are normalized, so any scale works
+
+    Blends are cached: the arrays are 510x1x256 floats and the mix is pure numpy,
+    but there is no reason to redo it for every clause.
+    """
+    if not isinstance(spec, str) or "+" not in spec:
+        return spec
+    if spec in _VOICE_CACHE:
+        return _VOICE_CACHE[spec]
+    total, mixed = 0.0, None
+    for part in spec.split("+"):
+        part = part.strip()
+        if not part:
+            continue
+        name, _, w = part.partition(":")
+        try:
+            weight = float(w) if w.strip() else 1.0
+        except ValueError:
+            weight = 1.0
+        if weight <= 0:
+            continue
+        style = np.asarray(k.get_voice_style(name.strip()), dtype=np.float32)
+        mixed = style * weight if mixed is None else mixed + style * weight
+        total += weight
+    if mixed is None or total <= 0:
+        raise ValueError("empty voice blend: %r" % spec)
+    out = (mixed / total).astype(np.float32)
+    _VOICE_CACHE[spec] = out
+    return out
+
+
+def voice_style(spec):
+    """Style array for the streaming path, whether spec is a name or a blend."""
+    v = resolve_voice(spec)
+    return v if not isinstance(v, str) else k.get_voice_style(v)
+
+
 def pcm16(samples):
     return np.clip(np.asarray(samples) * 32767.0, -32768, 32767).astype(np.int16).tobytes()
 
@@ -47,7 +98,7 @@ def stream(text, voice, speed, lang):
     the reader blocks forever, so past that point we always close the framing."""
     hdr = False
     try:
-        style = k.get_voice_style(voice)
+        style = voice_style(voice)
         phonemes = k.tokenizer.phonemize(text, lang)
         batches = k._split_phonemes(phonemes)
         for ph in batches:
@@ -145,7 +196,7 @@ for line in sys.stdin:
         if r.get("stream"):
             stream(text, voice, speed, lang)
             continue
-        samples, sr = k.create(text, voice=voice, speed=speed, lang=lang)
+        samples, sr = k.create(text, voice=resolve_voice(voice), speed=speed, lang=lang)
         sf.write(r["out"], samples, sr, subtype="PCM_16")
         sys.stdout.write("OK\n")
         sys.stdout.flush()

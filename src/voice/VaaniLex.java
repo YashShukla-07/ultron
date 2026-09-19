@@ -201,4 +201,86 @@ public final class VaaniLex {
         // (room chatter is usually long), so require something aimed at us.
         return directive;
     }
+
+    /**
+     * Hindi written in the English alphabet ("haan sir, main dekh raha hoon").
+     *
+     * Vyom answers Hinglish in Latin script, so script detection alone cannot see it - and an
+     * English voice reading it phonetically is what makes Vyom sound foreign to his own reply.
+     * The Kokoro daemon transliterates Hinglish back to Devanagari and has native Hindi voices,
+     * but only when the request says lang=hi. This is how we know to say so.
+     *
+     * Matching is by marker word, not by letters: STRONG words have no English meaning and one
+     * is enough; COMMON words carry the grammar but collide with English ("main", "hai", "to"),
+     * so those need company before they count.
+     */
+    private static final Set<String> HINGLISH_STRONG = Set.of(
+            "hoon", "hun", "hain", "nahi", "nahin", "kyun", "kyon", "theek", "thik",
+            "mujhe", "tujhe", "tumhe", "bahut", "bohot", "accha", "acha", "haan",
+            "yaar", "kaise", "kaisa", "kaisi", "matlab", "samajh", "thoda", "zyada",
+            "batao", "chalo", "kuchh", "aapka", "tumhara", "hogaya", "kijiye",
+            "bilkul", "abhi", "phir", "lekin", "magar", "jaldi", "sirf", "waapas");
+    private static final Set<String> HINGLISH_COMMON = Set.of(
+            "hai", "main", "mein", "aap", "tum", "kya", "raha", "rahi", "rahe",
+            "karo", "karna", "kiya", "karta", "karte", "karti", "bhai", "sab",
+            "kuch", "yeh", "woh", "mera", "meri", "mere", "tera", "teri",
+            "hum", "humara", "hamara", "liye", "diya", "gaya", "tha", "thi",
+            "hoga", "hogi", "jab", "tab", "kab", "yahan", "wahan", "bhi", "toh");
+
+    /** true when the text reads as romanized Hindi rather than English. */
+    public static boolean isHinglish(String t) {
+        if (t == null || t.isBlank()) return false;
+        int strong = 0, common = 0;
+        for (String raw : t.toLowerCase(Locale.ROOT).split("[^a-z]+")) {
+            if (raw.isEmpty()) continue;
+            if (HINGLISH_STRONG.contains(raw)) strong++;
+            else if (HINGLISH_COMMON.contains(raw)) common++;
+        }
+        // One unmistakable word carries a short reply ("haan"); otherwise the grammar words
+        // have to agree with each other, so a stray English "main" or "to" cannot trip it.
+        return strong >= 1 || common >= 2;
+    }
+
+    /**
+     * The language a reply is written in, as a two-letter code, or null for plain English.
+     *
+     * Script is the signal. It is decided per reply, not per word, so one borrowed word cannot
+     * flip a sentence - the winning script has to carry at least a fifth of the letters.
+     * Romanized Hindi has no script of its own, so {@link #isHinglish} answers for it.
+     */
+    public static String language(String t) {
+        if (t == null || t.isBlank()) return null;
+        int deva = 0, han = 0, kana = 0, hangul = 0, arab = 0, cyr = 0, hebr = 0, thai = 0, letters = 0;
+        for (int i = 0; i < t.length(); ) {
+            int cp = t.codePointAt(i);
+            i += Character.charCount(cp);
+            if (!Character.isLetter(cp)) continue;
+            letters++;
+            Character.UnicodeScript sc;
+            try { sc = Character.UnicodeScript.of(cp); } catch (Exception e) { continue; }
+            switch (sc) {
+                case DEVANAGARI -> deva++;
+                case HAN        -> han++;
+                case HIRAGANA, KATAKANA -> kana++;
+                case HANGUL     -> hangul++;
+                case ARABIC     -> arab++;
+                case CYRILLIC   -> cyr++;
+                case HEBREW     -> hebr++;
+                case THAI       -> thai++;
+                default -> { }
+            }
+        }
+        if (letters == 0) return null;
+        int need = Math.max(1, letters / 5);
+        // Japanese first: its text mixes kana with Han, so any kana settles it.
+        if (kana   >= need) return "ja";
+        if (deva   >= need) return "hi";
+        if (hangul >= need) return "ko";
+        if (han    >= need) return "zh";
+        if (arab   >= need) return "ar";
+        if (cyr    >= need) return "ru";
+        if (hebr   >= need) return "he";
+        if (thai   >= need) return "th";
+        return isHinglish(t) ? "hi" : null;
+    }
 }
