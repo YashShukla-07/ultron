@@ -83,6 +83,14 @@ public class VisionTool implements Tool {
         // VisionTool has prepared the image; Netra decides which model(s) and directs the calls.
         Netra.Result r = netra().see(b64, dataUri, question);
         if (r != null) return ToolResult.ok("(" + r.tag() + ") " + r.answer());
+
+        // Offline fallback: no cloud vision model was reachable (no key, offline, or all rate-limited).
+        // On-device OCR still recovers any TEXT in the image, so image reading degrades instead of failing.
+        if (Ocr.available()) {
+            String text = Ocr.extract(file.toFile());
+            if (text != null && !text.isBlank())
+                return ToolResult.ok("(offline OCR — no vision model reachable; text only) " + text.strip());
+        }
         return ToolResult.fail("all vision models were unavailable (busy or rate-limited) - try again shortly");
     }
 

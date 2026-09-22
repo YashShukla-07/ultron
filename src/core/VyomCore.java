@@ -271,6 +271,7 @@ public class VyomCore {
         registry.register(new MusicTool());                   // playback control for Spotify / Apple Music
         registry.register(new TranslateTool());               // machine translation (MyMemory, no key)
         registry.register(new FinanceTool());                 // read-only stock/index quote (never trades)
+        registry.register(new OcrTool(access));               // OFFLINE text extraction from images (Apple Vision / tesseract) — also VisionTool's offline fallback
         registry.register(new InputTool());                   // computer-use: coordinate mouse/keyboard control
         registry.register(new UiTool());                      // app automation via Accessibility (click/menu/type by name)
         registry.register(new DesktopSeeTool());              // READ-ONLY: look at a Mac app via the cua driver
