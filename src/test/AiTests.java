@@ -135,6 +135,25 @@ public class AiTests {
         check("parse: resolveTool is null-safe", AiPlanner.resolveTool(null) == null);
         check("parse: resolveTool rejects the unknowable", AiPlanner.resolveTool("zzqqxx") == null);
     }
+    public static void parse_jsonToolCall() {
+        // A model that emits a tool call as literal JSON text must EXECUTE, not get echoed as the answer.
+        check("parse: JSON web.open executes",
+            TestHelpers.firstIs(AiPlanner.parse("{\"tool\":\"web.open\",\"url\":\"github.com\"}"), "web.open", "url", "github.com"));
+        check("parse: fenced JSON tool call executes",
+            TestHelpers.firstIs(AiPlanner.parse("```json\n{\"tool\":\"web.open\",\"url\":\"x.com\"}\n```"), "web.open", "url", "x.com"));
+        check("parse: JSON nested args object executes",
+            TestHelpers.firstIs(AiPlanner.parse("{\"tool\":\"youtube.play\",\"args\":{\"query\":\"arijit\"}}"), "youtube.play", "query", "arijit"));
+        // sole-arg remap: youtube.play declares only `query`, but the model sent `video_id`
+        java.util.Map<String,String> prev = AiPlanner.SINGLE_ARG;
+        try {
+            AiPlanner.SINGLE_ARG = java.util.Map.of("youtube.play", "query");
+            check("parse: JSON video_id remapped to query",
+                TestHelpers.firstIs(AiPlanner.parse("{\"tool\":\"youtube.play\",\"video_id\":\"yKbFhvKbXxw\"}"), "youtube.play", "query", "yKbFhvKbXxw"));
+        } finally { AiPlanner.SINGLE_ARG = prev; }
+        // non-tool JSON and plain prose must NOT be mistaken for a tool call
+        check("parse: non-tool JSON falls through", AiPlanner.parse("{\"name\":\"John\",\"age\":\"30\"}").isEmpty());
+        check("parse: plain prose is not a JSON tool call", AiPlanner.parse("Sure, here is your answer.").isEmpty());
+    }
     public static void parse_dedupAndNullSafe() {
         check("parse: null reply is empty (no throw)", AiPlanner.parse(null).isEmpty());
         check("parse: blank reply is empty", AiPlanner.parse("   ").isEmpty());

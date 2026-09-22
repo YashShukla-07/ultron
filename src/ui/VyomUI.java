@@ -2469,14 +2469,21 @@ public class VyomUI extends Application {
     }
 
     private void openBrowser(String url){
+        if (url == null || url.isBlank()) return;
+        // macOS `open <url>` is the ONE reliable path and never double-launches. The old code tried
+        // Desktop.browse() first, but from a JavaFX process that routinely opens a stray blank browser
+        // window AND then throws an internal AWT/Cocoa exception - so the catch ran `open` a second time,
+        // producing two windows (one empty, one working). Go straight to `open`; only fall back to
+        // Desktop.browse() if `open` itself can't be launched (never happens on macOS).
+        try {
+            new ProcessBuilder("open", url).start();
+            return;
+        } catch (Exception ignored) {}
         try {
             if (java.awt.Desktop.isDesktopSupported()
                     && java.awt.Desktop.getDesktop().isSupported(java.awt.Desktop.Action.BROWSE))
                 java.awt.Desktop.getDesktop().browse(java.net.URI.create(url));
-            else new ProcessBuilder("open", url).start();
-        } catch (Exception e) {
-            try { new ProcessBuilder("open", url).start(); } catch (Exception ignored) {}
-        }
+        } catch (Exception ignored) {}
     }
 
     /** Play a YouTube video in a WebView, framed in fxLayer like local video (same staging, fullscreen,
@@ -2860,7 +2867,15 @@ public class VyomUI extends Application {
      *  streamed as a small toast + chat line - the HUD stays responsive throughout. */
     private void revealWeb(String url){
         if (url == null || url.isBlank()) return;
-        if (!url.startsWith("http://") && !url.startsWith("https://") && !url.startsWith("file:")) url = "https://" + url;
+        if (!url.startsWith("http://") && !url.startsWith("https://") && !url.startsWith("file:")) {
+            // Bare name with no dot ("github", "youtube") -> "https://github" never resolves and the window
+            // loads blank. Give it a .com so opening a site BY NAME actually loads, matching the case where the
+            // model already supplied a full domain. localhost keeps working as-is.
+            String bare = url.strip();
+            if (!bare.contains(".") && !bare.contains("/") && !bare.contains(":") && !bare.equalsIgnoreCase("localhost"))
+                bare = bare + ".com";
+            url = "https://" + bare;
+        }
         final String target = url;
         String h; try { h = new java.net.URI(target).getHost(); } catch (Exception e) { h = target; }
         if (h == null) h = target;
