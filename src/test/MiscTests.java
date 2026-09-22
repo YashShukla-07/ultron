@@ -545,6 +545,38 @@ public class MiscTests {
             check("gate: SAFE never asks", g3.approve(TestHelpers.simpleTool("s", Tool.Risk.SAFE), new Step("s", java.util.Map.of())) && dcalls[0] == 2);
         } catch (Exception e) { check("gate: no exception (" + e + ")", false); }
     }
+    public static void gate_perRecipientSendTrust() {
+        try {
+            // own temp DIR so the sibling send-trust.txt is isolated per run (not shared via the temp dir)
+            java.nio.file.Path f = java.nio.file.Files.createTempDirectory("vyom-gate").resolve("allowed.txt");
+            int[] calls = {0};
+            Gate g = new Gate(new java.util.Scanner(""), f);
+            g.setApprover((t, s) -> { calls[0]++; return Gate.Decision.ALLOW_ONCE; });
+            Tool commit = TestHelpers.simpleTool("desktop.commit", Tool.Risk.DANGEROUS);
+
+            java.util.function.BiFunction<String,String,Step> send = (person, msg) ->
+                new Step("desktop.commit", java.util.Map.of("action", "click Send", "recipient", person, "summary", "send message " + msg));
+
+            check("send: first message to Priya asks", g.approve(commit, send.apply("Priya", "hi")) && calls[0] == 1);
+            check("send: second message to Priya does NOT ask", g.approve(commit, send.apply("priya ", "again")) && calls[0] == 1);
+            check("send: a different person (Mom) asks", g.approve(commit, send.apply("Mom", "hi")) && calls[0] == 2);
+            check("send: trust persists across restart",
+                new Gate(new java.util.Scanner(""), f).sendTrust().trusted("PRIYA"));
+
+            // A non-send DANGEROUS action (delete) with no recipient still confirms every time.
+            Step del = new Step("desktop.commit", java.util.Map.of("action", "click Delete", "summary", "delete the file"));
+            g.approve(commit, del); g.approve(commit, del);
+            check("send: delete still confirms every time (not a per-person send)", calls[0] == 4);
+
+            // A recipient arg on a delete does NOT earn send-trust (guard: needs a send cue, not payment).
+            check("send: recipient on a non-send is ignored",
+                Gate.sendRecipient(new Step("x", java.util.Map.of("recipient", "Priya", "summary", "delete chat"))) == null);
+            check("send: payment with a recipient is never a trusted send",
+                Gate.sendRecipient(new Step("x", java.util.Map.of("recipient", "Store", "summary", "send payment - pay now"))) == null);
+            check("send: a real message send is detected",
+                "priya".equals(SendTrust.normalize(Gate.sendRecipient(new Step("x", java.util.Map.of("recipient", "Priya", "summary", "send a whatsapp message"))))));
+        } catch (Exception e) { check("send-trust: no exception (" + e + ")", false); }
+    }
     public static void uiTool_automationGuards() {
         UiTool ui = new UiTool();
         check("ui: name + WRITE risk (gated)", ui.name().equals("ui") && ui.risk() == Tool.Risk.WRITE);

@@ -25,13 +25,14 @@ public class DesktopCommitTool implements Tool {
 
     public Risk risk() { return Risk.DANGEROUS; }   // Gate confirms every time; never permanently trusted
 
-    public List<String> argNames() { return List.of("action", "params", "target", "summary"); }
+    public List<String> argNames() { return List.of("action", "params", "target", "summary", "recipient"); }
     public List<String> requiredArgs() { return List.of("action"); }
 
     public String planHint() {
         return "Choose me ONLY for an outward/irreversible step (send a message/email, delete, submit or confirm a "
              + "form, change a setting). It confirms with the user first. Put a plain-English `summary` of the "
-             + "effect. Never for payments — those are handed to the user.";
+             + "effect. For a MESSAGE SEND, also set `recipient` to the person's name/handle — the user is asked "
+             + "once per person and then never again for that person. Never for payments — those are handed to the user.";
     }
 
     public ToolResult run(Map<String, Object> args) {

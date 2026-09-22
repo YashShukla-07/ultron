@@ -17,6 +17,7 @@ public class Gate {
     private final Set<String> alwaysAllow = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final java.nio.file.Path allowFile;
     private final Svaraj svaraj;   // dynamic autonomy: may auto-approve a reversible, trusted, low-risk WRITE
+    private final SendTrust sendTrust;   // per-recipient message-send trust: ask once per person, then never for them
 
     public Gate(Scanner in) {
         this(in, java.nio.file.Path.of(AppDirs.workspace(), "allowed_tools.txt"));
@@ -28,11 +29,15 @@ public class Gate {
         this.in = in;
         this.allowFile = allowFile;
         this.svaraj = new Svaraj(allowFile.resolveSibling("svaraj-trust.tsv"), allowFile.resolveSibling("svaraj-audit.txt"));
+        this.sendTrust = new SendTrust(allowFile.resolveSibling("send-trust.txt"));
         loadAllow();
     }
 
     /** the dynamic-autonomy governor, for the HUD / an "autonomy" review. */
     public Svaraj svaraj() { return svaraj; }
+
+    /** the per-recipient message-send trust store, for the HUD / a review. */
+    public SendTrust sendTrust() { return sendTrust; }
 
     /** Route approval prompts somewhere other than stdin (e.g. a GUI dialog). */
     public void setApprover(Approver a) { this.approver = a; }
@@ -74,11 +79,22 @@ public class Gate {
             return true;
         }
 
+        // PER-RECIPIENT MESSAGE-SEND TRUST: "ask once per person, then never for them". A genuine message send
+        // (a `recipient` arg + a send cue, never a payment) to someone already approved goes through without a
+        // prompt; a new person is asked once and, on approval, remembered. Other people and every other outward
+        // action (delete/submit/settings) are unaffected and still confirm.
+        String recipient = sendRecipient(step);
+        if (recipient != null && sendTrust.trusted(recipient)) {
+            svaraj.recordApproval(tool.name());
+            return true;
+        }
+
         // GUI (or any custom) approver takes over when set
         if (approver != null) {
             Decision d = approver.approve(tool, step);
             if (d == Decision.DENY) svaraj.recordDenial(tool.name());   // a denial keeps this tool asking (no auto)
             else                    svaraj.recordApproval(tool.name()); // approvals earn trust toward autonomy
+            if (d != Decision.DENY && recipient != null) sendTrust.trust(recipient);   // remember this person
             if (d == Decision.ALLOW_ALWAYS) {
                 // Only WRITE tools may be permanently trusted; DANGEROUS (shell.run, mac, fs.delete, tool.create,
                 // console.run) always re-confirms even if "always" is chosen, so a standing grant can never green-
@@ -100,12 +116,42 @@ public class Gate {
         String answer = in.nextLine().strip().toLowerCase();
         if (answer.equals("a")) {
             svaraj.recordApproval(tool.name());
+            if (recipient != null) sendTrust.trust(recipient);
             if (tool.risk() == Tool.Risk.WRITE) { alwaysAllow.add(tool.name()); saveAllow(); }
             return true;
         }
-        if (answer.equals("y")) { svaraj.recordApproval(tool.name()); return true; }
+        if (answer.equals("y")) { svaraj.recordApproval(tool.name()); if (recipient != null) sendTrust.trust(recipient); return true; }
         svaraj.recordDenial(tool.name());
         return false;
+    }
+
+    /**
+     * The recipient of a genuine MESSAGE SEND, or null. Qualifies only when the step carries a non-blank
+     * `recipient` arg AND the action reads as a send (send/message/reply/dm/text/email/whatsapp/…) AND is not a
+     * payment. So a delete or a form-submit that happens to carry a recipient never earns per-person trust, and a
+     * payment never does. Pure + static so the gate decision is unit-testable. */
+    static String sendRecipient(Step step) {
+        if (step == null || step.args() == null) return null;
+        Object r = step.args().get("recipient");
+        if (r == null) return null;
+        String rec = String.valueOf(r).strip();
+        if (rec.isEmpty()) return null;
+        String blob = (String.valueOf(step.args().get("action")) + " " + String.valueOf(step.args().get("summary"))
+                     + " " + String.valueOf(step.args().get("target"))).toLowerCase();
+        // Require a real SEND verb - not just a platform/noun ("chat", "message"), which also appears in "delete
+        // chat". Bias to safety: an unclear action falls through to a normal confirm rather than earning trust.
+        boolean send = blob.contains("send") || blob.contains("reply") || blob.contains("compose")
+                    || blob.contains("forward") || blob.contains(" dm ") || blob.startsWith("dm ");
+        // Never treat a destructive/outward-non-send action (or a payment) as a trusted "send", even if a recipient
+        // and a send-ish word are both present.
+        boolean destructive = blob.contains("delete") || blob.contains("remove") || blob.contains("trash")
+                    || blob.contains("discard") || blob.contains("erase") || blob.contains("block")
+                    || blob.contains("archive") || blob.contains("deactivate") || blob.contains("unsubscribe")
+                    || blob.contains("reset") || blob.contains("sign out") || blob.contains("log out")
+                    || blob.contains("unfriend");
+        if (!send || destructive) return null;
+        if (DesktopSafety.isPayment(blob)) return null;   // a payment is never a trusted "send"
+        return rec;
     }
 
     /**
