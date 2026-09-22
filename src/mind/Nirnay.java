@@ -61,7 +61,12 @@ public final class Nirnay {
         try {
             String reply;
             if (router.online() && router.cloudEnabled() && !router.clouds().isEmpty())
-                reply = router.askClouds(prompt(goal), FAST_ORDER);
+                // RACE the fast tier (parallel, fastest valid reply wins) rather than trying groq→mistral→gemini
+                // one-by-one: this check sits IN FRONT of the answer, so its latency is added straight to
+                // time-to-first-token for every substantial question. Racing returns at the speed of the fastest
+                // of the three tiny classifiers instead of the head-of-line one. The verdict semantics are
+                // unchanged - it is still one classification line, still parsed as an UPGRADE-ONLY read, still cached.
+                reply = router.askCloudsRace(prompt(goal), FAST_ORDER);
             else if (router.localEnabled())
                 reply = router.askModel(FAST_LOCAL, prompt(goal));
             else

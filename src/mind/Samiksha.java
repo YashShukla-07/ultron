@@ -32,7 +32,7 @@ public class Samiksha {
     private static final java.util.List<String> JUDGE_ORDER =
         java.util.List.of("or-qwen", "gemini-3.1-pro", "magistral", "groq", "mistral-medium");
     /** a strong LOCAL model to judge with offline - a different reasoner than the fast tier that answered. */
-    private static final String JUDGE_LOCAL = "qwen2.5:14b";
+    private static final String JUDGE_LOCAL = "vyom-think:30b";
 
     private final AiRouter router;
 
@@ -50,7 +50,11 @@ public class Samiksha {
         try {
             String second;
             if (router.online() && router.cloudEnabled() && !router.clouds().isEmpty())
-                second = router.askClouds(prompt, JUDGE_ORDER);
+                // RACE the judge families (parallel) instead of asking them one-by-one. This check runs AFTER the
+                // answer already streamed, so a slow head-of-line judge is pure tail latency the user waits through
+                // before the turn finishes. Any of JUDGE_ORDER's top families is a valid different-family cross-check,
+                // so racing preserves the feature (an independent second opinion) and only cuts the wait.
+                second = router.askCloudsRace(prompt, JUDGE_ORDER);
             else if (router.localEnabled())
                 second = router.askModel(JUDGE_LOCAL, prompt);   // offline cross-check by a second local model
             else
@@ -76,7 +80,7 @@ public class Samiksha {
         try {
             String second;
             if (router.online() && router.cloudEnabled() && !router.clouds().isEmpty())
-                second = router.askClouds(prompt, JUDGE_ORDER);
+                second = router.askCloudsRace(prompt, JUDGE_ORDER);   // race the judges (parallel) - see verify()
             else if (router.localEnabled())
                 second = router.askModel(JUDGE_LOCAL, prompt);
             else
