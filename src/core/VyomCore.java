@@ -34,6 +34,20 @@ public class VyomCore {
     public final FileAccess access;   // file sandbox; UI grants it any file the user explicitly attaches
 
     /**
+     * Outbound messaging (the Sampark "send/reply" pre-plan path + the whatsapp/imessage/telegram/email.send
+     * tools) is PAUSED by default. Having a dedicated send path AND a general planner was confusing routing, and
+     * outbound messaging is moving onto the cua desktop-automation subsystem (drive the real app). Nothing is
+     * deleted - flip it back on any time with VYOM_MESSAGING=1 (or true/on/yes). While paused, the send tools are
+     * not registered and the Sampark interception is skipped, so "send X" just plans normally. Inbound (Doot
+     * listener) is untouched - it only notifies and never confused routing.
+     */
+    public static boolean messagingEnabled() {
+        String v = Env.get("VYOM_MESSAGING");
+        return v != null && (v.equals("1") || v.equalsIgnoreCase("true")
+                          || v.equalsIgnoreCase("on") || v.equalsIgnoreCase("yes"));
+    }
+
+    /**
      * @param in           shared Scanner used by the approval Gate
      * @param pluginNotice called once per loaded plugin; callers route it to
      *                     stdout (terminal) or the HUD (GUI) as they see fit
@@ -237,7 +251,7 @@ public class VyomCore {
         registry.register(new CalendarTool());                // Calendar.app events
         registry.register(new RemindersTool());               // Apple Reminders (syncs to iPhone)
         registry.register(new ScreenshotTool(access));        // capture the screen to a PNG file
-        registry.register(new EmailTool());                   // send mail via Mail.app
+        if (messagingEnabled()) registry.register(new EmailTool());   // send mail via Mail.app (PAUSED unless VYOM_MESSAGING set)
         scheduler = new Scheduler();                          // user-defined cron (persists + ticks)
         registry.register(new ScheduleTool(scheduler));
         timeline.start();                                     // local life-timeline (opt-in; constructed above, samples only when on)
@@ -246,9 +260,11 @@ public class VyomCore {
         registry.register(new MacTool());                     // defaults / keychain / automator / applescript
         registry.register(new InputTool());                   // computer-use: coordinate mouse/keyboard control
         registry.register(new UiTool());                      // app automation via Accessibility (click/menu/type by name)
-        registry.register(new WhatsAppTool());                // reliable WhatsApp send via its own deep link + Contacts
-        registry.register(new MessagesTool());                // fully-headless iMessage send via Messages.app AppleScript
-        registry.register(new TelegramTool());                // fully-automated send (paired with the Doot receive agent)
+        if (messagingEnabled()) {                             // outbound messaging tools - PAUSED unless VYOM_MESSAGING set (moving to cua)
+            registry.register(new WhatsAppTool());            // reliable WhatsApp send via its own deep link + Contacts
+            registry.register(new MessagesTool());            // fully-headless iMessage send via Messages.app AppleScript
+            registry.register(new TelegramTool());            // fully-automated send (paired with the Doot receive agent)
+        }
         registry.register(new PeopleTool());                  // relationship keeper: birthdays + contact details
         registry.register(new TlsTool());                     // TLS cert + VPN inspection
         registry.register(new WebSocketTool());               // persistent WebSocket client

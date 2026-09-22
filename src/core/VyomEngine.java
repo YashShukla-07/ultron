@@ -679,8 +679,13 @@ public class VyomEngine {
         // Sampark (conversational messaging): "send paaa hello" -> WhatsApp by default, disambiguate duplicates
         // with a numbered pick, "reply …" continues the last thread. Returns null for anything that isn't a
         // messaging goal, so ordinary requests fall straight through to normal planning below.
-        String messaging = handleMessaging(goal);
-        if (messaging != null) { conversation.add(goal, messaging); phase("idle"); return messaging; }
+        // PAUSED by default (VYOM_MESSAGING to re-enable): the Sampark send/reply interception was confusing
+        // routing, and outbound messaging is moving to the cua desktop-automation subsystem. While off, "send X"
+        // is not hijacked here - it just falls through to normal planning.
+        if (VyomCore.messagingEnabled()) {
+            String messaging = handleMessaging(goal);
+            if (messaging != null) { conversation.add(goal, messaging); phase("idle"); return messaging; }
+        }
 
         // Correction (the human-in-the-loop rescue for a CONFIDENTLY-WRONG answer): no system can reliably
         // detect its own hallucination, so the one trustworthy "that was wrong" signal is YOU saying so. When
