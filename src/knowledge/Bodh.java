@@ -199,7 +199,7 @@ public class Bodh {
     /** a smaller/faster local model drafts; the first reachable one wins. */
     private static final List<String> LOCAL_PROPOSERS = List.of("qwen2.5:7b", "vyom-fast-trained:3b", "vyom-code:7b");
     /** a DIFFERENT, stronger local model reviews + finalises - the cross-check that makes it a debate, not one voice. */
-    private static final String LOCAL_CHAIR = "qwen2.5:14b";
+    private static final String LOCAL_CHAIR = "vyom-think:30b";
 
     /**
      * LOCAL BODH - the offline debate. When the cloud can't run (offline, LOCAL pin, or every cloud failed), Vyom

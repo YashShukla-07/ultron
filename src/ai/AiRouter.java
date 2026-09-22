@@ -343,7 +343,7 @@ public class AiRouter {
             com.google.gson.JsonObject body = new com.google.gson.JsonObject();
             body.addProperty("model", model);
             body.addProperty("stream", false);
-            body.addProperty("keep_alive", "5m");
+            body.addProperty("keep_alive", FastRouter.keepAlive(model, online() && cloudEnabled()));
             com.google.gson.JsonObject opts = new com.google.gson.JsonObject();
             opts.addProperty("temperature", 0);
             int ctx = 8192; String envCtx = Env.get("VYOM_OLLAMA_CTX"); if (envCtx != null && !envCtx.isBlank()) try { ctx = Integer.parseInt(envCtx.trim()); } catch (Exception ignored) {} opts.addProperty("num_ctx", ctx);
@@ -358,10 +358,21 @@ public class AiRouter {
                     .build();
             HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
             if (res.statusCode() != 200) return "";
-            return com.google.gson.JsonParser.parseString(res.body()).getAsJsonObject().get("response").getAsString();
+            return stripThink(com.google.gson.JsonParser.parseString(res.body()).getAsJsonObject().get("response").getAsString());
         } catch (Exception e) {
             return "";
         }
+    }
+
+    /** Strip a local model's {@code <think>…</think>} reasoning block (Qwen3-class models like
+     *  vyom-think:30b emit one even under /no_think). Keeps plans and judged answers clean. */
+    static String stripThink(String s) {
+        if (s == null) return "";
+        int open = s.indexOf("<think>");
+        if (open < 0) return s;
+        int close = s.indexOf("</think>", open);
+        if (close < 0) return s;
+        return (s.substring(0, open) + s.substring(close + 8)).stripLeading();
     }
 
     /**
@@ -375,7 +386,7 @@ public class AiRouter {
             com.google.gson.JsonObject body = new com.google.gson.JsonObject();
             body.addProperty("model", model);
             body.addProperty("stream", true);
-            body.addProperty("keep_alive", "5m");
+            body.addProperty("keep_alive", FastRouter.keepAlive(model, online() && cloudEnabled()));
             com.google.gson.JsonObject opts = new com.google.gson.JsonObject();
             opts.addProperty("temperature", 0);
             int ctx = 8192; String envCtx = Env.get("VYOM_OLLAMA_CTX"); if (envCtx != null && !envCtx.isBlank()) try { ctx = Integer.parseInt(envCtx.trim()); } catch (Exception ignored) {} opts.addProperty("num_ctx", ctx);
@@ -403,13 +414,13 @@ public class AiRouter {
                         String token = json.get("response").getAsString();
                         if (!token.isEmpty()) {
                             full.append(token);
-                            try { onToken.accept(full.toString()); } catch (Exception ignored) {}
+                            try { onToken.accept(stripThink(full.toString())); } catch (Exception ignored) {}
                         }
                     }
                     if (json.has("done") && json.get("done").getAsBoolean()) break;
                 }
             }
-            return full.toString();
+            return stripThink(full.toString());
         } catch (Exception e) {
             return callOllama(model, prompt);
         }

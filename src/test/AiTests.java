@@ -549,13 +549,34 @@ public class AiTests {
     }
     public static void offlineOnly_14bNeverOnline() {
         // Both the raw base and the dedicated planner are offline-only.
-        check("offline: qwen2.5:14b is offline-only",   FastRouter.isOfflineOnly("qwen2.5:14b"));
-        check("offline: vyom-think:14b is offline-only", FastRouter.isOfflineOnly("vyom-think:14b"));
+        check("offline: qwen2.5:14b is offline-only",    FastRouter.isOfflineOnly("qwen2.5:14b"));
+        check("offline: vyom-think:30b is offline-only", FastRouter.isOfflineOnly("vyom-think:30b"));
         // The other tiers are NOT offline-only (they may run online as fast fallbacks).
         check("offline: 7b is not offline-only",  !FastRouter.isOfflineOnly("qwen2.5:7b"));
         check("offline: 3b is not offline-only",  !FastRouter.isOfflineOnly("qwen2.5:3b"));
         check("offline: vyom-fast:3b not offline-only", !FastRouter.isOfflineOnly("vyom-fast:3b"));
         check("offline: null is not offline-only", !FastRouter.isOfflineOnly(null));
+
+        // keep_alive (RAM efficiency): heavy models unload promptly, light models stay warm. Defaults hold
+        // unless the env overrides them - so in a clean test env we get the built-in windows.
+        boolean envHeavy = System.getenv("VYOM_OLLAMA_KEEPALIVE_HEAVY") != null;
+        boolean envLight = System.getenv("VYOM_OLLAMA_KEEPALIVE") != null;
+        if (!envHeavy) {
+            check("keepAlive: 30b heavy tier unloads fast (30s)", FastRouter.keepAlive("vyom-think:30b").equals("30s"));
+            check("keepAlive: 14b heavy tier unloads fast (30s)", FastRouter.keepAlive("qwen2.5:14b").equals("30s"));
+        }
+        if (!envLight) {
+            check("keepAlive: 7b stays warm offline (5m)",  FastRouter.keepAlive("qwen2.5:7b").equals("5m"));
+            check("keepAlive: 3b stays warm offline (5m)",  FastRouter.keepAlive("vyom-fast:3b").equals("5m"));
+        }
+        // Online-aware: when the cloud is the primary brain, a local model is only a fallback and unloads fast -
+        // even the light 7B - so a transient cloud hiccup can't pin GB in RAM for five minutes.
+        if (!envHeavy) {
+            check("keepAlive: 7b unloads fast when cloud is primary (30s)", FastRouter.keepAlive("qwen2.5:7b", true).equals("30s"));
+            check("keepAlive: 3b unloads fast when cloud is primary (30s)", FastRouter.keepAlive("vyom-fast:3b", true).equals("30s"));
+        }
+        if (!envLight)
+            check("keepAlive: 7b warm when local is primary (5m)", FastRouter.keepAlive("qwen2.5:7b", false).equals("5m"));
     }
     public static void validator_rejectsBadSteps() {
         Registry r = new Registry();

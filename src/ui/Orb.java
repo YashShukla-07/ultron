@@ -74,6 +74,19 @@ public class Orb extends Canvas {
     private double collapse=0.0, collapseFrom=0.0, collapseDur=0.6;
     private long collapseStart=0;
 
+    // OFFLINE FOCUS MODE (GPU saver): online -> the reactor spins (the cloud is thinking, the GPU is free);
+    // offline / Brain=LOCAL -> the local model needs the GPU, so the core spins DOWN to a still, focused ember
+    // and we STOP redrawing entirely. `spin` is the global motion multiplier: every per-frame time advance
+    // (rotY, t, bolts, runner) is scaled by it, so spin->0 halts all motion into one held frame we can freeze on.
+    // The creative read: with the cloud gone, Vyom pulls its power inward and holds still to pour it into thought.
+    private volatile boolean online=true;
+    private double motion=1.0, motionFrom=1.0, motionTarget=1.0, motionDur=1.6;   // 1 = full spin, 0 = still
+    private long motionStart=0;
+    private boolean dirty=true;   // force one draw after the spin settles, so the still frame renders before we freeze
+    // reconnect surge: spikes to 1 when we come back ONLINE and decays over ~0.9s, flaring the core bright-white
+    // as the reactor bursts back to life. Offline is a calm power-DOWN; online is this power-UP flare.
+    private double surge=0.0;
+
     // The two glows are now a FIXED size (no breathing), so each is rendered ONCE to an image and blitted every
     // frame - a cheap texture copy instead of a huge per-pixel radial-gradient fill. Built lazily once R is known.
     private javafx.scene.image.Image skGlowImg, bloomImg;
@@ -105,6 +118,21 @@ public class Orb extends Canvas {
         collapseStart  = System.nanoTime();
     }
 
+    /** OFFLINE FOCUS MODE. online=true -> the core spins (cloud brain, GPU free). online=false -> the local
+     *  model owns the GPU, so the reactor spins DOWN over ~1.6s to a still, focused ember and the render loop
+     *  freezes (stops redrawing) until it wakes for voice, a state change, or coming back online. Going back
+     *  online spins it up faster (~1.1s) so it feels like it snaps back to life. Idempotent. */
+    public void setOnline(boolean o){
+        if (o == online) return;
+        online = o;
+        motionFrom  = motion;
+        motionTarget = o ? 1.0 : 0.0;
+        motionDur   = o ? 1.1 : 1.6;
+        motionStart = System.nanoTime();
+        if (o) surge = 1.0;   // coming back online -> flare the core bright as it powers up (offline stays calm)
+        dirty = true;         // ensure the transition (and its final still frame) actually draws
+    }
+
     /** the main orb: full detail, untinted. Shell trimmed 3000 -> 1000 particles (cuts CPU; GPU is compositor-bound,
      *  not particle-bound), with the draw's rim emphasis raised so 1000 read as dense at the visible edge. */
     // ---- JARVIS build: extra layers (code-text sprites, orbiting debris, dust). Cage + shell reuse the existing
@@ -133,11 +161,14 @@ public class Orb extends Canvas {
         double cS=Math.cos(spin),sS=Math.sin(spin),cT=Math.cos(0.42),sT=Math.sin(0.42); double[] prev=null;
         for(int i=0;i<=140;i++){ double th=i/140.0*6.283; double x=Math.cos(th),z=Math.sin(th)*squash,y=Math.sin(th)*(1-squash)*0.35;
             double xr=x*cS-z*sS,zr=x*sS+z*cS; double y2=y*cT-zr*sT,z2=y*sT+zr*cT; double px=cx+xr*rad,py=cy+y2*rad; jRunX[i]=px; jRunY[i]=py;
-            double[] p={px,py,z2}; if(prev!=null){ double d=(p[2]+prev[2])/2, al=0.10+0.36*(d+1)/2;
+            double[] p={px,py,z2}; if(prev!=null){ double d=(p[2]+prev[2])/2, al=clA((0.10+0.36*(d+1)/2)*(1+(1-motion)*0.35));   // ring line brightens a touch in deep focus
                 g.setStroke(Color.color(1,0.80,0.47,al*0.3)); g.setLineWidth(3.0); g.strokeLine(prev[0],prev[1],p[0],p[1]);
                 g.setStroke(Color.color(1,0.80,0.47,al)); g.setLineWidth(d>0?1.5:0.7); g.strokeLine(prev[0],prev[1],p[0],p[1]); } prev=p; }
-        int idx=(int)(((runner%140)+140)%140);
-        for(int k=-6;k<=6;k++){ int j=((idx+k)%140+140)%140; double a=1-Math.abs(k)/7.0; g.setFill(Color.color(1,0.96,0.84,a)); double s=1.6*a+0.6; g.fillOval(jRunX[j]-s,jRunY[j]-s,s*2,s*2); }
+        // the bright runner dots read as flowing energy - fade them out with `motion` so offline the ring goes calm/normal
+        if (motion > 0.02){
+            int idx=(int)(((runner%140)+140)%140);
+            for(int k=-6;k<=6;k++){ int j=((idx+k)%140+140)%140; double a=(1-Math.abs(k)/7.0)*motion; g.setFill(Color.color(1,0.96,0.84,a)); double s=1.6*a+0.6; g.fillOval(jRunX[j]-s,jRunY[j]-s,s*2,s*2); }
+        }
     }
     private static double clA(double x){ return x<0?0:(x>1?1:x); }
 
@@ -211,13 +242,18 @@ public class Orb extends Canvas {
         new AnimationTimer(){ long last=0, lastUpdate=0, lastRender=0;
             @Override public void handle(long now){
                 if (VyomUI.RENDER_PAUSED) { last=0; lastUpdate=0; return; }   // window not visible -> nothing
+                // OFFLINE FREEZE: once offline and the spin-down has fully settled (no voice, no tween in flight),
+                // hold the still frame - skip update+draw so every GPU cycle goes to the local model instead.
+                boolean tweening = Math.abs(motion - motionTarget) > 0.003 || Math.abs(collapse - collapseTarget) > 0.003;
+                boolean live = voiceActive || tweening || dirty;
+                if (!online && !live) { last=0; lastUpdate=0; return; }
                 if (now - lastUpdate >= UPDATE_NS){
                     lastUpdate = now;
                     if (last==0) last=now;
                     double dt=Math.min(0.05,(now-last)/1e9); last=now;
                     update(dt);
                 }
-                if (now - lastRender >= DRAW_NS){ lastRender = now; draw(); }
+                if (now - lastRender >= DRAW_NS){ lastRender = now; draw(); dirty=false; }
             }}.start();
     }
 
@@ -230,9 +266,20 @@ public class Orb extends Canvas {
             collapse = collapseFrom + (collapseTarget - collapseFrom) * e;
             if (p >= 1) collapse = collapseTarget;
         }
-        t += 0.010;
+        // OFFLINE FOCUS tween: ease `motion` 1<->0. Every per-frame advance below is scaled by it, so at 0 the
+        // whole orb halts into one still frame the render loop then freezes on (the GPU goes to the local model).
+        if (motion != motionTarget){
+            double el = (System.nanoTime() - motionStart) / 1e9;
+            double p  = motionDur <= 0 ? 1 : Math.min(1, el / motionDur);
+            double e  = p * p * (3 - 2 * p);   // smoothstep
+            motion = motionFrom + (motionTarget - motionFrom) * e;
+            if (p >= 1) { motion = motionTarget; dirty = true; }   // settled -> render the final still frame, then freeze
+        }
+        t += 0.010 * motion;             // freeze the global clock (runners, scatter, gyro spins) as motion -> 0
         behavior.step();                 // advance the status controller
         heat = behavior.getHeat();       // mirror values for rendering
+        if (!online) heat = Math.max(heat, 0.42 * (1 - motion));   // hold a brighter, concentrated "focused ember" when stilled (not a dead core)
+        if (surge > 0){ surge = Math.max(0, surge - dt / 0.9); heat = Math.max(heat, surge * 0.9); }   // reconnect flare -> bright white, fading
         absorb = behavior.getAbsorb();
         // SIRI-LIKE voice reaction: while listening, orb brightens/pulses with the mic level
         if (voiceActive){
@@ -241,7 +288,7 @@ public class Orb extends Canvas {
         } else {
             vLevelSmooth += (0 - vLevelSmooth)*0.1;
         }
-        rotY += 0.0011 + heat*0.0022;   // slower, calmer drift (was 0.0025 + heat*0.004)
+        rotY += (0.0011 + heat*0.0022) * motion;   // slower, calmer drift; * motion so it decelerates to a stop offline
     }
 
     // ---- color helpers ----
@@ -275,14 +322,16 @@ public class Orb extends Canvas {
         R *= (1 - collapse * 0.9);   // shrink toward the star as it collapses; big-bang back on expand
 
         double T = t * 100;                                   // frame-equivalent clock for spins/runners
-        double hb = 1 + heat * 0.6 + vLevelSmooth * 0.5;      // "hot" boost: brighter when thinking/speaking/voice
+        double focus = 1 - motion;                            // 0 = online, 1 = fully stilled (offline deep focus)
+        double orbit = 0.12 + 0.88 * motion;                  // orbiting dust/debris/text get pulled INTO the core as motion -> 0
+        double hb = 1 + heat * 0.6 + vLevelSmooth * 0.5 + focus * 0.35;   // + deep-focus brightness lift when stilled
 
         // outer glow
         g.setFill(new javafx.scene.paint.RadialGradient(0,0,cx,cy,R*2.2,false,javafx.scene.paint.CycleMethod.NO_CYCLE,
             new javafx.scene.paint.Stop(0,Color.color(1,0.55,0.16,clA(0.20*hb))), new javafx.scene.paint.Stop(0.5,Color.color(1,0.43,0.12,0.06)), new javafx.scene.paint.Stop(1,Color.color(1,0.43,0.12,0))));
         g.fillOval(cx-R*2.2,cy-R*2.2,R*4.4,R*4.4);
         // dust
-        for(double[] d:jDust){ double[] p=jProj(d[0],d[1],d[2],R,cx,cy,rotY); g.setFill(Color.color(1,0.59,0.20,clA(0.09+0.16*(p[2]+1)/2))); g.fillRect(p[0],p[1],1,1); }
+        for(double[] d:jDust){ double[] p=jProj(d[0]*orbit,d[1]*orbit,d[2]*orbit,R,cx,cy,rotY); g.setFill(Color.color(1,0.59,0.20,clA((0.09+0.16*(p[2]+1)/2)*(0.5+0.5*motion)))); g.fillRect(p[0],p[1],1,1); }
         // gyro ring (back)
         gyroJ(cx,cy,R*1.42, 1.05+T*0.003, 0.5, T*0.7);
         // woven spiral cage (rotates with the orb)
@@ -296,11 +345,11 @@ public class Orb extends Canvas {
             for(int jj=0;jj<=36;jj++){ double a=sl+jj/36.0*arc; double[] p=jProj(rr*Math.cos(a),y,rr*Math.sin(a),R,cx,cy,rotY);
                 if(pv!=null){ double d=(p[2]+pv[2])/2; g.setStroke(Color.color(1,0.69,0.29,clA(0.12+0.32*(d+1)/2))); g.setLineWidth(d>0?1.0:0.5); g.strokeLine(pv[0],pv[1],p[0],p[1]); } pv=p; } }
         // orbiting debris
-        for(double[] d:jDebris){ double a=T*0.009*d[1]+d[3]; double[] p=jProj(Math.cos(a)*Math.cos(d[2])*d[0],Math.sin(d[2])*Math.sin(a*0.8)*d[0],Math.sin(a)*d[0],R,cx,cy,rotY);
+        for(double[] d:jDebris){ double a=T*0.009*d[1]+d[3]; double rd=d[0]*orbit; double[] p=jProj(Math.cos(a)*Math.cos(d[2])*rd,Math.sin(d[2])*Math.sin(a*0.8)*rd,Math.sin(a)*rd,R,cx,cy,rotY);
             g.setFill(d[4]>0?Color.color(1,0.75,0.35,0.8):Color.color(0.9,0.47,0.16,0.6)); double s=d[4]>0?2.2:1.5; g.fillRect(p[0]-s/2,p[1]-s/2,s,s); }
         // drifting code-text
         g.setFont(javafx.scene.text.Font.font("Menlo",9)); g.setTextAlign(javafx.scene.text.TextAlignment.CENTER);
-        for(double[] tx:jTexts){ double th=tx[1]+T*tx[5]*tx[6]; double[] p=jProj(Math.sin(tx[0])*Math.cos(th)*tx[2],Math.cos(tx[0])*tx[2],Math.sin(tx[0])*Math.sin(th)*tx[2],R,cx,cy,rotY);
+        for(double[] tx:jTexts){ double th=tx[1]+T*tx[5]*tx[6]; double tr=tx[2]*orbit; double[] p=jProj(Math.sin(tx[0])*Math.cos(th)*tr,Math.cos(tx[0])*tr,Math.sin(tx[0])*Math.sin(th)*tr,R,cx,cy,rotY);
             g.setFill(Color.color(1,0.59,0.18,clA(tx[3]*0.9*Math.pow((p[2]+1)/2, 1.7)))); g.fillText(JCODE[(int)tx[4]],p[0],p[1]); }
         // fire-particle shell (dotted globe) - held STATIC (fixed rotation) while everything else spins
         for(int i=0;i<N;i++){ double[] p=jProj(ux[i]*0.5,uy[i]*0.5,uz[i]*0.5,R,cx,cy,0.2); double d=p[2],rim=1-Math.abs(d); boolean front=d>0;
@@ -452,7 +501,7 @@ public class Orb extends Canvas {
         final double INNER=0.33;
         for (int bi=0; bi<bolts.size(); bi++){
             Bolt b=bolts.get(bi);
-            b.life+=0.016;
+            b.life+=0.016*motion;   // lightning stops arcing as the reactor stills (motion -> 0)
             if (b.life>b.maxLife){ bolts.set(bi,newBolt()); continue; }
             double prog=b.life/b.maxLife;
             double env=Math.pow(1-prog,1.6)*(0.7+0.3*Math.sin(prog*40));

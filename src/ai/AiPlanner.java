@@ -97,10 +97,10 @@ public class AiPlanner {
             order.add("__CLOUDS__");
             order.add("qwen2.5:7b");   // local fallback if every cloud fails (the 3B base is gone)
         } else if (FastRouter.complexity(goal) == FastRouter.Complexity.COMPLEX) {
-            // OFFLINE + heavy goal: this is exactly what the 14B brain exists for. Lead with the
-            // dedicated planner (vyom-think:14b), then 7B if it isn't built. The raw 14B base is
-            // deleted (its weights live on inside vyom-think:14b), so it's no longer a fallback rung.
-            order.add("vyom-think:14b");
+            // OFFLINE + heavy goal: this is exactly what the heavy brain exists for. Lead with the
+            // dedicated planner (vyom-think:30b, Qwen3-30B-A3B MoE), then 7B if it isn't built. It's
+            // bigger AND faster than the old 14b on this Mac (MoE: ~3B active per token).
+            order.add("vyom-think:30b");
             order.add("qwen2.5:7b");
         } else {
             order.add("qwen2.5:7b");   // offline, ordinary goal: 7B is enough, don't load 9GB.

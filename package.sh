@@ -152,6 +152,13 @@ jpackage --type app-image --name "$APPNAME" \
   ${ICON_ARG[@]+"${ICON_ARG[@]}"} \
   --dest "$DIST"
 
+# Inject required TCC keys before signing
+PLIST="$DIST/$APPNAME.app/Contents/Info.plist"
+if [[ -f "$PLIST" ]]; then
+  echo "==> injecting TCC descriptions into Info.plist"
+  plutil -insert NSBluetoothAlwaysUsageDescription -string "Vyom needs Bluetooth access to detect devices." "$PLIST" || true
+fi
+
 # Sign with a STABLE self-signed identity ("Vyom Local Signing") instead of ad-hoc.
 # Ad-hoc changes the code hash every build, so macOS TCC grants (Screen Recording, etc.)
 # are lost on each rebuild. A fixed cert keeps the designated requirement constant, so a

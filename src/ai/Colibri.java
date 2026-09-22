@@ -1,0 +1,177 @@
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+
+/**
+ * colibrì local engine client — Vyom's PREFERRED OFFLINE brain.
+ *
+ * colibrì (external/colibri, a single-file C engine) runs a large Mixture-of-Experts model — here
+ * Qwen3.6-35B-A3B — on this 16 GB Mac by streaming its routed experts from disk instead of holding
+ * them all in RAM, and exposes an OpenAI-compatible HTTP API through `coli serve`. That makes it a
+ * bigger local model than any Ollama tier that fits in 16 GB (the offline roster tops out at the 14B),
+ * so on the local path — offline, or with the Brain pinned LOCAL — Vyom prefers colibrì for anything
+ * past trivial chit-chat, and only falls back to the Ollama tiers when the colibrì server is down or
+ * returns nothing.
+ *
+ * Zero cost when it isn't running: {@link #up()} fails fast (localhost refuses instantly) and is cached,
+ * so the hot path never pays for a probe. Every call returns "" on any failure, so the caller falls
+ * straight through to Ollama — colibrì can never break an answer, only strengthen it when present.
+ *
+ * Config (all optional):
+ *   VYOM_COLIBRI_URL    base URL of `coli serve`  (default http://127.0.0.1:8000)
+ *   VYOM_COLIBRI_MODEL  model id to request       (default: discovered from GET /v1/models)
+ *   COLI_API_KEY        bearer key                (default: none — colibrì needs none on localhost)
+ */
+public class Colibri {
+
+    private final HttpClient http = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(2)).build();
+    private final String base;      // no trailing slash
+    private final String key;       // "" = unauthenticated (localhost default)
+    private volatile String modelId; // env override, else discovered from /v1/models, else "default"
+
+    private volatile boolean lastUp = false;
+    private volatile long    lastUpAt = 0;
+    private static final long UP_TTL_MS = 5_000;   // cache up/down so the local hot path never re-probes
+
+    public Colibri() { this(Env.get("VYOM_COLIBRI_URL")); }
+
+    /** test seam: explicit base URL so a unit test can point at a stub without touching the env. */
+    Colibri(String url) {
+        String u = (url == null || url.isBlank()) ? "http://127.0.0.1:8000" : url.trim();
+        while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
+        this.base = u;
+        String k = Env.get("COLI_API_KEY"); this.key = (k == null) ? "" : k.trim();
+        String m = Env.get("VYOM_COLIBRI_MODEL"); this.modelId = (m == null || m.isBlank()) ? null : m.trim();
+    }
+
+    public String base() { return base; }
+
+    /** Is `coli serve` reachable right now? GET /health, cached {@value #UP_TTL_MS}ms so the hot path
+     *  never pays for a probe. A closed localhost port refuses instantly, so a "down" answer is cheap. */
+    public boolean up() {
+        long now = System.currentTimeMillis();
+        if (now - lastUpAt < UP_TTL_MS) return lastUp;
+        boolean ok = false;
+        try {
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(base + "/health"))
+                    .timeout(Duration.ofSeconds(2)).GET().build();
+            HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
+            ok = res.statusCode() == 200;
+        } catch (Exception e) { ok = false; }
+        lastUp = ok; lastUpAt = now;
+        return ok;
+    }
+
+    /** The model id to request. Env override wins; else discovered from GET /v1/models (first id) and
+     *  cached; else "default" (colibrì serves a single model, so a stale id still reaches the engine). */
+    private String model() {
+        if (modelId != null) return modelId;
+        try {
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(base + "/v1/models"))
+                    .timeout(Duration.ofSeconds(2)).GET().build();
+            HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
+            if (res.statusCode() == 200) {
+                com.google.gson.JsonObject o = com.google.gson.JsonParser.parseString(res.body()).getAsJsonObject();
+                com.google.gson.JsonArray data = o.getAsJsonArray("data");
+                if (data != null && data.size() > 0) {
+                    String id = data.get(0).getAsJsonObject().get("id").getAsString();
+                    if (id != null && !id.isBlank()) { modelId = id; return id; }
+                }
+            }
+        } catch (Exception ignored) {}
+        return "default";
+    }
+
+    private String bodyJson(String prompt, boolean stream) {
+        com.google.gson.JsonObject body = new com.google.gson.JsonObject();
+        body.addProperty("model", model());
+        body.addProperty("stream", stream);
+        body.addProperty("temperature", 0);
+        com.google.gson.JsonArray msgs = new com.google.gson.JsonArray();
+        com.google.gson.JsonObject m = new com.google.gson.JsonObject();
+        m.addProperty("role", "user");
+        m.addProperty("content", prompt == null ? "" : prompt);
+        msgs.add(m);
+        body.add("messages", msgs);
+        return new com.google.gson.Gson().toJson(body);
+    }
+
+    private HttpRequest.Builder post(String path) {
+        HttpRequest.Builder b = HttpRequest.newBuilder()
+                .uri(URI.create(base + path))
+                .header("Content-Type", "application/json");
+        if (!key.isEmpty()) b.header("Authorization", "Bearer " + key);
+        return b;
+    }
+
+    /** Blocking chat completion. Returns "" on any failure so the caller falls back to Ollama. */
+    public String ask(String prompt) {
+        try {
+            HttpRequest req = post("/v1/chat/completions")
+                    .timeout(Duration.ofMinutes(5))
+                    .POST(HttpRequest.BodyPublishers.ofString(bodyJson(prompt, false)))
+                    .build();
+            HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
+            if (res.statusCode() != 200) { Fault.note("colibri", new RuntimeException("HTTP " + res.statusCode())); return ""; }
+            com.google.gson.JsonObject o = com.google.gson.JsonParser.parseString(res.body()).getAsJsonObject();
+            com.google.gson.JsonArray choices = o.getAsJsonArray("choices");
+            if (choices == null || choices.size() == 0) return "";
+            com.google.gson.JsonObject msg = choices.get(0).getAsJsonObject().getAsJsonObject("message");
+            if (msg == null || !msg.has("content") || msg.get("content").isJsonNull()) return "";
+            return stripThink(msg.get("content").getAsString());
+        } catch (Exception e) { Fault.note("colibri", e); return ""; }
+    }
+
+    /** Streaming chat completion (SSE). Feeds accumulated text to {@code onToken}; returns the full answer.
+     *  Any failure — before or partway through the stream — falls back to the blocking {@link #ask}. */
+    public String askStream(String prompt, java.util.function.Consumer<String> onToken) {
+        if (onToken == null) return ask(prompt);
+        try {
+            HttpRequest req = post("/v1/chat/completions")
+                    .timeout(Duration.ofMinutes(5))
+                    .POST(HttpRequest.BodyPublishers.ofString(bodyJson(prompt, true)))
+                    .build();
+            HttpResponse<java.io.InputStream> res = http.send(req, HttpResponse.BodyHandlers.ofInputStream());
+            if (res.statusCode() != 200) return ask(prompt);
+            StringBuilder acc = new StringBuilder();
+            long gen = SpeakStream.epoch();   // same liveness gate the Ollama stream uses: stop if the turn is superseded
+            try (java.io.BufferedReader r = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(res.body(), java.nio.charset.StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = r.readLine()) != null && SpeakStream.live(gen)) {
+                    if (Abort.stopped()) break;
+                    if (!line.startsWith("data:")) continue;          // SSE frame: "data: {json}" or "data: [DONE]"
+                    String data = line.substring(5).trim();
+                    if (data.isEmpty()) continue;
+                    if (data.equals("[DONE]")) break;
+                    try {
+                        com.google.gson.JsonObject o = com.google.gson.JsonParser.parseString(data).getAsJsonObject();
+                        com.google.gson.JsonArray choices = o.getAsJsonArray("choices");
+                        if (choices == null || choices.size() == 0) continue;
+                        com.google.gson.JsonObject delta = choices.get(0).getAsJsonObject().getAsJsonObject("delta");
+                        if (delta != null && delta.has("content") && !delta.get("content").isJsonNull()) {
+                            String piece = delta.get("content").getAsString();
+                            if (!piece.isEmpty()) { acc.append(piece); try { onToken.accept(stripThink(acc.toString())); } catch (Exception ignored) {} }
+                        }
+                    } catch (Exception ignored) {}   // a malformed frame never aborts the stream
+                }
+            }
+            return acc.length() == 0 ? ask(prompt) : stripThink(acc.toString());
+        } catch (Exception e) { return ask(prompt); }
+    }
+
+    /** Strip a leading {@code <think>…</think>} reasoning block (Qwen3-class models emit one). */
+    static String stripThink(String s) {
+        if (s == null) return "";
+        int open = s.indexOf("<think>");
+        if (open < 0) return s;
+        int close = s.indexOf("</think>", open);
+        if (close < 0) return s.substring(0, open);
+        return (s.substring(0, open) + s.substring(close + 8)).stripLeading();
+    }
+}

@@ -256,6 +256,9 @@ public class VyomEngine {
 
     /** the brain pin (AUTO = use cloud brains when they help; LOCAL = stay fully on-device), for the HUD. */
     public AiRouter.Brain brain(){ return core.router.brain(); }
+    /** Is a CLOUD brain actually the one working right now? True only when the network is up AND the pin isn't
+     *  LOCAL. When false, the local model owns the GPU - the HUD orb uses this to still its core (offline focus). */
+    public boolean cloudWorking(){ return core.router.online() && core.router.cloudEnabled(); }
     /** set + persist the brain pin. LOCAL keeps every model call on-device; web search / world-state stay live. */
     public void setBrain(AiRouter.Brain b){ core.router.setBrain(b); }
 
@@ -1013,7 +1016,7 @@ public class VyomEngine {
                 + "it into sub-tasks and doing each. Below is each sub-task and its result. Write a clear, concise "
                 + "wrap-up in your own voice: what got accomplished, and honestly flag anything that didn't. Don't "
                 + "restate the raw results verbatim.\n\nObjective: " + goal + "\n\nSub-tasks and results:\n" + digest;
-            String reply = core.router.askClouds(prompt, CloudPicker.planOrder());
+            String reply = core.router.askCloudsRace(prompt, CloudPicker.planOrder());
             if (reply != null && !reply.isBlank()) return reply.strip();
         }
         return "Done " + done + " of " + total + " parts:\n" + digest.strip();
@@ -1294,7 +1297,7 @@ public class VyomEngine {
                 + "Be direct. No fluff, no 'Here is the answer', just tell him what he asked for.\n\n"
                 + "His goal: " + goal + "\n"
                 + "Trace context:\n" + clip(ctx.renderTrace(), 4000) + "\n";
-        String reply = core.router.askClouds(prompt, CloudPicker.planOrder());
+        String reply = core.router.askCloudsRace(prompt, CloudPicker.planOrder());
         if (reply == null || reply.isBlank()) {
             // Fail loud: the cloud synthesis didn't come back, so the user is about to see RAW tool output
             // (JSON / a table dump) instead of a clean answer. Say why - don't let output quality drop silently.
@@ -1315,7 +1318,7 @@ public class VyomEngine {
                 + "His request: " + goal + "\n"
                 + "Tools attempted: " + attempted.toString().trim() + "\n"
                 + "The failure: " + error + "\n";
-        String reply = core.router.askClouds(prompt, CloudPicker.planOrder());
+        String reply = core.router.askCloudsRace(prompt, CloudPicker.planOrder());
         if (reply == null || reply.isBlank()) {
             // the honest-failure explanation itself failed to come back; the caller falls back to the raw
             // error text. Record it so a doubly-degraded reply isn't a total mystery.
@@ -1357,7 +1360,7 @@ public class VyomEngine {
                         + "(no passwords, cards, IDs, locations). If yes, output it as ONE short third-person line "
                         + "('User prefers Safari'). If there is nothing durable, output only NONE.\n\n"
                         + "Message: " + g + "\n";
-                String reply = core.router.askClouds(prompt, java.util.List.of("mistral-small", "gemini"));
+                String reply = core.router.askCloudsRace(prompt, java.util.List.of("mistral-small", "gemini"));
                 if (reply == null) return;
                 String fact = reply.strip();
                 if (fact.isEmpty() || fact.equalsIgnoreCase("NONE") || fact.length() > 140) return;

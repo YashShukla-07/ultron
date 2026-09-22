@@ -23,5 +23,5 @@ build() {                                    # build <name> <modelfile>
 echo "==> building Vyom tier models"
 build vyom-fast:3b   vyom-fast.Modelfile
 build vyom-code:7b   vyom-code.Modelfile
-build vyom-think:14b vyom-think.Modelfile
+build vyom-think:30b vyom-think-30b.Modelfile
 echo "==> done"

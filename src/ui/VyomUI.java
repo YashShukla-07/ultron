@@ -138,6 +138,9 @@ public class VyomUI extends Application {
     private javafx.beans.value.ChangeListener<Boolean> videoFsListener;   // stage.fullScreenProperty driver (installed once)
     private StackPane detailPanel;           // transient agent-detail / YouTube-picker panel (single; not a media frame)
     private StackPane helpPanel;             // the HELP overlay (commands + server controls); single, toggle
+    private Label focusBanner;               // transient "cloud energy lost / restored" warning below the orb
+    private FadeTransition focusBlink;       // its ~5s blink, then it hides
+    private Boolean lastCloud;               // last cloudWorking() the orb saw (null = not yet observed)
     private Label helpFab;                    // floating "?" button, bottom-right of the HUD
     private Label stopFab;                     // STOP button - shown only while a task is running (Cancel + TTS cut)
     private Label wakeToggle;                  // wake-word on/off toggle (persistent mute of "Hey Vyom")
@@ -373,7 +376,53 @@ public class VyomUI extends Application {
         startTelemetry();
     }
 
+    /** Flash a transient status banner under the orb on an online<->offline flip: amber "deep focus" when the
+     *  cloud drops, green "back to performance" when it returns. Blinks ~5s (10 * 500ms), then hides. */
+    private void showFocusBanner(boolean online){
+        if (focusBanner == null) return;
+        if (focusBlink != null) focusBlink.stop();
+        focusBanner.setText(online ? "◇  CLOUD ENERGY RESTORED — BACK TO FULL PERFORMANCE"
+                                   : "◆  CLOUD ENERGY LOST — DEEP FOCUS MODE");
+        String col = online ? "#66D69A" : "#F0A63C";
+        focusBanner.setStyle("-fx-font-family:'Menlo','monospace'; -fx-font-size:13px; -fx-font-weight:bold; -fx-text-fill:" + col + ";"
+            + " -fx-background-color: rgba(18,11,4,0.74); -fx-background-radius:8; -fx-padding:7 16 7 16;"
+            + " -fx-border-color:" + col + "; -fx-border-radius:8; -fx-border-width:0.8;");
+        focusBanner.setOpacity(1.0);
+        focusBanner.setVisible(true);
+        focusBlink = new FadeTransition(Duration.millis(500), focusBanner);
+        focusBlink.setFromValue(1.0); focusBlink.setToValue(0.22);
+        focusBlink.setCycleCount(10); focusBlink.setAutoReverse(true);
+        focusBlink.setOnFinished(e -> focusBanner.setVisible(false));
+        focusBlink.play();
+    }
+
+    /** Keep the orb's core in sync with whether a CLOUD brain is working, and flash the banner on a real flip.
+     *  IMPORTANT: cloudWorking() -> router.online() can do a BLOCKING TCP probe (up to ~2s) whenever its 15s
+     *  reachability cache is cold. This method is called from applyPhase() on the JavaFX Application Thread, so
+     *  the probe must run OFF-thread - otherwise the orb (and the whole UI) freezes for up to 2s on every phase
+     *  change, and the frozen frame looks like the animation broke. Probe on a daemon thread, apply on FX. */
+    private void refreshOrbOnline(){
+        if (orb == null || vyom == null) return;
+        Thread t = new Thread(() -> {
+            boolean cw;
+            try { cw = vyom.cloudWorking(); } catch (Exception e) { return; }   // engine mid-teardown -> skip
+            Platform.runLater(() -> {
+                if (orb == null) return;
+                if (lastCloud != null && lastCloud == cw) return;   // unchanged -> nothing to do
+                boolean first = (lastCloud == null);
+                lastCloud = cw;
+                orb.setOnline(cw);
+                if (!first) showFocusBanner(cw);                    // banner only on an actual transition, not the initial state
+            });
+        }, "orb-online-check");
+        t.setDaemon(true);
+        t.start();
+    }
+
     private void applyPhase(String phase){
+        // OFFLINE FOCUS: still the orb core (GPU -> local model) unless a CLOUD brain is working. Also flashes the
+        // "cloud energy lost/restored" banner on a real flip. Refreshed every phase so connectivity drops are caught.
+        refreshOrbOnline();
         switch (phase){
             case "thinking" -> { orb.setThinking(); setProc("THINKING","reasoning", BRIGHT); armFiller(); }
             case "unload"   -> { orb.setUnload();   setProc("UNLOADING","freeing model", DIM); cancelFiller(); }
@@ -657,6 +706,7 @@ public class VyomUI extends Application {
             idx -> {
                 if (vyom == null) { log("brain: engine still starting…"); return; }
                 vyom.setBrain(idx == 0 ? AiRouter.Brain.ONLINE : idx == 2 ? AiRouter.Brain.LOCAL : AiRouter.Brain.AUTO);
+                refreshOrbOnline();   // pinning LOCAL stills the core (+ flashes the banner); ONLINE/AUTO revives it
                 log("brain: " + vyom.brain());
             });
         javafx.scene.control.Tooltip.install(brainDrop, new javafx.scene.control.Tooltip(
@@ -929,7 +979,13 @@ public class VyomUI extends Application {
         dropHint.setMouseTransparent(true);   // never intercept clicks or the drag itself
 
         // glow sits behind the HUD so the controls stay crisp on top of it
-        rootStack = new StackPane(orbHost, voiceGlow, hud, fxLayer, dropHint);
+        // transient warning banner under the orb: blinks for ~5s on an online<->offline flip, then hides.
+        focusBanner = new Label();
+        focusBanner.setVisible(false);
+        focusBanner.setMouseTransparent(true);
+        StackPane.setAlignment(focusBanner, Pos.BOTTOM_CENTER);
+        StackPane.setMargin(focusBanner, new Insets(0, 0, 150, 0));
+        rootStack = new StackPane(orbHost, voiceGlow, hud, fxLayer, focusBanner, dropHint);
         rootStack.setMinHeight(0); rootStack.setMinWidth(0);   // shrink to the window; children clip before the bottom bar
 
         // drag-and-drop files anywhere on the window -> stage them as attachments for the next command.
@@ -4558,7 +4614,63 @@ public class VyomUI extends Application {
     private void showSessions(){
         saveCurrentSession();   // so the live session shows up and is up to date in the list
         VBox body = new VBox(6);
-        body.getChildren().add(helpSectionTitle("SESSIONS  (click one to resume)"));
+        
+        HBox header = new HBox(8, helpSectionTitle("SESSIONS  (click one to resume)"));
+        header.setAlignment(Pos.CENTER_LEFT);
+        
+        Label clearOthers = miniPill("Clear Others");
+        javafx.scene.control.Tooltip.install(clearOthers, new javafx.scene.control.Tooltip("Close all sessions except the current one"));
+        HBox confirmBox = new HBox(8);
+        confirmBox.setAlignment(Pos.CENTER_RIGHT);
+        confirmBox.setVisible(false);
+        confirmBox.setManaged(false);
+        
+        Label msg = mono("Warning: All other sessions will be closed.", 10, OFFRED);
+        Label yes = miniPill("Yes, clear");
+        yes.setStyle("-fx-font-family:"+MONO+";-fx-font-size:10px;-fx-text-fill:"+OFFRED+";-fx-border-color:"+OFFRED+";-fx-border-width:0.8;-fx-border-radius:4;-fx-padding:1 6 1 6;-fx-cursor:hand;-fx-background-color:transparent;");
+        Label no = miniPill("Cancel");
+        
+        yes.setOnMouseClicked(ev -> {
+            ev.consume();
+            java.io.File[] toDelete = sessionsDir().toFile().listFiles(java.io.File::isDirectory);
+            if (toDelete != null) {
+                for (java.io.File f : toDelete) {
+                    String id = f.getName();
+                    if (!id.equals(currentSessionId)) {
+                        try {
+                            java.nio.file.Path pdir = f.toPath();
+                            try (java.util.stream.Stream<java.nio.file.Path> walk = java.nio.file.Files.walk(pdir)){
+                                walk.sorted(java.util.Comparator.reverseOrder())
+                                    .forEach(p -> { try { java.nio.file.Files.deleteIfExists(p); } catch (Exception ignore) {} });
+                            }
+                            log("deleted session: " + id);
+                        } catch (Exception ex) { log("couldn't delete session: " + ex.getMessage()); }
+                    }
+                }
+                showSessions();
+            }
+        });
+        
+        no.setOnMouseClicked(ev -> {
+            ev.consume();
+            confirmBox.setVisible(false);
+            confirmBox.setManaged(false);
+            clearOthers.setVisible(true);
+            clearOthers.setManaged(true);
+        });
+        
+        confirmBox.getChildren().addAll(msg, no, yes);
+        
+        clearOthers.setOnMouseClicked(e -> {
+            e.consume();
+            clearOthers.setVisible(false);
+            clearOthers.setManaged(false);
+            confirmBox.setVisible(true);
+            confirmBox.setManaged(true);
+        });
+        
+        header.getChildren().addAll(spacer(), clearOthers, confirmBox);
+        body.getChildren().add(header);
 
         java.util.List<java.io.File> dirs = new java.util.ArrayList<>();
         java.io.File[] arr = sessionsDir().toFile().listFiles(java.io.File::isDirectory);

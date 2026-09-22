@@ -830,7 +830,7 @@ public final class FastRouter {
         reg(new Model("vyom-fast:3b",      false, 5, 2, 2));   // offline fast tier (on qwen2.5:3b)
         reg(new Model("qwen2.5:7b",        false, 3, 3, 3));   // offline normal tier / local fallback
         reg(new Model("vyom-code:7b",      false, 3, 3, 5));   // offline code tier (on qwen2.5-coder:7b)
-        reg(new Model("vyom-think:14b",    false, 1, 5, 4));   // dedicated planner on 14b - OFFLINE ONLY
+        reg(new Model("vyom-think:30b",    false, 3, 5, 5));   // dedicated planner on Qwen3-30B-A3B MoE - OFFLINE ONLY (bigger + faster than the old 14b)
         reg(new Model("mistral-small",     true,  5, 3, 3));   // online fast tier
         reg(new Model("gemini",            true,  4, 4, 4));   // online balanced
         reg(new Model("mistral",           true,  3, 4, 4));   // online strong
@@ -850,18 +850,57 @@ public final class FastRouter {
     public static List<Model> models() { return new ArrayList<>(REGISTRY.values()); }
 
     /**
-     * THE HARD CONSTRAINT: the 14B brain is offline-only and must never run while online.
-     * This catches BOTH the raw base (qwen2.5:14b) and Vyom's dedicated planner built on it
-     * (vyom-think:14b, or any :14b tag), regardless of what it is renamed to. Matching is by
-     * intent (a 14B-class model or the think tier), not by one incidental substring, so a
-     * future rename can't silently disable the guard.
+     * THE HARD CONSTRAINT: the heavy local brain is offline-only and must never run while online
+     * (the cloud is far better there, and it's slow enough that a wrong local answer isn't worth it).
+     * Catches the current heavy tier (vyom-think:30b, Qwen3-30B-A3B) via the "vyom-think" name, plus
+     * any legacy 14B tag, regardless of rename. Matching is by intent (the think tier or a 14B/30B
+     * class model), not one incidental substring, so a future rename can't silently disable the guard.
      */
     public static boolean isOfflineOnly(String modelName) {
         if (modelName == null) return false;
         String m = modelName.toLowerCase();
-        return m.contains(":14b")          // any 14B-tagged model (base or dedicated)
-            || m.contains("14b")           // 14B named without a tag separator
-            || m.contains("vyom-think");   // the heavy planner tier, whatever its base
+        return m.contains("vyom-think")    // the heavy planner tier, whatever its base
+            || m.contains(":14b") || m.contains("14b")   // legacy 14B tag
+            || m.contains(":30b") || m.contains("30b");   // Qwen3-30B-A3B heavy tier
+    }
+
+    /**
+     * How long Ollama should hold THIS model resident after a call ({@code keep_alive}).
+     *
+     * RAM efficiency without losing everyday speed: the small, fast models (3B/7B/coder/embed) carry the common
+     * path and cost little memory, so they stay WARM for snappy follow-ups. The HEAVY tier (vyom-think:30b and the
+     * legacy 14B - the multi-GB models flagged by {@link #isOfflineOnly}) is the real RAM hog and is used only for
+     * the occasional complex ask, so it unloads PROMPTLY once idle instead of parking several GB for five minutes.
+     *
+     * The heavy window is 30s (not 0): a single complex goal drives the model over several agentic steps within
+     * seconds, and back-to-back complex questions are common, so 30s keeps it warm ACROSS one line of work while
+     * still freeing the memory soon after you move on. Both windows are env-tunable so a bigger box can hold models
+     * longer and a tighter one can let go sooner: VYOM_OLLAMA_KEEPALIVE (default 5m) and
+     * VYOM_OLLAMA_KEEPALIVE_HEAVY (default 30s). Values use Ollama's own duration syntax ("30s", "5m", "0" to
+     * unload immediately, "-1" to pin).
+     */
+    public static String keepAlive(String model) { return keepAlive(model, false); }
+
+    /**
+     * Online-aware variant. {@code cloudPrimary} is true when the cloud is the brain right now (online AND not
+     * LOCAL-pinned), which is the answer to "why is RAM high while online":
+     *
+     *   - cloudPrimary: any local model reached here was only a FALLBACK - a cloud call came back empty or
+     *     rate-limited - and the very next call goes straight back to the cloud. Keeping a 5 GB stopgap resident
+     *     for five minutes is pure waste, so it unloads PROMPTLY (heavy window) to reclaim the memory. This is the
+     *     case that made RAM stay high online: a transient cloud hiccup loaded the local 7B and the old 5m
+     *     keep_alive pinned it long after the cloud recovered.
+     *   - !cloudPrimary (offline / LOCAL pin): local IS the brain, so the small fast tiers stay WARM for
+     *     responsiveness and only the heavy tier unloads quickly.
+     *
+     * Windows are env-tunable (VYOM_OLLAMA_KEEPALIVE default 5m, VYOM_OLLAMA_KEEPALIVE_HEAVY default 30s), using
+     * Ollama's duration syntax ("30s", "5m", "0" = unload now, "-1" = pin).
+     */
+    public static String keepAlive(String model, boolean cloudPrimary) {
+        boolean unloadFast = cloudPrimary || isOfflineOnly(model);
+        String env = Env.get(unloadFast ? "VYOM_OLLAMA_KEEPALIVE_HEAVY" : "VYOM_OLLAMA_KEEPALIVE");
+        if (env != null && !env.isBlank()) return env.trim();
+        return unloadFast ? "30s" : "5m";
     }
 
     // ======================================================================
