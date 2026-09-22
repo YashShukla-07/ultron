@@ -350,6 +350,14 @@ public class AskTool implements Tool {
         // web-grounded synthesis step (the "question" there is a data blob, not a researchable question).
         if (ahamkara != null && !grounded) ahamkara.noteAnswer(question.toString(), answer);
         if (pratibha != null && !grounded) pratibha.learn(question.toString(), answer);   // settle it as a reflex if confident + stable
+        // BACKGROUND QUALITY FLYWHEEL: the live (streaming) path never blocks to re-think, so a weak answer would
+        // otherwise never improve. When THIS answer came out less-than-confident on a STABLE, cacheable question,
+        // quietly churn a stronger cross-model answer (Bodh's light debate) in the BACKGROUND and settle it as a
+        // reflex - so the NEXT time this is asked, Pratibha serves the better answer instantly, at zero latency.
+        // Never touches the answer already shown; fires only where it can help (skips grounded/casual/already-
+        // confident/volatile), so it can't waste quota on chit-chat or a fast fact that was already solid.
+        if (!grounded && !casual && SpeakStream.current() != null && !SpeakStream.cancelled())
+            refineInBackground(question.toString(), answer, flow);
         // EVERY answer feeds the field pool - a simple lookup AND a web-grounded synthesis alike - so what you
         // ask and what Vyom searches both grow his knowledge. Knowledge.learn gates it (durable + confident only).
         if (knowledge != null) knowledge.learn(question.toString(), answer);
@@ -358,6 +366,33 @@ public class AskTool implements Tool {
         String finalAnswer = withUncertainty(question.toString(), answer.strip(), grounded, backed);
         if (grounded) finalAnswer = withSources(finalAnswer, question.toString());   // Praman: cite the web sources
         return ToolResult.ok(finalAnswer);
+    }
+
+    /**
+     * Background quality flywheel (the "answer fast now, get smarter for next time" loop). The turn already
+     * returned the fast answer; this spends 3-4s of BACKGROUND churning to bank a better one for next time.
+     * Gated so it never wastes work: only when the fast answer wasn't already confident (nothing to improve if
+     * it was), only on a STABLE / cacheable question (a volatile "latest X" is never cached anyway), and only if
+     * there's no settled reflex yet. Bodh's light debate cross-examines several strong models; Pratibha.learn
+     * then banks the result ONLY if it comes back HIGH-confidence + stable, so a shaky refinement is discarded,
+     * never cached. Fully async + daemon: it can't slow the current turn and dies with the process.
+     */
+    private void refineInBackground(String question, String answer, String flow) {
+        if (bodh == null || pratibha == null || question == null) return;
+        if (Ahamkara.assess(answer) == Ahamkara.Confidence.HIGH) return;   // already solid -> already cached above
+        if (!Pratibha.stable(question)) return;                            // volatile / too short|long -> not worth it
+        if (pratibha.recall(question) != null) return;                     // a settled reflex already exists -> don't re-spend
+        Thread t = new Thread(() -> {
+            try {
+                if (SpeakStream.cancelled()) return;
+                String better = bodh.uuchBodh(question, flow);             // churn several strong models, cross-examined
+                if (better == null || better.isBlank() || SpeakStream.cancelled()) return;
+                pratibha.learn(question, better);                          // banks it ONLY if HIGH-confidence + stable
+                if (knowledge != null) knowledge.learn(question, better);  // and feed the knowledge pool
+            } catch (Exception e) { Fault.note("refine", e); }             // background polish failed - record, don't vanish
+        }, "vyom-refine");
+        t.setDaemon(true);
+        t.start();
     }
 
     /** Evidence (Praman): when the answer was synthesised from live web data, attach a compact citation of the

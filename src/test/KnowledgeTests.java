@@ -452,6 +452,9 @@ public class KnowledgeTests {
     public static void pratibha_reflexRecall() {
         check("pratibha: normalize drops prefix + punctuation",
             Pratibha.normalize("Vyom, what's the Capital of France?").equals("what s the capital of france"));
+        // stable() gates the background quality flywheel: a settled fact is worth churning, a volatile one is not.
+        check("pratibha: stable() true for a settled fact",  Pratibha.stable("what is the capital of France"));
+        check("pratibha: stable() false for a time-sensitive ask", !Pratibha.stable("what is the latest iPhone price today"));
         try {
             java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("vyom-prat");
             Pratibha p = new Pratibha(dir);

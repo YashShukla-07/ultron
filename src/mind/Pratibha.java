@@ -93,6 +93,11 @@ public class Pratibha {
         return out;
     }
 
+    /** Public gate: is this question worth pre-computing and caching as a reflex - stable, self-contained, and
+     *  NOT time-sensitive? Lets a caller decide whether to spend BACKGROUND effort polishing an answer for next
+     *  time (a volatile "latest/today/price" question would never be cached, so churning it is pure waste). */
+    public static boolean stable(String question) { return cacheable(question); }
+
     /** a question is cacheable when it's self-contained, a sensible length, and NOT time-sensitive. */
     private static boolean cacheable(String question) {
         if (question == null || question.isBlank()) return false;
