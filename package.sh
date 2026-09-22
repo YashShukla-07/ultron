@@ -138,6 +138,7 @@ jpackage --type app-image --name "$APPNAME" \
   --java-options "-Djava.awt.headless=false" \
   --java-options "-Dsun.java2d.metal=false" \
   --java-options "--add-opens=java.desktop/sun.awt=ALL-UNNAMED" \
+  --java-options "--add-exports=java.desktop/sun.awt=ALL-UNNAMED" \
   --java-options "--add-opens=java.desktop/sun.lwawt=ALL-UNNAMED" \
   --java-options "--add-opens=java.desktop/sun.lwawt.macosx=ALL-UNNAMED" \
   --java-options "--add-opens=java.desktop/java.awt.peer=ALL-UNNAMED" \
