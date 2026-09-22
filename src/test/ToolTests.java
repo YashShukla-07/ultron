@@ -3,6 +3,20 @@ import java.util.Map;
 
 public class ToolTests {
     private static void check(String name, boolean ok) { TestRunner.check(name, ok); }
+
+    public static void desktopSee_safeWhenDriverAbsent() {
+        DesktopSeeTool t = new DesktopSeeTool();
+        check("desktop.see: SAFE (read-only, never gated)", t.risk() == Tool.Risk.SAFE);
+        check("desktop.see: target app is optional", t.requiredArgs().isEmpty());
+        check("desktop.see: has a semantic plan hint (no keyword routing)", !t.planHint().isBlank());
+        // With cua-driver almost certainly not installed on the build box, run() must degrade cleanly - a
+        // non-null OK result with guidance, never a throw or a failure. (If it IS installed, it returns
+        // capabilities instead; either way it's ok+non-empty.)
+        ToolResult r = t.run(Map.of());
+        check("desktop.see: degrades gracefully (ok + non-empty, no throw)",
+            r != null && r.ok() && r.output() != null && !r.output().isBlank());
+    }
+
     public static void telegram_parseUpdates() {
         String ok = "{\"ok\":true,\"result\":[{\"update_id\":100,\"message\":{\"message_id\":5,"
                   + "\"from\":{\"id\":42,\"first_name\":\"Paaa\"},\"chat\":{\"id\":42,\"type\":\"private\"},"
