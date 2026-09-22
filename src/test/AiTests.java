@@ -201,6 +201,15 @@ public class AiTests {
         check("router: open golden eye -> web.open",
                 TestHelpers.firstIs(FastRouter.fastPlan("open golden eye"), "web.open", "url", GoldenEye.URL));
         check("router: golden eye movie is NOT the cockpit", FastRouter.fastPlan("golden eye movie") == null);
+        // music-play intent must go to youtube.play, NOT fall through to the planner (which mis-opened youtube.com)
+        check("router: 'play arjit singh' -> youtube.play",
+                TestHelpers.firstIs(FastRouter.fastPlan("play arjit singh"), "youtube.play", "query", "play arjit singh"));
+        check("router: 'arijit ke gaane baja de' -> youtube.play",
+                TestHelpers.tool(FastRouter.fastPlan("arijit ke gaane baja de")).equals("youtube.play"));
+        check("router: 'play despacito song' -> youtube.play",
+                TestHelpers.tool(FastRouter.fastPlan("play despacito song")).equals("youtube.play"));
+        check("router: a real video file still -> video.show, not youtube",
+                TestHelpers.tool(FastRouter.fastPlan("play beach.mp4")).equals("video.show"));
         check("router: greeting -> ask", TestHelpers.tool(FastRouter.fastPlan("hi")).equals("ask"));
         check("router: image ext -> photo.show", TestHelpers.tool(FastRouter.fastPlan("show me dog.jpg")).equals("photo.show"));
         check("router: non-obvious -> null (defer to planner)",

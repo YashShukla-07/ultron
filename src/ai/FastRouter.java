@@ -225,6 +225,23 @@ public final class FastRouter {
             }
         }
 
+        // ---- "play arjit singh" / "gaana bajao" / "sunao <song>" -> youtube.play (music lives on YouTube).
+        //      A bare play-a-song request has no "youtube" word, no video extension and no "video" noun, so it
+        //      missed every route above and fell through to the cloud planner, which often mis-routed it to
+        //      web.open(youtube.com) — the SITE opened, nothing played. Catch it here, deterministically. Local
+        //      files (media exts) and URLs are excluded above; the whole goal goes to the tool so it can search
+        //      YouTube and show a picker (or play a direct id). ----
+        if (!g.contains("http") && !g.contains("www.") && !g.contains(".com") && !g.contains(".be")
+                && !g.matches(".*\\.(?:mp4|mov|m4v|mkv|avi|webm|wmv|flv|hevc|mpg|mpeg|jpg|jpeg|png|gif|webp)\\b.*")
+                && !g.contains("video") && !g.contains("movie") && !g.contains("clip") && !g.contains("film")) {
+            boolean musicWord = g.contains("song") || g.contains("gaana") || g.contains("gaane")
+                    || g.contains("gana") || g.contains("gane") || g.contains("music") || g.contains("track");
+            boolean playVerb  = g.startsWith("play ") || g.contains("bajao") || g.contains("baja de")
+                    || g.contains(" baja ") || g.startsWith("baja ") || g.contains("sunao")
+                    || g.contains("suna do") || g.startsWith("suna ");
+            if (musicWord || playVerb) return one("youtube.play", "query", goalRaw.strip());
+        }
+
         // ---- "read/open/cat <file.ext> [and tell me / summarise …]" -> fs (deterministic, never the flaky
         //      planner). A bare filename is FOUND first (fs.find) then read; a path is read directly. If they
         //      also asked a question about it, a synthesis ask is chained. This is the fix for Vyom bare-asking
