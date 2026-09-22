@@ -577,6 +577,16 @@ public class AiTests {
         }
         if (!envLight)
             check("keepAlive: 7b warm when local is primary (5m)", FastRouter.keepAlive("qwen2.5:7b", false).equals("5m"));
+
+        // Rate-limit pressure: a burst of 429s trips the guard so optional passes yield quota; it clears on reset.
+        FastRouter.resetPressure();
+        check("pressure: quiet start -> not under pressure", !FastRouter.underPressure());
+        FastRouter.note429(); FastRouter.note429();
+        check("pressure: below the trip count -> still clear", !FastRouter.underPressure());
+        FastRouter.note429();
+        check("pressure: 3 recent 429s -> under pressure", FastRouter.underPressure());
+        FastRouter.resetPressure();
+        check("pressure: reset clears it", !FastRouter.underPressure());
     }
     public static void validator_rejectsBadSteps() {
         Registry r = new Registry();

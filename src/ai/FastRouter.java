@@ -904,6 +904,36 @@ public final class FastRouter {
     }
 
     // ======================================================================
+    // 4b) RATE-LIMIT PRESSURE - a rolling count of recent 429s, so the OPTIONAL cloud passes (background
+    //     answer-polish, live cross-checks, idle Gyan/Manthan gathering) can YIELD and preserve the scarce
+    //     free-tier quota for the actual answer when the provider buckets are running dry. Self-decaying: once
+    //     the window passes with no fresh 429, the next check reads clear again. Fed by CloudModel on every 429.
+    // ======================================================================
+
+    private static final java.util.concurrent.atomic.AtomicLong    last429At  = new java.util.concurrent.atomic.AtomicLong(0);
+    private static final java.util.concurrent.atomic.AtomicInteger recent429  = new java.util.concurrent.atomic.AtomicInteger(0);
+    private static final long PRESSURE_WINDOW_MS = 60_000;   // "recent" = the last minute
+    private static final int  PRESSURE_TRIP      = 3;        // >= this many 429s inside the window = under pressure
+
+    /** Record one 429 (rate-limit) hit. Restarts the count when the previous 429 fell outside the window. */
+    public static void note429() {
+        long now = System.currentTimeMillis();
+        long prev = last429At.getAndSet(now);
+        if (now - prev > PRESSURE_WINDOW_MS) recent429.set(1);   // window lapsed -> fresh burst
+        else recent429.incrementAndGet();
+    }
+
+    /** True when the cloud has thrown several 429s in the last minute - a signal for OPTIONAL passes to back off
+     *  so the live answer keeps the quota. Time-guarded, so it clears itself once the throttling stops. */
+    public static boolean underPressure() {
+        return recent429.get() >= PRESSURE_TRIP
+            && System.currentTimeMillis() - last429At.get() <= PRESSURE_WINDOW_MS;
+    }
+
+    /** test seam: clear the pressure signal so unit tests start from a known-quiet state. */
+    static void resetPressure() { recent429.set(0); last429At.set(0); }
+
+    // ======================================================================
     // 5) LATENCY STATS (lightweight, in-memory) - observability + tie-breaks
     // ======================================================================
 

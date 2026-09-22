@@ -312,7 +312,11 @@ public class AskTool implements Tool {
         // Both are gated to a real, confident, checkable question (never chatter) and run on the live streaming path
         // too (the app renders the RETURNED text as authoritative). Live-test note: on a correction the spoken
         // preview can differ from the final text.
+        // Under heavy rate-limiting, the second-opinion cross-check (potentially a forced web lookup + a judge
+        // call) yields its quota to the live answer - it's a quality luxury, and the answer is already in hand.
+        // Self-restoring: the moment the 429 burst passes, full verification resumes.
         boolean confidentCheckable = !grounded && !casual && samiksha != null && !SpeakStream.cancelled()
+                && !FastRouter.underPressure()
                 && Ahamkara.assess(answer) == Ahamkara.Confidence.HIGH && worthChecking(question.toString());
         if (confidentCheckable && !backed && registry != null) {
             String web = Grounding.web(registry, question.toString(), true);   // FORCE a lookup even w/o a fresh cue
@@ -379,6 +383,7 @@ public class AskTool implements Tool {
      */
     private void refineInBackground(String question, String answer, String flow) {
         if (bodh == null || pratibha == null || question == null) return;
+        if (FastRouter.underPressure()) return;                            // cloud quota scarce -> don't spend it on a next-time polish
         if (Ahamkara.assess(answer) == Ahamkara.Confidence.HIGH) return;   // already solid -> already cached above
         if (!Pratibha.stable(question)) return;                            // volatile / too short|long -> not worth it
         if (pratibha.recall(question) != null) return;                     // a settled reflex already exists -> don't re-spend

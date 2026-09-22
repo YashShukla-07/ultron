@@ -312,6 +312,7 @@ public class CloudModel {
 
             HttpResponse<String> res = Kavach.I.callApi(http, b.build(), HttpResponse.BodyHandlers.ofString());
             if (res.statusCode() == 429) {
+                FastRouter.note429();                              // feed the rate-limit pressure signal
                 keyIdx.incrementAndGet();                          // advance the cursor (persists across calls)
                 if (attempt < tries - 1) {                         // still within this call's retry budget
                     System.out.println("  [" + name + "] key rate-limited - rotating (try "
@@ -372,6 +373,7 @@ public class CloudModel {
             HttpResponse<java.io.InputStream> res = Kavach.I.callApi(http, b.build(),
                     HttpResponse.BodyHandlers.ofInputStream());
             if (res.statusCode() == 429) {
+                FastRouter.note429();                               // feed the rate-limit pressure signal
                 keyIdx.incrementAndGet();                           // advance the cursor (persists across calls)
                 if (attempt < tries - 1) continue;                  // rotate to the next key and retry the stream
                 if (tries >= n) cooldownUntil = System.currentTimeMillis() + DEFAULT_COOLDOWN_MS;  // all keys tried -> bench
@@ -454,6 +456,7 @@ public class CloudModel {
                         .POST(HttpRequest.BodyPublishers.ofString(GSON.toJson(body)));
                 HttpResponse<String> res = Kavach.I.callApi(http, b.build(), HttpResponse.BodyHandlers.ofString());
                 if (res.statusCode() == 429) {
+                    FastRouter.note429();                           // feed the rate-limit pressure signal
                     keyIdx.incrementAndGet();
                     if (attempt < tries - 1) continue;
                     if (tries >= n) cooldownUntil = System.currentTimeMillis() + retryAfterMs(res);

@@ -118,6 +118,7 @@ public class Manthan {
         if (now - lastPass < MIN_GAP_MS) return false;              // not long enough since the last pass
         if (SpeakStream.cancelled()) return false;                  // mid barge-in - leave it alone
         if (!router.online() || router.clouds().isEmpty()) return false;   // offline - no-op
+        if (FastRouter.underPressure()) return false;               // quota scarce - yield it to live answers
         if (memory.snapshot().size() >= MIN_FACTS) return true;
         if (bodh != null && playbook != null && bodh.hasInsights()) return true;  // debates to fold in
         if (knowledge != null && anyFieldRefinable()) return true;                      // raw Gyan pool to churn

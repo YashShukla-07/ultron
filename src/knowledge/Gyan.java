@@ -137,6 +137,7 @@ public class Gyan {
         if (now - lastPass < gap) return false;
         if (SpeakStream.cancelled()) return false;                          // mid barge-in - leave it alone
         if (!router.online() || router.clouds().isEmpty()) return false;    // offline - no-op
+        if (FastRouter.underPressure()) return false;                       // quota scarce - yield it to live answers
         return registry.get("web.search") != null;                         // need the search tool to gather
     }
 
