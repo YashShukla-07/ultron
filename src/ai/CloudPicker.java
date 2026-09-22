@@ -73,8 +73,8 @@ public class CloudPicker {
 
         // vision / image -> multimodal experts (Gemini + Gemma see images/video; Llama-Vision + Inkling too)
         if (IMAGE_WORDS.stream().anyMatch(g::contains))
-            return List.of("gemini", "gemma4", "nv-llama-3.2-11b-vision", "or-inkling",
-                           "or-minimax27", "gemma4-flash", "gemini-3.5");
+            return List.of("gemini", "gemma4", "or-ling-vl", "nv-llama-3.2-11b-vision", "or-inkling",
+                           "or-minimax27", "gemma4-flash", "gemini-3.5");   // or-ling-vl: a FREE vision model
 
         // translation / multilingual -> the strongest cross-language models, Allam for Arabic
         if (TRANSLATE_WORDS.stream().anyMatch(g::contains))
@@ -98,7 +98,7 @@ public class CloudPicker {
 
         // list / lots-of-items -> sharp + fast
         if (g.contains("list") || g.contains("give me the") || g.matches(".*\\b\\d{2,}\\b.*"))
-            return List.of("groq", "or-qwen", "gemini-3.5", "mistral-medium", "gemini-pro");
+            return List.of("groq", "or-qwen", "gemini-3.5", "mistral-medium", "or-dots", "gemini-pro");   // or-dots: 512k ctx
 
         // math -> dedicated reasoners lead (Magistral, QwQ math-specialist, DeepSeek-R1, Nemotron), groq for speed
         if (MATH_WORDS.stream().anyMatch(g::contains))
@@ -119,6 +119,6 @@ public class CloudPicker {
 
         // default: fastest strong all-rounder first, with the remaining keyed free models as deep fallbacks.
         return List.of("groq", "gemini-3.8", "mistral-small", "gemini-3.5-lite", "or-lightning",
-                       "or-ling", "or-lfm", "groq-instant", "or-gemma", "groq-gemma");
+                       "or-ling", "or-nex-mini", "or-lfm", "groq-instant", "or-dots", "or-gemma", "groq-gemma");
     }
 }

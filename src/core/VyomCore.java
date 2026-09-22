@@ -119,6 +119,11 @@ public class VyomCore {
                 .addCloud(CloudModel.orOf("or-inkling-small", "thinkingmachines/inkling-small:free"))
                 .addCloud(CloudModel.orOf("or-laguna", "poolside/laguna-s-2.1:free"))
                 .addCloud(CloudModel.orOf("or-nemotron-nano", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"))
+                // NEW free OpenRouter models (verified live 2026-09-22): a fast small reasoner, a 512k-context
+                // model for long docs, and a FREE vision model (text+image+video) for the image bucket.
+                .addCloud(CloudModel.orNexMini())
+                .addCloud(CloudModel.orDots())
+                .addCloud(CloudModel.orLingVl())
                 // ===== NVIDIA NIM (NVIDIA_API_KEY): forever-free, OpenAI-compatible. PRUNED to the models
                 // that actually answer on this free account - 47 of the 58 catalog entries return 404
                 // (listed but not served free) or time out, so only these verified-working ones are wired. =====

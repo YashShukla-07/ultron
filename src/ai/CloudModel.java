@@ -135,8 +135,14 @@ public class CloudModel {
             "https://api.groq.com/openai/v1/chat/completions", "qwen/qwen3.8-27b", false);
     }
     public static CloudModel orDeepseek() {     // free OpenRouter key
+        // NOTE: DeepSeek retired its OpenRouter FREE tier (checked live 2026-09-22 - every deepseek/* id is now
+        // paid), so the old "deepseek/deepseek-v4-flash-0731:free" 404s and benches on every call. Following the
+        // established or-* convention (the NAME is a stable slot; the id behind it drifts to the current best -
+        // e.g. or-qwen already serves GLM), this reasoning slot now points at Nex-N2.5-Pro, a still-free 262k
+        // reasoner, so CloudPicker's science/hard/math/code buckets keep a working free model here. Deepseek
+        // reasoning is still available via the HuggingFace slot (hf-deepseek-r1).
         return new CloudModel("or-deepseek", "OPENROUTER_API_KEY",
-            "https://openrouter.ai/api/v1/chat/completions", "deepseek/deepseek-v4-flash-0731:free", false);
+            "https://openrouter.ai/api/v1/chat/completions", "nex-agi/nex-n2.5-pro:free", false);
     }
     public static CloudModel orQwen() {         // free OpenRouter key (currently GLM-5.2)
         return new CloudModel("or-qwen", "OPENROUTER_API_KEY",
@@ -180,6 +186,20 @@ public class CloudModel {
     public static CloudModel orLfm() {          // OpenRouter free - Liquid LFM 2.5 (tiny, instant)
         return new CloudModel("or-lfm", "OPENROUTER_API_KEY",
             "https://openrouter.ai/api/v1/chat/completions", "liquid/lfm-2.5-2.6b:free", false);
+    }
+    // --- new FREE models found live on OpenRouter (2026-09-22), reusing the existing OPENROUTER_API_KEY. All
+    //     free-tier + rate-limited, so the 429 cooldown benches any that throttle; they only DEEPEN the bench. ---
+    public static CloudModel orNexMini() {      // OpenRouter free - Nex-N2.5-Mini (fast small reasoner, 262k)
+        return new CloudModel("or-nex-mini", "OPENROUTER_API_KEY",
+            "https://openrouter.ai/api/v1/chat/completions", "nex-agi/nex-n2.5-mini:free", false);
+    }
+    public static CloudModel orDots() {         // OpenRouter free - Dots3-Note (512k context - the long-doc champ)
+        return new CloudModel("or-dots", "OPENROUTER_API_KEY",
+            "https://openrouter.ai/api/v1/chat/completions", "dots-studio/dots-3-note-preview:free", false);
+    }
+    public static CloudModel orLingVl() {       // OpenRouter free - Ling 3.0 Flash VL (FREE vision: text+image+video)
+        return new CloudModel("or-ling-vl", "OPENROUTER_API_KEY",
+            "https://openrouter.ai/api/v1/chat/completions", "inclusionai/ling-3.0-flash-vl:free", false);
     }
 
     public static CloudModel gemini() {
