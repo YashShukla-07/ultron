@@ -257,7 +257,20 @@ public class VyomCore {
         timeline.start();                                     // local life-timeline (opt-in; constructed above, samples only when on)
         registry.register(new TimelineTool(timeline));
         registry.register(new WatchTool(access));             // filesystem change watchers
-        registry.register(new MacTool());                     // defaults / keychain / automator / applescript
+        registry.register(new MacTool());                     // defaults / keychain / automator / applescript / volume / brightness / dnd / wifi
+        registry.register(new MailReadTool());                // READ the inbox (the missing half of email; email.send only sends)
+        registry.register(new PyRunTool());                   // Python code interpreter (compute / parse data)
+        registry.register(new NotesTool());                   // Apple Notes: list / read / create / append
+        registry.register(new SpotlightTool());               // system-wide content search (mdfind) — beyond fs.find's allowed folders
+        registry.register(new ArchiveTool(access));           // zip / unzip / list arbitrary files
+        registry.register(new SqlTool(access));               // run SQL against a SQLite .db file
+        registry.register(new WeatherTool());                 // current weather + short forecast (Open-Meteo, no key)
+        registry.register(new PdfTool(access));               // PDF merge / split / info (fs.read reads a PDF's text)
+        registry.register(new ShortcutsTool());               // run the user's Apple Shortcuts (bridge to HomeKit / automations)
+        registry.register(new MapsTool());                    // open a place / directions in Apple Maps
+        registry.register(new MusicTool());                   // playback control for Spotify / Apple Music
+        registry.register(new TranslateTool());               // machine translation (MyMemory, no key)
+        registry.register(new FinanceTool());                 // read-only stock/index quote (never trades)
         registry.register(new InputTool());                   // computer-use: coordinate mouse/keyboard control
         registry.register(new UiTool());                      // app automation via Accessibility (click/menu/type by name)
         registry.register(new DesktopSeeTool());              // READ-ONLY: look at a Mac app via the cua driver

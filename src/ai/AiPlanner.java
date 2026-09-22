@@ -518,7 +518,8 @@ public class AiPlanner {
     static final java.util.Set<String> KNOWN_TOOLS = java.util.Set.of(
         "clock.now","fs.read","fs.write","fs.edit","fs.list","fs.find","fs.move","fs.delete",
         "ask","shell.run","app.open","app.close","web.search","web.fetch","disk.free","echo.say",
-        "image.generate","image.look","screen.read","photo.show","video.show","youtube.play","console.run","link.check","web.open","agent.run");
+        "image.generate","image.look","screen.read","photo.show","video.show","youtube.play","console.run","link.check","web.open","agent.run",
+        "mail.read","py.run","notes","spotlight","archive","sql","weather","pdf","shortcuts","maps","music","translate","finance");
 
     /** the names actually registered this run - folded into parse()'s allowlist alongside the static seed above,
      *  so every real tool the planner can see in the catalog can also survive parsing. Empty until an AiPlanner

@@ -33,6 +33,34 @@ final class Proc {
 
     static ToolResult run(List<String> argv, int timeoutSec) { return run(argv, null, timeoutSec); }
 
+    /**
+     * Like {@link #run(List, int)} but feeds {@code stdin} to the child's standard input. The write runs on a
+     * daemon thread so a child that reads a lot of input can't deadlock against our own draining of stdout.
+     */
+    static ToolResult runWithInput(List<String> argv, String stdin, int timeoutSec) {
+        if (Abort.stopped()) return Abort.stoppedResult();
+        try {
+            Process p = new ProcessBuilder(argv).redirectErrorStream(true).start();
+            Thread feeder = new Thread(() -> {
+                try (java.io.OutputStream os = p.getOutputStream()) {
+                    if (stdin != null) os.write(stdin.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                } catch (Exception ignore) {}
+            });
+            feeder.setDaemon(true);
+            feeder.start();
+            String out = Abort.drain(p, timeoutSec);
+            if (Abort.stopped()) return Abort.stoppedResult();
+            if (p.isAlive()) { p.destroyForcibly(); return ToolResult.fail("timed out after " + timeoutSec + "s"); }
+            int code = p.exitValue();
+            out = out == null ? "" : out.strip();
+            return code == 0 ? ToolResult.ok(out)
+                             : ToolResult.fail("exit " + code + (out.isEmpty() ? "" : ": " + out));
+        } catch (Exception e) {
+            return ToolResult.fail(argv.isEmpty() ? "error: " + e.getMessage()
+                                                  : "cannot run " + argv.get(0) + ": " + e.getMessage());
+        }
+    }
+
     /** Is an executable on PATH? Used to give an honest "install X" message instead of a stack trace. */
     static boolean has(String exe) {
         try {
