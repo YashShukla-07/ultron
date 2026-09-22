@@ -24,6 +24,7 @@ public class Mastak {
     public final Kavach kavach = Kavach.I;   // कवच - the skull/shield enclosing the mind (security singleton)
     public final Buddhi buddhi;              // बुद्धि - the mind, seated inside the skull
     public final Netra  netra;               // नेत्र - the eyes (vision)
+    public final Kara   kara = new Kara();    // कर - the hands (desktop automation via the cua driver)
     private Vaani vaani;                      // वाणी - the voice; attached later from the GUI voice layer
 
     public Mastak(Buddhi buddhi, Netra netra) {
@@ -41,7 +42,7 @@ public class Mastak {
     public void start() { buddhi.start(); }
 
     /** stop the head's background daemons cleanly (on app close). Idempotent + swallow-safe. */
-    public void stop() { buddhi.stop(); }
+    public void stop() { buddhi.stop(); try { kara.stop(); } catch (Throwable ignore) {} }
 
     /** the user is active on this turn: defer the mind's background work. */
     public void touch() { buddhi.touch(); }

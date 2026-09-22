@@ -54,7 +54,7 @@ public class VyomEngine {
         try { core.mastak.stop(); } catch (Throwable ignore) {}
         try { Jagat.I.stop(); } catch (Throwable ignore) {}   // stop the world-state sampler
         try { if (doot != null) doot.stop(); } catch (Throwable ignore) {}   // stop the messaging agent
-        try { CuaDriver.shutdown(); } catch (Throwable ignore) {}   // stop the desktop-automation daemon if WE started it
+        // Kara (hands) is stopped by core.mastak.stop() above, alongside the other organs.
     }
 
     /** Barge-in: keep LLM memory aligned with what actually played. */
@@ -217,6 +217,11 @@ public class VyomEngine {
     /** Netra (vision agent) status for the HUD, e.g. "netra gemini" / "netra no vision". */
     public String netraSummary(){ return core.mastak.netra.summary(); }
     public boolean netraOk(){ return core.mastak.netra.ok(); }
+
+    /** Kara (hands / desktop-automation agent) status for the HUD, e.g. "kara 56 tools" / "kara grant?" / "kara off". */
+    public String karaSummary(){ return core.mastak.kara.summary(); }
+    public boolean karaOk(){ return core.mastak.kara.ok(); }
+    public Kara kara(){ return core.mastak.kara; }   // read-only accessor for the detail view
 
     /** Start Kali headless without waiting for SSH (HUD chip). */
     public void wakeKali() {
