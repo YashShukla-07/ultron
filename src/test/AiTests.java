@@ -578,6 +578,12 @@ public class AiTests {
         if (!envLight)
             check("keepAlive: 7b warm when local is primary (5m)", FastRouter.keepAlive("qwen2.5:7b", false).equals("5m"));
 
+        // Kara (hands) faculty basics + hands↔eyes coordination degrade path.
+        Kara kara = new Kara();   // no Netra wired
+        check("kara: summary is a 'kara …' line", kara.summary().startsWith("kara "));
+        check("kara: see() without the eyes degrades cleanly, no throw",
+            kara.see("what's on screen").toLowerCase().contains("vision"));
+
         // Rate-limit pressure: a burst of 429s trips the guard so optional passes yield quota; it clears on reset.
         FastRouter.resetPressure();
         check("pressure: quiet start -> not under pressure", !FastRouter.underPressure());

@@ -13,6 +13,14 @@ public final class Kara {
 
     public enum Status { OFFLINE, NEEDS_SETUP, READY }
 
+    /** The eyes. Kara (the hands) asks Netra to interpret what it captures on screen - true hands↔eyes
+     *  coordination: cua grabs the pixels, Netra (Vyom's vision faculty) reads them. May be null (then the
+     *  visual read degrades to a plain "vision not wired" note; the AX-tree path via desktop.see is unaffected). */
+    private final Netra netra;
+
+    public Kara() { this(null); }
+    public Kara(Netra netra) { this.netra = netra; }
+
     private volatile Status status = Status.OFFLINE;
     private volatile int tools = 0;
     private volatile long lastRefresh = 0;
@@ -37,6 +45,28 @@ public final class Kara {
 
     /** number of desktop verbs the driver currently exposes (0 until first READY probe). */
     public int toolCount() { return tools; }
+
+    /**
+     * Hands + eyes together: capture what's on screen through cua (the hands) and have Netra (the eyes) interpret
+     * it. This is the coordination point between the faculties - the hands can't reason about pixels, so they lean
+     * on the vision organ. Returns Netra's reading, or a clear degrade note (no driver / not permitted / vision
+     * not wired). {@code question} steers the read ("what's the error dialog say?"); blank = a general describe.
+     */
+    public String see(String question) {
+        if (netra == null) return "(vision faculty not wired — can't interpret the screen)";
+        if (!CuaDriver.available()) return CuaDriver.INSTALL_HINT;
+        String res = CuaDriver.call("get_desktop_state", "{}", 30);
+        if (res == null || CuaDriver.notPermitted(res)) return CuaDriver.GRANT_HINT;
+        String b64;
+        try {
+            com.google.gson.JsonObject o = com.google.gson.JsonParser.parseString(res).getAsJsonObject();
+            b64 = o.has("screenshot_png_b64") ? o.get("screenshot_png_b64").getAsString() : "";
+        } catch (Exception e) { return "(couldn't read the screen capture)"; }
+        if (b64.isBlank()) return "(the driver returned no screenshot)";
+        String q = (question == null || question.isBlank()) ? "Describe what is currently on the screen." : question;
+        Netra.Result r = netra.see(b64, "data:image/png;base64," + b64, q);
+        return (r == null || r.answer() == null || r.answer().isBlank()) ? "(the eyes couldn't read the screen)" : r.answer();
+    }
 
     /** Stop the driver daemon if Vyom started it (called on app close, like the other organs' stop()). */
     public void stop() { try { CuaDriver.shutdown(); } catch (Exception ignored) {} }

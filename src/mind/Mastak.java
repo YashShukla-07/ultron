@@ -24,12 +24,13 @@ public class Mastak {
     public final Kavach kavach = Kavach.I;   // कवच - the skull/shield enclosing the mind (security singleton)
     public final Buddhi buddhi;              // बुद्धि - the mind, seated inside the skull
     public final Netra  netra;               // नेत्र - the eyes (vision)
-    public final Kara   kara = new Kara();    // कर - the hands (desktop automation via the cua driver)
+    public final Kara   kara;                 // कर - the hands (desktop automation); leans on Netra to SEE
     private Vaani vaani;                      // वाणी - the voice; attached later from the GUI voice layer
 
     public Mastak(Buddhi buddhi, Netra netra) {
         this.buddhi = buddhi;
         this.netra  = netra;
+        this.kara   = new Kara(netra);   // the hands coordinate with the eyes: cua captures, Netra interprets
     }
 
     /** Attach the voice organ once the GUI has built its STT/TTS executors. Null-safe. */
