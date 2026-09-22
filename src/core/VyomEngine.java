@@ -54,6 +54,7 @@ public class VyomEngine {
         try { core.mastak.stop(); } catch (Throwable ignore) {}
         try { Jagat.I.stop(); } catch (Throwable ignore) {}   // stop the world-state sampler
         try { if (doot != null) doot.stop(); } catch (Throwable ignore) {}   // stop the messaging agent
+        try { CuaDriver.shutdown(); } catch (Throwable ignore) {}   // stop the desktop-automation daemon if WE started it
     }
 
     /** Barge-in: keep LLM memory aligned with what actually played. */

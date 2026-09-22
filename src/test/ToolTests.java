@@ -17,6 +17,42 @@ public class ToolTests {
             r != null && r.ok() && r.output() != null && !r.output().isBlank());
     }
 
+    public static void desktopSafety_classifies() {
+        // Payment intent -> never performed (handed to the user).
+        check("safety: 'pay now' is payment", DesktopSafety.isPayment("click pay now button"));
+        check("safety: 'buy now' is payment", DesktopSafety.isPayment("Buy Now"));
+        check("safety: 'checkout' is payment", DesktopSafety.isPayment("proceed to checkout"));
+        check("safety: card entry is payment", DesktopSafety.isPayment("type into card number field"));
+        // Outward/irreversible -> must be confirmed (desktop.commit), not the trusted path.
+        check("safety: 'send' is outward", DesktopSafety.isOutward("click the Send button"));
+        check("safety: 'delete' is outward", DesktopSafety.isOutward("delete this file"));
+        check("safety: 'submit' is outward", DesktopSafety.isOutward("submit the form"));
+        // Ordinary reversible action -> neither.
+        check("safety: a plain click is ordinary", !DesktopSafety.isPayment("click the search box") && !DesktopSafety.isOutward("click the search box"));
+        check("safety: scrolling is ordinary", !DesktopSafety.isOutward("scroll down the list"));
+    }
+
+    public static void desktopAct_guardsAndDegradation() {
+        DesktopActTool act = new DesktopActTool();
+        check("desktop.act: WRITE (trustable, not hectic)", act.risk() == Tool.Risk.WRITE);
+        // A payment reaching the trusted tool is refused with a hand-off (never executed, never a failure).
+        ToolResult pay = act.run(Map.of("action", "click", "target", "Pay Now"));
+        check("desktop.act: payment is handed off, not done",
+            pay.ok() && pay.output().toLowerCase().contains("payment"));
+        // An outward action reaching the trusted tool is refused and redirected to desktop.commit.
+        ToolResult out = act.run(Map.of("action", "click", "target", "Send"));
+        check("desktop.act: outward action redirected to commit",
+            !out.ok() && out.error().contains("desktop.commit"));
+        // Missing action -> a clear failure, no throw.
+        check("desktop.act: missing action fails clearly", !act.run(Map.of()).ok());
+
+        DesktopCommitTool commit = new DesktopCommitTool();
+        check("desktop.commit: DANGEROUS (confirmed every time)", commit.risk() == Tool.Risk.DANGEROUS);
+        ToolResult cpay = commit.run(Map.of("action", "click", "target", "Place Order", "summary", "pay for the cart"));
+        check("desktop.commit: payment still refused even here",
+            cpay.ok() && cpay.output().toLowerCase().contains("payment"));
+    }
+
     public static void telegram_parseUpdates() {
         String ok = "{\"ok\":true,\"result\":[{\"update_id\":100,\"message\":{\"message_id\":5,"
                   + "\"from\":{\"id\":42,\"first_name\":\"Paaa\"},\"chat\":{\"id\":42,\"type\":\"private\"},"

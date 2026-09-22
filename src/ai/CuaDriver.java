@@ -42,6 +42,60 @@ public class CuaDriver {
     private static volatile boolean lastAvailable;
     private static final long PROBE_TTL_MS = 30_000;
 
+    // ---- task-scoped daemon lifecycle: the driver starts WITH a desktop task and is reaped once it goes idle,
+    //      so nothing lingers in the background. We only ever stop a daemon WE started (never one the user set up
+    //      via `permissions grant` / autostart). Launched through LaunchServices (`open -g -a CuaDriver`) so its
+    //      macOS grants attribute to the CuaDriver app identity, not the JVM. ------------------------------------
+    private static final String SOCKET = System.getProperty("user.home") + "/Library/Caches/cua-driver/cua-driver.sock";
+    private static final long IDLE_REAP_MS = 90_000;       // stop our daemon this long after the last desktop action
+    private static volatile long lastUse;
+    private static volatile boolean weStarted;             // did VYOM launch the daemon? only then may we reap it
+    private static volatile boolean reaperOn;
+
+    private static boolean socketUp() { return new File(SOCKET).exists(); }
+
+    /** Ensure the driver daemon is running for a desktop task. If it's already up (user-owned), reuse it; else
+     *  launch CuaDriver in the background under its own identity and wait briefly for the socket. Idempotent. */
+    public static synchronized boolean ensureUp(int waitSec) {
+        if (!available()) return false;
+        if (socketUp()) { startReaper(); return true; }
+        try {
+            new ProcessBuilder("open", "-g", "-a", "CuaDriver", "--args", "serve", "--socket", SOCKET)
+                .redirectErrorStream(true).start();
+        } catch (Exception e) { Fault.note("cua.ensureUp", e); return false; }
+        long deadline = System.currentTimeMillis() + Math.max(1, waitSec) * 1000L;
+        while (System.currentTimeMillis() < deadline) {
+            if (socketUp()) { weStarted = true; startReaper(); return true; }
+            try { Thread.sleep(200); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); break; }
+        }
+        return socketUp();
+    }
+
+    private static void noteUse() { lastUse = System.currentTimeMillis(); }
+
+    private static synchronized void startReaper() {
+        if (reaperOn) return;
+        reaperOn = true;
+        Thread t = new Thread(() -> {
+            while (true) {
+                try { Thread.sleep(15_000); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); return; }
+                if (weStarted && socketUp() && System.currentTimeMillis() - lastUse > IDLE_REAP_MS) {
+                    stopDaemon();
+                    weStarted = false;   // back to dormant until the next desktop task starts it again
+                }
+            }
+        }, "cua-idle-reaper");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** Stop the daemon (only meaningful for one we started). Called by the reaper and on Vyom shutdown. */
+    public static void shutdown() { if (weStarted) stopDaemon(); }
+
+    private static void stopDaemon() {
+        try { cli(List.of("stop"), 5); } catch (Exception ignored) {}
+    }
+
     /** Resolve the executable: explicit env override, then the login-shell PATH, then the usual install dirs. */
     private static String binary() {
         String c = cachedBin;
@@ -107,6 +161,8 @@ public class CuaDriver {
      */
     public static String call(String tool, String argsJson, int timeoutSec) {
         if (tool == null || tool.isBlank() || !available()) return null;
+        ensureUp(6);       // start the daemon WITH the task (idle-reaped afterward); no-op if already up
+        noteUse();         // reset the idle timer so a multi-step task keeps it warm
         List<String> argv = new ArrayList<>(List.of("call", tool));
         if (argsJson != null && !argsJson.isBlank() && !argsJson.strip().equals("{}")) { argv.add("--json"); argv.add(argsJson); }
         ToolResult r = cli(argv, timeoutSec);

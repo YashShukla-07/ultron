@@ -260,7 +260,9 @@ public class VyomCore {
         registry.register(new MacTool());                     // defaults / keychain / automator / applescript
         registry.register(new InputTool());                   // computer-use: coordinate mouse/keyboard control
         registry.register(new UiTool());                      // app automation via Accessibility (click/menu/type by name)
-        registry.register(new DesktopSeeTool());              // READ-ONLY: look at a Mac app via the cua driver (Phase 1 of desktop automation)
+        registry.register(new DesktopSeeTool());              // READ-ONLY: look at a Mac app via the cua driver
+        registry.register(new DesktopActTool());              // WRITE: one reversible UI action (click/type/scroll) — trustable
+        registry.register(new DesktopCommitTool());           // DANGEROUS: one outward/irreversible action — confirmed every time; never payments
         if (messagingEnabled()) {                             // outbound messaging tools - PAUSED unless VYOM_MESSAGING set (moving to cua)
             registry.register(new WhatsAppTool());            // reliable WhatsApp send via its own deep link + Contacts
             registry.register(new MessagesTool());            // fully-headless iMessage send via Messages.app AppleScript
