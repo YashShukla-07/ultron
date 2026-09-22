@@ -177,15 +177,34 @@ public class CuaDriver {
             || l.contains("daemon is not running") || l.contains("not running on");
     }
 
-    /** Run a cua-driver subcommand via Vyom's shared Proc helper (bounded timeout, stderr folded in). */
+    /**
+     * Run a cua-driver subcommand with a bounded timeout, stderr folded in, and — crucially — stdin redirected
+     * from /dev/null. `cua-driver call` reads its arguments from stdin when stdin is NOT a TTY (which it never is
+     * under the JVM), so without an immediate EOF it blocks forever and every call times out. /dev/null gives it
+     * that EOF. Output is drained on a daemon thread so a large reply can't dead-lock the pipe buffer.
+     */
     private static ToolResult cli(List<String> sub, int timeoutSec) {
         String bin = binary();
         if (bin == null) return null;
         List<String> argv = new ArrayList<>();
         argv.add(bin);
         argv.addAll(sub);
-        try { return Proc.run(argv, timeoutSec); }
-        catch (Exception e) { Fault.note("cua.cli", e); return null; }
+        try {
+            ProcessBuilder pb = new ProcessBuilder(argv).redirectErrorStream(true);
+            pb.redirectInput(ProcessBuilder.Redirect.from(new File("/dev/null")));   // EOF on stdin: `call` won't block
+            Process p = pb.start();
+            StringBuilder out = new StringBuilder();
+            Thread reader = new Thread(() -> {
+                try { out.append(new String(p.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)); }
+                catch (Exception ignored) {}
+            }, "cua-cli-reader");
+            reader.setDaemon(true);
+            reader.start();
+            if (!p.waitFor(timeoutSec, TimeUnit.SECONDS)) { p.destroyForcibly(); return ToolResult.fail("timed out after " + timeoutSec + "s"); }
+            reader.join(1000);
+            String o = out.toString().strip();
+            return p.exitValue() == 0 ? ToolResult.ok(o) : ToolResult.fail("exit " + p.exitValue() + (o.isEmpty() ? "" : ": " + o));
+        } catch (Exception e) { Fault.note("cua.cli", e); return null; }
     }
 
     /** A discovered capability: the driver's own tool name + its self-described purpose (data for the model). */
