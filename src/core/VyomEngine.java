@@ -838,7 +838,20 @@ public class VyomEngine {
         lastTurnCloud = lastFastPath ? cloudAnswered : planner.lastPlanUsedCloud();
 
         String rawLastOutput = journal.doneOutputs().values().stream().reduce((a, b) -> b).orElse("");
-        String lastOutput = (done && !ctx.trace().isEmpty() && ctx.trace().stream().allMatch(RunContext.Executed::ok)) ? synthesizeAnswer(goal, ctx, rawLastOutput) : rawLastOutput;
+        // A UI-action marker (VYOM_WEB / VYOM_YT_* / VYOM_VIEW / VYOM_PLAY / VYOM_CONSOLE / VYOM_LINKREPORT) is
+        // what makes the HUD actually open a web window, play media, or show an image. Two things used to eat it,
+        // so Vyom would narrate success while nothing appeared on screen:
+        //   1) reduce(last) keeps ONLY the last step's text — in a multi-step plan (e.g. web.open then a verify
+        //      step) the marker produced by the earlier step was dropped, and the window never opened.
+        //   2) synthesizeAnswer() rewrites a long raw output into prose, stripping the marker.
+        // Fix: find the marker-bearing output from ANY step (last one wins, matching reduce's semantics) and use
+        // it verbatim — never synthesize over it — so the marker always reaches the HUD intact.
+        String markerOutput = null;
+        for (String o : journal.doneOutputs().values()) if (containsUiMarker(o)) markerOutput = o;
+        String lastOutput = (markerOutput != null)
+                ? markerOutput
+                : ((done && !ctx.trace().isEmpty() && ctx.trace().stream().allMatch(RunContext.Executed::ok))
+                        ? synthesizeAnswer(goal, ctx, rawLastOutput) : rawLastOutput);
 
         if (stopped) {
             phase("idle");
@@ -1261,6 +1274,12 @@ public class VyomEngine {
      * (like a JSON web search or a raw file dump), we don't want to just vomit that onto the screen.
      * We synthesize a clean, conversational answer using the execution trace.
      */
+    /** The HUD (VyomUI) acts on these marker tokens: open a web window, play a video/YouTube, show an image,
+     *  run a console, or show a link report. They must survive to the UI verbatim — never be summarized away. */
+    private static final java.util.regex.Pattern UI_MARKER = java.util.regex.Pattern.compile(
+            "VYOM_(WEB|YT_PLAY|YT_BROWSER|YT_PICK|VIEW|PLAY|CONSOLE|LINKREPORT)\\b");
+    private static boolean containsUiMarker(String s){ return s != null && UI_MARKER.matcher(s).find(); }
+
     private String synthesizeAnswer(String goal, RunContext ctx, String rawLastOutput) {
         if (!core.router.online() || core.router.clouds().isEmpty()) return rawLastOutput;
         // If the output is already short or it was an explicit chat/ask tool, keep it as is.

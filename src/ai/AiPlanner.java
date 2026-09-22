@@ -45,8 +45,14 @@ public class AiPlanner {
      */
     void syncVocab() {
         java.util.Set<String> reg = new java.util.HashSet<>();
-        for (Tool t : registry.all()) reg.add(t.name());
+        java.util.Map<String,String> single = new java.util.HashMap<>();
+        for (Tool t : registry.all()) {
+            reg.add(t.name());
+            java.util.List<String> an = t.argNames();
+            if (an != null && an.size() == 1) single.put(t.name(), an.get(0));   // sole arg -> for JSON remap
+        }
         REGISTERED = java.util.Set.copyOf(reg);
+        SINGLE_ARG = java.util.Map.copyOf(single);
     }
 
     private static final List<String> LOCAL_ACTIONS = List.of(
@@ -519,6 +525,11 @@ public class AiPlanner {
      *  is built (the static test path relies on KNOWN_TOOLS only). */
     static volatile java.util.Set<String> REGISTERED = java.util.Set.of();
 
+    /** tool name -> its sole declared arg, for tools that take exactly one. Lets a JSON tool-call that used a
+     *  different key (e.g. youtube.play given {"video_id": ...} instead of {"query": ...}) still be remapped
+     *  onto the right arg so the tool actually runs. Populated by syncVocab(). */
+    static volatile java.util.Map<String,String> SINGLE_ARG = java.util.Map.of();
+
     /** a tool name parse() will accept: the static seed OR anything registered this run. */
     private static boolean known(String tool) { return KNOWN_TOOLS.contains(tool) || REGISTERED.contains(tool); }
 
@@ -583,8 +594,56 @@ public class AiPlanner {
         return null;
     }
 
+    /** Some models emit a tool call as literal JSON text — {"tool":"youtube.play","video_id":"..."}, optionally
+     *  fenced in ```json — instead of Vyom's pipe format. Left unparsed, that JSON got echoed to the user as the
+     *  "answer" and the tool never ran (e.g. a song that never played). Recognise it and turn it into a Step so
+     *  it EXECUTES. Returns null when the text isn't a JSON tool call, so normal pipe parsing proceeds. */
+    static Step parseJsonToolCall(String reply) {
+        if (reply == null) return null;
+        String t = reply.strip();
+        if (t.startsWith("```")) {                       // peel a ```json ... ``` fence
+            int nl = t.indexOf('\n'); int end = t.lastIndexOf("```");
+            if (nl > 0 && end > nl) t = t.substring(nl + 1, end).strip();
+        }
+        int lb = t.indexOf('{'), rb = t.lastIndexOf('}');
+        if (lb < 0 || rb <= lb) return null;
+        t = t.substring(lb, rb + 1);
+        try {
+            com.google.gson.JsonObject o = com.google.gson.JsonParser.parseString(t).getAsJsonObject();
+            String name = null;
+            for (String k : new String[]{"tool", "tool_name", "action", "name"})
+                if (o.has(k) && o.get(k).isJsonPrimitive()) { name = o.get(k).getAsString(); break; }
+            if (name == null) return null;
+            String tool = resolveTool(name.strip());
+            if (tool == null) return null;               // not a real tool -> treat as ordinary text
+            Map<String, Object> args = new LinkedHashMap<>();
+            for (String ak : new String[]{"args", "arguments", "parameters", "params", "input"})
+                if (o.has(ak) && o.get(ak).isJsonObject())
+                    for (var e : o.getAsJsonObject(ak).entrySet())
+                        args.put(e.getKey(), e.getValue().isJsonPrimitive() ? e.getValue().getAsString() : e.getValue().toString());
+            for (var e : o.entrySet()) {                  // top-level keys (minus the name/args keys) are args too
+                String k = e.getKey();
+                if (k.equals("tool")||k.equals("tool_name")||k.equals("action")||k.equals("name")
+                    ||k.equals("args")||k.equals("arguments")||k.equals("parameters")||k.equals("params")||k.equals("input")) continue;
+                if (e.getValue().isJsonPrimitive()) args.put(k, e.getValue().getAsString());
+            }
+            // Remap onto the tool's real arg when it takes exactly one and the JSON used a different key
+            // (video_id -> query, etc.), so the tool doesn't reject a "missing arg".
+            String sole = SINGLE_ARG.get(tool);
+            if (sole != null && !args.containsKey(sole) && args.size() == 1) {
+                Object v = args.values().iterator().next();
+                args = new LinkedHashMap<>(); args.put(sole, v);
+            }
+            return new Step(tool, args);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     static List<Step> parse(String reply) {
         if (reply == null || reply.isBlank()) return new ArrayList<>();
+        Step json = parseJsonToolCall(reply);           // model emitted a JSON tool call as text -> run it, don't echo it
+        if (json != null) { List<Step> one = new ArrayList<>(); one.add(json); return one; }
         java.util.Set<String> vocab = vocab();
         if (!vocab.isEmpty()) {   // rejoin a step wrongly emitted on one line as literal "\n toolname ..."
             StringBuilder alt = new StringBuilder();
