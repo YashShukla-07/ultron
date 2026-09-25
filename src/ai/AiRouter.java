@@ -14,8 +14,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 public class AiRouter {
 
-    private final HttpClient http = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(5)).build();
+    private final HttpClient http = Http.AI;   // shared AI-path client (see core/Http.AI)
     private final List<String> localModels = new ArrayList<>();
     private final List<CloudModel> clouds = new ArrayList<>();
     

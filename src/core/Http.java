@@ -25,6 +25,25 @@ public final class Http {
             .connectTimeout(Duration.ofSeconds(10))
             .build();
 
+    /**
+     * One shared client for the AI hot path (local Ollama/colibrì + the cloud models + the health watchdog).
+     *
+     * Every one of those sites used to build its OWN HttpClient — and each HttpClient carries a dedicated
+     * SelectorManager thread plus its own per-destination connection pool. Six clients meant six idle selector
+     * threads and six cold pools, so back-to-back calls to the SAME endpoint (e.g. localhost Ollama from Ai,
+     * AiRouter and Prahari) each re-opened a connection. Sharing ONE client collapses those to a single selector
+     * thread and a single warm pool, so repeat calls reuse the live connection (lower per-call latency, less
+     * native memory).
+     *
+     * Redirects are NEVER followed (matches the old per-site default — an API POST must not silently downgrade to
+     * a GET on a 3xx), and the connect timeout is moderate; every AI call already sets a per-REQUEST timeout, which
+     * bounds the whole exchange (connect included), so a shared connect timeout can never slow a probe.
+     */
+    public static final HttpClient AI = HttpClient.newBuilder()
+            .followRedirects(HttpClient.Redirect.NEVER)
+            .connectTimeout(Duration.ofSeconds(5))
+            .build();
+
     // Realistic desktop UAs - a single static UA gets fingerprinted and rate-limited sooner.
     private static final String[] UAS = {
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",

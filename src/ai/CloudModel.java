@@ -19,8 +19,7 @@ public class CloudModel {
     private final String model;
     private final boolean gemini;
     private final boolean anthropic;
-    private final HttpClient http = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(8)).build();
+    private final HttpClient http = Http.AI;   // shared AI-path client (see core/Http.AI)
 
     // Rate-limit cooldown: when the provider answers 429, we bench this model until `cooldownUntil`
     // (from its Retry-After) so the race stops re-hammering a throttled endpoint. Purely advisory -

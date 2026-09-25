@@ -29,8 +29,7 @@ public class OllamaManager {
         return u.endsWith("/") ? u.substring(0, u.length() - 1) : u;
     }
 
-    private final HttpClient http = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(2)).build();
+    private final HttpClient http = Http.AI;   // shared AI-path client (see core/Http.AI)
 
     private Process started;          // non-null only if WE started ollama
 

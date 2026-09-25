@@ -57,8 +57,7 @@ public class Prahari implements ModelHealth {
     private volatile Consumer<String> log;             // null -> stdout
     private Thread thread;
 
-    private final HttpClient http = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(3)).build();
+    private final HttpClient http = Http.AI;   // shared AI-path client (see core/Http.AI)
 
     public Prahari(AiRouter router) { this.router = router; }
     public void setLog(Consumer<String> l) { this.log = l; }

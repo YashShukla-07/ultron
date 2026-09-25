@@ -9,7 +9,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 public class Ai {
 
-    private final HttpClient http = HttpClient.newHttpClient();
+    private final HttpClient http = Http.AI;   // shared AI-path client (one selector thread + one warm pool)
     private final AiRouter router;   // may be null (then local-only)
     // Preferred OFFLINE brain: colibrì (Qwen3.6-35B streamed from disk) — a bigger local model than any
     // Ollama tier that fits 16 GB. Costs nothing until up() finds a running `coli serve`; see Colibri.java.

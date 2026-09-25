@@ -26,8 +26,7 @@ import java.time.Duration;
  */
 public class Colibri {
 
-    private final HttpClient http = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(2)).build();
+    private final HttpClient http = Http.AI;   // shared AI-path client (see core/Http.AI)
     private final String base;      // no trailing slash
     private final String key;       // "" = unauthenticated (localhost default)
     private volatile String modelId; // env override, else discovered from /v1/models, else "default"
