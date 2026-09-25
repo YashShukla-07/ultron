@@ -223,6 +223,7 @@ public class VyomUI extends Application {
         this.stage = stage;
         ollama.ensureUp();
         Presence.startAppHeartbeat();   // let the background learner (VyomLearn) know the app is up, so it stands down
+        Colibri.startKeepWarm();        // keep the fast local engine (Rapid-MLX) hot while in use -> no cold-start lag
 
         orb = new Orb(760, 760);
         voiceOut = new VoiceOutput();

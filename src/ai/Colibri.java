@@ -36,6 +36,66 @@ public class Colibri {
     private volatile long    lastUpAt = 0;
     private static final long UP_TTL_MS = 5_000;   // cache up/down so the local hot path never re-probes
 
+    // ---- keep-warm: kill the cold-start (~13 s to reload a 4B on Rapid-MLX) WITHOUT pinning the model's RAM
+    //      when the local engine isn't being used. lastUseAt is STATIC so the warmer daemon and the answer
+    //      path share one signal even though they hold different Colibri instances. Only a REAL ask()/askStream()
+    //      bumps it (warm() must not), so when the cloud is answering everything the timer goes stale and the
+    //      warmer stops pinging -> Rapid-MLX releases its ~2.4 GB on its own idle. Env-tunable.
+    private static volatile long lastUseAt = 0;
+    private static volatile boolean warming = false;
+    private static long warmIntervalMs() { return envMs("VYOM_COLIBRI_WARM_MS", 180_000);  } // ping this often while active
+    private static long idleWindowMs()   { return envMs("VYOM_COLIBRI_IDLE_MS", 600_000);  } // stop warming after this idle
+    private static long envMs(String k, long def) {
+        String v = Env.get(k); if (v == null || v.isBlank()) return def;
+        try { return Long.parseLong(v.trim()); } catch (Exception e) { return def; }
+    }
+    /** ms since the local engine was last really used (via ask/askStream); huge until the first use. */
+    public static long msSinceUse() { return System.currentTimeMillis() - lastUseAt; }
+    private static void markUsed() { lastUseAt = System.currentTimeMillis(); }
+
+    /** A tiny fire-and-forget generation (1 token) that keeps the model resident in the engine. Deliberately
+     *  does NOT markUsed() - only real answers count as activity - so warming can never perpetuate itself. */
+    public void warm() {
+        try {
+            com.google.gson.JsonObject body = new com.google.gson.JsonObject();
+            body.addProperty("model", model());
+            body.addProperty("stream", false);
+            body.addProperty("max_tokens", 1);
+            com.google.gson.JsonArray msgs = new com.google.gson.JsonArray();
+            com.google.gson.JsonObject m = new com.google.gson.JsonObject();
+            m.addProperty("role", "user"); m.addProperty("content", "hi");
+            msgs.add(m); body.add("messages", msgs);
+            HttpRequest req = post("/v1/chat/completions")
+                    .timeout(Duration.ofSeconds(45))   // a cold reload of the model can take tens of seconds
+                    .POST(HttpRequest.BodyPublishers.ofString(new com.google.gson.Gson().toJson(body)))
+                    .build();
+            http.send(req, HttpResponse.BodyHandlers.discarding());
+        } catch (Exception ignored) {}   // best-effort: a failed warm just means the next real ask pays the reload
+    }
+
+    /**
+     * Start the keep-warm daemon (call ONCE, from the GUI process only - NOT the background learner, which must
+     * not pin the fast engine's RAM). It warms the engine at launch so the first local answer isn't cold, then
+     * re-warms every {@link #warmIntervalMs()} ONLY while the local engine has been used within
+     * {@link #idleWindowMs()}. When the cloud is doing the answering (local idle), it stops pinging and lets
+     * Rapid-MLX release its ~2.4 GB - warm while you're using it, freed when you're not.
+     */
+    public static void startKeepWarm() {
+        if (warming) return; warming = true;
+        Thread t = new Thread(() -> {
+            Colibri c = new Colibri();
+            try { Thread.sleep(4000); } catch (InterruptedException e) { return; }   // let startup settle
+            markUsed();                                    // treat launch as fresh activity for the first window
+            if (c.up()) c.warm();                          // pre-warm so the first local answer is instant
+            while (true) {
+                try { Thread.sleep(warmIntervalMs()); } catch (InterruptedException e) { return; }
+                if (c.up() && msSinceUse() < idleWindowMs()) c.warm();
+            }
+        }, "vyom-colibri-warmer");
+        t.setDaemon(true);
+        t.start();
+    }
+
     public Colibri() { this(Env.get("VYOM_COLIBRI_URL")); }
 
     /** test seam: explicit base URL so a unit test can point at a stub without touching the env. */
@@ -118,6 +178,7 @@ public class Colibri {
 
     /** Blocking chat completion. Returns "" on any failure so the caller falls back to Ollama. */
     public String ask(String prompt) {
+        markUsed();
         try {
             HttpRequest req = post("/v1/chat/completions")
                     .timeout(Duration.ofMinutes(5))
@@ -138,6 +199,7 @@ public class Colibri {
      *  Any failure — before or partway through the stream — falls back to the blocking {@link #ask}. */
     public String askStream(String prompt, java.util.function.Consumer<String> onToken) {
         if (onToken == null) return ask(prompt);
+        markUsed();
         try {
             HttpRequest req = post("/v1/chat/completions")
                     .timeout(Duration.ofMinutes(5))
