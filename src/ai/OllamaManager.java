@@ -56,6 +56,14 @@ public class OllamaManager {
         try {
             ProcessBuilder pb = new ProcessBuilder(bin, "serve");
             pb.environment().put("OLLAMA_KEEP_ALIVE", "5m");   // free the model's RAM after 5 min idle (was -1 = pinned forever)
+            // Cap how many models Ollama holds resident AT ONCE, so heavy tiers can't stack and swamp a 16 GB Mac
+            // (3B + 7B + 30B ≈ 20 GB -> swap/thrash). With Rapid-MLX carrying the fast tier, Ollama here only ever
+            // needs the tiny embed model plus ONE heavy (the 30B) on demand; loading a new heavy evicts the
+            // previous one by LRU instead of adding to the pile. Env-tunable (VYOM_OLLAMA_MAX_LOADED, default 2).
+            // NOTE: only applies when Vyom STARTS ollama; if ollama is already running, set this in its own env.
+            String maxLoaded = Env.get("VYOM_OLLAMA_MAX_LOADED");
+            pb.environment().put("OLLAMA_MAX_LOADED_MODELS",
+                    (maxLoaded != null && !maxLoaded.isBlank()) ? maxLoaded.trim() : "2");
             pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
             pb.redirectError(ProcessBuilder.Redirect.DISCARD);
             started = pb.start();

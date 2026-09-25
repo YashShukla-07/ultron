@@ -75,12 +75,17 @@ public class Ai {
                         ? java.util.List.of("vyom-fast-trained:3b", "vyom-fast:3b", "qwen2.5:7b")
                         : java.util.List.of())
                    : localFor(goalHint));
-        // PREFERRED OFFLINE BRAIN: before the Ollama tiers, try colibrì (Qwen3.6-35B streamed from disk) —
-        // a stronger local model than the 14B this roster tops out at. Fires only on the local path
-        // (offline, or a LOCAL pin, or every cloud key exhausted — we only reach here when the cloud gave
-        // nothing) and only past trivial chit-chat: a 35B streamed from disk is too slow for "hi", so SIMPLE
-        // stays on the fast 3B. Falls straight through to the Ollama tiers if the server is down or silent.
-        if (localAllowed && FastRouter.complexity(goalHint) != FastRouter.Complexity.SIMPLE && colibri.up()) {
+        // FAST LOCAL BRAIN: the configurable local engine (VYOM_COLIBRI_URL). It now points at Rapid-MLX
+        // (an OpenAI-compatible server running a small 4B ~4× faster than Ollama, ~2.4 GB, kept warm), so it
+        // carries the FAST tier — SIMPLE greetings AND NORMAL everyday questions — for instant answers at a low,
+        // steady RAM floor. COMPLEX (and CODE) are deliberately NOT sent here: those want the bigger Ollama 30B /
+        // dedicated coder, loaded ON DEMAND in the tier loop below and unloaded promptly after. This keeps only
+        // one small model resident on the hot path and reserves the heavy model's RAM for when it's truly needed.
+        // (The old routing assumed this slot was a big-but-slow 35B and skipped it for "hi" while using it for hard
+        // asks — the opposite of what a fast 4B wants.) Falls straight through to Ollama if the engine is down.
+        FastRouter.Complexity cx = FastRouter.complexity(goalHint);
+        boolean fastTier = cx == FastRouter.Complexity.SIMPLE || cx == FastRouter.Complexity.NORMAL;
+        if (localAllowed && fastTier && colibri.up()) {
             String r = onPartial != null ? colibri.askStream(prompt, onPartial) : colibri.ask(prompt);
             if (r != null && !r.isBlank()) return r.strip();
         }
