@@ -3,6 +3,9 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 public class Ai {
 
@@ -51,7 +54,18 @@ public class Ai {
         // not just whichever cloud happened to be first. Reasoners that can't stream degrade to a whole answer.
         if (router != null) {
             if (onPartial != null) {
-                String streamed = router.askCloudsStream(prompt, CloudPicker.order(goalHint), onPartial);
+                // SIMPLE HEDGE: a greeting/ack feels instant when the warm local 4B (the trained Vyom voice)
+                // answers with no network at all. Try local FIRST; only if it's slow to first-token do we ALSO
+                // fire the cloud as a safety net. Near-zero cloud quota on the common case, robust if local stalls.
+                if (router.online() && router.cloudEnabled() && router.localEnabled()
+                        && FastRouter.complexity(goalHint) == FastRouter.Complexity.SIMPLE && colibri.up()) {
+                    String hedged = askSimpleHedged(prompt, goalHint, onPartial);
+                    if (hedged != null && !hedged.isBlank()) return hedged.strip();
+                }
+                // RACE the top clouds and stream the fastest-to-first-token, instead of trying them one by one
+                // (a slow lead provider used to stall the whole answer until it timed out). Same goal-ranked,
+                // health-filtered candidates as askBest — quality still steers which models run.
+                String streamed = router.askCloudsRaceStream(prompt, CloudPicker.order(goalHint), onPartial);
                 if (streamed != null && !streamed.isBlank()) return streamed.strip();
             }
             String cloud = router.askBest(prompt, goalHint);
@@ -91,13 +105,92 @@ public class Ai {
         }
         for (String model : models) {
             if (online && FastRouter.isOfflineOnly(model)) continue;
-            String r = onPartial != null ? callOllamaStream(model, prompt, onPartial) : callOllama(model, prompt);
+            String r = onPartial != null ? callOllamaStream(model, prompt, goalHint, onPartial) : callOllama(model, prompt, goalHint);
             if (r != null && !r.isBlank()) return r.strip();
         }
         return "";
     }
 
-    private String callOllama(String model, String prompt) {
+    /** How long to give the warm local engine to produce its first token before ALSO firing the cloud as a
+     *  hedge. Small (the local 4B is on localhost) so a real stall is caught fast; env-tunable VYOM_HEDGE_MS. */
+    private static long hedgeMs() {
+        String v = Env.get("VYOM_HEDGE_MS");
+        if (v != null && !v.isBlank()) try { return Long.parseLong(v.trim()); } catch (Exception ignored) {}
+        return 700;
+    }
+
+    /**
+     * SIMPLE hedge (greetings / chit-chat only). Fire the warm local engine (colibrì / Rapid-MLX 4B — the
+     * trained Vyom voice, the intended tier for greetings) FIRST. If it produces a token within {@link #hedgeMs()}
+     * it owns the answer and NO cloud call is made — instant, private, zero quota. If it's slow to first-token
+     * (stalled / cold), we ALSO start the cloud race as a safety net and stream whichever side claims first.
+     *
+     * Exactly ONE side may write the sink: the first to emit a token wins the {@code claim} via CAS; the other is
+     * silent (no interleaving, no UI/return desync). Returns the winning side's full answer, or "" so the caller
+     * falls through to the normal cloud/local path (which replaces via onPartial's accumulate-and-replace sink).
+     */
+    private String askSimpleHedged(String prompt, String goalHint, java.util.function.Consumer<String> onPartial) {
+        final AtomicReference<String> claim = new AtomicReference<>(null);          // "local" | "cloud"
+        final CompletableFuture<Boolean> localClaimed = new CompletableFuture<>();  // local produced its first token
+        final CompletableFuture<String>  localResult  = new CompletableFuture<>();  // local's full answer (or "")
+
+        java.util.function.Consumer<String> localGate = acc -> {
+            if ("local".equals(claim.get()) || claim.compareAndSet(null, "local")) {
+                localClaimed.complete(true);
+                onPartial.accept(acc);
+            }
+        };
+        Thread localT = new Thread(() -> {
+            String r = "";
+            try { r = colibri.askStream(prompt, localGate); } catch (Exception ignored) {}
+            localResult.complete(r == null ? "" : r);
+        }, "vyom-hedge-local");
+        localT.setDaemon(true);
+        localT.start();
+
+        boolean localFirst;
+        try { localFirst = localClaimed.get(hedgeMs(), TimeUnit.MILLISECONDS); }
+        catch (Exception e) { localFirst = false; }   // TimeoutException = local hasn't produced a token yet
+
+        if (localFirst) {   // local owns the sink and is streaming with NO network cost — let it finish
+            try { String r = localResult.get(150, TimeUnit.SECONDS); return r == null ? "" : r; }
+            catch (Exception e) { return ""; }
+        }
+
+        // Local is slow / stalled -> fire the cloud race as a hedge. Whichever side claims first drives the sink.
+        final CompletableFuture<String> cloudResult = new CompletableFuture<>();
+        java.util.function.Consumer<String> cloudGate = acc -> {
+            if ("cloud".equals(claim.get()) || claim.compareAndSet(null, "cloud")) onPartial.accept(acc);
+        };
+        Thread cloudT = new Thread(() -> {
+            String r = "";
+            try { r = router.askCloudsRaceStream(prompt, CloudPicker.order(goalHint), cloudGate); } catch (Exception ignored) {}
+            cloudResult.complete(r == null ? "" : r);
+        }, "vyom-hedge-cloud");
+        cloudT.setDaemon(true);
+        cloudT.start();
+
+        // Return the CLAIMANT's full answer. Once a side claims, block on that side's result; if BOTH finish
+        // without ever producing a token, there's nothing to show -> "" (caller falls through). Bounded wait.
+        long deadline = System.currentTimeMillis() + 150_000;
+        while (System.currentTimeMillis() < deadline) {
+            String who = claim.get();
+            if ("local".equals(who)) { try { String r = localResult.get(150, TimeUnit.SECONDS); return r == null ? "" : r; } catch (Exception e) { return ""; } }
+            if ("cloud".equals(who)) { try { String r = cloudResult.get(150, TimeUnit.SECONDS); return r == null ? "" : r; } catch (Exception e) { return ""; } }
+            if (localResult.isDone() && cloudResult.isDone()) return "";   // neither ever claimed -> nothing to show
+            try { Thread.sleep(15); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); return ""; }
+        }
+        return "";
+    }
+
+    /** Add the tier-aware {@code num_ctx}/{@code num_predict} for THIS goal to an Ollama options object. */
+    private static void tierOptions(com.google.gson.JsonObject opts, String goalHint) {
+        opts.addProperty("num_ctx", FastRouter.numCtx(goalHint));
+        int np = FastRouter.numPredict(goalHint);
+        if (np > 0) opts.addProperty("num_predict", np);
+    }
+
+    private String callOllama(String model, String prompt, String goalHint) {
         long t0 = System.nanoTime();
         try {
             com.google.gson.JsonObject body = new com.google.gson.JsonObject();
@@ -106,6 +199,7 @@ public class Ai {
             body.addProperty("keep_alive", FastRouter.keepAlive(model, cloudPrimary()));
             com.google.gson.JsonObject opts = new com.google.gson.JsonObject();
             opts.addProperty("temperature", 0);
+            tierOptions(opts, goalHint);
             body.add("options", opts);
             body.addProperty("prompt", prompt);
 
@@ -147,7 +241,7 @@ public class Ai {
         return (s.substring(0, open) + s.substring(close + 8)).stripLeading();
     }
 
-    private String callOllamaStream(String model, String prompt, java.util.function.Consumer<String> onPartial) {
+    private String callOllamaStream(String model, String prompt, String goalHint, java.util.function.Consumer<String> onPartial) {
         long t0 = System.nanoTime();
         try {
             com.google.gson.JsonObject body = new com.google.gson.JsonObject();
@@ -156,6 +250,7 @@ public class Ai {
             body.addProperty("keep_alive", FastRouter.keepAlive(model, cloudPrimary()));
             com.google.gson.JsonObject opts = new com.google.gson.JsonObject();
             opts.addProperty("temperature", 0);
+            tierOptions(opts, goalHint);
             body.add("options", opts);
             body.addProperty("prompt", prompt);
 
@@ -187,7 +282,7 @@ public class Ai {
             return stripThink(acc.toString());
         } catch (Exception e) {
             FastRouter.record(model, (System.nanoTime() - t0) / 1_000_000, false);
-            return callOllama(model, prompt);
+            return callOllama(model, prompt, goalHint);
         }
     }
 

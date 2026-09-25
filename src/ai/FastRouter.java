@@ -903,6 +903,28 @@ public final class FastRouter {
         return unloadFast ? "30s" : "5m";
     }
 
+    /**
+     * Tier-aware Ollama context window ({@code num_ctx}) for THIS goal. A greeting/ack (SIMPLE) needs almost no
+     * context, so a small window means a smaller KV cache (RAM) and faster prompt eval; CODE/COMPLEX keep the
+     * full window they genuinely use. {@code VYOM_OLLAMA_CTX} overrides everything (back-compat with the old flag).
+     */
+    public static int numCtx(String goal) {
+        String env = Env.get("VYOM_OLLAMA_CTX");
+        if (env != null && !env.isBlank()) try { return Integer.parseInt(env.trim()); } catch (Exception ignored) {}
+        return complexity(goal) == Complexity.SIMPLE ? 2048 : 8192;
+    }
+
+    /**
+     * Tier-aware output cap ({@code num_predict}). Only SIMPLE (greetings/acknowledgements) is capped — it never
+     * needs a long answer and the cap stops a small local model over-generating; everything else is uncapped
+     * ({@code -1}) so a real answer is never truncated. {@code VYOM_OLLAMA_NUM_PREDICT} overrides.
+     */
+    public static int numPredict(String goal) {
+        String env = Env.get("VYOM_OLLAMA_NUM_PREDICT");
+        if (env != null && !env.isBlank()) try { return Integer.parseInt(env.trim()); } catch (Exception ignored) {}
+        return complexity(goal) == Complexity.SIMPLE ? 384 : -1;
+    }
+
     // ======================================================================
     // 4b) RATE-LIMIT PRESSURE - a rolling count of recent 429s, so the OPTIONAL cloud passes (background
     //     answer-polish, live cross-checks, idle Gyan/Manthan gathering) can YIELD and preserve the scarce

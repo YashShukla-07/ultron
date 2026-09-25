@@ -10,6 +10,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 public class AiRouter {
 
@@ -288,6 +289,82 @@ public class AiRouter {
         catch (Exception e) { result = ""; }
         // cancel the losing calls using the Futures
         for (java.util.concurrent.Future<?> f : futs) f.cancel(true);
+        return result;
+    }
+
+    /**
+     * STREAMING race — the user-facing answer path. Fires the top {@link #RACE_LIMIT} clouds for THIS goal in
+     * PARALLEL and streams the FIRST one to produce output, cancelling the rest. This is the streaming twin of
+     * {@link #askCloudsRace}: same goal-ranked, health-filtered candidate set (so quality still steers which
+     * models run), but instead of waiting for a whole answer it races to first-token latency and shows tokens
+     * live. Replaces the old sequential {@link #askCloudsStream} on the hot path, where a slow lead provider
+     * used to stall every answer until it timed out before the next was even tried.
+     *
+     * Exactly ONE racer may write to {@code onPartial}: the first to emit a token (or a non-streamer's first
+     * whole answer) claims the sink via CAS; the others are silent and then cancelled. A null sink degrades to
+     * {@link #askCloudsRace}. Returns the winner's full answer, or "" so the caller falls back to local.
+     */
+    public String askCloudsRaceStream(String prompt, List<String> order,
+                                      java.util.function.Consumer<String> onPartial) {
+        if (brain == Brain.LOCAL) return "";                 // LOCAL pin -> caller falls back to local ollama
+        if (onPartial == null) return askCloudsRace(prompt, order);
+        List<CloudModel> cands = resolveCands(order, true);
+        if (cands.isEmpty()) cands = resolveCands(order, false);
+        if (cands.isEmpty()) return "";
+
+        if (cands.size() == 1) {                             // nothing to race - stream the one healthy model
+            CloudModel c = cands.get(0);
+            long t0 = System.nanoTime();
+            String reply = null;
+            try {
+                if (c.supportsOpenAiStream()) reply = c.askStream(prompt, onPartial);
+                else { reply = c.ask(prompt); if (reply != null && !reply.isBlank()) onPartial.accept(reply.strip()); }
+            } catch (Exception e) { Fault.note("cloud:" + c.name, e); }
+            reportOutcome(c.name, reply, (System.nanoTime() - t0) / 1_000_000);
+            if (reply != null && !reply.isBlank()) { lastCloudWinner = c.name; return reply; }
+            return "";
+        }
+
+        CompletableFuture<String> winner = new CompletableFuture<>();
+        AtomicInteger remaining = new AtomicInteger(cands.size());
+        // Only the FIRST racer to produce output may write to the shared sink, so two models' tokens can never
+        // interleave in the UI. The claim is won by CAS on the first token; losers stay silent.
+        AtomicReference<CloudModel> claim = new AtomicReference<>(null);
+        List<java.util.concurrent.Future<?>> futs = new ArrayList<>();
+        System.out.println("  (stream-racing " + cands.size() + " clouds: " + names(cands) + ")");
+        for (CloudModel c : cands) {
+            futs.add(ioPool.submit(() -> {
+                String reply = null;
+                long t0 = System.nanoTime();
+                try {
+                    if (c.supportsOpenAiStream()) {
+                        // Forward accumulated text to the real sink ONLY once THIS racer owns the claim.
+                        java.util.function.Consumer<String> gated = acc -> {
+                            if (claim.get() == c || claim.compareAndSet(null, c)) onPartial.accept(acc);
+                        };
+                        reply = c.askStream(prompt, gated);
+                    } else {
+                        reply = c.ask(prompt);   // Gemini/Anthropic can't stream: whole answer, claim if first
+                        if (reply != null && !reply.isBlank()
+                                && (claim.get() == c || claim.compareAndSet(null, c))) onPartial.accept(reply.strip());
+                    }
+                } catch (Exception e) {
+                    if (!Thread.currentThread().isInterrupted() && !(e instanceof InterruptedException))
+                        Fault.note("cloud:" + c.name, e);
+                }
+                reportOutcome(c.name, reply, (System.nanoTime() - t0) / 1_000_000);
+                // Only the racer that actually drove the sink may become the returned answer (no UI/return desync).
+                if (reply != null && !reply.isBlank() && claim.get() == c && winner.complete(reply)) {
+                    lastCloudWinner = c.name;
+                    System.out.println("  (stream race won by cloud: " + c.name + ")");
+                }
+                if (remaining.decrementAndGet() == 0) winner.complete("");   // all done, none drove the sink
+            }));
+        }
+        String result;
+        try { result = winner.get(150, TimeUnit.SECONDS); }
+        catch (Exception e) { result = ""; }
+        for (java.util.concurrent.Future<?> f : futs) f.cancel(true);   // stop the losers
         return result;
     }
 

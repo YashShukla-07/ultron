@@ -662,6 +662,10 @@ public class AiTests {
             check("brain: LOCAL askClouds -> empty",      r.askClouds("q", order).isEmpty());
             check("brain: LOCAL askCloudsStream -> empty", r.askCloudsStream("q", order, s -> {}).isEmpty());
             check("brain: LOCAL askCloudsRace -> empty",  r.askCloudsRace("q", order).isEmpty());
+            // the new streaming race must honour the LOCAL pin too, and never touch the sink when pinned local
+            boolean[] wrote = { false };
+            check("brain: LOCAL askCloudsRaceStream -> empty", r.askCloudsRaceStream("q", order, s -> wrote[0] = true).isEmpty());
+            check("brain: LOCAL askCloudsRaceStream -> silent sink", !wrote[0]);
             check("brain: LOCAL askWithTools -> empty",   r.askWithTools("q", "[]", order).isEmpty());
             // persisted: a fresh router on the same file reads LOCAL back
             check("brain: LOCAL persists across reload", new AiRouter(bf).brain() == AiRouter.Brain.LOCAL);
