@@ -314,6 +314,18 @@ public class CoreTests {
             Vivek.setEffort(saved);   // restore the user's real effort setting
         }
     }
+
+    // Habits.trivial: greetings, farewell variants, and Hinglish small-talk must not become "habits" that get
+    // offered back ("You often hii kya chal raha hai — want me to?" was the bug). Real greeting-led tasks stay.
+    public static void habits_trivial_greetings() {
+        check("habits: 'byee' (misspelled farewell) is trivial", Habits.trivial("byee"));
+        check("habits: 'hii kya chal raha hai' is trivial small-talk", Habits.trivial("hii kya chal raha hai"));
+        check("habits: 'kya chal raha hai' is trivial", Habits.trivial("kya chal raha hai"));
+        check("habits: 'hey whats up' is trivial", Habits.trivial("hey whats up"));
+        check("habits: a real greeting-led task is NOT trivial",
+            !Habits.trivial("hi can you refactor the auth module"));
+        check("habits: a plain real task is NOT trivial", !Habits.trivial("summarise this pdf for me"));
+    }
     // The knowledge stores share ONE SQLite connection. Several use try-with-resources, which closes the handle
     // they were given - so the shared connection must be close-proof, or the first store to run would poison
     // every other store's next query. This locks in that guarantee.

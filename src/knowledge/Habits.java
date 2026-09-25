@@ -30,11 +30,32 @@ public class Habits {
         "hi", "hii", "hiii", "hiya", "hey", "heya", "hello", "helo", "yo", "sup", "namaste", "hola", "howdy",
         "no", "nope", "nah", "yes", "yeah", "yep", "yup", "ok", "okay", "kk", "sure", "fine",
         "thanks", "thank you", "thankyou", "thx", "ty", "cool", "nice", "great", "good", "awesome", "perfect",
-        "lol", "haha", "hmm", "hm", "oh", "ah", "ohk", "bye", "goodbye", "stop", "wait", "hush", "test");
+        "lol", "haha", "hmm", "hm", "oh", "ah", "ohk", "bye", "goodbye", "stop", "wait", "hush", "test",
+        // farewells + variants/misspellings that slipped through ("byee" got offered back as a habit)
+        "byee", "byeee", "byebye", "bye bye", "tata", "ta ta", "cya", "see ya", "see you", "ttyl",
+        "gn", "gm", "good night", "goodnight", "good morning", "goodmorning", "good evening", "gud night",
+        // common Hinglish small-talk - "kya chal raha hai" is chit-chat, never a task worth offering back
+        "kya chal raha hai", "kya ho raha hai", "kya haal hai", "kya hal hai", "kaise ho", "kaise hain",
+        "kya kar rahe ho", "kya kar rahe hain", "sab theek", "sab badhiya", "aur batao", "aur kya", "kya scene hai",
+        "whats up", "what's up", "wassup", "wasup", "how are you", "how r u", "hru");
+
+    /** Greeting/farewell openers - a phrase that STARTS with one of these and is otherwise small-talk is trivial. */
+    private static final java.util.Set<String> GREETINGS = java.util.Set.of(
+        "hi", "hii", "hiii", "hiya", "hey", "heyy", "heya", "hello", "helo", "yo", "sup", "namaste", "hola",
+        "howdy", "bye", "byee", "byeee", "goodbye", "tata", "cya");
 
     static boolean trivial(String goal) {
         String g = norm(goal).replaceAll("[!.?,]+$", "").strip();
-        return g.isEmpty() || g.length() <= 2 || TRIVIAL.contains(g);
+        if (g.isEmpty() || g.length() <= 2 || TRIVIAL.contains(g)) return true;
+        // Greeting-led chit-chat: peel a leading greeting word and re-test the rest, so "hii kya chal raha hai"
+        // or "hey whats up" read as small-talk (not a habit to offer), while "hi, help me refactor X" - whose
+        // remainder is a real task - does NOT. One peel only, to avoid swallowing a genuine leading word.
+        int sp = g.indexOf(' ');
+        if (sp > 0 && GREETINGS.contains(g.substring(0, sp))) {
+            String rest = g.substring(sp + 1).strip();
+            return rest.isEmpty() || rest.length() <= 2 || TRIVIAL.contains(rest);
+        }
+        return false;
     }
 
     public void record(String goal) { record(goal, System.currentTimeMillis()); }
