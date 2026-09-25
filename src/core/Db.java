@@ -93,6 +93,18 @@ public class Db {
                          "id INTEGER PRIMARY KEY AUTOINCREMENT, " +
                          "goal TEXT NOT NULL, " +
                          "epoch_ms INTEGER NOT NULL)");
+
+            // Multimodal memory: the images (and, when wired, audio) Vyom has seen, each stored with its
+            // text UNDERSTANDING (Vision description + OCR'd words, or a transcript) so it is recallable by
+            // meaning and the original file can be brought back. See MediaMemory.
+            stmt.execute("CREATE TABLE IF NOT EXISTS media (" +
+                         "id TEXT PRIMARY KEY, " +
+                         "kind TEXT NOT NULL, " +
+                         "path TEXT, " +
+                         "source TEXT, " +
+                         "ts INTEGER NOT NULL, " +
+                         "caption TEXT, " +
+                         "understanding TEXT)");
         }
     }
 }

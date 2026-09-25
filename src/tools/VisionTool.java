@@ -27,7 +27,19 @@ public class VisionTool implements Tool {
     public void setNetra(Netra n) { this.netra = n; }
     private Netra netra() { if (netra == null) netra = new Netra(this, null); return netra; }
 
+    // Multimodal memory: remember every image Vyom looks at (file + its understanding) so it can be recalled
+    // later by meaning. Injected by VyomCore; null in standalone/test, where capture is simply skipped.
+    private MediaMemory media;
+    public void setMediaMemory(MediaMemory m) { this.media = m; }
+
     public VisionTool(FileAccess access) { this.access = access; }
+
+    /** Fold this image into multimodal memory (best-effort; never affects the vision result). */
+    private void remember(Path file, String understanding) {
+        if (media == null || file == null) return;
+        try { media.remember("image", file.toString(), understanding, null); }
+        catch (Exception ignored) {}
+    }
 
     public String name() { return "image.look"; }
     public String description() { return "Look at an image and read/understand everything in it. Args: path, question (optional)."; }
@@ -82,14 +94,19 @@ public class VisionTool implements Tool {
         // Hand off to Netra: it OWNS the model pool, health-aware selection, fallback and status.
         // VisionTool has prepared the image; Netra decides which model(s) and directs the calls.
         Netra.Result r = netra().see(b64, dataUri, question);
-        if (r != null) return ToolResult.ok("(" + r.tag() + ") " + r.answer());
+        if (r != null) {
+            remember(file, r.answer());   // multimodal memory: keep the file + what it showed
+            return ToolResult.ok("(" + r.tag() + ") " + r.answer());
+        }
 
         // Offline fallback: no cloud vision model was reachable (no key, offline, or all rate-limited).
         // On-device OCR still recovers any TEXT in the image, so image reading degrades instead of failing.
         if (Ocr.available()) {
             String text = Ocr.extract(file.toFile());
-            if (text != null && !text.isBlank())
+            if (text != null && !text.isBlank()) {
+                remember(file, "text in image: " + text.strip());
                 return ToolResult.ok("(offline OCR — no vision model reachable; text only) " + text.strip());
+            }
         }
         return ToolResult.fail("all vision models were unavailable (busy or rate-limited) - try again shortly");
     }

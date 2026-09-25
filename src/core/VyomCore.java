@@ -14,6 +14,7 @@ import java.util.function.Consumer;
 public class VyomCore {
 
     public final Memory memory;
+    public final MediaMemory mediaMemory;   // multimodal memory: images (+audio) Vyom has seen, recallable by meaning
     public final Lessons lessons;   // error-driven learning: failures Vyom should avoid repeating
     public final Playbook playbook; // success-driven learning: approaches that worked, reused on similar goals
     public final Habits habits;     // temporal learning: recurring goals -> habits folded into memory
@@ -55,6 +56,7 @@ public class VyomCore {
     public VyomCore(Scanner in, Consumer<String> pluginNotice) {
         access = new FileAccess();       // internal: tools use it; UI widens it per attachment
         memory   = new Memory();
+        mediaMemory = new MediaMemory();
         lessons  = new Lessons();
         playbook = new Playbook();
         habits   = new Habits();
@@ -231,6 +233,7 @@ public class VyomCore {
         VisionTool vision = new VisionTool(access);
         Netra netra = new Netra(vision, prahari);   // Netra owns vision; VisionTool is its executor
         vision.setNetra(netra);
+        vision.setMediaMemory(mediaMemory);   // remember every image it looks at, for later recall
         // The head: skull (Kavach) around the mind (Buddhi), plus the eyes (Netra). Voice (Vaani) is attached
         // later from the GUI voice layer. Prahari stays outside - it guards the whole body, not just the head.
         mastak = new Mastak(buddhi, netra);
@@ -271,7 +274,10 @@ public class VyomCore {
         registry.register(new MusicTool());                   // playback control for Spotify / Apple Music
         registry.register(new TranslateTool());               // machine translation (MyMemory, no key)
         registry.register(new FinanceTool());                 // read-only stock/index quote (never trades)
-        registry.register(new OcrTool(access));               // OFFLINE text extraction from images (Apple Vision / tesseract) — also VisionTool's offline fallback
+        OcrTool ocrTool = new OcrTool(access);
+        ocrTool.setMediaMemory(mediaMemory);                  // remember the words read from each image
+        registry.register(ocrTool);                           // OFFLINE text extraction from images (Apple Vision / tesseract) — also VisionTool's offline fallback
+        registry.register(new MediaRecallTool(mediaMemory));  // recall images Vyom has SEEN before, by meaning
         registry.register(new InputTool());                   // computer-use: coordinate mouse/keyboard control
         registry.register(new UiTool());                      // app automation via Accessibility (click/menu/type by name)
         registry.register(new DesktopSeeTool());              // READ-ONLY: look at a Mac app via the cua driver

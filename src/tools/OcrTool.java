@@ -14,6 +14,11 @@ public class OcrTool implements Tool {
     private final FileAccess access;
     public OcrTool(FileAccess access) { this.access = access; }
 
+    // Multimodal memory: remember the text Vyom read from each image, keyed to the file, for later recall.
+    // Injected by VyomCore; null in standalone/test, where capture is skipped.
+    private MediaMemory media;
+    public void setMediaMemory(MediaMemory m) { this.media = m; }
+
     public String name() { return "ocr"; }
     public String description() {
         return "Extract the text from an image OFFLINE (on-device, no API key, no network) - a scanned "
@@ -45,6 +50,10 @@ public class OcrTool implements Tool {
         String text = Ocr.extract(img, Proc.str(args, "lang"));
         if (text == null || text.isBlank())
             return ToolResult.ok("(no readable text found in the image)");
+        if (media != null) {   // multimodal memory: remember the file + the words we read (best-effort)
+            try { media.remember("image", p.toString(), "text in image: " + text.strip(), null); }
+            catch (Exception ignored) {}
+        }
         return ToolResult.ok(text);
     }
 }

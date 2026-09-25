@@ -865,4 +865,38 @@ public class KnowledgeTests {
             Nirnay.prompt("why is my build slow").contains("why is my build slow")
             && Nirnay.prompt("x").contains("LEVEL=") && Nirnay.prompt("x").contains("FRESH="));
     }
+
+    // Multimodal memory: images Vyom "saw" are stored with their text understanding and recalled by meaning
+    // (semantic when an embed model is up, else lexical). Shared Db, so the test cleans up its own rows.
+    public static void media_memory_recall() throws Exception {
+        java.nio.file.Path store = java.nio.file.Files.createTempDirectory("vyom-media");
+        MediaMemory mm = new MediaMemory(store);
+        int before = mm.count();
+        String id1 = mm.remember("image", store.resolve("diagram.png").toString(),
+            "an architecture diagram showing microservices, a load balancer and a postgres database", null);
+        String id2 = mm.remember("image", store.resolve("receipt.jpg").toString(),
+            "text in image: grocery receipt total 42.50 dollars milk bread eggs", null);
+        try {
+            check("media: remember returns ids", id1 != null && id2 != null);
+            check("media: count grew by two", mm.count() == before + 2);
+            check("media: blank understanding stores nothing", mm.remember("image", "/nope.png", "   ", null) == null);
+
+            List<MediaMemory.Item> hit = mm.recall("microservices architecture postgres database diagram", 3);
+            check("media: recall surfaces the relevant image first",
+                !hit.isEmpty() && hit.get(0).understanding().contains("architecture diagram"));
+            check("media: recalled item carries a re-openable file path",
+                hit.get(0).path() != null && !hit.get(0).path().isBlank());
+
+            List<MediaMemory.Item> receipt = mm.recall("grocery receipt total milk bread", 3);
+            check("media: a different query surfaces the receipt",
+                !receipt.isEmpty() && receipt.get(0).understanding().contains("receipt"));
+
+            check("media: line() reads as a dated reference with the file",
+                hit.get(0).line().contains("[image ") && hit.get(0).line().contains("file:"));
+        } finally {
+            if (id1 != null) mm.forget(id1);
+            if (id2 != null) mm.forget(id2);
+        }
+        check("media: forget cleaned up the test rows", mm.count() == before);
+    }
 }
