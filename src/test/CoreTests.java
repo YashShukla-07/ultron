@@ -275,6 +275,11 @@ public class CoreTests {
             p.contains("/jre/bin/java") && p.contains("<string>-cp</string>")
             && p.contains("<string>vyom.jar:lib/*</string>") && p.contains("<string>VyomLearn</string>"));
         check("bg-learn: plist starts at login (RunAtLoad)", p.contains("<key>RunAtLoad</key><true/>"));
+        check("bg-learn: plist disables the crashing Metal pipeline (keeps image decode)",
+            p.contains("<string>-Dsun.java2d.metal=false</string>"));
+        check("bg-learn: plist caps the learner's heap", p.contains("<string>-Xmx1024m</string>"));
+        check("bg-learn: plist restarts on crash but not on a clean toggle-off exit",
+            p.contains("<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>"));
         check("bg-learn: plist XML-escapes special chars",
             BackgroundLearning.plist("/j&b", "a<b", java.nio.file.Path.of("/w")).contains("&amp;"));
         check("bg-learn: java binary + classpath resolve non-null",

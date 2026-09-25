@@ -222,6 +222,8 @@ public class VyomUI extends Application {
     public void start(Stage stage) { System.err.println("DEBUG: start(Stage) entered"); 
         this.stage = stage;
         ollama.ensureUp();
+        Presence.startAppHeartbeat();   // let the background learner (VyomLearn) know the app is up, so it stands down
+
         orb = new Orb(760, 760);
         voiceOut = new VoiceOutput();
         voiceOut.warmUp();

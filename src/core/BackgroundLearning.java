@@ -68,12 +68,24 @@ public final class BackgroundLearning {
              + "  <key>Label</key><string>" + LABEL + "</string>\n"
              + "  <key>ProgramArguments</key>\n  <array>\n"
              + "    <string>" + xml(javaBin) + "</string>\n"
+             // Match the GUI app's JVM hardening (package.sh). Crucially -Dsun.java2d.metal=false: the headless
+             // learner was crashing (SIGSEGV in -[MTLContext dealloc]) because macOS's Metal Java2D pipeline
+             // over-releases on teardown; forcing the software pipeline avoids it. This switches only the RENDER
+             // path - image decoding / OCR / Vision (how Vyom understands images) keep working. -Xmx caps its heap
+             // like the app so the background process can't balloon either.
+             + "    <string>-Dsun.java2d.metal=false</string>\n"
+             + "    <string>-Xmx1024m</string>\n"
              + "    <string>-cp</string>\n"
              + "    <string>" + xml(cp) + "</string>\n"
              + "    <string>VyomLearn</string>\n"
              + "  </array>\n"
              + "  <key>WorkingDirectory</key><string>" + xml(workDir.toString()) + "</string>\n"
              + "  <key>RunAtLoad</key><true/>\n"
+             // Restart ONLY on a crash, never on a clean exit: VyomLearn calls System.exit(0) when the toggle is
+             // turned off (a successful exit), and setEnabled(false) unloads the agent anyway - so a toggle-off
+             // stays off, while a native crash (SuccessfulExit=false) is brought straight back. This is what keeps
+             // learning alive for the whole time the laptop is on, instead of dying on the first crash.
+             + "  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>\n"
              + "  <key>ProcessType</key><string>Background</string>\n"
              + "  <key>StandardOutPath</key><string>" + xml(workDir.resolve("bg-learn.log").toString()) + "</string>\n"
              + "  <key>StandardErrorPath</key><string>" + xml(workDir.resolve("bg-learn.log").toString()) + "</string>\n"

@@ -15,6 +15,9 @@ public final class VyomLearn {
 
     private VyomLearn() {}
 
+    // Poll cadence. Must stay comfortably BELOW the mind daemons' idle windows (Manthan 45s, Antahkarana 60s):
+    // while the GUI app is up we keep our own daemons deferred by feeding them a fresh "user is active" touch
+    // every cycle, so 30s < 45s guarantees the deferral never lapses between touches.
     private static final long POLL_MS = 30_000;   // check the toggle this often so an OFF stops it promptly
 
     public static void main(String[] args) throws Exception {
@@ -31,6 +34,12 @@ public final class VyomLearn {
 
         // Stay alive for the whole login session; poll the toggle so turning it OFF stops learning promptly.
         while (BackgroundLearning.enabled()) {
+            // Stand down while the GUI app is running: ITS mind daemons do the learning then (and already pause
+            // during a task via mastak.touch()), so learning must not run in both processes at once. We keep OUR
+            // daemons deferred by feeding them the very same "user is active" touch the app uses. When the app is
+            // closed the touches stop, our daemons see idle, and background learning resumes here - which is this
+            // process's whole reason to exist. Net: exactly one mind learns, and never during an active task.
+            if (Presence.appAlive()) core.mastak.touch();
             try { Thread.sleep(POLL_MS); } catch (InterruptedException e) { break; }
         }
         System.out.println("Vyom background learning: toggled off - stopping.");
