@@ -49,21 +49,28 @@ public class Colibri {
 
     public String base() { return base; }
 
-    /** Is `coli serve` reachable right now? GET /health, cached {@value #UP_TTL_MS}ms so the hot path
-     *  never pays for a probe. A closed localhost port refuses instantly, so a "down" answer is cheap. */
+    /** Is the local engine reachable right now? Cached {@value #UP_TTL_MS}ms so the hot path never pays for
+     *  a probe. A closed localhost port refuses instantly, so a "down" answer is cheap. Tries GET /health
+     *  first (colibrì's own readiness), then falls back to GET /v1/models — so ANY OpenAI-compatible local
+     *  server (e.g. an MLX server like Rapid-MLX) that has no /health still reads as up instead of silently
+     *  looking down. */
     public boolean up() {
         long now = System.currentTimeMillis();
         if (now - lastUpAt < UP_TTL_MS) return lastUp;
-        boolean ok = false;
-        try {
-            HttpRequest req = HttpRequest.newBuilder()
-                    .uri(URI.create(base + "/health"))
-                    .timeout(Duration.ofSeconds(2)).GET().build();
-            HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
-            ok = res.statusCode() == 200;
-        } catch (Exception e) { ok = false; }
+        boolean ok = probe("/health") || probe("/v1/models");
         lastUp = ok; lastUpAt = now;
         return ok;
+    }
+
+    /** A single GET probe: true iff the endpoint answers 200. Never throws. */
+    private boolean probe(String path) {
+        try {
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(base + path))
+                    .timeout(Duration.ofSeconds(2)).GET().build();
+            HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
+            return res.statusCode() == 200;
+        } catch (Exception e) { return false; }
     }
 
     /** The model id to request. Env override wins; else discovered from GET /v1/models (first id) and
