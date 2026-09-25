@@ -130,6 +130,7 @@ public class Gyan {
 
     private boolean dueForPass() {
         long now = System.currentTimeMillis();
+        if (!BackgroundGate.allowed(router)) return false;                  // busy / QUICK / LOCAL -> stay light (RAM)
         if (now - lastActivity < IDLE_MS) return false;                     // user is active - stay out of the way
         // adaptive gap (grows under 429s, resets on success), further shortened by Prerna's drive: when Vyom
         // hasn't been landing well, drive is high and he grinds harder to improve; on a roll, he eases off.

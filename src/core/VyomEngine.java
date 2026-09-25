@@ -605,7 +605,15 @@ public class VyomEngine {
         if (listener != null) listener.onProactive(goal, out);
     }
 
+    /** Public turn entry: brackets the whole run with the BackgroundGate so the in-app background mind stands
+     *  down while an answer is being produced (it resumes when the turn ends). Nesting-safe for sub-runs. */
     public synchronized String run(String goal) {
+        BackgroundGate.enterTurn();
+        try { return runInner(goal); }
+        finally { BackgroundGate.exitTurn(); }
+    }
+
+    private synchronized String runInner(String goal) {
         // We now hold the engine lock, so this is the active run: clear any stop the PREVIOUS run left set
         // (a user STOP, or a "superseded" request from the very command that started us). Doing it here -
         // under the lock, not in the UI thread before it - is what lets a new command interrupt a running

@@ -114,6 +114,7 @@ public class Manthan {
 
     private boolean dueForPass() {
         long now = System.currentTimeMillis();
+        if (!BackgroundGate.allowed(router)) return false;          // busy / QUICK / LOCAL -> stay light (RAM)
         if (now - lastActivity < IDLE_MS) return false;             // user is active - stay out of the way
         if (now - lastPass < MIN_GAP_MS) return false;              // not long enough since the last pass
         if (SpeakStream.cancelled()) return false;                  // mid barge-in - leave it alone

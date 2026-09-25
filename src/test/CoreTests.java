@@ -285,6 +285,35 @@ public class CoreTests {
         check("bg-learn: java binary + classpath resolve non-null",
             BackgroundLearning.javaBin() != null && BackgroundLearning.classpath() != null);
     }
+
+    // BackgroundGate: the in-app background mind stands down while a turn is in flight, under QUICK effort, and
+    // under a LOCAL brain pin (RAM levers driven by the user's own EFFORT + BRAIN controls). setEffort persists
+    // to effort.txt, so we save + restore it; the router uses a temp brain file so the real pin is untouched.
+    public static void background_gate() {
+        Vivek.Effort saved = Vivek.effort();
+        try {
+            Vivek.setEffort(Vivek.Effort.AUTO);
+            check("bg-gate: allowed when idle + AUTO effort + no LOCAL pin", BackgroundGate.allowed());
+            BackgroundGate.enterTurn();
+            check("bg-gate: blocked while a user turn is in flight", !BackgroundGate.allowed());
+            BackgroundGate.exitTurn();
+            check("bg-gate: unblocked once the turn ends", BackgroundGate.allowed() && !BackgroundGate.busy());
+            Vivek.setEffort(Vivek.Effort.QUICK);
+            check("bg-gate: blocked under QUICK effort", !BackgroundGate.allowed());
+            Vivek.setEffort(Vivek.Effort.AUTO);
+            java.nio.file.Path bf = java.nio.file.Files.createTempFile("brain-test", ".txt");
+            AiRouter r = new AiRouter(bf);
+            r.setBrain(AiRouter.Brain.LOCAL);
+            check("bg-gate: blocked under a LOCAL brain pin", !BackgroundGate.allowed(r));
+            r.setBrain(AiRouter.Brain.AUTO);
+            check("bg-gate: allowed again under an AUTO brain", BackgroundGate.allowed(r));
+            java.nio.file.Files.deleteIfExists(bf);
+        } catch (Exception e) {
+            check("bg-gate: no exception (" + e + ")", false);
+        } finally {
+            Vivek.setEffort(saved);   // restore the user's real effort setting
+        }
+    }
     // The knowledge stores share ONE SQLite connection. Several use try-with-resources, which closes the handle
     // they were given - so the shared connection must be close-proof, or the first store to run would poison
     // every other store's next query. This locks in that guarantee.

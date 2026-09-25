@@ -100,6 +100,7 @@ public class Antahkarana {
 
     private boolean dueForMull() {
         long now = System.currentTimeMillis();
+        if (!BackgroundGate.allowed()) return false;      // busy / QUICK -> stay light (RAM)
         if (now - lastActivity < IDLE_MS) return false;   // user is active - stay out of the way
         if (now - lastMull < gapMs()) return false;       // not long enough since the last mull
         if (SpeakStream.cancelled()) return false;        // mid barge-in - leave it alone
