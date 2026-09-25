@@ -109,7 +109,7 @@ public class Prahari implements ModelHealth {
         boolean up;
         try {
             HttpRequest r = HttpRequest.newBuilder()
-                    .uri(URI.create("http://127.0.0.1:11434/api/ps")).timeout(Duration.ofSeconds(2)).GET().build();
+                    .uri(URI.create(OllamaManager.base() + "/api/ps")).timeout(Duration.ofSeconds(2)).GET().build();
             up = http.send(r, HttpResponse.BodyHandlers.ofString()).statusCode() == 200;
         } catch (Exception e) { up = false; }
         if (up != ollamaUp) emit("ollama " + (up ? "up" : "down"));

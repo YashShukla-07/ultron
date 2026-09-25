@@ -12,12 +12,23 @@ import java.time.Duration;
  * when Vyom closes (only if Vyom was the one that started it - it won't kill an
  * ollama you already had running).
  *
- * Vyom's ask tool needs ollama at 127.0.0.1:11434. This makes that automatic so
- * you never start it by hand.
+ * Vyom's ask tool needs ollama at 127.0.0.1:11434 (override with VYOM_OLLAMA_URL — see {@link #base()}).
+ * This makes starting it automatic so you never start it by hand.
  */
 public class OllamaManager {
 
-    private static final String PING = "http://127.0.0.1:11434/api/tags";
+    /**
+     * Base URL of the local Ollama server. Override with VYOM_OLLAMA_URL to point the local tier at a
+     * remote host, a different port, or an Ollama-API-compatible replacement, with no code change.
+     * Trailing slash trimmed. Shared by every Ollama call site (Ai, AiRouter, Prahari, Embeddings).
+     */
+    public static String base() {
+        String u = Env.get("VYOM_OLLAMA_URL");
+        if (u == null || u.isBlank()) return "http://127.0.0.1:11434";
+        u = u.trim();
+        return u.endsWith("/") ? u.substring(0, u.length() - 1) : u;
+    }
+
     private final HttpClient http = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(2)).build();
 
@@ -27,7 +38,7 @@ public class OllamaManager {
     public boolean isUp() {
         try {
             HttpRequest r = HttpRequest.newBuilder()
-                    .uri(URI.create(PING)).timeout(Duration.ofSeconds(2)).GET().build();
+                    .uri(URI.create(base() + "/api/tags")).timeout(Duration.ofSeconds(2)).GET().build();
             HttpResponse<String> res = http.send(r, HttpResponse.BodyHandlers.ofString());
             return res.statusCode() == 200;
         } catch (Exception e) { return false; }

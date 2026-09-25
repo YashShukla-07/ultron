@@ -48,7 +48,7 @@ public final class Embeddings {
             req.addProperty("model", MODEL);
             req.addProperty("prompt", text);
             HttpRequest r = HttpRequest.newBuilder()
-                    .uri(URI.create("http://127.0.0.1:11434/api/embeddings"))
+                    .uri(URI.create(OllamaManager.base() + "/api/embeddings"))
                     .timeout(Duration.ofSeconds(20))
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(req.toString()))

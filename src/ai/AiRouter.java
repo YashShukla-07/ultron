@@ -351,7 +351,7 @@ public class AiRouter {
             body.addProperty("prompt", prompt);
             
             HttpRequest req = HttpRequest.newBuilder()
-                    .uri(URI.create("http://127.0.0.1:11434/api/generate"))
+                    .uri(URI.create(OllamaManager.base() + "/api/generate"))
                     .timeout(Duration.ofMinutes(3))
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(new com.google.gson.Gson().toJson(body)))
@@ -394,7 +394,7 @@ public class AiRouter {
             body.addProperty("prompt", prompt);
 
             HttpRequest req = HttpRequest.newBuilder()
-                    .uri(URI.create("http://127.0.0.1:11434/api/generate"))
+                    .uri(URI.create(OllamaManager.base() + "/api/generate"))
                     .timeout(Duration.ofMinutes(5))
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(new com.google.gson.Gson().toJson(body)))
