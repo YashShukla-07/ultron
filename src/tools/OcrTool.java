@@ -17,10 +17,11 @@ public class OcrTool implements Tool {
     public String name() { return "ocr"; }
     public String description() {
         return "Extract the text from an image OFFLINE (on-device, no API key, no network) - a scanned "
-             + "document, screenshot, receipt, or photo of text. Arg: path (the image file). Uses Apple "
+             + "document, screenshot, receipt, or photo of text. Args: path (the image file), optional "
+             + "lang (comma-separated language codes for non-English/mixed text, e.g. 'hi,en'). Uses Apple "
              + "Vision (built in) or tesseract. For describing a scene/UI, use image.look instead.";
     }
-    public List<String> argNames() { return List.of("path"); }
+    public List<String> argNames() { return List.of("path", "lang"); }
     public List<String> requiredArgs() { return List.of("path"); }
     public Risk risk() { return Risk.SAFE; }
     public String planHint() {
@@ -41,7 +42,7 @@ public class OcrTool implements Tool {
         if (!Ocr.available())
             return ToolResult.fail("no offline OCR engine — " + Ocr.engineNote());
 
-        String text = Ocr.extract(img);
+        String text = Ocr.extract(img, Proc.str(args, "lang"));
         if (text == null || text.isBlank())
             return ToolResult.ok("(no readable text found in the image)");
         return ToolResult.ok(text);
