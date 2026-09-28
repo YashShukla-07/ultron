@@ -26,6 +26,18 @@ final class VaaniDaemon {
     private String engines = "";
     private final Object lock = new Object();
 
+    // Idle reaping. The STT sidecar holds a full copy of the transcription model (~0.3-0.5 GB RSS) resident for
+    // as long as it lives. The mic capture loop is continuous (it must stay open to hear the wake word), but actual
+    // transcription is BURSTY — a spoken command, then often minutes of silence. So we release the model after a
+    // window of no transcription and let ensure() respawn it (the same proven cold path used on crash/timeout) on
+    // the next utterance. lastUseMs is bumped by every real rpc, so an ACTIVE conversation never reaps mid-flow;
+    // only genuine idle frees the RAM. Caveat: the first utterance after a reap pays the model reload (seconds, not
+    // a download — setup-vaani-ear.sh pre-fetches weights). Env-tunable; VYOM_EAR_IDLE_MS=0 disables reaping.
+    private static final long IDLE_MS = envMs("VYOM_EAR_IDLE_MS", 120_000);
+    private volatile long lastUseMs = System.currentTimeMillis();
+    private volatile boolean reaping = false;
+    private volatile boolean closed = false;
+
     // A sidecar that CRASHES is handled by EOF (readLine -> null). A sidecar that stays alive but
     // stops answering (stalled model load, GIL wedge, half-dead OOM) would otherwise block readLine
     // forever while holding `lock`, killing STT for the whole session — the fail/cooldown breaker in
@@ -109,6 +121,7 @@ final class VaaniDaemon {
         synchronized (lock) {
             try {
                 if (!ensure()) return SttHit.NONE;
+                lastUseMs = System.currentTimeMillis();   // real transcription -> keep the model warm through the turn
                 StringBuilder req = new StringBuilder("{\"op\":\"").append(esc(op)).append('"');
                 if (wav != null) req.append(",\"wav\":\"").append(esc(wav.toString())).append('"');
                 if (mode != null && !mode.isEmpty()) req.append(",\"mode\":\"").append(esc(mode)).append('"');
@@ -160,6 +173,8 @@ final class VaaniDaemon {
             String listed = line.length() > 5 ? line.substring(5).strip() : "";
             if (listed.isEmpty() || "none".equalsIgnoreCase(listed)) { p.destroy(); return false; }
             proc = p; in = i; out = o; engines = listed;
+            lastUseMs = System.currentTimeMillis();
+            startReaper();   // release the model's ~0.3-0.5 GB after real idle (no-op if already running / disabled)
             return true;
         } catch (Exception e) {
             kill();
@@ -170,6 +185,33 @@ final class VaaniDaemon {
     void kill() {
         if (proc != null) { try { proc.destroyForcibly(); } catch (Exception ignored) {} }
         proc = null; in = null; out = null;
+    }
+
+    /** Permanent teardown (app quit): stop the reaper and drop the process for good. Idempotent. */
+    void shutdown() { closed = true; synchronized (lock) { kill(); } }
+
+    /**
+     * Start the idle reaper once (lazily, when the daemon first spawns). It releases the resident STT model after
+     * {@link #IDLE_MS} of no transcription; ensure() respawns it on the next utterance. Guarded by {@code lock} so
+     * it can never race an in-flight rpc, and it re-checks idle AFTER acquiring the lock — so a call that was
+     * running when the timer fired (and just bumped lastUseMs) is never killed out from under. No-op when reaping
+     * is disabled (IDLE_MS<=0) or already started. Daemon thread; exits when the JVM does or shutdown() flips closed.
+     */
+    private void startReaper() {
+        if (IDLE_MS <= 0 || reaping) return;
+        reaping = true;
+        Thread t = new Thread(() -> {
+            while (!closed) {
+                try { Thread.sleep(Math.max(5_000, IDLE_MS / 3)); } catch (InterruptedException e) { return; }
+                if (closed) return;
+                synchronized (lock) {
+                    if (proc != null && proc.isAlive() && System.currentTimeMillis() - lastUseMs > IDLE_MS)
+                        kill();   // idle too long -> free the model; next rpc's ensure() brings it back
+                }
+            }
+        }, "vyom-ear-reaper");
+        t.setDaemon(true);
+        t.start();
     }
 
     /**

@@ -29,6 +29,7 @@ public class Colibri {
     private final HttpClient http = Http.AI;   // shared AI-path client (see core/Http.AI)
     private final String base;      // no trailing slash
     private final String key;       // "" = unauthenticated (localhost default)
+    private final boolean heavy;    // true = the disk-streaming HEAVY instance (own last-use signal / warmer)
     private volatile String modelId; // env override, else discovered from /v1/models, else "default"
 
     private volatile boolean lastUp = false;
@@ -40,8 +41,10 @@ public class Colibri {
     //      path share one signal even though they hold different Colibri instances. Only a REAL ask()/askStream()
     //      bumps it (warm() must not), so when the cloud is answering everything the timer goes stale and the
     //      warmer stops pinging -> Rapid-MLX releases its ~2.4 GB on its own idle. Env-tunable.
-    private static volatile long lastUseAt = 0;
+    private static volatile long lastUseAt = 0;        // fast/general local-engine activity (either instance)
+    private static volatile long lastHeavyUseAt = 0;   // HEAVY-streamer activity ONLY (bumped by the heavy instance)
     private static volatile boolean warming = false;
+    private static volatile boolean warmingHeavy = false;
     private static long warmIntervalMs() { return envMs("VYOM_COLIBRI_WARM_MS", 180_000);  } // ping this often while active
     private static long idleWindowMs()   { return envMs("VYOM_COLIBRI_IDLE_MS", 600_000);  } // stop warming after this idle
     private static long envMs(String k, long def) {
@@ -50,7 +53,14 @@ public class Colibri {
     }
     /** ms since the local engine was last really used (via ask/askStream); huge until the first use. */
     public static long msSinceUse() { return System.currentTimeMillis() - lastUseAt; }
-    private static void markUsed() { lastUseAt = System.currentTimeMillis(); }
+    /** ms since the HEAVY streamer was last really used; huge until its first use. Lets the heavy warmer stay
+     *  cold until a real COMPLEX/CODE ask hits it, so enabling the flag never pins ~4 GB just for being launched. */
+    public static long msSinceHeavyUse() { return System.currentTimeMillis() - lastHeavyUseAt; }
+    private void markUsed() {
+        long now = System.currentTimeMillis();
+        lastUseAt = now;
+        if (heavy) lastHeavyUseAt = now;
+    }
 
     /** A tiny fire-and-forget generation (1 token) that keeps the model resident in the engine. Deliberately
      *  does NOT markUsed() - only real answers count as activity - so warming can never perpetuate itself. */
@@ -84,7 +94,7 @@ public class Colibri {
         Thread t = new Thread(() -> {
             Colibri c = new Colibri();
             try { Thread.sleep(4000); } catch (InterruptedException e) { return; }   // let startup settle
-            markUsed();                                    // treat launch as fresh activity for the first window
+            lastUseAt = System.currentTimeMillis();        // treat launch as fresh activity for the first window
             if (c.up()) c.warm();                          // pre-warm so the first local answer is instant
             while (true) {
                 try { Thread.sleep(warmIntervalMs()); } catch (InterruptedException e) { return; }
@@ -95,13 +105,42 @@ public class Colibri {
         t.start();
     }
 
-    public Colibri() { this(Env.get("VYOM_COLIBRI_URL")); }
+    /**
+     * Keep-warm daemon for the HEAVY disk-streamer (call ONCE, from the GUI process, alongside {@link #startKeepWarm}).
+     * No-op unless disk-streaming is enabled ({@link Ai#streamHeavy()}), so a box with the flag OFF pays nothing.
+     *
+     * Unlike the fast warmer it does NOT treat launch as activity: the heavy tier is used rarely, so it stays cold
+     * until a REAL COMPLEX/CODE ask bumps {@link #msSinceHeavyUse()}. Then it re-warms every {@link #warmIntervalMs()}
+     * for as long as heavy asks keep coming within {@link #idleWindowMs()}, and stops once they stop — so the ~4 GB
+     * of stream buffers stay resident only while you're actually asking hard questions, then release on idle.
+     * First-token stays ~1-3 s warm instead of ~5-15 s cold, without pinning the 35B when it isn't being used.
+     */
+    public static void startKeepWarmHeavy(String heavyUrl) {
+        if (!Ai.streamHeavy()) return;                 // flag OFF -> never warm the heavy streamer
+        if (warmingHeavy) return; warmingHeavy = true;
+        Thread t = new Thread(() -> {
+            Colibri c = new Colibri(heavyUrl, true);
+            while (true) {
+                try { Thread.sleep(warmIntervalMs()); } catch (InterruptedException e) { return; }
+                if (c.up() && msSinceHeavyUse() < idleWindowMs()) c.warm();
+            }
+        }, "vyom-colibri-heavy-warmer");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    public Colibri() { this(Env.get("VYOM_COLIBRI_URL"), false); }
 
     /** test seam: explicit base URL so a unit test can point at a stub without touching the env. */
-    Colibri(String url) {
+    Colibri(String url) { this(url, false); }
+
+    /** @param heavy true for the disk-streaming HEAVY instance — it bumps its own last-use signal and is kept
+     *  warm by {@link #startKeepWarmHeavy} rather than the fast warmer. */
+    Colibri(String url, boolean heavy) {
         String u = (url == null || url.isBlank()) ? "http://127.0.0.1:8000" : url.trim();
         while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
         this.base = u;
+        this.heavy = heavy;
         String k = Env.get("COLI_API_KEY"); this.key = (k == null) ? "" : k.trim();
         String m = Env.get("VYOM_COLIBRI_MODEL"); this.modelId = (m == null || m.isBlank()) ? null : m.trim();
     }

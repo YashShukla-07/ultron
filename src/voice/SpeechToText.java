@@ -89,12 +89,12 @@ public class SpeechToText {
         this.wakeModel = (wm != null && !wm.isBlank())
                 ? Paths.get(wm)
                 : Paths.get(System.getProperty("user.home"), "ALPHAP", "ultron", "runtime", "whisper", "models", "ggml-tiny.en.bin");
-        if (ear != null) Runtime.getRuntime().addShutdownHook(new Thread(ear::kill));
+        if (ear != null) Runtime.getRuntime().addShutdownHook(new Thread(ear::shutdown));
     }
 
-    /** Kill the VaaniDaemon (whisper/silero ear). Called explicitly on app quit before
+    /** Kill the VaaniDaemon (whisper/silero ear) and stop its idle reaper. Called explicitly on app quit before
      *  Chromium's Runtime.halt() skips the JVM shutdown hooks. Idempotent. */
-    public void shutdown() { try { if (ear != null) ear.kill(); } catch (Throwable ignore) {} }
+    public void shutdown() { try { if (ear != null) ear.shutdown(); } catch (Throwable ignore) {} }
 
     /** pick the whisper binary: env override, else the copy bundled in the app, else PATH/Homebrew. */
     private static String resolveBin() {

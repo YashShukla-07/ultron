@@ -547,6 +547,31 @@ public class AiTests {
         check("tier: a real short question -> NORMAL (7B), not the 3B",
                 FastRouter.complexity("what is a monad") == FastRouter.Complexity.NORMAL);
     }
+    public static void heavyStreamer_flagParsingAndDefaults() {
+        // streamHeavy() flag parsing: only 1/true/yes/on (case-insensitive) enable it; everything else is OFF.
+        check("stream-heavy: '1' truthy",    Ai.truthy("1"));
+        check("stream-heavy: 'true' truthy",  Ai.truthy("true"));
+        check("stream-heavy: 'TRUE' truthy",  Ai.truthy("TRUE"));
+        check("stream-heavy: 'yes' truthy",   Ai.truthy("yes"));
+        check("stream-heavy: ' On ' truthy",  Ai.truthy(" On "));
+        check("stream-heavy: '0' falsy",      !Ai.truthy("0"));
+        check("stream-heavy: 'false' falsy",  !Ai.truthy("false"));
+        check("stream-heavy: 'off' falsy",    !Ai.truthy("off"));
+        check("stream-heavy: '' falsy",       !Ai.truthy(""));
+        check("stream-heavy: null falsy",     !Ai.truthy(null));
+        check("stream-heavy: garbage falsy",  !Ai.truthy("maybe"));
+
+        // Flag OFF (the default in a clean test env) => the heavy-streamer path is never taken: behaviour unchanged.
+        // If the env sets VYOM_STREAM_HEAVY we can't assert OFF, so only check the default when it's actually unset.
+        if (System.getenv("VYOM_STREAM_HEAVY") == null && Env.get("VYOM_STREAM_HEAVY") == null)
+            check("stream-heavy: default OFF (flag-gated, zero behaviour change)", !Ai.streamHeavy());
+
+        // Heavy streamer runs on its OWN port so it never collides with the fast 4B tier on :8000.
+        if (System.getenv("VYOM_COLIBRI_HEAVY_URL") == null && Env.get("VYOM_COLIBRI_HEAVY_URL") == null)
+            check("stream-heavy: default endpoint is :8001", Ai.heavyUrl().equals("http://127.0.0.1:8001"));
+        check("stream-heavy: heavy URL never the fast :8000", !Ai.heavyUrl().endsWith(":8000"));
+    }
+
     public static void offlineOnly_14bNeverOnline() {
         // Both the raw base and the dedicated planner are offline-only.
         check("offline: qwen2.5:14b is offline-only",    FastRouter.isOfflineOnly("qwen2.5:14b"));

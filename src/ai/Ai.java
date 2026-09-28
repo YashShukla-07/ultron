@@ -14,6 +14,29 @@ public class Ai {
     // Preferred OFFLINE brain: colibrì (Qwen3.6-35B streamed from disk) — a bigger local model than any
     // Ollama tier that fits 16 GB. Costs nothing until up() finds a running `coli serve`; see Colibri.java.
     private final Colibri colibri = new Colibri();
+    // HEAVY OFFLINE streamer: a SECOND colibrì instance on its own port (VYOM_COLIBRI_HEAVY_URL, default :8001),
+    // running the 35B-A3B MoE with experts STREAMED from disk (~4 GB resident vs the Ollama 30B's ~17 GB). Behind
+    // the VYOM_STREAM_HEAVY flag (OFF by default -> zero behaviour change), offline-only, with the Ollama 30B kept
+    // as the fallback. Costs nothing until up() finds `COLI_PORT=8001 ./colibri.sh serve`; see Colibri.java.
+    private final Colibri heavyColibri = new Colibri(heavyUrl());
+
+    /** Heavy streamer endpoint: VYOM_COLIBRI_HEAVY_URL, else :8001 (its OWN port, so it never collides with
+     *  the fast 4B tier on :8000). */
+    static String heavyUrl() {
+        String u = Env.get("VYOM_COLIBRI_HEAVY_URL");
+        return (u == null || u.isBlank()) ? "http://127.0.0.1:8001" : u.trim();
+    }
+
+    /** Is disk-streaming of the offline heavy tier enabled? Env VYOM_STREAM_HEAVY in {1,true,yes,on}.
+     *  OFF by default: the heavy-streamer path is never taken and behaviour is identical to before. */
+    static boolean streamHeavy() { return truthy(Env.get("VYOM_STREAM_HEAVY")); }
+
+    /** Parse a boolean-ish flag value: true iff 1/true/yes/on (case-insensitive, trimmed); null/blank/other -> false. */
+    static boolean truthy(String v) {
+        if (v == null) return false;
+        String s = v.trim().toLowerCase();
+        return s.equals("1") || s.equals("true") || s.equals("yes") || s.equals("on");
+    }
 
     // OFFLINE model tiers, chosen by FastRouter.complexity so there's ONE source of truth for
     // "smallest capable model wins": simple -> 3b, normal -> 7b, code -> coder:7b, complex -> 14b.
@@ -23,6 +46,10 @@ public class Ai {
             // Dedicated per-tier models (models/*.Modelfile: base + Vyom instructions, no
             // training). Their raw bases are deleted (weights live on inside the dedicated
             // model - shared blob), so each falls back to the general 7B, never a base.
+            // NOTE: when VYOM_STREAM_HEAVY is ON, the 35B disk-streamer answers COMPLEX/CODE FIRST (see ask()),
+            // so the resident vyom-think:30b never loads in the normal case — the RAM win. It's kept in the list
+            // as the graceful-degrade FALLBACK for when the streamer is down/missing (and it's the sole heavy tier
+            // when the flag is OFF, i.e. zero change by default).
             case CODE:    return java.util.List.of("vyom-code:7b",   "vyom-think:30b", "qwen2.5:7b");
             case COMPLEX: return java.util.List.of("vyom-think:30b", "qwen2.5:7b");   // heavy offline -> Qwen3-30B-A3B MoE (bigger + faster than the old 14b)
             // SIMPLE = greetings / quick chit-chat, where VOICE is everything and no tool recall is needed:
@@ -101,6 +128,16 @@ public class Ai {
         boolean fastTier = cx == FastRouter.Complexity.SIMPLE || cx == FastRouter.Complexity.NORMAL;
         if (localAllowed && fastTier && colibri.up()) {
             String r = onPartial != null ? colibri.askStream(prompt, onPartial) : colibri.ask(prompt);
+            if (r != null && !r.isBlank()) return r.strip();
+        }
+        // HEAVY OFFLINE tier via disk-STREAMING (flag VYOM_STREAM_HEAVY, default OFF). For COMPLEX/CODE, before the
+        // Ollama fallback loop, try the 35B streamer: it holds only ~4 GB resident (experts streamed from disk)
+        // instead of the Ollama 30B's ~17 GB. OFFLINE-ONLY (mirrors the 30B): only when the cloud is NOT the primary
+        // brain (!online) and local is allowed. Flag OFF or streamer down -> falls straight through to the unchanged
+        // Ollama loop below, so behaviour is identical until enabled. Streaming reads the same weights -> same answer.
+        boolean heavyTier = cx == FastRouter.Complexity.COMPLEX || cx == FastRouter.Complexity.CODE;
+        if (localAllowed && !online && streamHeavy() && heavyTier && heavyColibri.up()) {
+            String r = onPartial != null ? heavyColibri.askStream(prompt, onPartial) : heavyColibri.ask(prompt);
             if (r != null && !r.isBlank()) return r.strip();
         }
         for (String model : models) {
