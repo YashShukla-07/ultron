@@ -72,8 +72,10 @@ public class Powertrain {
         ensureFast();
         Colibri.startKeepWarm();                       // warms :8000 whenever it's up (harmless no-op when down)
 
-        // 3. Keep the Ollama FAST tier warm so a local "hii" is instant even with no :8000 engine present.
-        if (oll) startOllamaFastWarmer();
+        // 3. Keep the Ollama FAST tier warm so a local "hii" is instant — but ONLY when the :8000 engine is NOT the
+        //    live fast tier. When :8000 is up it carries the fast tier (and is lighter, ~1.7 GB), so warming the
+        //    Ollama 3B too would pin ~3.5 GB for a fallback that isn't being used. Ollama then stays a cold standby.
+        if (oll && !fast.up()) startOllamaFastWarmer();
 
         // 4. Heavy disk-streamer on :8001 — only when the flag is on (else zero cost, unchanged behaviour).
         if (Ai.streamHeavy()) { ensureHeavy(); Colibri.startKeepWarmHeavy(Ai.heavyUrl()); }
@@ -101,16 +103,14 @@ public class Powertrain {
         if (fastProc != null) waitUp(fast::up, 40, "fast:8000");   // a first model load can take ~20-30s
     }
 
-    /** The fast-engine launch command: VYOM_FAST_ENGINE_CMD if set, else a ZERO-CONFIG default that serves the
-     *  fine-tuned Vyom (MLX 4-bit) whenever it's been built on this box (models/train/fused-4bit) — his voice at MLX
-     *  speed, ~1.7 GB. Null when neither is present, so the box falls back to the warm Ollama 3B with no launch. */
+    /** The fast-engine launch command, OPT-IN via VYOM_FAST_ENGINE_CMD (e.g. an MLX server on :8000). Null when
+     *  unset, so the fast tier is the reliable warm Ollama 3B with no extra process to babysit. MLX gave a ~300 ms
+     *  edge but proved finicky to relaunch cleanly in the packaged app (a port race across quits), and the real
+     *  latency+quality win came from not stuffing a greeting's prompt with situational context — so reliability wins
+     *  here and MLX stays a deliberate opt-in for a box that wants it. */
     private String fastEngineCmd() {
         String cmd = Env.get("VYOM_FAST_ENGINE_CMD");
-        if (cmd != null && !cmd.isBlank()) return cmd.trim();
-        java.io.File fused = new java.io.File(System.getProperty("user.dir"), "models/train/fused-4bit");
-        if (fused.isDirectory())
-            return "python3 -m mlx_lm.server --model " + fused.getAbsolutePath() + " --port 8000";
-        return null;
+        return (cmd != null && !cmd.isBlank()) ? cmd.trim() : null;
     }
 
     /** Launch the :8001 heavy streamer if enabled and not already answering. Default command: the bundled colibri.sh. */

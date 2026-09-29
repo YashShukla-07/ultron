@@ -207,6 +207,12 @@ public class AskTool implements Tool {
         // question, trace the lead-up from his own activity timeline - the ordered run of activities that came
         // just before the target - and hand it over as HEDGED context (a sequence, never a claimed cause). Only
         // when tracking is on and the history matches; otherwise it stays silent and the answer path is untouched.
+        // CASUAL CHIT-CHAT gets NONE of the heavy proactive context below (causal timeline, self-mood, focus arc,
+        // theory-of-mind, world-state, intent gravity, relationship links, idle forethought). Feeding "battery 12%"
+        // and a stack of situational signals into a plain "hii" made the model latch onto a keyword and volunteer
+        // it — which reads as hallucination. A greeting should just be a greeting, and a short prompt is faster too.
+        // (`casual` is computed once at the top of run().)
+        if (!casual) {
         if (!grounded && timeline != null && timeline.enabled() && isCausal(question.toString())) {
             List<String[]> hist = timeline.recent(60);
             if (!hist.isEmpty()) {
@@ -270,6 +276,8 @@ public class AskTool implements Tool {
             if (prior != null && !prior.isBlank())
                 task = "(You already turned this over while idle — your earlier thinking:\n" + prior + ")\n" + task;
         }
+
+        }   // end !casual — greetings skip all proactive-context enrichment above
 
         // Depth calibration: make the answer match (or exceed) the question's level. Uses the TRUE question
         // level even when grounded (grounding forces `level` to SIMPLE to skip the debate, but a grounded factual
