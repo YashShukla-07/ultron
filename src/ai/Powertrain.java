@@ -1,0 +1,317 @@
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Powertrain — the engine supervisor. The hot path in {@link Ai} is fast only when its local engines are
+ * actually running; before this class, nothing STARTED the fast engine and nothing RESTARTED one that died.
+ * A closed :8000 made {@link Colibri#up()} read false forever, so the whole fast tier + SIMPLE hedge were
+ * skipped every turn and "hii" fell silently through to a cold Ollama. This is the missing fuel pump.
+ *
+ * Responsibilities (an F1 powertrain: supervised, measured, fails LOUDLY):
+ *   1. Ensure Ollama is up (the guaranteed local brain) and keep the FAST tier warm so local answers are instant.
+ *   2. Optionally LAUNCH + supervise a real fast engine on :8000 (an MLX/OpenAI-compatible server) when one is
+ *      configured — auto-preferred by {@link Ai} the moment it answers, with the warm Ollama 3B as fallback.
+ *   3. Optionally launch the HEAVY disk-streamer on :8001 (gated on {@link Ai#streamHeavy()}).
+ *   4. A restart-on-death watchdog with bounded backoff, so a crashed engine comes back instead of silently
+ *      degrading — and a permanently-broken one logs once and stops thrashing.
+ *   5. {@link #doctor()} — a loud one-line readiness table at boot, so the engine's state is observable, not guessed.
+ *
+ * Config (all optional; a blank launch command means "don't launch, only supervise/report" so behaviour is
+ * unchanged until you opt in):
+ *   VYOM_FAST_ENGINE_CMD    command to serve the fast engine on :8000, e.g.
+ *                           "python3 -m mlx_lm.server --model mlx-community/Qwen2.5-3B-Instruct-4bit --port 8000"
+ *   VYOM_HEAVY_ENGINE_CMD   command to serve the heavy streamer on :8001 (default: the bundled ./colibri.sh)
+ *   VYOM_FAST_OLLAMA_MODEL  which Ollama model is the fast tier to keep warm (default: first installed of
+ *                           vyom-fast-trained:3b, vyom-fast:3b, qwen2.5:7b)
+ *   VYOM_POWERTRAIN_WATCHDOG_MS   how often the watchdog re-checks the engines (default 10000)
+ */
+public class Powertrain {
+
+    private final HttpClient http = Http.AI;          // shared AI-path client
+    private final OllamaManager ollama;               // owned by the caller (VyomUI); we only ensureUp/health-check it
+    private final Colibri fast  = new Colibri();       // :8000 client (VYOM_COLIBRI_URL)
+    private final Colibri heavy = new Colibri(Ai.heavyUrl()); // :8001 client (health probe only)
+
+    private volatile Process fastProc;                 // non-null only if WE launched the :8000 engine
+    private volatile Process heavyProc;                // non-null only if WE launched the :8001 engine
+    private volatile boolean running = false;          // false after shutdownAll() so the watchdog stops
+
+    // fast-tier activity signal (Ollama path): the warmer re-warms only while the fast tier was recently used,
+    // so it never pins the 3B's RAM once the cloud is doing all the answering. Bumped by Ai.noteFastUse -> here.
+    private static volatile long lastFastUseAt = 0;
+
+    public Powertrain(OllamaManager ollama) { this.ollama = ollama; }
+
+    /** Mark real use of the Ollama fast tier, so its keep-warm stays active while you're using it (and only then). */
+    public static void noteFastUse() { lastFastUseAt = System.currentTimeMillis(); }
+    private static long msSinceFastUse() { return System.currentTimeMillis() - lastFastUseAt; }
+
+    // ------------------------------------------------------------------ boot
+
+    /** Start and supervise every local engine. Call ONCE from the GUI process at boot. Returns immediately —
+     *  the bring-up (which may block for tens of seconds launching servers) runs on a background thread so it
+     *  never freezes the caller's UI thread. Never throws. */
+    public void startAll() {
+        running = true;
+        Thread t = new Thread(this::bringUp, "vyom-powertrain-start");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void bringUp() {
+        // 1. Ollama first — the guaranteed local brain. ensureUp() leaves a user-started server alone.
+        boolean oll = false;
+        try { oll = ollama.ensureUp(); } catch (Exception e) { Fault.note("powertrain-ollama", e); }
+
+        // 2. Fast engine on :8000 — launched when configured or when the fine-tuned Vyom MLX model is built;
+        //    otherwise the warm Ollama 3B carries the fast tier.
+        ensureFast();
+        Colibri.startKeepWarm();                       // warms :8000 whenever it's up (harmless no-op when down)
+
+        // 3. Keep the Ollama FAST tier warm so a local "hii" is instant even with no :8000 engine present.
+        if (oll) startOllamaFastWarmer();
+
+        // 4. Heavy disk-streamer on :8001 — only when the flag is on (else zero cost, unchanged behaviour).
+        if (Ai.streamHeavy()) { ensureHeavy(); Colibri.startKeepWarmHeavy(Ai.heavyUrl()); }
+
+        // 5. Watchdog + the boot readiness readout.
+        startWatchdog();
+        doctor();
+    }
+
+    /** Stop ONLY the engines we launched ourselves. Ollama is owned + stopped by the caller (VyomUI). */
+    public void shutdownAll() {
+        running = false;
+        stop(fastProc,  "fast:8000");  fastProc  = null;
+        stop(heavyProc, "heavy:8001"); heavyProc = null;
+    }
+
+    // ------------------------------------------------------------------ launch/health per engine
+
+    /** Launch the :8000 fast engine if a command is available and it isn't already answering. */
+    private void ensureFast() {
+        if (fast.up()) return;                          // already running (maybe the user started it) — leave it
+        String cmd = fastEngineCmd();
+        if (cmd == null) return;                        // nothing to launch -> the warm Ollama 3B is the fast tier
+        fastProc = launch(cmd, "runtime/fast-engine.log", "fast:8000");
+        if (fastProc != null) waitUp(fast::up, 40, "fast:8000");   // a first model load can take ~20-30s
+    }
+
+    /** The fast-engine launch command: VYOM_FAST_ENGINE_CMD if set, else a ZERO-CONFIG default that serves the
+     *  fine-tuned Vyom (MLX 4-bit) whenever it's been built on this box (models/train/fused-4bit) — his voice at MLX
+     *  speed, ~1.7 GB. Null when neither is present, so the box falls back to the warm Ollama 3B with no launch. */
+    private String fastEngineCmd() {
+        String cmd = Env.get("VYOM_FAST_ENGINE_CMD");
+        if (cmd != null && !cmd.isBlank()) return cmd.trim();
+        java.io.File fused = new java.io.File(System.getProperty("user.dir"), "models/train/fused-4bit");
+        if (fused.isDirectory())
+            return "python3 -m mlx_lm.server --model " + fused.getAbsolutePath() + " --port 8000";
+        return null;
+    }
+
+    /** Launch the :8001 heavy streamer if enabled and not already answering. Default command: the bundled colibri.sh. */
+    private void ensureHeavy() {
+        if (heavy.up()) return;
+        String cmd = Env.get("VYOM_HEAVY_ENGINE_CMD");
+        if (cmd == null || cmd.isBlank()) cmd = "env COLI_PORT=8001 ./colibri.sh serve";
+        heavyProc = launch(cmd, "runtime/heavy-engine.log", "heavy:8001");
+        if (heavyProc != null) waitUp(heavy::up, 60, "heavy:8001");
+    }
+
+    /** Start a server process from a whitespace-split command, logging its output for post-mortem. Never throws. */
+    private Process launch(String cmd, String logRelPath, String label) {
+        try {
+            java.util.List<String> argv = java.util.Arrays.asList(cmd.trim().split("\\s+"));
+            ProcessBuilder pb = new ProcessBuilder(argv);
+            pb.directory(new java.io.File(System.getProperty("user.dir")));   // project root, so ./colibri.sh resolves
+            java.io.File log = new java.io.File(pb.directory(), logRelPath);
+            java.io.File parent = log.getParentFile();
+            if (parent != null) parent.mkdirs();
+            pb.redirectOutput(ProcessBuilder.Redirect.appendTo(log));
+            pb.redirectError(ProcessBuilder.Redirect.appendTo(log));
+            System.out.println("POWERTRAIN launching " + label + ": " + cmd + "  (log: " + logRelPath + ")");
+            return pb.start();
+        } catch (Exception e) {
+            System.err.println("POWERTRAIN WARN could not launch " + label + " [" + cmd + "]: " + e.getMessage()
+                    + " — this engine will be DOWN; answers degrade to the next tier.");
+            Fault.note("powertrain-launch", e);
+            return null;
+        }
+    }
+
+    /** Poll a health check for up to {@code seconds}, returning true once it answers. */
+    private boolean waitUp(java.util.function.BooleanSupplier up, int seconds, String label) {
+        for (int i = 0; i < seconds * 2; i++) {
+            if (up.getAsBoolean()) { System.out.println("POWERTRAIN " + label + " is UP"); return true; }
+            sleep(500);
+        }
+        System.err.println("POWERTRAIN WARN " + label + " did not answer within " + seconds
+                + "s — leaving it; the watchdog will keep retrying. Answers degrade to the next tier meanwhile.");
+        return false;
+    }
+
+    // ------------------------------------------------------------------ Ollama fast-tier keep-warm
+
+    /**
+     * Keep the Ollama fast model resident so a local SIMPLE/NORMAL answer never pays a cold load. Pre-warms once at
+     * boot, then re-warms on a cadence ONLY while the fast tier was recently used ({@link #msSinceFastUse()}), so it
+     * releases the model's RAM on its own once the cloud is carrying every answer. Mirrors {@link Colibri}'s warmer.
+     */
+    private void startOllamaFastWarmer() {
+        Thread t = new Thread(() -> {
+            sleep(4000);
+            String model = fastOllamaModel();
+            if (model == null) return;                  // no fast model installed -> nothing to warm
+            lastFastUseAt = System.currentTimeMillis(); // treat launch as fresh activity for the first window
+            warmOllama(model);
+            long interval = 180_000, idle = 600_000;    // same defaults as Colibri's warmer
+            while (running) {
+                sleep(interval);
+                if (running && ollama.isUp() && msSinceFastUse() < idle) warmOllama(model);
+            }
+        }, "vyom-ollama-fast-warmer");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** Pick the fast Ollama model: VYOM_FAST_OLLAMA_MODEL, else the first installed of the SIMPLE-tier roster. */
+    private String fastOllamaModel() {
+        String env = Env.get("VYOM_FAST_OLLAMA_MODEL");
+        if (env != null && !env.isBlank()) return env.trim();
+        java.util.Set<String> have = installedOllamaModels();
+        for (String m : new String[]{"vyom-fast-trained:3b", "vyom-fast:3b", "qwen2.5:7b"}) {
+            if (have.contains(m)) return m;
+        }
+        return have.isEmpty() ? null : have.iterator().next();   // nothing preferred but Ollama has something
+    }
+
+    /** Names of the models Ollama currently has installed (empty set on any failure). */
+    private java.util.Set<String> installedOllamaModels() {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        try {
+            HttpRequest r = HttpRequest.newBuilder()
+                    .uri(URI.create(OllamaManager.base() + "/api/tags")).timeout(Duration.ofSeconds(3)).GET().build();
+            HttpResponse<String> res = http.send(r, HttpResponse.BodyHandlers.ofString());
+            if (res.statusCode() == 200) {
+                com.google.gson.JsonArray models = com.google.gson.JsonParser.parseString(res.body())
+                        .getAsJsonObject().getAsJsonArray("models");
+                if (models != null) for (var el : models) {
+                    var name = el.getAsJsonObject().get("name");
+                    if (name != null && !name.isJsonNull()) out.add(name.getAsString());
+                }
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    /** A tiny 1-token generate that keeps the fast model resident (keep_alive per FastRouter). Best-effort. */
+    private void warmOllama(String model) {
+        try {
+            com.google.gson.JsonObject body = new com.google.gson.JsonObject();
+            body.addProperty("model", model);
+            body.addProperty("prompt", "hi");
+            body.addProperty("stream", false);
+            body.addProperty("keep_alive", FastRouter.keepAlive(model, false));   // offline window: stay warm 5m
+            com.google.gson.JsonObject opts = new com.google.gson.JsonObject();
+            opts.addProperty("num_predict", 1);
+            body.add("options", opts);
+            HttpRequest r = HttpRequest.newBuilder()
+                    .uri(URI.create(OllamaManager.base() + "/api/generate"))
+                    .timeout(Duration.ofSeconds(60))    // a cold first load of the model can take tens of seconds
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(new com.google.gson.Gson().toJson(body)))
+                    .build();
+            http.send(r, HttpResponse.BodyHandlers.discarding());
+        } catch (Exception ignored) {}
+    }
+
+    // ------------------------------------------------------------------ watchdog
+
+    /**
+     * Re-check the engines we launched and restart any that stopped answering, with bounded backoff so a truly
+     * broken engine logs and gives up instead of spin-restarting. Only supervises engines WE started (a
+     * user-started or unconfigured engine is left entirely alone).
+     */
+    private void startWatchdog() {
+        Thread t = new Thread(() -> {
+            long interval = envMs("VYOM_POWERTRAIN_WATCHDOG_MS", 10_000);
+            int fastFails = 0, heavyFails = 0;
+            final int MAX_FAILS = 5;                     // after this many consecutive restart attempts, stop trying
+            while (running) {
+                sleep(interval);
+                if (!running) break;
+                // Fast :8000 — only if we launched it (fastProc != null) and it has since died.
+                if (fastProc != null && !fast.up() && fastFails < MAX_FAILS) {
+                    fastFails++;
+                    System.err.println("POWERTRAIN WARN fast:8000 not answering — restart attempt " + fastFails + "/" + MAX_FAILS);
+                    stop(fastProc, "fast:8000"); fastProc = null;
+                    sleep(backoffMs(fastFails));
+                    ensureFast();
+                    if (fast.up()) fastFails = 0;
+                } else if (fastProc != null && fast.up()) {
+                    fastFails = 0;                        // healthy again -> reset the counter
+                }
+                // Heavy :8001 — same, gated on the flag.
+                if (Ai.streamHeavy() && heavyProc != null && !heavy.up() && heavyFails < MAX_FAILS) {
+                    heavyFails++;
+                    System.err.println("POWERTRAIN WARN heavy:8001 not answering — restart attempt " + heavyFails + "/" + MAX_FAILS);
+                    stop(heavyProc, "heavy:8001"); heavyProc = null;
+                    sleep(backoffMs(heavyFails));
+                    ensureHeavy();
+                    if (heavy.up()) heavyFails = 0;
+                } else if (heavyProc != null && heavy.up()) {
+                    heavyFails = 0;
+                }
+            }
+        }, "vyom-powertrain-watchdog");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** Exponential-ish backoff before a restart: 1s, 2s, 4s, 8s, capped at 30s. */
+    private static long backoffMs(int fails) { return Math.min(30_000L, 1000L * (1L << Math.min(fails - 1, 5))); }
+
+    // ------------------------------------------------------------------ doctor / readiness
+
+    /** Log a one-line readiness table for every engine — the boot-time dyno readout. Safe to call any time. */
+    public void doctor() {
+        boolean o = false; try { o = ollama.isUp(); } catch (Exception ignored) {}
+        String fastLine  = fast.up()  ? "UP"   : (fastProc  != null ? "DOWN (launched, not answering)"
+                : (fastEngineCmd() == null ? "not launched (Ollama 3B is the fast tier)" : "DOWN"));
+        String heavyLine = !Ai.streamHeavy() ? "off (VYOM_STREAM_HEAVY unset)"
+                : (heavy.up() ? "UP" : (heavyProc != null ? "DOWN (launched, not answering)" : "DOWN"));
+        String warm = fastOllamaModelSafe();
+        System.out.println("POWERTRAIN doctor:"
+                + "\n  ollama :11434   " + (o ? "UP" : "DOWN")
+                + "\n  fast   :8000    " + fastLine
+                + "\n  heavy  :8001    " + heavyLine
+                + "\n  fast-warm model " + (warm == null ? "(none installed)" : warm));
+    }
+
+    private String fastOllamaModelSafe() { try { return fastOllamaModel(); } catch (Exception e) { return null; } }
+
+    // ------------------------------------------------------------------ tiny helpers
+
+    private void stop(Process p, String label) {
+        if (p == null) return;
+        try {
+            p.destroy();
+            if (!p.waitFor(3, TimeUnit.SECONDS)) p.destroyForcibly();
+            System.out.println("POWERTRAIN stopped " + label);
+        } catch (InterruptedException ie) { Thread.currentThread().interrupt(); p.destroyForcibly(); }
+        catch (Exception ignored) {}
+    }
+
+    private static void sleep(long ms) {
+        try { Thread.sleep(ms); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+    }
+
+    private static long envMs(String k, long def) {
+        String v = Env.get(k); if (v == null || v.isBlank()) return def;
+        try { return Long.parseLong(v.trim()); } catch (Exception e) { return def; }
+    }
+}

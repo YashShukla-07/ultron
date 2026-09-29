@@ -31,6 +31,17 @@ public class Colibri {
     private final String key;       // "" = unauthenticated (localhost default)
     private final boolean heavy;    // true = the disk-streaming HEAVY instance (own last-use signal / warmer)
     private volatile String modelId; // env override, else discovered from /v1/models, else "default"
+    private final String system;    // Vyom persona sent as the system message (voice parity with the Ollama tier)
+
+    /** The fast tier's persona. The Ollama fast model bakes this into its Modelfile SYSTEM
+     *  (models/train/fuse_and_gguf.sh), so it speaks in Vyom's voice even for a bare "hii". An MLX/OpenAI-compatible
+     *  server on :8000 has NO baked-in system prompt, so without this it answers as raw Qwen ("How can I assist you
+     *  today?"). Sending the same system prompt gives :8000 voice parity. Keep this in sync with the Modelfile.
+     *  Override with VYOM_COLIBRI_SYSTEM (set it empty to disable). */
+    private static final String DEFAULT_SYSTEM =
+        "You are Vyom, Yash's personal AI agent on his Mac. Concise, warm, honest; call him sir/boss naturally. "
+        + "Treat a short message as a follow-up to the conversation. For an action reply ONLY with tool steps "
+        + "(toolname | key=value, one per line, ${n} references step n); for a question answer directly.";
 
     private volatile boolean lastUp = false;
     private volatile long    lastUpAt = 0;
@@ -67,7 +78,7 @@ public class Colibri {
     public void warm() {
         try {
             com.google.gson.JsonObject body = new com.google.gson.JsonObject();
-            body.addProperty("model", model());
+            putModel(body, model());
             body.addProperty("stream", false);
             body.addProperty("max_tokens", 1);
             com.google.gson.JsonArray msgs = new com.google.gson.JsonArray();
@@ -143,6 +154,8 @@ public class Colibri {
         this.heavy = heavy;
         String k = Env.get("COLI_API_KEY"); this.key = (k == null) ? "" : k.trim();
         String m = Env.get("VYOM_COLIBRI_MODEL"); this.modelId = (m == null || m.isBlank()) ? null : m.trim();
+        String s = Env.get("VYOM_COLIBRI_SYSTEM");   // unset -> default persona; set-but-empty -> no system message
+        this.system = (s == null) ? DEFAULT_SYSTEM : s.trim();
     }
 
     public String base() { return base; }
@@ -171,8 +184,11 @@ public class Colibri {
         } catch (Exception e) { return false; }
     }
 
-    /** The model id to request. Env override wins; else discovered from GET /v1/models (first id) and
-     *  cached; else "default" (colibrì serves a single model, so a stale id still reaches the engine). */
+    /** The model id to request, or {@code null} to OMIT the field so the server uses its own loaded default.
+     *  Env override (VYOM_COLIBRI_MODEL) wins. Else GET /v1/models: exactly ONE model -> use it (cached); SEVERAL
+     *  -> we can't tell which is loaded (an mlx_lm server enumerates the whole HF cache), so we return null and let
+     *  the server answer with its launched --model instead of guessing the wrong id (which errors/stalls and forces
+     *  a needless fallback to a cold Ollama). No models / unreachable -> "default". */
     private String model() {
         if (modelId != null) return modelId;
         try {
@@ -183,21 +199,33 @@ public class Colibri {
             if (res.statusCode() == 200) {
                 com.google.gson.JsonObject o = com.google.gson.JsonParser.parseString(res.body()).getAsJsonObject();
                 com.google.gson.JsonArray data = o.getAsJsonArray("data");
-                if (data != null && data.size() > 0) {
+                if (data != null && data.size() == 1) {
                     String id = data.get(0).getAsJsonObject().get("id").getAsString();
                     if (id != null && !id.isBlank()) { modelId = id; return id; }
                 }
+                if (data != null && data.size() > 1) return null;   // ambiguous -> omit, server uses its default
             }
         } catch (Exception ignored) {}
         return "default";
     }
 
+    /** Add the model field only when we have one to send (null = let the server use its loaded default). */
+    private static void putModel(com.google.gson.JsonObject body, String id) {
+        if (id != null) body.addProperty("model", id);
+    }
+
     private String bodyJson(String prompt, boolean stream) {
         com.google.gson.JsonObject body = new com.google.gson.JsonObject();
-        body.addProperty("model", model());
+        putModel(body, model());
         body.addProperty("stream", stream);
         body.addProperty("temperature", 0);
         com.google.gson.JsonArray msgs = new com.google.gson.JsonArray();
+        if (system != null && !system.isBlank()) {   // voice parity: same persona the Ollama Modelfile bakes in
+            com.google.gson.JsonObject sys = new com.google.gson.JsonObject();
+            sys.addProperty("role", "system");
+            sys.addProperty("content", system);
+            msgs.add(sys);
+        }
         com.google.gson.JsonObject m = new com.google.gson.JsonObject();
         m.addProperty("role", "user");
         m.addProperty("content", prompt == null ? "" : prompt);

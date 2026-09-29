@@ -86,6 +86,7 @@ public class VyomUI extends Application {
     private VyomEngine vyom;
     private Stage stage;
     private final OllamaManager ollama = new OllamaManager();
+    private final Powertrain powertrain = new Powertrain(ollama);   // supervises the local engines (launch/health/restart)
 
     // HUD nodes
     private Label procLabel, procSub, voiceState, toolLabel, routeLabel, cpuLabel, ramLabel;
@@ -221,10 +222,12 @@ public class VyomUI extends Application {
     @Override
     public void start(Stage stage) { System.err.println("DEBUG: start(Stage) entered"); 
         this.stage = stage;
-        ollama.ensureUp();
         Presence.startAppHeartbeat();   // let the background learner (VyomLearn) know the app is up, so it stands down
-        Colibri.startKeepWarm();        // keep the fast local engine (Rapid-MLX) hot while in use -> no cold-start lag
-        Colibri.startKeepWarmHeavy(Ai.heavyUrl());  // heavy 35B streamer: warm ONLY while in use, gated on VYOM_STREAM_HEAVY (no-op when OFF)
+        // Powertrain is the engine supervisor: it ensures Ollama is up, keeps the FAST tier warm so a local "hii"
+        // is instant, launches + restarts a real fast engine on :8000 when one is configured, and logs a loud
+        // readiness table at boot. Replaces the old bare ensureUp()/startKeepWarm() calls (which never LAUNCHED
+        // the fast engine, so a closed :8000 silently forced every turn onto a cold Ollama).
+        powertrain.startAll();
 
         orb = new Orb(760, 760);
         voiceOut = new VoiceOutput();
@@ -4111,7 +4114,10 @@ public class VyomUI extends Application {
             serverMenuItem("Stop Golden Eye",    GoldenEye::shutdown),
             new javafx.scene.control.SeparatorMenuItem(),
             serverMenuItem("Restart Ollama",     () -> { ollama.shutdown(); ollama.ensureUp(); }),
-            serverMenuItem("Restart Golden Eye", () -> { GoldenEye.shutdown(); GoldenEye.ensureUp(); }));
+            serverMenuItem("Restart Golden Eye", () -> { GoldenEye.shutdown(); GoldenEye.ensureUp(); }),
+            new javafx.scene.control.SeparatorMenuItem(),
+            serverMenuItem("Restart Engines",    () -> { powertrain.shutdownAll(); powertrain.startAll(); }),
+            serverMenuItem("Engine Doctor",      () -> powertrain.doctor()));
 
         // ----- Tools menu: EVERY capability, straight from the live registry, grouped into submenus. -----
         // Selecting a tool drops a ready-to-run template into the input box (and, for a no-arg tool, it runs
@@ -6301,6 +6307,7 @@ public class VyomUI extends Application {
         try { saveCurrentSession(); } catch (Throwable ignore) {}   // persist the open session before we tear down
         try { if (wake != null) wake.stop(); } catch (Throwable ignore) {}
         try { if (vyom != null) vyom.shutdown(); } catch (Throwable ignore) {}   // stop self-learning daemons (Manthan)
+        try { powertrain.shutdownAll(); } catch (Throwable ignore) {}   // stop any fast/heavy engines WE launched
         try { ollama.shutdown(); } catch (Throwable ignore) {}
         try { GoldenEye.shutdown(); } catch (Throwable ignore) {}
         try { if (voiceOut != null) voiceOut.shutdownDaemons(); } catch (Throwable ignore) {}

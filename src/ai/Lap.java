@@ -1,0 +1,42 @@
+/**
+ * Lap — a per-turn telemetry trace for one {@link Ai#ask} call. An F1 engine is fast because every lap is
+ * timed; before this, "hii feels slow" was a feeling with no number behind it. Each answered turn emits ONE
+ * structured line to stdout (captured to app.log by run.sh), so the route taken and its timings are observable:
+ *
+ *   LAP goal=SIMPLE path=fast:8000 ftt=120ms done=430ms model=vyom-fast-trained:3b fallbacks=0
+ *
+ * ftt = time to first token (streaming turns only; "-" when not streamed). done = wall-clock to the full answer.
+ * path = which brain answered. fallbacks = tiers tried and abandoned before the winner. Zero cost beyond one
+ * println per turn; never throws.
+ */
+public final class Lap {
+
+    private final FastRouter.Complexity cx;
+    private final long t0 = System.nanoTime();
+    private volatile long firstTokenNs = -1;
+    private volatile String path  = "none";
+    private volatile String model = "-";
+    private volatile int fallbacks = 0;
+
+    public Lap(FastRouter.Complexity cx) { this.cx = cx; }
+
+    /** Record the first streamed token (idempotent — only the first call counts). */
+    public void firstToken() { if (firstTokenNs < 0) firstTokenNs = System.nanoTime(); }
+
+    /** Name the brain that answered this turn. */
+    public void won(String path, String model) { this.path = path; this.model = (model == null ? "-" : model); }
+
+    /** A tier was tried and produced nothing, so we moved to the next one. */
+    public void fallback() { fallbacks++; }
+
+    /** Emit the lap line. {@code answered} is false when every tier came back empty. */
+    public void emit(boolean answered) {
+        try {
+            long doneMs = (System.nanoTime() - t0) / 1_000_000;
+            String ftt = firstTokenNs < 0 ? "-" : ((firstTokenNs - t0) / 1_000_000) + "ms";
+            System.out.println("LAP goal=" + cx + " path=" + path + " ftt=" + ftt
+                    + " done=" + doneMs + "ms model=" + model + " fallbacks=" + fallbacks
+                    + (answered ? "" : " EMPTY"));
+        } catch (Exception ignored) {}
+    }
+}

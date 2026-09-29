@@ -76,6 +76,13 @@ public class Ai {
 
     /** @param onPartial accumulated answer so far (TTS can start on the first sentence). */
     public String ask(String prompt, String goalHint, java.util.function.Consumer<String> onPartial) {
+        // ONE routing decision, computed once (Route), and ONE per-turn telemetry trace (Lap). The sink is wrapped
+        // so the first streamed token is timed automatically no matter which brain answers.
+        final Route route = Route.of(goalHint, router);
+        final Lap lap = new Lap(route.complexity);
+        if (onPartial != null) { final var op = onPartial; onPartial = t -> { lap.firstToken(); op.accept(t); }; }
+        boolean answered = false;
+        try {
         // ONLINE: stream in GOAL-AWARE priority order (CloudPicker.order) so the model that answers is the
         // BEST one for THIS question - a strong reasoner for a hard/understanding goal, a fast one for chit-chat -
         // not just whichever cloud happened to be first. Reasoners that can't stream degrade to a whole answer.
@@ -84,35 +91,35 @@ public class Ai {
                 // SIMPLE HEDGE: a greeting/ack feels instant when the warm local 4B (the trained Vyom voice)
                 // answers with no network at all. Try local FIRST; only if it's slow to first-token do we ALSO
                 // fire the cloud as a safety net. Near-zero cloud quota on the common case, robust if local stalls.
-                if (router.online() && router.cloudEnabled() && router.localEnabled()
-                        && FastRouter.complexity(goalHint) == FastRouter.Complexity.SIMPLE && colibri.up()) {
+                if (route.online && route.localAllowed
+                        && route.complexity == FastRouter.Complexity.SIMPLE && colibri.up()) {
                     String hedged = askSimpleHedged(prompt, goalHint, onPartial);
-                    if (hedged != null && !hedged.isBlank()) return hedged.strip();
+                    if (hedged != null && !hedged.isBlank()) { lap.won("hedge", "local/cloud"); answered = true; return hedged.strip(); }
                 }
                 // RACE the top clouds and stream the fastest-to-first-token, instead of trying them one by one
                 // (a slow lead provider used to stall the whole answer until it timed out). Same goal-ranked,
                 // health-filtered candidates as askBest — quality still steers which models run.
                 String streamed = router.askCloudsRaceStream(prompt, CloudPicker.order(goalHint), onPartial);
-                if (streamed != null && !streamed.isBlank()) return streamed.strip();
+                if (streamed != null && !streamed.isBlank()) { lap.won("cloud-race", "cloud"); answered = true; return streamed.strip(); }
             }
             String cloud = router.askBest(prompt, goalHint);
             if (cloud != null && !cloud.isBlank()) {
                 if (onPartial != null) onPartial.accept(cloud.strip());
-                return cloud.strip();
+                lap.won("cloud-best", "cloud"); answered = true; return cloud.strip();
             }
         }
         // "online" here means cloud is the primary brain, so the local tier only needs the light 7B fallback.
         // Under a LOCAL pin (cloudEnabled == false) we're on-device by choice: use the FULL local roster
         // (localFor includes the heavy 14B for complex asks), even though the network itself is still up.
-        boolean online = router != null && router.online() && router.cloudEnabled();
-        boolean localAllowed = router == null || router.localEnabled();
+        boolean online = route.online;
+        boolean localAllowed = route.localAllowed;
         // When online, the cloud is the primary brain and the local roster is only a FALLBACK for when every
         // cloud key is rate-limited or unreachable. For SIMPLE/chit-chat that fallback used to be the 3B alone,
         // whose Hindi is broken ("कै. इत्या कोई भी, सर."); adding the 7B means a cloud-exhausted greeting still
         // gets a coherent reply fast instead of gibberish or a hang. Heavier asks keep no online fallback (the
         // cloud is far better there, and a wrong local answer is worse than retrying the cloud).
         java.util.List<String> models = !localAllowed ? java.util.List.of()
-                : (online ? (FastRouter.complexity(goalHint) == FastRouter.Complexity.SIMPLE
+                : (online ? (route.complexity == FastRouter.Complexity.SIMPLE
                         ? java.util.List.of("vyom-fast-trained:3b", "vyom-fast:3b", "qwen2.5:7b")
                         : java.util.List.of())
                    : localFor(goalHint));
@@ -124,28 +131,34 @@ public class Ai {
         // one small model resident on the hot path and reserves the heavy model's RAM for when it's truly needed.
         // (The old routing assumed this slot was a big-but-slow 35B and skipped it for "hi" while using it for hard
         // asks — the opposite of what a fast 4B wants.) Falls straight through to Ollama if the engine is down.
-        FastRouter.Complexity cx = FastRouter.complexity(goalHint);
-        boolean fastTier = cx == FastRouter.Complexity.SIMPLE || cx == FastRouter.Complexity.NORMAL;
+        boolean fastTier = route.fastTier;
         if (localAllowed && fastTier && colibri.up()) {
             String r = onPartial != null ? colibri.askStream(prompt, onPartial) : colibri.ask(prompt);
-            if (r != null && !r.isBlank()) return r.strip();
+            if (r != null && !r.isBlank()) { lap.won("fast:8000", "colibri"); answered = true; return r.strip(); }
+            lap.fallback();
         }
         // HEAVY OFFLINE tier via disk-STREAMING (flag VYOM_STREAM_HEAVY, default OFF). For COMPLEX/CODE, before the
         // Ollama fallback loop, try the 35B streamer: it holds only ~4 GB resident (experts streamed from disk)
         // instead of the Ollama 30B's ~17 GB. OFFLINE-ONLY (mirrors the 30B): only when the cloud is NOT the primary
         // brain (!online) and local is allowed. Flag OFF or streamer down -> falls straight through to the unchanged
         // Ollama loop below, so behaviour is identical until enabled. Streaming reads the same weights -> same answer.
-        boolean heavyTier = cx == FastRouter.Complexity.COMPLEX || cx == FastRouter.Complexity.CODE;
+        boolean heavyTier = route.heavyTier;
         if (localAllowed && !online && streamHeavy() && heavyTier && heavyColibri.up()) {
             String r = onPartial != null ? heavyColibri.askStream(prompt, onPartial) : heavyColibri.ask(prompt);
-            if (r != null && !r.isBlank()) return r.strip();
+            if (r != null && !r.isBlank()) { lap.won("heavy:8001", "colibri-35b"); answered = true; return r.strip(); }
+            lap.fallback();
         }
+        // A fast-tier goal that reached the Ollama loop (the :8000 engine was down or absent) is a real use of the
+        // fast tier — tell the Powertrain so its keep-warm stays active while you're using it (and idles otherwise).
+        if (localAllowed && fastTier && !models.isEmpty()) Powertrain.noteFastUse();
         for (String model : models) {
             if (online && FastRouter.isOfflineOnly(model)) continue;
             String r = onPartial != null ? callOllamaStream(model, prompt, goalHint, onPartial) : callOllama(model, prompt, goalHint);
-            if (r != null && !r.isBlank()) return r.strip();
+            if (r != null && !r.isBlank()) { lap.won("ollama:" + model, model); answered = true; return r.strip(); }
+            lap.fallback();
         }
         return "";
+        } finally { lap.emit(answered); }
     }
 
     /** How long to give the warm local engine to produce its first token before ALSO firing the cloud as a
@@ -153,6 +166,11 @@ public class Ai {
     private static long hedgeMs() {
         String v = Env.get("VYOM_HEDGE_MS");
         if (v != null && !v.isBlank()) try { return Long.parseLong(v.trim()); } catch (Exception ignored) {}
+        // Adapt from the fast tier's MEASURED latency once we have data (precision from the dyno, not a guess):
+        // a warm 3B that reliably answers in ~300ms shouldn't wait the full 700ms before hedging; a slower box
+        // gets a bit more room. Clamp to a sane band, and fall back to 700ms cold (no measurements yet).
+        double avg = Math.max(FastRouter.avgMs("vyom-fast-trained:3b"), FastRouter.avgMs("vyom-fast:3b"));
+        if (avg > 0) return Math.max(400, Math.min(1500, Math.round(avg * 1.2)));
         return 700;
     }
 
@@ -220,6 +238,19 @@ public class Ai {
         return "";
     }
 
+    /** Tier-aware Ollama request timeout: a stalled fast model is abandoned in seconds, while a genuine
+     *  COMPLEX/CODE generation keeps a long budget. VYOM_OLLAMA_TIMEOUT_MS overrides all tiers. Precision means
+     *  the wait matches the work — the old fixed 3-minute timeout let a dead fast model hang a greeting for minutes. */
+    private static Duration ollamaTimeout(String goalHint) {
+        String env = Env.get("VYOM_OLLAMA_TIMEOUT_MS");
+        if (env != null && !env.isBlank()) try { return Duration.ofMillis(Long.parseLong(env.trim())); } catch (Exception ignored) {}
+        switch (FastRouter.complexity(goalHint)) {
+            case SIMPLE: return Duration.ofSeconds(25);
+            case NORMAL: return Duration.ofSeconds(60);
+            default:     return Duration.ofMinutes(3);   // COMPLEX / CODE genuinely take longer — keep the headroom
+        }
+    }
+
     /** Add the tier-aware {@code num_ctx}/{@code num_predict} for THIS goal to an Ollama options object. */
     private static void tierOptions(com.google.gson.JsonObject opts, String goalHint) {
         opts.addProperty("num_ctx", FastRouter.numCtx(goalHint));
@@ -242,7 +273,7 @@ public class Ai {
 
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(OllamaManager.base() + "/api/generate"))
-                    .timeout(Duration.ofMinutes(3))
+                    .timeout(ollamaTimeout(goalHint))
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(new com.google.gson.Gson().toJson(body)))
                     .build();
@@ -293,7 +324,7 @@ public class Ai {
 
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(OllamaManager.base() + "/api/generate"))
-                    .timeout(Duration.ofMinutes(3))
+                    .timeout(ollamaTimeout(goalHint))
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(new com.google.gson.Gson().toJson(body)))
                     .build();
