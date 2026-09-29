@@ -381,47 +381,12 @@ public class ToolTests {
         check("whatsapp: 'message Yash Shukla on whatsapp: hi there'",
             TestHelpers.eqPair(WhatsAppTool.parseGoal("message Yash Shukla on whatsapp: hi there"), "Yash Shukla", "hi there"));
         check("whatsapp: a non-whatsapp goal is not parsed", WhatsAppTool.parseGoal("what's the weather") == null);
-        // and FastRouter routes it straight to the whatsapp tool (not a cliclick/ui flow)
-        List<Step> waPlan = FastRouter.fastPlan("send hello to yash on whatsapp");
-        check("whatsapp: FastRouter routes to the whatsapp tool",
-            waPlan != null && waPlan.size() == 1 && waPlan.get(0).tool().equals("whatsapp")
-            && "yash".equals(waPlan.get(0).args().get("to")) && "hello".equals(waPlan.get(0).args().get("text")));
-
         // headless send: presses Send via AXPress, never activates WhatsApp; then hides it
         String ax = WhatsAppTool.axSendScript();
         check("whatsapp: send uses AXPress (no keystroke/activate)",
             ax.contains("perform action \"AXPress\"") && !ax.contains("activate") && !ax.contains("keystroke"));
         check("whatsapp: send looks for a Send button", ax.contains("Send"));
         check("whatsapp: hide script hides the process", WhatsAppTool.hideScript().contains("set visible of process \"WhatsApp\" to false"));
-    }
-    public static void imessage_sendGuardsAndParsing() {
-        MessagesTool im = new MessagesTool();
-        check("imessage: name + WRITE risk", im.name().equals("imessage") && im.risk() == Tool.Risk.WRITE);
-        check("imessage: needs 'to'", !im.run(Map.of("op", "send", "text", "hi")).ok());
-        check("imessage: needs 'text'", !im.run(Map.of("op", "send", "to", "Yash")).ok());
-        check("imessage: unknown op fails", !im.run(Map.of("op", "call", "to", "Y", "text", "h")).ok());
-
-        check("imessage: a number is a handle", MessagesTool.isHandle("+91 98765 43210"));
-        check("imessage: an email is a handle", MessagesTool.isHandle("yash@example.com"));
-        check("imessage: a name is not a handle", !MessagesTool.isHandle("Yash Shukla"));
-
-        String sc = MessagesTool.sendScript("+919876543210", "hi \"there\"");
-        check("imessage: send script targets iMessage", sc.contains("service type = iMessage") && sc.contains("send "));
-        check("imessage: send script escapes the message", sc.contains("hi \\\"there\\\""));
-
-        check("imessage: 'imessage yash saying hello'",
-            TestHelpers.eqPair(MessagesTool.parseGoal("imessage yash saying hello"), "yash", "hello"));
-        check("imessage: 'text Yash Shukla: on my way'",
-            TestHelpers.eqPair(MessagesTool.parseGoal("text Yash Shukla: on my way"), "Yash Shukla", "on my way"));
-        check("imessage: 'send hi to mom on imessage'",
-            TestHelpers.eqPair(MessagesTool.parseGoal("send hi to mom on imessage"), "mom", "hi"));
-        check("imessage: a whatsapp goal is NOT taken by imessage", MessagesTool.parseGoal("send hi to yash on whatsapp") == null);
-        check("imessage: a plain sentence isn't parsed", MessagesTool.parseGoal("what's the capital of France") == null);
-
-        List<Step> plan = FastRouter.fastPlan("imessage yash saying hello");
-        check("imessage: FastRouter routes to the imessage tool",
-            plan != null && plan.size() == 1 && plan.get(0).tool().equals("imessage")
-            && "yash".equals(plan.get(0).args().get("to")) && "hello".equals(plan.get(0).args().get("text")));
     }
     public static void mcp_parsesConfigAndWireFormat() {
         String cfg = "{\"mcpServers\":{\"fs\":{\"command\":\"npx\",\"args\":[\"-y\",\"srv\",\"/tmp\"],"

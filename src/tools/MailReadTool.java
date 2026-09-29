@@ -2,16 +2,16 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * mail.read - the missing HALF of Vyom's email. EmailTool could only SEND (or open a draft); Vyom was
- * blind to the inbox, so it could never triage, summarise, or reply in context. This reads Mail.app over
- * AppleScript (the same account Mail is signed into - no IMAP creds handled here):
+ * mail.read - READ access to Vyom's email inbox. Vyom was blind to the inbox, so it could never triage,
+ * summarise, or reply in context. This reads Mail.app over AppleScript (the same account Mail is signed
+ * into - no IMAP creds handled here). Sending is handled by the cua desktop tools (drive Mail directly),
+ * not a dedicated tool:
  *   op=recent [count=N]          -> the newest N inbox messages (headers)
  *   op=unread [count=N]          -> only unread inbox messages (headers)
  *   op=search query=... [count]  -> inbox messages whose subject/sender contains the query (headers)
  *   op=read   query=...          -> the FULL body of the best subject/sender match (first hit)
  * SAFE: reading is read-only. All user text is Osa.quoted so a subject/sender can't inject AppleScript.
- * NOT gated behind messagingEnabled() - that flag pauses OUTBOUND messaging; reading your own inbox is
- * a plain read, like screen.read.
+ * Reading your own inbox is a plain read, like screen.read.
  */
 public class MailReadTool implements Tool {
 
@@ -20,14 +20,14 @@ public class MailReadTool implements Tool {
         return "Read your email from the macOS Mail app (the account Mail is signed into). Args: op "
              + "(recent|unread|search|read). recent [count] = newest inbox messages; unread [count] = "
              + "unread only; search query=… [count] = messages whose subject/sender matches; "
-             + "read query=… = the full body of the best matching message. Read-only. Pairs with "
-             + "email.send to reply.";
+             + "read query=… = the full body of the best matching message. Read-only "
+             + "(to send a reply, drive Mail with the desktop tools).";
     }
     public List<String> argNames() { return List.of("op", "query", "count"); }
     public List<String> requiredArgs() { return List.of("op"); }
     public Risk risk() { return Risk.SAFE; }
     public String planHint() {
-        return "reach for me to READ / triage / summarise the inbox (email.send only SENDS); 'read' pulls one message's full body";
+        return "reach for me to READ / triage / summarise the inbox; 'read' pulls one message's full body (sending is done by driving Mail with the desktop tools)";
     }
 
     public ToolResult run(Map<String, Object> args) {

@@ -302,47 +302,6 @@ public class VyomEngine {
     /** Names of the pending contact-pick options, for the UI to render as clickable chips (empty when none). */
     public java.util.List<String> pendingContactChoices(){ return sampark.pendingLabels(); }
 
-    /**
-     * "send paaa hello" defaults to WhatsApp; a duplicate name is disambiguated with a numbered pick ("1"/"2"
-     * or a tap); "reply …" continues the last thread — no platform to name. Returns the outcome to show, or null
-     * when the goal isn't a messaging one (normal planning then takes over). A goal that NAMES another channel is
-     * left to the planner, so this never hijacks imessage/telegram/email/etc.
-     */
-    private String handleMessaging(String goal){
-        String lo = goal.toLowerCase();
-        if (namesOtherPlatform(lo)) return null;
-
-        // 1) resolve a pending pick — only while a disambiguation is actually open
-        if (sampark.hasPending()){
-            int idx = Sampark.parsePick(goal);
-            if (idx >= 1){
-                String[] chosen = sampark.pick(idx);
-                if (chosen == null) return "That's not one of the options — pick 1–" + sampark.pendingCount() + ".";
-                String text = sampark.pendingText();
-                sampark.clearPending();
-                return sendWhatsApp(chosen[0], chosen[1], text);
-            }
-        }
-
-        // 2) reply to the last thread ("reply I'll be there") or a named person ("reply to mom …")
-        if (lo.equals("reply") || lo.startsWith("reply ")){
-            String[] r = Sampark.parseReply(goal);
-            if (r != null){
-                String name = r[0], text = r[1] == null ? "" : r[1].strip();
-                if (text.isEmpty()) return "Reply with what? — e.g. \"reply I'll be there\".";
-                if (name != null) return sendByName(name, text, true);
-                if (sampark.hasLast()) return replyToLast(text);
-                return "Reply to whom? I don't have a recent conversation yet — try \"send <name> <message>\".";
-            }
-        }
-
-        // 3) a send — WhatsApp by default
-        Sampark.Send s = Sampark.parseSend(goal);
-        if (s != null) return sendByName(s.name(), s.text(), s.strong());
-
-        return null;
-    }
-
     /** Signals that a from-memory answer ADMITTED it fell short in a way TOOLS could fix - lack of access, no
      *  data, couldn't find, or a training-cutoff hedge. Deliberately about capability/availability, NOT ordinary
      *  hedging ("I think", "probably"): those are honest calibration on a real answer, not a failure to escalate. */
@@ -388,80 +347,6 @@ public class VyomEngine {
             return true;
         for (String c : CORRECTION) if (g.equals(c) || g.startsWith(c + " ") || g.contains(c)) return true;
         return false;
-    }
-
-    /** True if the goal explicitly names a NON-WhatsApp channel, so Sampark stays out of its way. */
-    private static boolean namesOtherPlatform(String lo){
-        return lo.contains("imessage") || lo.contains("i message") || lo.contains("on messages")
-            || lo.contains("via messages") || lo.contains("telegram") || lo.contains("discord")
-            || lo.contains("slack") || lo.contains("email") || lo.contains("e-mail") || lo.contains("gmail")
-            || lo.contains(" mail") || lo.contains("sms");
-    }
-
-    /** Resolve a name via Contacts and send on WhatsApp; list duplicates for a pick. For a WEAK phrasing that
-     *  doesn't resolve to anyone, return null so normal planning answers instead of a false "no contact". */
-    private String sendByName(String name, String text, boolean strong){
-        if (WhatsAppTool.looksLikeNumber(name)) return sendWhatsApp(name, name, text);
-        ToolResult r = Osa.run(WhatsAppTool.contactsScript(name), 15);
-        if (!r.ok())
-            return strong ? "I couldn't read Contacts to find \"" + name + "\". Grant Contacts access in System "
-                    + "Settings → Privacy & Security → Contacts, or give me the number with country code." : null;
-        java.util.List<String[]> matches = WhatsAppTool.parseMatches(r.output());
-        if (matches.isEmpty())
-            return strong ? "No contact matching \"" + name + "\" with a number in Contacts. Tell me the number "
-                    + "(with country code) and I'll send it." : null;
-        if (matches.size() == 1) return sendWhatsApp(matches.get(0)[0], matches.get(0)[1], text);
-        sampark.setPending(matches, text);
-        StringBuilder sb = new StringBuilder("Found " + matches.size() + " contacts matching \"" + name + "\":\n");
-        int i = 1;
-        for (String[] m : matches) sb.append(i++).append(". ").append(m[0]).append(" — ").append(m[1]).append("\n");
-        sb.append("Reply with the number (1–").append(matches.size()).append("), or tap one below — I'll send \"")
-          .append(text).append("\".");
-        return sb.toString();
-    }
-
-    /** Send on WhatsApp to an already-resolved recipient (the number path skips re-disambiguation), Gate-checked. */
-    private String sendWhatsApp(String name, String phone, String text){
-        Step step = new Step("whatsapp", java.util.Map.of("op", "send", "to", phone, "text", text));
-        String out = runGatedStep(step, "msg");
-        sampark.remember(name, phone, "whatsapp");   // so a later "reply …" continues this thread
-        return out;
-    }
-
-    /** Send on Telegram to a resolved chat id (used to reply to whoever the Doot agent last heard from), gated. */
-    private String sendTelegram(String name, String chatId, String text){
-        Step step = new Step("telegram", java.util.Map.of("op", "send", "to", chatId, "text", text));
-        String out = runGatedStep(step, "msg");
-        sampark.remember(name, chatId, "telegram");
-        return out;
-    }
-
-    /** Send an iMessage to an already-resolved handle (the reply path skips any Contacts lookup). */
-    private String sendIMessage(String name, String handle, String text){
-        Step step = new Step("imessage", java.util.Map.of("op", "send", "to", handle, "text", text));
-        String out = runGatedStep(step, "msg");
-        sampark.remember(name, handle, "imessage");
-        return out;
-    }
-
-    /** "reply …" routes back to whoever you were last talking to, on that channel. */
-    private String replyToLast(String text){
-        return switch (sampark.lastPlatform()) {
-            case "telegram" -> sendTelegram(sampark.lastName(), sampark.lastHandle(), text);
-            case "imessage" -> sendIMessage(sampark.lastName(), sampark.lastHandle(), text);
-            default -> sendWhatsApp(sampark.lastName(), sampark.lastHandle(), text);
-        };
-    }
-
-    /** Run one step through the SAME gated machinery as a normal turn (a WRITE tool still hits the Gate). */
-    private String runGatedStep(Step step, String tag){
-        Cancel.begin();
-        Journal journal = new Journal(tag + "-" + System.currentTimeMillis());
-        RunContext ctx = new RunContext(journal.doneOutputs(), StepBudget.unlimited());
-        engine.runStep(step, ctx, journal, 0);
-        String out = journal.doneOutputs().values().stream().reduce((a, b) -> b).orElse("");
-        if (out.isBlank()){ String err = engine.lastError(); out = (err != null && !err.isBlank()) ? err : "(done)"; }
-        return out;
     }
 
     /**
@@ -690,16 +575,9 @@ public class VyomEngine {
         String reminder = core.mastak.buddhi.kaal.capture(goal);
         if (reminder != null) { conversation.add(goal, reminder); phase("idle"); return reminder; }
 
-        // Sampark (conversational messaging): "send paaa hello" -> WhatsApp by default, disambiguate duplicates
-        // with a numbered pick, "reply …" continues the last thread. Returns null for anything that isn't a
-        // messaging goal, so ordinary requests fall straight through to normal planning below.
-        // PAUSED by default (VYOM_MESSAGING to re-enable): the Sampark send/reply interception was confusing
-        // routing, and outbound messaging is moving to the cua desktop-automation subsystem. While off, "send X"
-        // is not hijacked here - it just falls through to normal planning.
-        if (VyomCore.messagingEnabled()) {
-            String messaging = handleMessaging(goal);
-            if (messaging != null) { conversation.add(goal, messaging); phase("idle"); return messaging; }
-        }
+        // Outbound conversational messaging (the old Sampark "send/reply" interception) was removed: outbound
+        // messaging now goes through the cua desktop-automation subsystem, so "send X" falls straight through to
+        // normal planning. Sampark's reply-context is still populated by the Doot inbound listener.
 
         // Correction (the human-in-the-loop rescue for a CONFIDENTLY-WRONG answer): no system can reliably
         // detect its own hallucination, so the one trustworthy "that was wrong" signal is YOU saying so. When

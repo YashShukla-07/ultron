@@ -14,7 +14,7 @@ import java.util.List;
  * Minimal Telegram Bot API client — the one messaging channel that supports FULLY automated send AND receive
  * with no OS permissions and no clicking. The bot token lives in keys.env (TELEGRAM_BOT_TOKEN), never in source.
  *
- *   send(chatId, text)      -> POST sendMessage (used by the gated {@link TelegramTool} and Sampark "reply").
+ *   send(chatId, text)      -> POST sendMessage (a send utility; outbound messaging is otherwise handled by cua).
  *   poll(offset, timeout)   -> long-poll getUpdates for inbound messages (used by the {@link Doot} agent).
  *
  * {@link #parseUpdates} is pure and unit-tested; the network methods fail soft (empty/`error string`), never throw.
