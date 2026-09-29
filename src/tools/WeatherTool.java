@@ -84,6 +84,7 @@ public class WeatherTool implements Tool {
     private static String get(String url) {
         try {
             HttpRequest req = HttpRequest.newBuilder(URI.create(url))
+                    .timeout(java.time.Duration.ofSeconds(20))   // bound a stalled response (Http.CLIENT sets only a connect timeout)
                     .header("User-Agent", Http.nextUa()).GET().build();
             HttpResponse<String> resp = Http.CLIENT.send(req, HttpResponse.BodyHandlers.ofString());
             return resp.statusCode() == 200 ? resp.body() : null;

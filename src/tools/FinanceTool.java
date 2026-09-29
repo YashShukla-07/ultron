@@ -36,6 +36,7 @@ public class FinanceTool implements Tool {
             String url = "https://stooq.com/q/l/?s=" + URLEncoder.encode(q, StandardCharsets.UTF_8)
                     + "&f=sd2t2ohlcv&h&e=csv";
             HttpRequest req = HttpRequest.newBuilder(URI.create(url))
+                    .timeout(java.time.Duration.ofSeconds(20))   // bound a stalled response (Http.CLIENT sets only a connect timeout)
                     .header("User-Agent", Http.nextUa()).GET().build();
             HttpResponse<String> resp = Http.CLIENT.send(req, HttpResponse.BodyHandlers.ofString());
             if (resp.statusCode() != 200) return ToolResult.fail("quote service returned " + resp.statusCode());

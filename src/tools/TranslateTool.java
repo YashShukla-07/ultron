@@ -39,6 +39,7 @@ public class TranslateTool implements Tool {
                     + URLEncoder.encode(text, StandardCharsets.UTF_8)
                     + "&langpair=" + URLEncoder.encode(src + "|" + tgt, StandardCharsets.UTF_8);
             HttpRequest req = HttpRequest.newBuilder(URI.create(url))
+                    .timeout(java.time.Duration.ofSeconds(20))   // bound a stalled response (Http.CLIENT sets only a connect timeout)
                     .header("User-Agent", Http.nextUa()).GET().build();
             HttpResponse<String> resp = Http.CLIENT.send(req, HttpResponse.BodyHandlers.ofString());
             if (resp.statusCode() != 200) return ToolResult.fail("translation service returned " + resp.statusCode());
