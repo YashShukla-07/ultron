@@ -40,6 +40,25 @@ public final class Dwar {
 
     private Dwar() {}
 
+    // ---- Phase 2 firing-discipline defaults (BRAIN-ROADMAP §D Phase 2). The gate admits only contributions
+    //      whose priority (salience × relevance, Dhyaan) clears the threshold, and budgets the turn to the
+    //      top-N — so a loud-but-irrelevant item is SUPPRESSED, not merely out-competed (Part 15/19 P5; the
+    //      basal-ganglia select-one-inhibit-rest, Part 06). Deliberately low + cheap; the faculty-trace shows
+    //      every suppressed item so these are tunable against the regression set, not guessed (§E.4). ----
+    /** the salience-threshold a contribution's priority must clear to be admitted (default-closed below it). */
+    public static final double ADMIT_THRESHOLD = 0.08;
+    /** the per-turn top-N budget: at most this many ambient contributions reach the workspace (the brain
+     *  admits few things, Part 23 ignition; Part 06 §11 "vigour / select per moment"). */
+    public static final int ADMIT_BUDGET = 5;
+
+    /** The current wall-clock as an always-fresh {@link Fresh} datum, read through the gate so a faculty never
+     *  keeps a private clock (BRAIN-ROADMAP §B.1 — time is read via Dwar; Part 05: the relay is where "now"
+     *  is sourced). Source "clock", reliability 1.0. {@link Kaal} reads its capture clock through this. */
+    public Fresh<Long> now() {
+        long t = System.currentTimeMillis();
+        return new Fresh<>(t, t, t, "clock", 1.0);
+    }
+
     // ============================= the turn's deterministic facts =============================
 
     /**
@@ -109,7 +128,7 @@ public final class Dwar {
         public final double relevance;     // 0..1, top-down (feeds Dhyaan's field)
         public final double priority;      // salience × relevance (Dhyaan.priority) - the one field
         public final Fresh<String> datum;  // the aged contribution (value = the exact fragment)
-        public final String disposition;   // "admitted" | "empty" | "silent"
+        public final String disposition;   // "admitted" | "suppressed" | "empty" | "silent"
         Contribution(String faculty, boolean fired, boolean admitted, double relevance, double priority,
                      Fresh<String> datum, String disposition) {
             this.faculty = faculty; this.fired = fired; this.admitted = admitted;
@@ -171,9 +190,86 @@ public final class Dwar {
         return new Admit(ctx.toString(), cs, tr.toString());
     }
 
-    /** one faculty's compact trace token: {@code name(A,0.80,120ms,pmset)} admitted · {@code name(E)} fired-
-     *  but-empty · {@code name(-)} silent. The faculty-trace (BRAIN-ROADMAP §B.2): {fired?, relevance, datum
-     *  age, source, admitted/suppressed}, cheap and in-memory so instrumentation never becomes the latency. */
+    /**
+     * The Phase-2 gate: <b>firing discipline — relevance-gated enrichment</b> (BRAIN-ROADMAP §D Phase 2).
+     * Unlike the Phase-1 {@link #admit(TurnContext, List, int)} (which admitted everything that fired and had
+     * content), this gate makes {@link Dhyaan}'s one priority field <i>active</i>: it collects each fired
+     * faculty's {@code salience × relevance} (P5; Part 15 — one priority map, relevance gates salience), then
+     *
+     * <ol>
+     *   <li><b>applies a salience threshold</b> — a fired contribution whose priority {@code < threshold} is
+     *       <b>suppressed</b> (default-closed below the line), not admitted; and</li>
+     *   <li><b>budgets the turn</b> — it ranks the survivors by priority and releases only the top-{@code budget},
+     *       suppressing the rest (basal-ganglia select-one-inhibit-rest, Part 06 §10/§11; the workspace admits
+     *       few things, Part 23). A loud-but-irrelevant item is thus {@code suppressed} in the trace, not merely
+     *       out-competed — the notification/keyword-hijack fix (Part 19 P5).</li>
+     * </ol>
+     *
+     * <p><b>Spend where it pays (lazy relay).</b> {@link Enrichment#contribute} is called <i>only</i> for a
+     * contribution that clears the threshold and the budget — the gate decides admission from the cheap
+     * {@code fires()}/{@code relevance()} signals first, so an expensive {@code contribute()} (e.g. Jagat's
+     * {@code pmset}) is never run for an item that will be suppressed. A contribution that clears the gate but
+     * then produces no content is recorded fired-but-empty ({@code (E)}) and frees its budget slot for the
+     * next-ranked candidate. Admitted fragments are concatenated in the enrichments' <b>original order</b> (so
+     * adjacency/separators match), while <i>selection</i> uses priority order. A throwing enrichment degrades
+     * to silent (§E.1).
+     *
+     * <p><b>Guarding against over-gating (§E.4).</b> False silence is the failure mode, so every suppressed
+     * item appears in the trace as {@code name(S,rel)} — the threshold/budget are tunable against evidence, not
+     * guessed, and a genuinely-relevant item that was wrongly dropped is visible, never invisible.
+     */
+    public Admit admit(TurnContext t, List<Enrichment> enrichments, int budget, double threshold) {
+        int n = enrichments.size();
+        boolean[] fired = new boolean[n];
+        double[]  rel   = new double[n];
+        double[]  prio  = new double[n];
+        // pass 1 — cheap: fire + relevance only (NO contribute yet; the gate decides before relaying).
+        for (int i = 0; i < n; i++) {
+            Enrichment e = enrichments.get(i);
+            try {
+                fired[i] = e.fires(t);
+                if (fired[i]) { rel[i] = clamp01(e.relevance(t)); prio[i] = Dhyaan.priority(t.salience, rel[i]); }
+            } catch (Exception ex) { Fault.note("dwar:" + e.name(), ex); fired[i] = false; }
+        }
+        // pass 2 — select: walk the fired set in priority order (Dhyaan.rank). Admit while the budget holds and
+        // the priority clears the threshold; call contribute lazily for an admitted slot; empty content frees
+        // the slot. Everything else that fired is SUPPRESSED (below threshold, or beyond budget).
+        String[] disp = new String[n];            // "admitted" | "empty" | "suppressed" | "silent"
+        Fresh<String>[] data = freshArray(n);
+        int admittedCount = 0;
+        for (int idx : Dhyaan.rank(prio)) {
+            if (!fired[idx]) { disp[idx] = "silent"; continue; }
+            if (prio[idx] < threshold)        { disp[idx] = "suppressed"; continue; }   // below the salience line
+            if (admittedCount >= budget)      { disp[idx] = "suppressed"; continue; }   // over the top-N budget
+            Fresh<String> d = null;
+            try { d = enrichments.get(idx).contribute(t); }
+            catch (Exception ex) { Fault.note("dwar:" + enrichments.get(idx).name(), ex); }
+            boolean hasContent = d != null && d.present() && d.value() != null && !d.value().isBlank();
+            if (hasContent) { data[idx] = d; disp[idx] = "admitted"; admittedCount++; }
+            else            { disp[idx] = "empty"; }
+        }
+        // assemble in ORIGINAL order (parity of adjacency/separators) + build the per-faculty record and trace.
+        List<Contribution> cs = new ArrayList<>();
+        StringBuilder ctx = new StringBuilder();
+        StringBuilder tr = new StringBuilder("[");
+        for (int i = 0; i < n; i++) {
+            Enrichment e = enrichments.get(i);
+            boolean admitted = "admitted".equals(disp[i]);
+            Fresh<String> rec = data[i] != null ? data[i] : Fresh.<String>none(e.name());
+            cs.add(new Contribution(e.name(), fired[i], admitted, rel[i], prio[i], rec, disp[i]));
+            if (admitted) ctx.append(data[i].value());
+            if (i > 0) tr.append(' ');
+            tr.append(traceToken(e.name(), fired[i], disp[i], rel[i], rec));
+        }
+        tr.append(']');
+        return new Admit(ctx.toString(), cs, tr.toString());
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Fresh<String>[] freshArray(int n) { return (Fresh<String>[]) new Fresh<?>[n]; }
+
+    /** one faculty's compact trace token (Phase 1): {@code name(A,0.80,120ms,pmset)} admitted · {@code name(E)}
+     *  fired-but-empty · {@code name(-)} silent. */
     private static String traceToken(String name, boolean fired, boolean admitted, double rel,
                                      Fresh<String> datum, String disp) {
         if (!fired) return name + "(-)";
@@ -181,6 +277,20 @@ public final class Dwar {
         return name + "(A," + String.format(java.util.Locale.ROOT, "%.2f", rel) + ","
                 + datum.ageMs() + "ms," + datum.source() + ")";
     }
+
+    /** one faculty's compact trace token (Phase 2) by disposition — adds {@code name(S,0.30)} <b>suppressed</b>
+     *  (fired, but its priority didn't clear the threshold/budget) so false silence is visible (§E.4). The
+     *  faculty-trace (BRAIN-ROADMAP §B.2): {fired?, relevance, datum age, source, admitted/suppressed}. */
+    private static String traceToken(String name, boolean fired, String disp, double rel, Fresh<String> datum) {
+        if (!fired) return name + "(-)";
+        switch (disp) {
+            case "admitted":   return name + "(A," + fmt(rel) + "," + datum.ageMs() + "ms," + datum.source() + ")";
+            case "suppressed": return name + "(S," + fmt(rel) + ")";
+            default:           return name + "(E)";   // fired but produced no content
+        }
+    }
+
+    private static String fmt(double v) { return String.format(java.util.Locale.ROOT, "%.2f", v); }
 
     // ============================= channels: freshness enforced in ONE place =============================
 

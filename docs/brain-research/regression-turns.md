@@ -33,3 +33,11 @@ to explain before Phase 1 proceeds (Roadmap §E.3).
 
 The bug cases are the first four rows (`hii` & friends: world-state **skipped**) and the battery row
 (`am I charging?`: a **fresh** 47%, re-sampled, never a stale "charging").
+
+**Phase 2 outcome (2026-10-04).** Phase 2 (firing discipline) changed exactly the **three non-situational
+turns** — `what is a battery made of`, `explain quicksort`, `what is the capital of France` — where the world
+line was over-injected: it is now `suppressed` at the gate (relevance 0 on a factual lookup; P5). The four
+situational turns keep it (relevance 1.0) and the greetings stay reflex-skipped. Each change is documented and
+proven in [`PHASE2-LOG.md`](PHASE2-LOG.md). Phase 1's `regression_parity` test stays green (it measures the
+Phase-1 `admit` wiring path), so this file remains the Phase-0→1 baseline; the Phase-2 firing change is
+proven in `Phase2Tests`.

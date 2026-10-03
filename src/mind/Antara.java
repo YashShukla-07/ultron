@@ -64,6 +64,19 @@ public class Antara {
         return "";
     }
 
+    /**
+     * true once Vyom has an actual model of Yash — at least three established topics (count >= FAMILIAR_MIN).
+     * The cheap precondition for the theory-of-mind enrichment to <b>fire</b> at all (Phase 2, BRAIN-ROADMAP
+     * §D Phase 2 acceptance #1: "Antara only with a profile"): below this, {@link #read} always returns "", so
+     * firing would only ever empty-inject — default-closed until a profile exists (Part 15, the dedicated
+     * user-model). Pure over the current profile, so it's deterministic and matches {@link #read}'s own gate.
+     */
+    public synchronized boolean hasProfile() {
+        int depth = 0;
+        for (int c : topics.values()) if (c >= FAMILIAR_MIN) depth++;
+        return depth >= 3;
+    }
+
     /** immutable snapshot of the established topics (count >= FAMILIAR_MIN), for the HUD / tests. */
     public synchronized List<String> established() {
         List<String> out = new ArrayList<>();

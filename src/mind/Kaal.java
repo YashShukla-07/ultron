@@ -224,7 +224,10 @@ public class Kaal {
      * fall straight through to normal handling. Deterministic, instant - no model call.
      */
     public String capture(String message) {
-        long now = System.currentTimeMillis();                 // ONE clock read - so the spoken "when" matches the parse
+        // Read "now" through Dwar (BRAIN-ROADMAP §B.1 — time is read via the gate, not a private clock; Part 05:
+        // the relay is where the present moment is sourced). ONE read, so the stored due-time and the spoken
+        // "when" are computed against the same instant. Dwar.now() is always fresh (reliability 1.0).
+        long now = Dwar.I.now().value();
         Parsed p = parse(message, now);
         if (p == null) return null;
         add(new Intent(p.text, p.dueAt, now, false));

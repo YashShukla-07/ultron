@@ -195,16 +195,21 @@ public class AskTool implements Tool {
         // thalamus: every channel at full gain, all the time) for a default-closed gate (P4), and makes freshness
         // enforceable in one place (P2; Part 05 thalamus, Part 23 ignition).
         //
-        // PHASE 1 — WIRING, NOT FIRING (BRAIN-ROADMAP §D Phase 1 / §E.1). The gate is tuned to admit exactly what
-        // fired before: the same preconditions (grounding-gated; the ambient set also casual-gated; Atma/Smriti
-        // grounding-only), the same order, the exact same fragments — so `task` is byte-for-byte what the old
-        // successive-prepends produced, and behaviour is unchanged. Relevance-based suppression of a loud-but-
-        // irrelevant contribution is Phase 2, not now; the budget is a no-op here (Integer.MAX_VALUE).
+        // PHASE 2 — FIRING DISCIPLINE: relevance-gated enrichment (BRAIN-ROADMAP §D Phase 2). The gate now makes
+        // Dhyaan's one priority field ACTIVE (salience × relevance, P5): it sorts the fired faculties by priority,
+        // applies a salience THRESHOLD, and BUDGETS the turn to the top-N — so a loud-but-irrelevant contribution
+        // (the ambient world line on a factual question) is SUPPRESSED, not admitted (the notification/keyword-
+        // hijack fix, Part 19). Each faculty's fires() is a genuine precondition and relevance() grades how much
+        // it matters now (see Enrich); a faculty with nothing relevant stays silent. The trace shows every
+        // suppressed item so the threshold is tunable against evidence, not guessed (§E.4). The gate is cheap +
+        // in-memory and calls the expensive contribute() only for a contribution that clears the gate, so the
+        // warm-path latency envelope holds.
         Dwar.TurnContext tc = new Dwar.TurnContext(
                 question.toString(), grounded, casual, level, turnMood,
                 Chetana.I.now() != null ? Chetana.I.now().salience : 0.0);
         Dwar.Admit admit = Dwar.I.admit(
-                tc, Enrich.standard(timeline, smriti, antara, antahkarana, prerna, atma), Integer.MAX_VALUE);
+                tc, Enrich.standard(timeline, smriti, antara, antahkarana, prerna, atma),
+                Dwar.ADMIT_BUDGET, Dwar.ADMIT_THRESHOLD);
         task = admit.context + task;
         // Faculty-trace (§B.2): per turn, for each faculty {fired?, relevance, datum age, source, admitted/
         // suppressed}. Handed to the per-turn Lap so it rides THIS turn's LAP line — the instrument Phase 2+ are

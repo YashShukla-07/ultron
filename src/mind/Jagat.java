@@ -322,6 +322,25 @@ public final class Jagat {
     }
 
     /**
+     * true when the question is SITUATIONAL — it asks Vyom to reason about the here-and-now: either a direct
+     * live-state read ({@link #isLiveStateQuestion}) OR a "given where I am right now, what next?" question
+     * where the live world (time of day, what you're in, battery) genuinely shapes a good answer ("what should
+     * I do now?", "what's next?"). This is the precondition that makes the ambient world line <b>relevant</b>
+     * (Phase 2, BRAIN-ROADMAP §D Phase 2 acceptance #1: Jagat appears only on situational questions; Part 15
+     * P5 — relevance gates salience). On an ordinary factual lookup ("what is the capital of France") this is
+     * false, so the world line is suppressed at the gate rather than hijacking the turn. Pure + static.
+     */
+    static boolean isSituationalQuestion(String q) {
+        if (q == null) return false;
+        if (isLiveStateQuestion(q)) return true;
+        String g = q.toLowerCase();
+        return g.contains("what should i do") || g.contains("what do i do now") || g.contains("what to do now")
+            || g.contains("what now") || g.contains("what's next") || g.contains("whats next")
+            || g.contains("what next") || g.contains("what should i work on") || g.contains("what should i focus")
+            || g.contains("should i take a break") || g.contains("what's going on") || g.contains("whats going on");
+    }
+
+    /**
      * true when an ANSWER text embeds a live world-state value - the Jagat ambient line, or a battery
      * "NN% (charging)" reading. Belt-and-suspenders for the frozen-replay rule: an answer that parroted the
      * live state is never settled as a reflex, even if the question itself looked stable. Pure + static.
