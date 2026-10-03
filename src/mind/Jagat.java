@@ -63,6 +63,14 @@ public final class Jagat {
         }
     }
 
+    /** the Dwar channel the battery percept is published to, so its freshness is enforced AT THE GATE (Phase 1,
+     *  P2 single enforcement point; Part 05 relay). */
+    static final String BAT_CHANNEL = "jagat.battery";
+
+    /** the battery datum the gate resolved on the most recent {@link #gatedLine} call - lets the faculty-trace
+     *  report the bug field's age/source. Null until the first gated line. */
+    private volatile Fresh<String> lastGateBattery;
+
     private volatile Snapshot snap = null;
     private volatile boolean started, stopped;
     private Thread thread;
@@ -137,6 +145,45 @@ public final class Jagat {
         recordLast(bat, app, on);
         return line;
     }
+
+    /**
+     * The ambient world line with the battery field's freshness ENFORCED AT THE GATE (Dwar) - the Phase 1
+     * (BRAIN-ROADMAP §D Phase 1) path the answer uses. Jagat <i>publishes</i> the battery percept to {@link Dwar}
+     * and <i>reads</i> it back through the gate, so a stale "the bug field" is re-sampled (or, absent a probe,
+     * withheld) in ONE place - the single freshness-enforcement point (P2; Part 05: the relay holds no cache and
+     * drops anything outside its validity window). Output is byte-for-byte identical to {@link #forPrompt(String)}:
+     * a power question forces a fresh re-sample, else the gate re-samples only when the cached battery is stale;
+     * app/online/time keep their richer label/omit resolution in {@link #renderResolved}. So this changes <i>how</i>
+     * the battery's freshness is enforced (now via the gate), not <i>what</i> the line says - a wiring refactor.
+     */
+    public String gatedLine(String question) {
+        if (!enabled()) return "";
+        boolean power = isPowerQuestion(question);
+        Snapshot s = snap;
+        long ts = s == null ? System.currentTimeMillis() : s.at;
+        String cachedBat = s == null ? "" : s.battery;
+        Fresh<String> cached = (cachedBat == null || cachedBat.isBlank())
+                ? Fresh.<String>none("pmset") : Fresh.at(cachedBat, ts, "pmset", 0.9);
+        // publish the battery percept to the gate with a blocking pmset re-sampler; the gate enforces freshness.
+        Dwar.I.publish(BAT_CHANNEL, cached, () -> {
+            String re = battery();                     // blocking pmset probe (cap 3s), "" on failure
+            return (re != null && !re.isBlank()) ? Fresh.now(re, "pmset(resampled)", 0.95)
+                                                 : Fresh.<String>none("pmset(resampled)");
+        });
+        // a power/battery question forces a fresh re-sample (refresh-on-demand); otherwise the gate re-samples
+        // only when the cached datum is stale(15s) - exactly battery(force)'s old contract, now enforced at Dwar.
+        Fresh<String> bat = power ? Dwar.I.forceResample(BAT_CHANNEL) : Dwar.I.read(BAT_CHANNEL, BATTERY_HZ);
+        if (bat == null || !bat.present()) bat = cached;   // re-sample failed/withheld -> cached (renderResolved labels/omits)
+        Fresh<String> app = app();
+        Fresh<Boolean> on = online();
+        String line = renderResolved(bat, app, on, LocalDateTime.now());
+        lastGateBattery = bat;
+        recordLast(bat, app, on);
+        return line;
+    }
+
+    /** the battery datum the gate resolved on the most recent {@link #gatedLine} (for the faculty-trace), or null. */
+    public Fresh<String> lastGateBattery() { return lastGateBattery; }
 
     /** The volatile fields that have CHANGED since the last report (P1 change-detection: report on change,
      *  not every steady-state tick). Empty on steady state. The mechanism; the gate (Dwar, Phase 1) will

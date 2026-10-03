@@ -188,99 +188,28 @@ public class AskTool implements Tool {
               + flow
               + "\n\nQuestion: " + question;
 
-        // When he's asked about himself, ground the answer in his actual soul (Atma) - his name, values, and
-        // who he's become - so identity answers come from who he really is, not a throwaway line. Only here, so
-        // it never duplicates Personality's voice on ordinary questions.
-        if (!grounded && atma != null && Atma.isSelfQuestion(question.toString()))
-            task = atma.identity() + "\n" + task;
-
-        // Smriti (episodic memory): when he's asked about the PAST - what they did, when, "last time", "remember
-        // when" - ground the answer in his real timeline, so his lived history actually gets used, not just stored.
-        if (!grounded && smriti != null && isEpisodic(question.toString())) {
-            List<String> episodes = smriti.recall(question.toString(), 5);
-            if (!episodes.isEmpty())
-                task = "Here is what actually happened before (your own memory of it; use it to answer, don't invent beyond it):\n- "
-                     + String.join("\n- ", episodes) + "\n\n" + task;
-        }
-
-        // Hetu (हेतु - causation): for a "what led to X / what was I doing before that / how did I end up here"
-        // question, trace the lead-up from his own activity timeline - the ordered run of activities that came
-        // just before the target - and hand it over as HEDGED context (a sequence, never a claimed cause). Only
-        // when tracking is on and the history matches; otherwise it stays silent and the answer path is untouched.
-        // CASUAL CHIT-CHAT gets NONE of the heavy proactive context below (causal timeline, self-mood, focus arc,
-        // theory-of-mind, world-state, intent gravity, relationship links, idle forethought). Feeding "battery 12%"
-        // and a stack of situational signals into a plain "hii" made the model latch onto a keyword and volunteer
-        // it — which reads as hallucination. A greeting should just be a greeting, and a short prompt is faster too.
-        // (`casual` is computed once at the top of run().)
-        if (!casual) {
-        if (!grounded && timeline != null && timeline.enabled() && isCausal(question.toString())) {
-            List<String[]> hist = timeline.recent(60);
-            if (!hist.isEmpty()) {
-                List<String> labels = new java.util.ArrayList<>();
-                for (String[] r : hist) labels.add(activityLabel(r));
-                String lead = Hetu.explain(labels, causalTarget(question.toString()), 4);
-                if (!lead.isBlank())
-                    task = "The lead-up from your own activity timeline (the order things happened - context, not a "
-                         + "proven cause):\n" + lead + "\n\n" + task;
-            }
-        }
-
-        // Prerna (his own affective state): colour the voice by how HE has been serving lately - warm confidence
-        // on a good run, extra care after a rough patch. Empty in the neutral band, so most turns are untouched.
-        if (!grounded && prerna != null) {
-            String selfMood = Prerna.selfMood(prerna.momentum());
-            if (!selfMood.isBlank()) task = "(Your own state right now: " + selfMood + ")\n" + task;
-        }
-
-        // Chetana (global workspace): read the recent-focus STREAM for a sustained arc across turns - a rough
-        // stretch, a long hard problem - so Vyom answers the whole conversation's shape, not just this one line.
-        if (!grounded) {
-            String arc = Chetana.I.arc();
-            if (!arc.isBlank()) task = "(Where this conversation has been: " + arc + ")\n" + task;
-        }
-
-        // Antara (theory of mind): pitch the depth to what YASH already knows - concise on ground he's worked in,
-        // thorough on what's new to him - instead of a one-size default. Empty (untouched) until he has a profile.
-        if (!grounded && antara != null) {
-            String depth = antara.read(question.toString());
-            if (!depth.isBlank()) task = "(What Yash knows: " + depth + ")\n" + task;
-        }
-
-        // Jagat (world state): a compact line of live environmental awareness - the time and part of day, the app
-        // he's in, online/offline, battery - so answers land in the real moment ("it's late, you're in VS Code"),
-        // not a vacuum. Read for free from the cached snapshot; skipped for a data-only grounded synthesis.
-        if (!grounded) {
-            // Freshness Contract (BRAIN-ROADMAP §B.1 — P2, Parts 08/10): pass the question so a power/battery
-            // ask forces a fresh re-sample, and every field is current / age-labelled / omitted — never a
-            // bare stale "now" (the battery bug).
-            String world = Jagat.I.forPrompt(question.toString());
-            if (!world.isBlank()) task = world + "\n" + task;
-        }
-
-        // Sankalp (intent gravity): the active thread he's working on, so a terse follow-up ("and its budget?")
-        // resolves to it even across an interruption - a persistent anchor the raw last turn can't provide.
-        if (!grounded) {
-            String intent = Sankalp.I.forPrompt();
-            if (!intent.isBlank()) task = intent + "\n" + task;
-        }
-
-        // Sambandh (relationship graph): connected context - the files/people/topics linked to what he's asking
-        // about - so "what did I send to Priya about the deck?" can draw on real connections, not just this turn.
-        if (!grounded) {
-            String linked = Sambandh.I.forPrompt(question.toString());
-            if (!linked.isBlank()) task = linked + "\n" + task;
-        }
-
-        // speak as Vyom: warm, capable, honest, occasionally witty
-        // Antahkarana (forethought): if Vyom already turned this over while idle, lead with that prior thinking
-        // so he continues it instead of starting cold - the inner life actually paying off on the next turn.
-        if (!grounded && antahkarana != null) {
-            String prior = antahkarana.preparedThought(question.toString());
-            if (prior != null && !prior.isBlank())
-                task = "(You already turned this over while idle — your earlier thinking:\n" + prior + ")\n" + task;
-        }
-
-        }   // end !casual — greetings skip all proactive-context enrichment above
+        // Dwar (द्वार — the thalamic relay + gate): the ONE place context reaches a turn. The faculties that
+        // used to hard-inject here — Atma, Smriti(episodic), Hetu, Prerna, Chetana.arc, Antara, Jagat, Sankalp,
+        // Sambandh, Antahkarana — now PUBLISH aged contributions to the gate (see Enrich), and the answer path
+        // reads only what the gate ADMITS. This retires the ungated reach-ins (in brain terms a TRN-less
+        // thalamus: every channel at full gain, all the time) for a default-closed gate (P4), and makes freshness
+        // enforceable in one place (P2; Part 05 thalamus, Part 23 ignition).
+        //
+        // PHASE 1 — WIRING, NOT FIRING (BRAIN-ROADMAP §D Phase 1 / §E.1). The gate is tuned to admit exactly what
+        // fired before: the same preconditions (grounding-gated; the ambient set also casual-gated; Atma/Smriti
+        // grounding-only), the same order, the exact same fragments — so `task` is byte-for-byte what the old
+        // successive-prepends produced, and behaviour is unchanged. Relevance-based suppression of a loud-but-
+        // irrelevant contribution is Phase 2, not now; the budget is a no-op here (Integer.MAX_VALUE).
+        Dwar.TurnContext tc = new Dwar.TurnContext(
+                question.toString(), grounded, casual, level, turnMood,
+                Chetana.I.now() != null ? Chetana.I.now().salience : 0.0);
+        Dwar.Admit admit = Dwar.I.admit(
+                tc, Enrich.standard(timeline, smriti, antara, antahkarana, prerna, atma), Integer.MAX_VALUE);
+        task = admit.context + task;
+        // Faculty-trace (§B.2): per turn, for each faculty {fired?, relevance, datum age, source, admitted/
+        // suppressed}. Handed to the per-turn Lap so it rides THIS turn's LAP line — the instrument Phase 2+ are
+        // judged by. Set before ai.ask (the Lap is created inside it); a thread-local seam keeps the coupling nil.
+        Lap.trace(admit.trace);
 
         // Depth calibration: make the answer match (or exceed) the question's level. Uses the TRUE question
         // level even when grounded (grounding forces `level` to SIMPLE to skip the debate, but a grounded factual
@@ -535,8 +464,9 @@ public class AskTool implements Tool {
         return null;
     }
 
-    /** a concise activity label ("App: window title") from a timeline row [when, app, title], for Hetu's chain. */
-    private static String activityLabel(String[] r) {
+    /** a concise activity label ("App: window title") from a timeline row [when, app, title], for Hetu's chain.
+     *  Package-visible so the Hetu publish-adapter in {@link Enrich} (which feeds the Dwar gate) can reuse it. */
+    static String activityLabel(String[] r) {
         String app = (r.length > 1 && r[1] != null) ? r[1].strip() : "";
         String title = (r.length > 2 && r[2] != null) ? r[2].strip() : "";
         if (title.length() > 40) title = title.substring(0, 40).strip() + "…";

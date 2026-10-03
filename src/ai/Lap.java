@@ -18,6 +18,15 @@ public final class Lap {
     private volatile String model = "-";
     private volatile int fallbacks = 0;
 
+    // Faculty-trace seam (BRAIN-ROADMAP §B.2, Phase 1). The gate (Dwar) runs in the answer path (AskTool) while
+    // the Lap is created and emitted here in Ai.ask — same thread, so a thread-local carries the per-turn trace
+    // across with zero coupling. AskTool calls Lap.trace(...) right before ai.ask; emit() consumes it ONCE (the
+    // first Lap to emit on this thread), so later verification/debate asks on the same thread don't re-use it.
+    private static final ThreadLocal<String> TRACE = new ThreadLocal<>();
+
+    /** Attach this turn's faculty-trace so it rides the next LAP line emitted on this thread. */
+    public static void trace(String trace) { if (trace != null) TRACE.set(trace); }
+
     public Lap(FastRouter.Complexity cx) { this.cx = cx; }
 
     /** Record the first streamed token (idempotent — only the first call counts). */
@@ -34,9 +43,12 @@ public final class Lap {
         try {
             long doneMs = (System.nanoTime() - t0) / 1_000_000;
             String ftt = firstTokenNs < 0 ? "-" : ((firstTokenNs - t0) / 1_000_000) + "ms";
+            String tr = TRACE.get();
+            if (tr != null) TRACE.remove();   // consume once, so a later same-thread ask doesn't re-emit it
             System.out.println("LAP goal=" + cx + " path=" + path + " ftt=" + ftt
                     + " done=" + doneMs + "ms model=" + model + " fallbacks=" + fallbacks
-                    + (answered ? "" : " EMPTY"));
+                    + (answered ? "" : " EMPTY")
+                    + (tr != null ? " trace=" + tr : ""));
         } catch (Exception ignored) {}
     }
 }
