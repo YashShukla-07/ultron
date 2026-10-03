@@ -56,8 +56,12 @@ public class PlanCache {
         return goal.strip().toLowerCase().replaceAll("\\s+", " ");
     }
 
-    /** the remembered plan for this goal, or null if none is trusted (unknown, or demoted below zero). */
+    /** the remembered plan for this goal, or null if none is trusted (unknown, or demoted below zero).
+     *  A live self/world-state goal ("am I charging?", "what time is it?") is never replayed from cache:
+     *  it must be answered by perception now, not a remembered approach (frozen-replay rule, BRAIN-ROADMAP
+     *  §B.1 — P2, Part 08 "memory answers what WAS; perception answers what IS"). */
     public List<Step> get(String goal) {
+        if (Jagat.isLiveStateQuestion(goal)) return null;
         Entry e = cache.get(key(goal));
         return (e != null && e.score() >= 0) ? e.plan : null;
     }
@@ -68,6 +72,7 @@ public class PlanCache {
      * inflating its win count.
      */
     public void put(String goal, List<Step> plan) {
+        if (Jagat.isLiveStateQuestion(goal)) return;   // a perception query is never seeded as a replayable plan
         String k = key(goal);
         Entry e = cache.get(k);
         if (e == null) {
@@ -89,6 +94,7 @@ public class PlanCache {
      */
     public synchronized void reinforce(String goal, List<Step> plan) {
         if (plan == null || plan.isEmpty()) return;
+        if (Jagat.isLiveStateQuestion(goal)) return;   // never settle a live self/world-state goal as a replayable plan
         String k = key(goal);
         Entry e = cache.get(k);
         long now = System.currentTimeMillis();

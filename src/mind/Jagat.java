@@ -19,6 +19,17 @@ import java.util.regex.Pattern;
  * path - exactly the Prahari/Gyan/Manthan contract. Every probe is best-effort: a missing permission or a
  * non-macOS host just omits that field, never throws, never blocks a turn.
  *
+ * <p><b>Freshness Contract (docs/BRAIN-ROADMAP.md §B.1 — research P2, Parts 08/10/05).</b> A cached snapshot
+ * is a <i>percept with an age</i>, never "now". Each field is exposed as a {@link Fresh} datum
+ * ({@code value, tSensed, tReceived, source, reliability}) with its own staleness horizon (battery ~15 s,
+ * app/online ~30 s; time is recomputed live). On use at {@link #forPrompt(String)} exactly one of the three
+ * legal moves applies per field: <b>refresh-on-demand</b> (a cheap blocking {@code pmset} re-sample for the
+ * battery - "the bug field"), <b>label</b> with its age ("battery 82% (as of 3 min ago)"), or <b>omit</b>
+ * (decay to empty past a hard horizon). The illegal move - printing a value with no age as if current - is
+ * the battery bug, and is now impossible to express: every field goes through {@link #fieldDisplay}. This is
+ * the insula lesson (Part 10: self-state is "how do you feel - <i>now</i>?", stamped {@code as_of}) and the
+ * hippocampal rule (Part 08: "memory answers <i>what WAS</i>; only perception answers <i>what IS</i>").
+ *
  * Privacy: it carries the app NAME (low-sensitivity: "Safari", "VS Code") but never window titles or document
  * contents, so nothing you're reading or writing leaks into a prompt. Set VYOM_WORLDSTATE=off to disable it
  * entirely (forPrompt() then returns "").
@@ -29,6 +40,13 @@ public final class Jagat {
     public static final Jagat I = new Jagat();
 
     private static final long SAMPLE_MS = 5_000;
+
+    // ---- per-field staleness horizons (ms), from Roadmap §B.1. A datum is "now" only inside its horizon. ----
+    static final long BATTERY_HZ = 15_000;   // battery %/charging changes fast; the bug field
+    static final long APP_HZ     = 30_000;   // frontmost app / online change on a user action
+    static final long ONLINE_HZ  = 30_000;
+    /** past this a field decays to empty rather than assert a value (the "omit" legal move). */
+    static final long HARD        = 10 * 60_000;
 
     /** an immutable read of the world at one instant. Unknown fields are "" (or null for online-unknown). */
     public static final class Snapshot {
@@ -50,6 +68,12 @@ public final class Jagat {
     private Thread thread;
     private BooleanSupplier onlineCheck;   // reflects the router's cached online() (injected), or null
 
+    // change-detection state (P1: emit on change, not every steady-state tick). The last values actually
+    // reported into a turn; delta() compares the live reading against these.
+    private volatile String lastApp, lastBattery;
+    private volatile Boolean lastOnline;
+    private volatile boolean everReported;
+
     private Jagat() {}
 
     /** World State is on unless VYOM_WORLDSTATE is explicitly off/false/0. */
@@ -65,10 +89,74 @@ public final class Jagat {
         return s != null ? s : timeOnly();
     }
 
-    /** Compact one-line ambient context for a prompt, or "" when disabled or empty. */
-    public String forPrompt() {
+    // ---- per-field Fresh accessors (every reading knows its age; P2) ----
+
+    /** the battery as an aged datum. {@code force} (or a stale cache) triggers a cheap blocking {@code pmset}
+     *  re-sample on the hot path - the refresh-on-demand legal move for "the bug field" (Roadmap §B.1). */
+    public Fresh<String> battery(boolean force) {
+        Snapshot s = snap;
+        long ts = s == null ? System.currentTimeMillis() : s.at;
+        String cached = s == null ? "" : s.battery;
+        Fresh<String> f = (cached == null || cached.isBlank())
+                ? Fresh.<String>none("pmset") : Fresh.at(cached, ts, "pmset", 0.9);
+        if (!enabled()) return f;
+        if (force || !f.present() || f.stale(BATTERY_HZ)) {
+            String re = battery();                       // blocking pmset probe (cap 3s), "" on failure
+            if (re != null && !re.isBlank()) return Fresh.now(re, "pmset(resampled)", 0.95);
+        }
+        return f;
+    }
+
+    /** the frontmost app as an aged datum (no hot-path re-sample: the daemon refreshes it every 5 s). */
+    public Fresh<String> app() {
+        Snapshot s = snap;
+        if (s == null || s.app == null || s.app.isBlank()) return Fresh.none("frontApp");
+        return Fresh.at(s.app, s.at, "frontApp", 0.9);
+    }
+
+    /** online/offline as an aged datum (null value = unknown). */
+    public Fresh<Boolean> online() {
+        Snapshot s = snap;
+        if (s == null || s.online == null) return Fresh.none("router");
+        return Fresh.at(s.online, s.at, "router", 0.9);
+    }
+
+    /** Compact one-line ambient context for a prompt, or "" when disabled. Time is recomputed live; each
+     *  volatile field goes through the Freshness Contract (refresh / label / omit). */
+    public String forPrompt() { return forPrompt(null); }
+
+    /** As {@link #forPrompt()}, but a power/battery question forces a fresh battery re-sample so a situational
+     *  "am I charging?" is answered against reality, never a stale cached "now" (acceptance criterion 2). */
+    public String forPrompt(String question) {
         if (!enabled()) return "";
-        return render(now());
+        boolean power = isPowerQuestion(question);
+        Fresh<String> bat = battery(power);
+        Fresh<String> app = app();
+        Fresh<Boolean> on = online();
+        String line = renderResolved(bat, app, on, LocalDateTime.now());
+        recordLast(bat, app, on);
+        return line;
+    }
+
+    /** The volatile fields that have CHANGED since the last report (P1 change-detection: report on change,
+     *  not every steady-state tick). Empty on steady state. The mechanism; the gate (Dwar, Phase 1) will
+     *  consume it to burst-emit a changed channel while a steady one stays quiet. */
+    public synchronized List<String> delta() {
+        List<String> out = new ArrayList<>();
+        Fresh<String> b = battery(false);
+        Fresh<String> a = app();
+        Fresh<Boolean> o = online();
+        if (b.present() && (!everReported || b.changedFrom(lastBattery))) out.add("battery " + b.value());
+        if (a.present() && (!everReported || a.changedFrom(lastApp)))     out.add("app " + a.value());
+        if (o.present() && (!everReported || o.changedFrom(lastOnline)))  out.add(o.value() ? "online" : "offline");
+        return out;
+    }
+
+    private synchronized void recordLast(Fresh<String> bat, Fresh<String> app, Fresh<Boolean> on) {
+        if (bat != null && bat.present()) lastBattery = bat.value();
+        if (app != null && app.present()) lastApp = app.value();
+        if (on  != null && on.present())  lastOnline = on.value();
+        everReported = true;
     }
 
     /** Start the background sampler (idempotent). {@code onlineChk} supplies the router's cached online()
@@ -91,6 +179,10 @@ public final class Jagat {
 
     /** Stop the sampler cleanly (app close). Idempotent; the thread is a daemon, so this is just tidy shutdown. */
     public synchronized void stop() { stopped = true; if (thread != null) thread.interrupt(); }
+
+    /** test seam: force the cached snapshot so the Freshness Contract and change-detection can be unit-tested
+     *  without the daemon or a real {@code pmset}/{@code osascript} probe. Pass null to clear. */
+    void injectForTest(Snapshot s) { this.snap = s; }
 
     // ---- sampling ----
     private Snapshot sample() {
@@ -137,7 +229,65 @@ public final class Jagat {
         return (charging && !discharging) ? pct + " (charging)" : pct;
     }
 
-    /** render a snapshot into one ambient line, omitting unknown fields. Pure + static (unit-testable). */
+    /** true when the question is about live POWER STATE - charging / plugged in / this machine's battery
+     *  level - which forces a fresh battery re-sample (refresh-on-demand). Deliberately requires a current-
+     *  state cue, NOT a bare "battery", so a concept question ("what is a battery made of") is untouched and
+     *  stays cacheable. Pure + static. */
+    static boolean isPowerQuestion(String q) {
+        if (q == null) return false;
+        String g = q.toLowerCase();
+        // unambiguous current-state cues
+        if (g.contains("charging") || g.contains("plugged") || g.contains("unplug")
+                || g.contains("on power") || g.contains("on ac")) return true;
+        // battery/charge as live self-state (possessive or a level/status qualifier), never the bare noun
+        return g.contains("my battery") || g.contains("my charge")
+            || g.contains("battery level") || g.contains("battery percent") || g.contains("battery status")
+            || g.contains("battery left") || g.contains("battery life") || g.contains("battery health")
+            || g.contains("low battery") || g.contains("battery low")
+            || g.contains("how much battery") || g.contains("how much charge") || g.contains("charge level");
+    }
+
+    /**
+     * true when the question asks for LIVE self/world state - "what IS", answerable only by perception now:
+     * battery/power, connectivity, the clock/date, the current app/situation. Research anchor: Part 08
+     * "memory answers <i>what WAS</i>; only perception answers <i>what IS</i>" - so a reflex/plan cache must
+     * NEVER replay a remembered answer to one of these (the frozen-replay rule, P2). Deliberately scoped to
+     * present-state phrasings so a stable concept question ("how does the internet work") stays cacheable.
+     * Pure + static.
+     */
+    static boolean isLiveStateQuestion(String q) {
+        if (q == null) return false;
+        String g = q.toLowerCase();
+        if (isPowerQuestion(g)) return true;
+        // connectivity — current state only (not "how does the internet work")
+        if (g.contains("am i online") || g.contains("am i offline") || g.contains("are we online")
+                || g.contains("am i connected") || g.contains("internet working") || g.contains("is the internet")
+                || g.contains("wifi connected") || g.contains("connected to wifi") || g.contains("am i on wifi")
+                || g.contains("is the wifi")) return true;
+        // the clock / today's date, as of now
+        if (g.contains("what time") || g.contains("time is it") || g.contains("the time now")
+                || g.contains("what day is") || g.contains("what's the date") || g.contains("whats the date")
+                || g.contains("today's date") || g.contains("what is the date") || g.contains("what date is")) return true;
+        // the current app / situation
+        if (g.contains("which app") || g.contains("what app") || g.contains("current app")
+                || g.contains("where am i") || g.contains("what am i doing") || g.contains("what am i in")) return true;
+        return false;
+    }
+
+    /**
+     * true when an ANSWER text embeds a live world-state value - the Jagat ambient line, or a battery
+     * "NN% (charging)" reading. Belt-and-suspenders for the frozen-replay rule: an answer that parroted the
+     * live state is never settled as a reflex, even if the question itself looked stable. Pure + static.
+     */
+    static boolean embedsLiveValue(String answer) {
+        if (answer == null) return false;
+        String s = answer.toLowerCase();
+        if (s.contains("(right now:")) return true;                 // the Jagat ambient context line
+        return s.matches("(?s).*\\b\\d{1,3}%\\s*\\(charging\\).*");  // a live battery reading
+    }
+
+    /** render a snapshot into one ambient line, omitting unknown fields. Pure + static (unit-testable).
+     *  Legacy formatter for a fully-known snapshot; the freshness-aware path is {@link #renderResolved}. */
     static String render(Snapshot s) {
         if (s == null) return "";
         StringBuilder sb = new StringBuilder("(Right now: ").append(s.day).append(" ").append(s.partOfDay)
@@ -148,6 +298,51 @@ public final class Jagat {
         if (s.battery != null && !s.battery.isBlank()) extra.add("battery " + s.battery);
         if (!extra.isEmpty()) sb.append(" — ").append(String.join(", ", extra));
         return sb.append(".)").toString();
+    }
+
+    /** render the ambient line with the Freshness Contract applied per field - the only renderer the answer
+     *  path uses. Same shape/order as {@link #render(Snapshot)}, but each volatile field is current, aged-
+     *  labelled, or omitted; time is always live. Pure + static (feed it Fresh data with controlled ages). */
+    static String renderResolved(Fresh<String> battery, Fresh<String> app, Fresh<Boolean> online, LocalDateTime t) {
+        StringBuilder sb = new StringBuilder("(Right now: ").append(dayName(t)).append(" ")
+                .append(partOfDay(t.getHour())).append(", ").append(clock(t));
+        List<String> extra = new ArrayList<>();
+        String a = fieldDisplay(app, APP_HZ);
+        if (!a.isBlank()) extra.add("in " + a);
+        String on = onlineDisplay(online);
+        if (!on.isBlank()) extra.add(on);
+        String b = fieldDisplay(battery, BATTERY_HZ);
+        if (!b.isBlank()) extra.add("battery " + b);
+        if (!extra.isEmpty()) sb.append(" — ").append(String.join(", ", extra));
+        return sb.append(".)").toString();
+    }
+
+    /** the three legal moves for one string field: current → the value; stale-but-usable → value + "(as of
+     *  …)"; absent or past the hard horizon → "" (omit). A bare stale "now" is never produced. */
+    static String fieldDisplay(Fresh<String> f, long hz) {
+        if (f == null || !f.present()) return "";
+        String v = f.value();
+        if (v == null || v.isBlank()) return "";
+        long age = f.ageMs();
+        if (age <= hz)   return v;          // current
+        if (age >= HARD) return "";         // decay to empty - refuse to assert
+        return v + asOf(age);               // label with its age
+    }
+
+    /** online/offline with the same three legal moves. */
+    static String onlineDisplay(Fresh<Boolean> f) {
+        if (f == null || !f.present()) return "";
+        long age = f.ageMs();
+        if (age >= HARD) return "";
+        String base = f.value() ? "online" : "offline";
+        return age <= ONLINE_HZ ? base : base + asOf(age);
+    }
+
+    /** a human "(as of N …)" age label. Never claims "now" - that is the point. Pure + static. */
+    static String asOf(long ageMs) {
+        if (ageMs < 60_000)        return " (as of moments ago)";
+        if (ageMs < 3_600_000)     return " (as of " + Math.round(ageMs / 60_000.0) + " min ago)";
+        return " (as of " + Math.round(ageMs / 3_600_000.0) + " h ago)";
     }
 
     // ---- best-effort environment probes (macOS; fail-soft to "") ----

@@ -67,6 +67,10 @@ public class Pratibha {
      */
     public synchronized void learn(String question, String answer) {
         if (!cacheable(question) || answer == null) return;
+        // Frozen-replay rule (BRAIN-ROADMAP §B.1 — P2, Part 08 "memory answers what WAS; perception answers
+        // what IS"): never settle an answer that parroted a live world-state value as a reflex, or next time
+        // the reflex would re-assert a stale "now" (the battery bug, replayed from the fast lane).
+        if (Jagat.embedsLiveValue(answer)) return;
         String a = answer.strip().replaceAll("\\s+", " ");
         if (a.isEmpty() || a.length() > MAX_ANSWER) return;
         if (Ahamkara.assess(a) != Ahamkara.Confidence.HIGH) return;   // never cache a hedge or a non-answer
@@ -102,6 +106,7 @@ public class Pratibha {
     private static boolean cacheable(String question) {
         if (question == null || question.isBlank()) return false;
         if (Grounding.needsFresh(question)) return false;             // "latest/today/price" -> always answer live
+        if (Jagat.isLiveStateQuestion(question)) return false;        // live self/world state -> perception, never a reflex (Part 08)
         String key = normalize(question);
         if (key.isEmpty()) return false;
         int wc = key.split(" ").length;

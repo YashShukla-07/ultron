@@ -250,7 +250,10 @@ public class AskTool implements Tool {
         // he's in, online/offline, battery - so answers land in the real moment ("it's late, you're in VS Code"),
         // not a vacuum. Read for free from the cached snapshot; skipped for a data-only grounded synthesis.
         if (!grounded) {
-            String world = Jagat.I.forPrompt();
+            // Freshness Contract (BRAIN-ROADMAP §B.1 — P2, Parts 08/10): pass the question so a power/battery
+            // ask forces a fresh re-sample, and every field is current / age-labelled / omitted — never a
+            // bare stale "now" (the battery bug).
+            String world = Jagat.I.forPrompt(question.toString());
             if (!world.isBlank()) task = world + "\n" + task;
         }
 

@@ -326,6 +326,17 @@ public final class FastRouter {
         "thanks", "thank you", "thx", "how are you", "who are you", "what are you",
         "your name", "how's it going", "hows it going", "what's up", "whats up", "what's going on", "whats going on", "whats goingon", "doing"
     };
+    /**
+     * Greeting STEMS for loose matching. The exact-match {@link #GREET} list missed the way people (and STT)
+     * actually type an opener - "hii", "heyy", "helloo", "yooo", "heya" - so a plain greeting fell through to
+     * the enrichment path and got world-state ("battery 12%") hard-injected into it. That is half of why the
+     * battery line survived. Research: P4 default-closed gating / Part 05 "a greeting is a reflex - it skips
+     * the whole enrichment stack." See {@link #isGreeting}.
+     */
+    private static final String[] GREET_STEMS = {
+        "hi", "hey", "hello", "yo", "sup", "hiya", "heya", "howdy", "namaste", "hola", "yoyo", "oye"
+    };
+
     private static final String[] CONCEPT_STARTS = {
         "explain ", "what is ", "what are ", "what's a ", "whats a ", "define ",
         "how does ", "how do ", "why is ", "why do ", "tell me about ", "difference between"
@@ -409,8 +420,44 @@ public final class FastRouter {
         if (extractUrl(g) != null) return false;
         if (g.matches(".*\\d.*")) return false;                 // a number -> likely specific, not chatter
         if (isHindiGreeting(g)) return true;
+        return isGreeting(g);
+    }
+
+    /**
+     * A greeting / social opener - exact OR loose (elongations and typos: "hii", "heyy", "helloo", "yooo",
+     * "heya"). The reflex gate: a greeting skips the whole proactive-context enrichment stack (world-state,
+     * mood, focus arc, …), so it reads as a greeting and nothing else. This widening is the fix for a bare
+     * "hii" missing the exact-match list and getting the battery line injected. Research: P4 (default-closed)
+     * + Part 05 (greeting = reflex). Pure + static.
+     */
+    public static boolean isGreeting(String goalRaw) {
+        if (goalRaw == null) return false;
+        String g = goalRaw.strip().toLowerCase();
+        if (g.isEmpty() || g.length() > 40) return false;
+        // exact multi-word openers and the full GREET phrases keep working ("good morning", "how are you")
         for (String w : GREET) if (g.equals(w) || g.startsWith(w + " ") || g.startsWith(w + ",")) return true;
+        // loose single-word match: collapse letter-elongation and compare the FIRST token to a greeting stem
+        String firstWord = g.replaceAll("[^a-z ]", " ").replaceAll("\\s+", " ").strip();
+        if (firstWord.isEmpty()) return false;
+        int sp = firstWord.indexOf(' ');
+        String tok = sp < 0 ? firstWord : firstWord.substring(0, sp);
+        String collapsed = collapseRuns(tok);
+        for (String stem : GREET_STEMS) if (collapsed.equals(collapseRuns(stem))) return true;
         return false;
+    }
+
+    /** collapse runs of the same letter to one ("hiii"->"hi", "heyy"->"hey", "hello"->"helo"). The matching
+     *  key for loose greeting detection; applied to BOTH sides so elongations line up. Pure + static. */
+    static String collapseRuns(String s) {
+        if (s == null || s.isEmpty()) return "";
+        StringBuilder b = new StringBuilder();
+        char prev = 0;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c != prev) b.append(c);
+            prev = c;
+        }
+        return b.toString();
     }
 
     /** a Hindi/Hinglish greeting or "how's it going" - conversational, answered directly. Pure + static. */
@@ -423,7 +470,7 @@ public final class FastRouter {
     /** true if the goal is a simple greeting/social line or a general-concept question we can
      *  answer directly without planning or a web lookup. Anything factual/specific -> false. */
     private static boolean isDirectAsk(String g) {
-        for (String w : GREET) if (g.equals(w) || g.startsWith(w + " ") || g.startsWith(w + ",")) return true;
+        if (isGreeting(g)) return true;                         // exact OR loose ("hii", "heya", elongations)
         if (isHindiGreeting(g)) return true;
         boolean concept = false;
         for (String s : CONCEPT_STARTS) if (g.startsWith(s)) { concept = true; break; }
@@ -733,7 +780,7 @@ public final class FastRouter {
         if (contains(g, CODE_WORDS)) return Complexity.CODE;
         if (words > 12 || contains(g, HEAVY_WORDS)) return Complexity.COMPLEX;
         // The tiny 3B is for SPEED, not thought - reserve it for greetings/acknowledgements only.
-        if (Habits.trivial(g) || startsWithAny(g, GREET)) return Complexity.SIMPLE;
+        if (Habits.trivial(g) || isGreeting(g)) return Complexity.SIMPLE;
         // A follow-up needs MORE understanding, not less - it must be resolved against the conversation, so it
         // must NEVER fall to the 3B. This is the fix for a terse "about mission mars" being answered dumbly.
         if (isContextual(goalRaw)) return Complexity.NORMAL;
