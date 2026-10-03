@@ -127,6 +127,14 @@ unconditionally:
 
 ## Part V — Redevelopment roadmap (phased, lowest-risk first)
 
+> **Superseded by [`BRAIN-ROADMAP.md`](BRAIN-ROADMAP.md).** The sketch below was the initial
+> five-phase outline; the authoritative, code-level build plan is now the master roadmap, which
+> expands this into **Phases 0–7** with per-phase files, dependencies, deliverables, acceptance
+> criteria, and in-app verification. The phase *numbers* below are the old outline — follow the
+> roadmap's numbering (e.g. the roadmap splits "missing systems" into Phase 4 `Sanchalan`,
+> Phase 5 `Bhaav`, Phase 6 staged `Manthan`, Phase 7 integration). This section is kept for the
+> original rationale only.
+
 **Phase 0 — Stop the bleeding (freshness).** Implement the Freshness Contract in `Jagat` first: per-field age +
 threshold + refresh-on-demand + "as of" labelling. Purge the stale answer caches. *This kills the battery class of
 bug immediately.* → then widen the greeting detector (fuzzy) so reflexes never take the deliberation path.
