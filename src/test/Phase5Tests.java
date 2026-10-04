@@ -4,7 +4,7 @@
  * neuromodulators.md §3/§8/§10/§11, 03-brainstem-ras.md, 00-synthesis.md P4/P11/P13).
  *
  * <p><b>Research anchors pinned here.</b> Part 02: NE = arousal → faster/shallower/tighter; 5-HT = patience →
- * deeper/warmer; ACh = attention/learning-rate → sample more/learn faster; §11 "separate decay constants,
+ * deeper deliberation (no tone: §11 mistake #2, BRAIN-AUDIT #1); ACh = attention/learning-rate → sample more/learn faster; §11 "separate decay constants,
  * actively cleared — a surprise still set three turns later is a bug"; §10.7 "broadcast, then local gating".
  * P13 EVC "spend control where it pays". §E.4 mitigation: neutral-gain default, bounded ranges, per-consumer
  * opt-in — Bhaav is additive, never a single point of failure.
@@ -244,14 +244,15 @@ public class Phase5Tests {
     }
 
     // ===================================================================================================
-    // CONSUMER 5 — tone directive (acceptance #2 warmer tone). Neutral ⇒ "" (byte-identical prompt).
+    // CONSUMER 5 — tone directive. Neutral ⇒ "" (byte-identical prompt); 5-HT adds NO tone (BRAIN-AUDIT #1).
     // ===================================================================================================
     public static void tone_directive_calm_warm_aroused_crisp() {
         Bhaav neutral = new Bhaav(new Clk());
         check("phase5: neutral Bhaav adds NO tone directive (prompt parity)", neutral.toneDirective().isEmpty());
         Bhaav calm = new Bhaav(new Clk());
         calm.set(Bhaav.Signal.turn(0.0, 0.95, 0.0));   // 5-HT ↑
-        check("phase5: calm 5-HT → a warmer, unhurried voice", calm.toneDirective().toLowerCase().contains("warmer"));
+        check("phase5: calm 5-HT adds NO tone (5-HT ≠ happiness, Part 02 §11 mistake #2; BRAIN-AUDIT #1)",
+              calm.calm() && calm.toneDirective().isEmpty());
         Bhaav aroused = new Bhaav(new Clk());
         aroused.set(Bhaav.Signal.battery(1.0));   // NE ↑
         check("phase5: aroused NE → a crisp, to-the-point voice", aroused.toneDirective().toLowerCase().contains("crisp"));

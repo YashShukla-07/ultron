@@ -8,8 +8,14 @@ import java.util.function.LongSupplier;
  * <ul>
  *   <li><b>NE</b> (locus coeruleus) = arousal / urgency → <i>faster, shallower, tighter focus</i>. Rises on a
  *       deadline, an error spike, a low battery, resource pressure (Part 02 §3 "adaptive gain", §10; §C.3).</li>
- *   <li><b>5-HT</b> (raphe) = patience / mood → <i>deeper deliberation, warmer tone</i>. Rises in a calm,
- *       high-momentum context; stress lowers it (Part 02 §3 "increases patience"; §C.3).</li>
+ *   <li><b>5-HT</b> (raphe) = patience → <i>deeper deliberation</i> (Part 02 §3 L73 "Activating serotonin neurons
+ *       <b>increases patience</b>"; §4 L113 "Time scale of prediction (discount factor)"; §10 L187 "serotonin asks
+ *       'how long should I wait?'"). Its one rising source is a GENUINE reward context — Prerna momentum clearly
+ *       above neutral, see {@link #rewardContext} (§3 L75 "tonic firing shifts over <b>minutes</b> between reward
+ *       and punishment contexts"; §1 L34 both raphe streams "are excited by reward but respond <i>oppositely</i>
+ *       to punishment"). Neutral momentum, a negative context, or the mere absence of urgency is NOT evidence
+ *       (BRAIN-AUDIT #1). There is deliberately <b>no "warmer tone"</b> efferent: §11 L213 lists "Serotonin =
+ *       happiness. It concerns patience, discounting, coping and prospective value" as modelling mistake #2.</li>
  *   <li><b>ACh</b> (basal forebrain) = attention / learning-rate → <i>sample more, learn faster</i> under
  *       novelty / uncertainty / prediction error (Part 02 §3 "cue detection, surprise broadcast", §8 "sets the
  *       learning rate / memory mode"; §C.3).</li>
@@ -83,14 +89,14 @@ public final class Bhaav {
 
     /** NE — arousal / urgency, 0..1 (neutral 0.5). High → faster, shallower, tighter focus. */
     public double ne()  { return enabled ? ne.level(clock.getAsLong())  : NEUTRAL; }
-    /** 5-HT — patience / calm, 0..1 (neutral 0.5). High → deeper deliberation, warmer tone. */
+    /** 5-HT — patience, 0..1 (neutral 0.5). High → deeper deliberation (Part 02 §3 L73). */
     public double sht() { return enabled ? sht.level(clock.getAsLong()) : NEUTRAL; }
     /** ACh — attention / learning-rate, 0..1 (neutral 0.5). High → sample more, learn faster. */
     public double ach() { return enabled ? ach.level(clock.getAsLong()) : NEUTRAL; }
 
     /** true when NE is clearly high — urgency/low-battery/error arousal: conserve, go shallow + tight. */
     public boolean aroused() { return ne() >= HIGH; }
-    /** true when 5-HT is clearly high — calm, high-momentum: room to deliberate deeper + speak warmer. */
+    /** true when 5-HT is clearly high — a sustained genuine reward context: patience to deliberate deeper. */
     public boolean calm()    { return sht() >= HIGH; }
     /** true when ACh is clearly high — novelty/uncertainty/surprise: sample more, learn faster. */
     public boolean alert()   { return ach() >= HIGH; }
@@ -102,8 +108,10 @@ public final class Bhaav {
      * <ul>
      *   <li><b>NE ↑</b> on urgency / low battery / error spike / resource pressure (the arousal drives).</li>
      *   <li><b>ACh ↑</b> on novelty / uncertainty and on a prediction-error spike (surprise broadcast).</li>
-     *   <li><b>5-HT ↑</b> on calm momentum <i>when not urgent</i>; <b>5-HT ↓</b> under urgency / error (stress
-     *       lowers patience). Serotonin "resists simple theories" (Part 02 §3) — this is the patience reading.</li>
+     *   <li><b>5-HT ↑</b> on a genuine reward context ({@code momentum} = {@link #rewardContext}, 0 at/below the
+     *       band) <i>when not urgent</i>; <b>5-HT ↓</b> under urgency / error — a FUNCTIONAL mapping (a deadline
+     *       shortens how long it is worth waiting, Part 02 §10 L187), not a claim about raphe firing (§3 L72 it
+     *       "resists simple theories"; §5 L127 phasic bursts even follow punishment).</li>
      * </ul>
      * Each modulator first decays to now (a prior burst is partly cleared), then is nudged by a bounded,
      * saturating {@link #STEP}. No-op when disabled. Never throws.
@@ -123,24 +131,45 @@ public final class Bhaav {
     }
 
     /**
-     * A tone directive for the language layer ({@link Personality#voice}), realising 5-HT = warmer / NE = tighter
-     * (§C.3; Part 02 §3). <b>Neutral-gain parity (§E.4): returns "" at the resting level</b>, so a neutral/disabled
-     * Bhaav adds nothing and the prompt is byte-identical to today. Calm, high-momentum 5-HT → a warmer, unhurried
-     * voice; clear NE arousal → crisp and to the point. Mutually exclusive (one global disposition at a time);
-     * arousal wins a tie because urgency should not be smothered in warmth. Does NOT arbitrate truth — it only
-     * colours delivery (Part 17 / P12: Vaani renders, it does not decide facts). */
+     * A tone directive for the language layer ({@link Personality#voice}). <b>Neutral-gain parity (§E.4): returns ""
+     * at the resting level</b>, so a neutral/disabled Bhaav adds nothing and the prompt is byte-identical to today.
+     * Clear NE arousal → crisp and to the point. <b>5-HT contributes NO tone</b> (BRAIN-AUDIT #1): "warmer when
+     * calm" is Part 02 §11 L213 mistake #2 ("Serotonin = happiness"); 5-HT's supported efferent is patience →
+     * deeper deliberation ({@code AskTool.modulateTier}). Earned warmth already exists on the reward path
+     * ({@link Prerna#selfMood}, admitted through the Dwar gate). Does NOT arbitrate truth — it only colours
+     * delivery (Part 17 / P12: Vaani renders, it does not decide facts). */
     public String toneDirective() {
         if (!enabled) return "";
         if (aroused() && ne() >= sht())
             return "Energy is high right now — keep the voice crisp and to the point: lead with the essential, trim the rest.";
-        if (calm())
-            return "There's room to breathe here — let the voice be a little warmer and more unhurried, without padding.";
         return "";
     }
 
     /** a compact per-turn trace of the three levels (for LAP / in-app verification), e.g. {@code ne=0.72 sht=0.41 ach=0.80}. */
     public String trace() {
         return String.format(java.util.Locale.ROOT, "ne=%.2f sht=%.2f ach=%.2f", ne(), sht(), ach());
+    }
+
+    // ============================= 5-HT source: the reward context =============================
+
+    /** Phase-5 fix (BRAIN-AUDIT #1; env {@code VYOM_SHT_REWARD_BAND}): the Prerna momentum a context must EXCEED to
+     *  count as a genuine reward context for 5-HT. Shipped 0.5 = the same bar {@link Prerna#selfMood} already uses
+     *  for "serving him genuinely well lately" — a software calibration, not a neuroscience number. Clamped to
+     *  [0, 0.95]. (The OLD mapping {@code (m+1)/2} had no band and pumped 5-HT at neutral; it is not restorable.) */
+    static final double SHT_REWARD_BAND = Env.d("VYOM_SHT_REWARD_BAND", 0.5);
+
+    /**
+     * Map Prerna momentum (−1..1, 0 = no history) to the 5-HT reward-context drive in [0,1] handed to
+     * {@link Signal#turn} as {@code momentum}. ZERO inside the neutral band and for any negative context — tonic
+     * 5-HT tracks the reward vs punishment context (Part 02 §3 L75), both raphe streams "are excited by reward"
+     * but punishment drives them oppositely (§1 L34), so a single global bus has a supported direction only for
+     * reward. Above the band it rises linearly to 1 at momentum 1. Neutral momentum is not calm, and neither is
+     * the absence of urgency. Pure + static; NaN ⇒ 0. */
+    public static double rewardContext(double momentum) {
+        if (Double.isNaN(momentum)) return 0.0;
+        double band = SHT_REWARD_BAND < 0 ? 0 : (SHT_REWARD_BAND > 0.95 ? 0.95 : SHT_REWARD_BAND);
+        if (momentum <= band) return 0.0;
+        return clamp01((momentum - band) / (1.0 - band));
     }
 
     // ============================= the consumer contract: neutral-parity gain =============================
@@ -176,7 +205,7 @@ public final class Bhaav {
         public final double urgency;    // deadline / Manas URGENT       → NE↑, 5-HT↓
         public final double lowBattery; // Prahari/Jagat battery pressure → NE↑
         public final double errorSpike; // Sanchalan |rpe| surprise       → NE↑ AND ACh↑, 5-HT↓
-        public final double momentum;   // Prerna momentum (mapped 0..1)  → 5-HT↑ (when not urgent)
+        public final double momentum;   // reward context, Bhaav.rewardContext(Prerna momentum) → 5-HT↑ (when not urgent)
         public final double novelty;    // unseen context / uncertainty   → ACh↑
         public final double resource;   // Powertrain resource pressure   → NE↑
 
@@ -186,7 +215,8 @@ public final class Bhaav {
             this.momentum = momentum; this.novelty = novelty; this.resource = resource;
         }
         private static final double X = -1.0;   // "not observed"
-        /** a turn-level signal from the answer path: how it feels (urgency), how it's landed (momentum), how
+        /** a turn-level signal from the answer path: how it feels (urgency), the reward context ({@code momentum}
+         *  — pass {@link Bhaav#rewardContext}, NEVER a raw/rescaled momentum: 0 means "no evidence"), how
          *  novel/uncertain it is (novelty). Battery/error/resource are absent (other sources own them). */
         public static Signal turn(double urgency, double momentum, double novelty) {
             return new Signal(urgency, X, X, momentum, novelty, X);

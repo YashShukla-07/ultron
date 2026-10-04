@@ -114,7 +114,7 @@ unconditionally:
    is what turns "runs the plan" into "gets better at running plans."
 2. **Neuromodulators — a global state layer.** Add a `Bhaav`/neuromodulation bus that sets global tone from state:
    **NE (norepinephrine)** = urgency/arousal (a deadline or error spike → faster, shallower, tighter timeouts);
-   **5-HT (serotonin)** = patience/mood (calm → deeper deliberation, warmer voice); **ACh (acetylcholine)** =
+   **5-HT (serotonin)** = patience (a genuine reward context → deeper deliberation; *not* mood/warmth — Part 02 §11 mistake #2); **ACh (acetylcholine)** =
    attention/learning-rate (novel/uncertain → sample more, learn faster). `Prerna` already supplies DA. This layer
    *tunes* every other faculty instead of each hard-coding its own thresholds.
 3. **Thalamic relay — one gate.** A single `Dwar` (द्वार, "gate") relay that all sensory/context faculties publish

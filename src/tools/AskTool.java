@@ -138,23 +138,15 @@ public class AskTool implements Tool {
         }
 
         // PHASE 5 — NEUROMODULATION (BRAIN-ROADMAP §D Phase 5; Part 02 §3 / §C.3). Fold this turn's SOURCE
-        // observations into the one global Bhaav bus, then let the gain RETUNE the effort tier. Every read is
-        // cheap + in-memory and NEUTRAL Bhaav is a no-op, so an ordinary turn is byte-identical to Phase 2/3/4.
-        //   · urgency (Manas URGENT) + low battery (Jagat, cached) + resource pressure (Powertrain) → NE↑
-        //   · calm high-momentum (Prerna) → 5-HT↑ · an ambiguous/HARD turn is novel/uncertain → ACh↑
+        // observations into the one global Bhaav bus, then let the gain RETUNE the effort tier (one seam,
+        // neuromodulate, shared with the integration test). Every read is cheap + in-memory; with no urgency, no
+        // low battery, no resource pressure and NO genuine reward context the bus stays NEUTRAL and the tier is
+        // unchanged (BRAIN-AUDIT #1: neutral momentum used to be read as half-strength "calm" every turn).
         if (!grounded && !casual) {
-            try {
-                double urgency  = (turnMood == Manas.Mood.URGENT) ? 0.9 : 0.0;
-                double momentum = prerna != null ? (prerna.momentum() + 1.0) / 2.0 : -1.0;   // −1 = not observed
-                double novelty  = (gist != level || level == Vivek.Level.HARD) ? 0.6 : 0.0;  // escalated / hard
-                Bhaav.I.set(Bhaav.Signal.turn(urgency, momentum, novelty));
-                double batPressure = batteryPressure(Jagat.I.now().battery);                 // cached read, no probe
-                if (batPressure > 0) Bhaav.I.set(Bhaav.Signal.battery(batPressure));
-                if (FastRouter.underPressure()) Bhaav.I.set(Bhaav.Signal.resource(1.0));
-            } catch (Exception ignored) { /* a source hiccup must never change the answer path */ }
-            // NE → shallower + tighter (conserve under urgency/low battery); 5-HT → one tier deeper (room to
-            // deliberate when calm). Bounded one step; neutral ⇒ unchanged. Visible in LAP via the changed level.
-            Vivek.Level tuned = modulateTier(level, Bhaav.I);
+            String battery = null; boolean pressure = false;
+            try { battery = Jagat.I.now().battery; pressure = FastRouter.underPressure(); }   // cached read, no probe
+            catch (Exception ignored) { /* a source hiccup must never change the answer path */ }
+            Vivek.Level tuned = neuromodulate(Bhaav.I, turnMood, prerna, gist, level, battery, pressure);
             if (tuned != level) System.out.println("BHAAV tier " + level + "→" + tuned
                     + " (ne=" + fmt2(Bhaav.I.ne()) + " sht=" + fmt2(Bhaav.I.sht()) + ")");
             level = tuned;
@@ -503,15 +495,38 @@ public class AskTool implements Tool {
     }
 
     /**
-     * PHASE 5 — Bhaav retunes the effort tier (§C.3: NE = faster/shallower/tighter; 5-HT = deeper/warmer). Pure
+     * PHASE 5 — the per-turn Bhaav SOURCE mapping + tier retune: the ONE path {@link #run} takes, and the seam the
+     * multi-turn integration test drives with its own clocked Bhaav (BRAIN-AUDIT #1). Sources: urgency (Manas
+     * URGENT) → NE↑/5-HT↓; the reward context {@link Bhaav#rewardContext}(Prerna momentum) → 5-HT↑ only when
+     * genuinely positive (0 at neutral — never the old {@code (m+1)/2}); escalated/HARD → ACh↑ (novelty); low
+     * battery / resource pressure → NE↑. A source hiccup never changes the answer path. Null Bhaav ⇒ {@code level}.
+     */
+    static Vivek.Level neuromodulate(Bhaav b, Manas.Mood mood, Prerna prerna, Vivek.Level gist, Vivek.Level level,
+                                     String battery, boolean resourcePressure) {
+        if (b == null) return level;
+        try {
+            double urgency  = (mood == Manas.Mood.URGENT) ? 0.9 : 0.0;
+            double momentum = prerna != null ? Bhaav.rewardContext(prerna.momentum()) : -1.0;   // −1 = not observed
+            double novelty  = (gist != level || level == Vivek.Level.HARD) ? 0.6 : 0.0;         // escalated / hard
+            b.set(Bhaav.Signal.turn(urgency, momentum, novelty));
+            double batPressure = batteryPressure(battery);
+            if (batPressure > 0) b.set(Bhaav.Signal.battery(batPressure));
+            if (resourcePressure) b.set(Bhaav.Signal.resource(1.0));
+        } catch (Exception ignored) { /* a source hiccup must never change the answer path */ }
+        return modulateTier(level, b);
+    }
+
+    /**
+     * PHASE 5 — Bhaav retunes the effort tier (§C.3: NE = faster/shallower/tighter; 5-HT = patience → deeper). Pure
      * + static so it is fully unit-testable without a model. <b>Neutral-gain parity (§E.4): neutral Bhaav returns
      * {@code base} unchanged.</b> Bounded to ONE step, and only on the deep end, so the trade is conservative:
      * <ul>
      *   <li>clear NE arousal (low battery / urgency / error spike) trims the DEEPEST tier HARD→MEDIUM — conserve
      *       under urgency (acceptance #1 "shallower tier"); it never pushes a SIMPLE/MEDIUM turn down (so a normal
      *       turn is never degraded);</li>
-     *   <li>clear 5-HT calm (high momentum, relaxed) lifts MEDIUM→HARD — room to deliberate deeper, which routes
-     *       to the deeper Bodh debate (acceptance #2 "deeper deliberation"); it never debates a SIMPLE greeting.</li>
+     *   <li>clear 5-HT (a sustained genuine reward context, not urgent) lifts MEDIUM→HARD — patience to deliberate
+     *       deeper (Part 02 §3 L73), which routes to the deeper Bodh debate (acceptance #2 "deeper deliberation");
+     *       it never debates a SIMPLE greeting.</li>
      * </ul>
      * Arousal takes precedence over calm (a tie resolves to conserve). A {@code null} Bhaav ⇒ unchanged. */
     static Vivek.Level modulateTier(Vivek.Level base, Bhaav b) {

@@ -32,6 +32,17 @@ invariants are largely intact: VyomUI untouched, no new autonomy, `Seema`/confir
 The tests pass because most of them pin each part in isolation, often against a never-touched (neutral) state,
 rather than the live sequence the parts run in.
 
+## Fix pass: resolution log
+
+The fix pass resolves the findings in the repair order below. **Verification bar:** every fix ships with a
+DETERMINISTIC INTEGRATION test (the real faculties wired together through a driver, exercised across multiple
+turns and in the failing condition), and a "before" driver run against the unfixed code reproduces the bug. The
+suite stays green apart from the one env-only `train` check.
+
+| # | Status | Integration test (`src/test/`) | Before (unfixed) → after |
+|---|---|---|---|
+| 1 | ✅ **RESOLVED** | `Audit01SerotoninTests`: the real Prerna reward step → `AskTool.neuromodulate` (the one production seam) → a real Bhaav on an injected clock → `modulateTier` → the real `Personality.voice` prompt, turns 30 s apart. Covers neutral / not-landing / QUICK / confident-ordinary sessions, the NE-masking cross-coupling, and a genuine-reward positive control that decays once the context ends | Before: 5-HT 0.670 on turn 1, MEDIUM→HARD, warm tone even under QUICK and when answers are not landing; a low-battery turn is not trimmed because the pumped 5-HT masks NE. After: 5-HT stays exactly neutral, MEDIUM stays MEDIUM, no tone; two genuine thank-yous still reach calm and lift MEDIUM→HARD, then decay out within minutes. Suite 1762→1783 |
+
 ## Suite result
 
 | Build | Result |
@@ -62,7 +73,7 @@ A side note on test fragility (not a brain issue): the guard at `SecurityTests.j
 
 | # | Sev | Finding | Where |
 |---|---|---|---|
-| 1 | **HIGH** | **5-HT pump.** On every non-casual turn `AskTool` sends `Signal.turn(urgency=0.0, momentum=(m+1)/2, …)`. Neutral momentum maps to 0.5, `calm = 0.5·(1−0)`, so `sht.pushUp(0.5)` takes 5-HT to **0.670 ≥ HIGH (0.66) after one turn**. `calm()` is then true, so `modulateTier` promotes **every MEDIUM turn to HARD** (`paramBodh`, the deepest debate) and `Personality.voice` appends the "warmer" directive. Even at momentum −0.5 ("not landing") it is calm by turn 3. Phase 5's "an ordinary turn is byte-identical" is false on the live path. The tests only use a never-touched Bhaav. | `AskTool.java:147-160`, `Bhaav.java:119-120`; driver A + accumulation run |
+| 1 | **HIGH** ✅ RESOLVED (`Audit01SerotoninTests`) | **5-HT pump.** On every non-casual turn `AskTool` sends `Signal.turn(urgency=0.0, momentum=(m+1)/2, …)`. Neutral momentum maps to 0.5, `calm = 0.5·(1−0)`, so `sht.pushUp(0.5)` takes 5-HT to **0.670 ≥ HIGH (0.66) after one turn**. `calm()` is then true, so `modulateTier` promotes **every MEDIUM turn to HARD** (`paramBodh`, the deepest debate) and `Personality.voice` appends the "warmer" directive. Even at momentum −0.5 ("not landing") it is calm by turn 3. Phase 5's "an ordinary turn is byte-identical" is false on the live path. The tests only use a never-touched Bhaav. | `AskTool.java:147-160`, `Bhaav.java:119-120`; driver A + accumulation run |
 | 2 | **HIGH** | **Staged Manthan, and so every paired downscale, never runs offline, without a cloud key, under a LOCAL brain pin, or under QUICK effort.** `dueForPass` returns false (`!router.online() \|\| router.clouds().isEmpty()`; `BackgroundGate` blocks LOCAL/QUICK). The *local* DOWNSCALE/MAINTAIN stages are gated behind the *cloud* ABSTRACT stage. Meanwhile `Playbook.reinforce` (every tool step, `Sanchalan:281`) and `PlanCache.reinforce` (`VyomEngine:825`) keep running. Those loops are reinforce-only, the exact P6 failure Phase 6 claims to close. Tests call `runCycle()` directly, so the gate is never exercised. | `Manthan.java:270-282` |
 | 3 | **HIGH** | **The surprise→reorient loop is open.** `Sanchalan.correct` publishes to `sanchalan:surprise` (`Sanchalan.java:287`), but only `Phase4Tests` ever reads that channel. `Dwar.arbitrate(_, salientInterrupt=true)` is never called in production: the only callers are `AskTool:179 (true,false)` and `Antahkarana:126 (false,false)`. So `Dhyaan.Mode.REORIENT` is **unreachable** live. Phase 4 AC#2 and Phase 7 AC#3 ("salience-driven switch") are met only as printed text. The one live efferent of a surprise is `Bhaav.Signal.error`. | `Sanchalan.java:283-295`, `Dwar.java:423`, `Dhyaan.java:208-216` |
 | 4 | **HIGH** (research) | **The NE mapping is not in Part 02.** Code and logs cite *Part 02 §3 "NE = faster, shallower, tighter focus"*; the phrase appears nowhere in the dossier. Part 02 §3 says **high-tonic NE = "distractible, scanning… exploration"**, the opposite of tighter focus. Its §11 Vyom mapping prescribes NE as **"the brain's cache-invalidation signal… invalidate cached percepts"**, which is not implemented. The wording originates in roadmap §C.3. It underpins the Phase-5 HARD→MEDIUM trim and the Phase-8 rule "under arousal, *skip verification*". `Bhaav.gain` is also linear (monotonic), and Part 02 §11 lists **"Monotonic effects… inverted U"** as modelling mistake #5. | `Bhaav.java:9-10,84,155-158`; `Dhyaan.java:128-132`; `AskTool.java:505-522` |

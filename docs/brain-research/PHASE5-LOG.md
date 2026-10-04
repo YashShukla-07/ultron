@@ -3,14 +3,33 @@
 **Roadmap:** docs/BRAIN-ROADMAP.md §C.3 (the `Bhaav` interface: `ne()/sht()/ach()` + `set(Signal)`), §D Phase 5
 (goal / files / deps / deliverables / acceptance / in-app verification), §B.2 (the EVC idea, now WIRED), §E.1
 (invariants), §E.4 **"Neuromodulation coupling"** (the mitigation this phase obeys).
-**Dossiers:** `02-neurotransmitters-neuromodulators.md` (NE = arousal → faster/shallower/tighter; 5-HT =
-patience → deeper/warmer; ACh = attention/learning-rate → sample more/learn faster; §8 "ACh sets the learning
+**Dossiers:** `02-neurotransmitters-neuromodulators.md` (NE = arousal → faster/shallower/tighter [⚠ see the
+fix-pass correction below]; 5-HT = patience → deeper deliberation; ACh = attention/learning-rate → sample more/learn faster; §8 "ACh sets the learning
 rate"; §10 "separate content from parameters"; §10.7 "broadcast, then local gating"; §11 SOFTWARE-REPLICATION
 NOTES "separate decay constants, actively cleared"), `03-brainstem-ras.md` (arousal sets global gain),
 `00-synthesis.md` (P4 arousal→gain, P5 relevance need-gated, P11 homeostatic set-points → urgency, P13 EVC
 "spend control where it pays"). **Depends on:** Phase 4 (`Sanchalan` prediction error drives ACh/NE — PHASE4-LOG)
 and Phase 2 (the affect/salience field — PHASE2-LOG). **Branch:** `feat/f1-powertrain`. **Did NOT touch
 `VyomUI.java`** (another session owns a change there).
+
+> **Fix-pass correction — BRAIN-AUDIT #1 (RESOLVED).** As first shipped, this phase's claim that "an ordinary turn
+> is byte-identical" was **false on the live path**: `AskTool` fed `Signal.turn(urgency=0, momentum=(m+1)/2, …)`, so
+> NEUTRAL Prerna momentum (0) became a half-strength "calm" drive every turn — 5-HT 0.670 ≥ HIGH after ONE turn,
+> every MEDIUM turn promoted to HARD (`paramBodh`) and a "warmer" tone appended, even when answers were not landing
+> and even under QUICK. The Phase-5 tests never saw it because they read a never-touched Bhaav. Two corrections:
+> (1) the 5-HT source is now `Bhaav.rewardContext(Prerna momentum)` — **zero at/below a band** (`VYOM_SHT_REWARD_BAND`,
+> 0.5), so neutral momentum, a negative context, or the mere absence of urgency is no evidence; 5-HT rises only in a
+> genuine reward context (Part 02 §3 L75 "tonic firing shifts over **minutes** between reward and punishment
+> contexts"; §1 L34 both raphe streams "are excited by reward but respond *oppositely* to punishment"). The source
+> mapping is the one seam `AskTool.neuromodulate`, shared by production and the test. (2) **5-HT no longer sets a
+> "warmer" tone** — Part 02 §11 L213 lists "**Serotonin = happiness.** It concerns patience, discounting, coping and
+> prospective value" as modelling mistake #2; 5-HT's supported efferent is patience → deeper deliberation (§3 L73
+> "Activating serotonin neurons **increases patience**"; §10 L187 "serotonin asks 'how long should I wait?'"), which
+> `modulateTier` keeps. Proven by the multi-turn integration test `Audit01SerotoninTests` (real Prerna reward step →
+> `AskTool.neuromodulate` → real Bhaav on an injected clock → `modulateTier` → the real `Personality.voice` prompt;
+> neutral / not-landing / QUICK / confident-ordinary runs stay MEDIUM with no tone; a genuine reward context still
+> reaches calm and lifts MEDIUM→HARD, then decays out once it ends). The 5-HT rows below are amended accordingly;
+> the NE rows are corrected by BRAIN-AUDIT #4.
 
 > The thesis of this phase: give Vyom the three neuromodulators he was missing (he had only dopamine, in
 > `Prerna`). ONE global state now tunes speed / depth / patience / learning-rate, and the expensive checks
@@ -27,7 +46,7 @@ and Phase 2 (the affect/salience field — PHASE2-LOG). **Branch:** `feat/f1-pow
 
 ```java
 double ne();   // 0..1 arousal/urgency  — deadline / error spike / low battery / resource → ↑
-double sht();  // 0..1 patience/calm     — calm high-momentum → ↑ ; stress → ↓
+double sht();  // 0..1 patience          — genuine reward context (rewardContext > 0) → ↑ ; stress → ↓
 double ach();  // 0..1 attention/learn   — novelty / uncertainty / prediction error → ↑
 void   set(Signal s);  // folds source observations from Prahari/Jagat/Sanchalan/Prerna/Manas/Powertrain
 ```
@@ -53,7 +72,7 @@ unchanged whenever Bhaav is neutral or unavailable — the "broadcast, then re-g
 | **Nirnay escalation threshold from Bhaav** (EVC seam, Phase-3 → live-valued) | §C.3 (NE = shallower/tighter); P13 | `nirnay_escalation_threshold_from_bhaav`: neutral ⇒ `0.15` exactly (Phase-3 seam test still holds); NE↑ raises the bar (conserve), ACh↑ lowers it (investigate). | The bar the optional re-check spend is measured against now moves with gain. The **live escalate decision stays the ambiguity signal** (upgrade-only, no dropped escalation → no quality regression). |
 | **EVC gate on Samiksha** (acceptance #4; §B.2 scope item 3) | P13 "spend control where it pays"; Part 11 ACC | `evc_gate_skips_trivial_runs_hard` + `spend_threshold_from_ach` (pure `Dhyaan.worthSpending`/`expectedValueOfControl`); the in-path driver prints the per-turn `EVC samiksha=…` line. | A **trivial** confident+backed turn is SKIPPED (the latency win); a confident-but-UNBACKED claim, a HARD high-stakes turn, and a low-confidence turn all still RUN (no quality regression). ACh lowers the bar → sample more. |
 | **Tier modulation** (acceptance #1 NE→shallower, #2 5-HT→deeper) | §C.3; Part 02 §3 adaptive gain | `modulate_tier_ne_shallower_sht_deeper`: neutral ⇒ unchanged for every level; NE↑ trims HARD→MEDIUM (and NEVER pushes a normal MEDIUM/SIMPLE down); 5-HT↑ lifts MEDIUM→HARD (never debates a SIMPLE greeting). | Under low battery / urgency the deepest tier is trimmed (conserve); under calm high-momentum a MEDIUM turn goes one tier deeper (→ the deeper Bodh debate). Bounded to ONE step. |
-| **Tone from 5-HT / NE** (acceptance #2 warmer tone) | Part 02 §3; P12 (Vaani renders, does not arbitrate truth) | `tone_directive_calm_warm_aroused_crisp`: neutral ⇒ `""` (byte-identical prompt); calm ⇒ "warmer"; aroused ⇒ "crisp"; disabled ⇒ `""`. | `Personality.voice` appends a delivery directive only off-neutral; it colours voice, never facts. |
+| **Tone from NE only** (the 5-HT "warmer tone" was REMOVED in the fix pass, BRAIN-AUDIT #1) | P12 (Vaani renders, does not arbitrate truth); Part 02 §11 L213 mistake #2 "Serotonin = happiness" rules out a 5-HT warmth efferent | `tone_directive_calm_warm_aroused_crisp`: neutral ⇒ `""`; calm ⇒ `""` (5-HT adds no tone); aroused ⇒ "crisp"; disabled ⇒ `""`. | `Personality.voice` appends a delivery directive only under NE arousal; it colours voice, never facts. |
 | **Sources → `set(Signal)`** | §C.3 afferents; Part 02 §3 "surprise broadcast" | `battery_pressure_only_when_low` (NE source); `Sanchalan.correct` feeds `Signal.error` on a surprise; `AskTool` per-turn `Signal.turn` (urgency/momentum/novelty) + battery + `resource` under `FastRouter.underPressure()`. | A low battery / urgent mood / resource pressure raises NE; calm momentum raises 5-HT; a surprising prediction error (Phase-4 link) raises ACh+NE and lowers 5-HT. |
 | **LAP surfacing** | §D Phase 5 in-app verification | `Lap.bhaav` thread-local → `bhaav=ne=.. sht=.. ach=..` on the LAP line; `BHAAV tier …` + `EVC samiksha=…` printed per turn. | Every turn's gain state and the EVC disposition are observable. |
 
@@ -63,7 +82,7 @@ unchanged whenever Bhaav is neutral or unavailable — the "broadcast, then re-g
 
 ```
 1) low battery (NE↑):   bhaav ne=0.75 sht=0.50 ach=0.50 → BHAAV tier HARD→MEDIUM ; Nirnay escalationThreshold 0.15→0.19
-2) calm (5-HT↑):        bhaav ne=0.50 sht=0.82 ach=0.50 → BHAAV tier MEDIUM→HARD ; tone="…warmer and more unhurried…"
+2) calm (5-HT↑):        bhaav ne=0.50 sht=0.82 ach=0.50 → BHAAV tier MEDIUM→HARD ; tone="" (fix pass: 5-HT sets no tone)
 3) novel/uncertain (ACh↑): bhaav ach=0.81 → Dhyaan spendThreshold 0.05→0.03 (sample more) ; Sanchalan LR 0.25→0.35
 4) EVC gate:            skipped(EVC) trivial(evc=0.02) ; ran unbacked(0.08) / HARD(0.06) / hedged(0.16)
                         Phase-2 ran 4/4 → Phase-5 ran 3/4 (skipped 1 trivial) — lower avg latency, hard/unbacked/doubtful preserved
@@ -71,8 +90,9 @@ unchanged whenever Bhaav is neutral or unavailable — the "broadcast, then re-g
 
 1. ✅ **Low battery / error spike (NE↑) → tighter + shallower**, visible in LAP (`BHAAV tier HARD→MEDIUM`,
    escalation bar 0.15→0.19).
-2. ✅ **Calm, high-momentum (5-HT↑) → deeper deliberation + warmer tone** (`MEDIUM→HARD` → the deeper Bodh
-   debate; a warm tone directive).
+2. ✅ **A genuine reward context (5-HT↑) → deeper deliberation** (`MEDIUM→HARD` → the deeper Bodh debate). The
+   original "+ warmer tone" half was removed in the fix pass (BRAIN-AUDIT #1; Part 02 §11 mistake #2), and 5-HT now
+   rises only on `Bhaav.rewardContext > 0`, not on every ordinary turn.
 3. ✅ **Novel/uncertain (ACh↑) → more sampling + higher learning rate** (spend bar 0.05→0.03; Sanchalan LR
    0.25→0.35).
 4. ✅ **Samiksha EVC-gated — skipped on trivial, runs on hard** — average checks-run drops (4→3) vs Phase 2
@@ -86,7 +106,8 @@ unchanged whenever Bhaav is neutral or unavailable — the "broadcast, then re-g
 - **Suite:** baseline **1563 passed / 0 failed**; after Phase 5, **1624 passed / 0 failed** (61 new deterministic
   checks in `Phase5Tests`, **verify-first** — the bus, every consumer's gain read, and the EVC gate are pinned
   BEFORE anything is wired live, and NEUTRAL Bhaav is proven to equal today's behaviour for each). **No existing
-  test was edited:** neutral-gain parity means the whole prior suite runs byte-identically, and the
+  test was edited:** neutral-gain parity means the whole prior suite runs byte-identically (⚠ but the LIVE source
+  mapping pumped 5-HT off-neutral every turn — BRAIN-AUDIT #1, fixed in the fix pass), and the
   Sanchalan unit-test seam injects an isolated Bhaav so Phase-4 learning-rate convergence is untouched.
 - **No global degradation (§E.4):** a disabled Bhaav is pinned at neutral and `set()` is a no-op; every level is
   bounded in `[0,1]` under an extreme/repeated signal (`set_drives_the_right_modulators` hammers the strongest
