@@ -73,13 +73,14 @@ public final class Phase8Telemetry {
             NEW_SPEND, runs, set.size(), carefulMissed, trivialRun);
         System.out.println("Why held: the HARD turn lands at evc≈0.06, so raising the bar to 0.07 would skip it (a quality drop). Held is the evidence-driven call.");
 
-        System.out.println("\n--- FAST lever = NE urgency: the bar RISES under arousal => skip more / go shallow (Part 02 §3; neutral = parity). ---");
+        System.out.println("\n--- NE and the spend bar: WITHDRAWN by BRAIN-AUDIT #4 (shipped SPEND_NE_SPAN 0.0; was 0.4). \"NE = faster, shallower,");
+        System.out.println("    tighter\" is not in Part 02 — NE = \"drop held beliefs and re-sample the world\" (§11 L201), implemented as Dwar.invalidatePercepts. ---");
         Bhaav neutral = new Bhaav(new Clk());
         System.out.printf("spendThreshold neutral NE+ACh: %.4f  (== base %.2f, parity)%n", Dhyaan.spendThresholdFor(neutral), NEW_SPEND);
         Bhaav aroused = new Bhaav(new Clk());
         aroused.set(Bhaav.Signal.battery(1.0));   // low battery -> NE up
         double barAroused = Dhyaan.spendThresholdFor(aroused);
-        System.out.printf("spendThreshold aroused (low battery, NE=%.2f): %.4f  (+%.0f%% => borderline checks skipped under genuine urgency)%n",
+        System.out.printf("spendThreshold aroused (low battery, NE=%.2f): %.4f  (%+.0f%% — arousal no longer skips verification)%n",
             aroused.ne(), barAroused, 100.0 * (barAroused - NEW_SPEND) / NEW_SPEND);
         // which careful turns flip to skipped ONLY under arousal (the conserve-under-pressure win, not an ordinary-turn regression):
         int flips = 0;
@@ -90,7 +91,7 @@ public final class Phase8Telemetry {
             boolean runAroused = Dhyaan.worthSpending(stakes, conf, barAroused);
             if (runNeutral && !runAroused) flips++;
         }
-        System.out.printf("Under arousal, %d careful turn(s) flip run->skip (conserve/shallow); at neutral ALL still run (no ordinary-turn regression).%n", flips);
+        System.out.printf("Under arousal, %d careful turn(s) flip run->skip (the withdrawn Phase-8 claim flipped 1); every careful turn runs either way.%n", flips);
     }
 
     // ============================= UNDERSTANDING — the Dwar admit gate =============================

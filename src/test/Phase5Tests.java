@@ -153,7 +153,7 @@ public class Phase5Tests {
     }
 
     // ===================================================================================================
-    // CONSUMER 2 — Nirnay escalation threshold from Bhaav (NE↑ raises → conserve; ACh↑ lowers → investigate).
+    // CONSUMER 2 — Nirnay escalation threshold from Bhaav (ACh↑ lowers → investigate; NE no effect, BRAIN-AUDIT #4).
     //   Neutral ⇒ 0.15 exactly (the Phase-3 seam constant), so the Phase-3 seam test still holds.
     // ===================================================================================================
     public static void nirnay_escalation_threshold_from_bhaav() {
@@ -162,8 +162,10 @@ public class Phase5Tests {
             check("phase5: neutral Bhaav ⇒ escalationThreshold == 0.15 exactly (Phase-3 parity)",
                   Nirnay.escalationThreshold() == Nirnay.ESCALATION_THRESHOLD);
             Bhaav.I.set(Bhaav.Signal.battery(1.0));   // NE ↑ (arousal)
-            check("phase5: NE↑ RAISES the escalation bar (stay shallow / conserve, §C.3)",
-                  Nirnay.escalationThreshold() > Nirnay.ESCALATION_THRESHOLD);
+            // BRAIN-AUDIT #4: NE no longer raises the bar — "NE = faster/shallower/tighter" is not in Part 02 (§3 L85
+            // high-tonic NE = exploration; §11 L201 NE = re-sample the world). Pin the corrected claim.
+            check("phase5: NE↑ does NOT move the escalation bar (no 'conserve' efferent; BRAIN-AUDIT #4)",
+                  Nirnay.escalationThreshold() == Nirnay.ESCALATION_THRESHOLD);
             Bhaav.I.reset();
             Bhaav.I.set(Bhaav.Signal.turn(0.0, -1, 1.0));   // ACh ↑ (novelty), NE untouched
             check("phase5: ACh↑ LOWERS the escalation bar (investigate novelty, §C.3)",
@@ -221,7 +223,7 @@ public class Phase5Tests {
     }
 
     // ===================================================================================================
-    // CONSUMER 4 — tier modulation (acceptance #1 NE→shallower, #2 5-HT→deeper). Pure; neutral ⇒ unchanged.
+    // CONSUMER 4 — tier modulation (#2 5-HT→deeper; the NE→shallower half withdrawn by BRAIN-AUDIT #4). Pure; neutral ⇒ unchanged.
     // ===================================================================================================
     public static void modulate_tier_ne_shallower_sht_deeper() {
         Bhaav neutral = new Bhaav(new Clk());
@@ -230,8 +232,10 @@ public class Phase5Tests {
                   AskTool.modulateTier(l, neutral) == l);
         Bhaav aroused = new Bhaav(new Clk());
         aroused.set(Bhaav.Signal.battery(1.0));   // NE ↑
-        check("phase5: NE↑ trims the DEEPEST tier HARD→MEDIUM (conserve under urgency, #1)",
-              AskTool.modulateTier(Vivek.Level.HARD, aroused) == Vivek.Level.MEDIUM);
+        // BRAIN-AUDIT #4: NE no longer trims HARD→MEDIUM — going shallow under a catecholamine flood is a FAILURE mode
+        // (Part 02 §7 L154), not a design; NE's supported efferent is the percept re-sample (Dwar.invalidatePercepts).
+        check("phase5: NE↑ does NOT trim a HARD turn (no 'shallower' efferent; BRAIN-AUDIT #4)",
+              AskTool.modulateTier(Vivek.Level.HARD, aroused) == Vivek.Level.HARD);
         check("phase5: NE↑ never pushes a normal MEDIUM/SIMPLE turn down (no degradation)",
               AskTool.modulateTier(Vivek.Level.MEDIUM, aroused) == Vivek.Level.MEDIUM
            && AskTool.modulateTier(Vivek.Level.SIMPLE, aroused) == Vivek.Level.SIMPLE);
@@ -255,7 +259,8 @@ public class Phase5Tests {
               calm.calm() && calm.toneDirective().isEmpty());
         Bhaav aroused = new Bhaav(new Clk());
         aroused.set(Bhaav.Signal.battery(1.0));   // NE ↑
-        check("phase5: aroused NE → a crisp, to-the-point voice", aroused.toneDirective().toLowerCase().contains("crisp"));
+        check("phase5: aroused NE adds NO tone ('tighter' is not in Part 02; BRAIN-AUDIT #4)",
+              aroused.aroused() && aroused.toneDirective().isEmpty());
         check("phase5: a disabled Bhaav adds no tone (degrade to today)",
               neutralDisabled().toneDirective().isEmpty());
     }

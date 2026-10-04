@@ -152,28 +152,21 @@ public final class Nirnay {
     static final double CHEAP_CONFIDENCE_MED = 0.50;
 
     /**
-     * PHASE 3 EVC SEAM (BRAIN-ROADMAP §D Phase 3 deliverable 3; §B.2 EVC) — the single, well-named hook Phase 5
-     * ({@code Bhaav} neuromodulation) will drive to move the escalation threshold: under arousal / novelty
-     * (NE / ACh ↑) Vyom should escalate more freely; when calm and confident, more sparingly.
+     * The Bhaav-tuned escalation threshold (Phase 3 seam, tuned in Phase 5). ACh signals EXPECTED uncertainty (Part 02
+     * §4 L115 "Expected uncertainty"; §10 L184 ACh means "my cues are known to be noisy"), so under ACh the threshold
+     * FALLS — the cheap keyword gist is a noisy cue and earns a model re-check more readily. <b>Neutral-gain parity
+     * (§E.4):</b> at the resting ACh level (0.5) the gain is exactly 1.0, so this returns {@link #ESCALATION_THRESHOLD}
+     * (0.15) unchanged. Bounded to a sane band.
      *
-     * <p><b>PHASE 5 (BRAIN-ROADMAP §D Phase 5) — the seam is now driven by {@link Bhaav}.</b> Per §C.3, NE =
-     * arousal → <i>faster, shallower, tighter focus</i>, so under NE (low battery / error spike / deadline) the
-     * threshold RISES — Vyom escalates more sparingly and conserves; ACh = attention under novelty/uncertainty,
-     * so under ACh the threshold FALLS — Vyom investigates an ambiguous turn more readily. <b>Neutral-gain parity
-     * (§E.4):</b> at the resting NE/ACh level (0.5) both gains are exactly 1.0, so this returns
-     * {@link #ESCALATION_THRESHOLD} (0.15) unchanged — identical to Phase 3, and the Phase-3 seam test still holds.
-     * The <i>live escalate decision</i> in {@link #decide} remains the ambiguity signal (upgrade-only, no quality
-     * regression — Phase 5 does not DROP a needed escalation); this threshold is the EVC gate for the <i>optional</i>
-     * spend and is surfaced in the trace. Bounded to a sane band so an extreme Bhaav can tune but never break it.
-     *
-     * <p>Flagged nuance (resolved): the Phase-3 log's forward-looking aside said "under NE/ACh ↑ escalate more
-     * freely". The authoritative mapping is §C.3 + Part 02 (NE = faster/shallower/tighter), which this follows —
-     * NE raises the bar (conserve under urgency), ACh lowers it (investigate novelty). The dossier governs. */
+     * <p><b>NE no longer raises it (BRAIN-AUDIT #4).</b> The Phase-5 "NE → escalate more sparingly, conserve" rested on
+     * "NE = faster, shallower, tighter focus", which Part 02 does not say (§3 L85 high-tonic NE = "distractible,
+     * scanning … exploration"; §11 L201 NE = "drop held beliefs and re-sample the world"). The threshold is consumed
+     * by the ambiguity measure in {@link #decide} (BRAIN-AUDIT #10). */
     public static double escalationThreshold() {
-        double t = ESCALATION_THRESHOLD * Bhaav.gain(Bhaav.I.ne(), 0.5) * Bhaav.gain(Bhaav.I.ach(), -0.4);
+        double t = ESCALATION_THRESHOLD * Bhaav.gain(Bhaav.I.ach(), -0.4);
         return t < 0.03 ? 0.03 : (t > 0.40 ? 0.40 : t);
     }
-    /** neutral default — Phase 5 ({@code Bhaav}) tunes {@link #escalationThreshold()} around this from NE/ACh;
+    /** neutral default — Phase 5 ({@code Bhaav}) tunes {@link #escalationThreshold()} around this from ACh;
      *  at rest (neutral gain) the threshold equals this exactly. */
     static final double ESCALATION_THRESHOLD = 0.15;
 

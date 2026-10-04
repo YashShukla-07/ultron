@@ -284,6 +284,12 @@ public final class Sanchalan {
             if (e.surprising) {
                 lastSurprise = e;
                 try {
+                    // BRAIN-AUDIT #4: a surprise is "unexpected uncertainty" — NE's cache-invalidation trigger. Held
+                    // percepts are re-sampled on their next read (Part 02 §11 L201 "aging data is one trigger for a
+                    // refresh, and *surprise* should be another"; §11 L224 "surprise → invalidate cached percepts").
+                    // Done BEFORE publishing the surprise so the event channel below (a signal, not a world-percept,
+                    // and re-sampler-less) is published fresh and not immediately withheld.
+                    Dwar.I.invalidatePercepts();
                     Dwar.I.publish(SURPRISE_CHANNEL,
                         Fresh.now("surprise on " + e.tool + " (" + e.note + ")", "sanchalan", 1.0));
                     // BRAIN-AUDIT #3: the surprise now has an EFFERENT — it arms the gate's relevance-filtered

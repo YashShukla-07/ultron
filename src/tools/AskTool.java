@@ -508,30 +508,34 @@ public class AskTool implements Tool {
             double urgency  = (mood == Manas.Mood.URGENT) ? 0.9 : 0.0;
             double momentum = prerna != null ? Bhaav.rewardContext(prerna.momentum()) : -1.0;   // −1 = not observed
             double novelty  = (gist != level || level == Vivek.Level.HARD) ? 0.6 : 0.0;         // escalated / hard
-            b.set(Bhaav.Signal.turn(urgency, momentum, novelty));
+            boolean rose = b.set(Bhaav.Signal.turn(urgency, momentum, novelty));
             double batPressure = batteryPressure(battery);
-            if (batPressure > 0) b.set(Bhaav.Signal.battery(batPressure));
-            if (resourcePressure) b.set(Bhaav.Signal.resource(1.0));
+            if (batPressure > 0) rose |= b.set(Bhaav.Signal.battery(batPressure));
+            if (resourcePressure) rose |= b.set(Bhaav.Signal.resource(1.0));
+            // BRAIN-AUDIT #4 — NE's efferent is the re-sample: on the arousal TRANSITION into the aroused band, every
+            // held percept is invalidated at the gate so this turn reads the world fresh, not a cached reading (Part 02
+            // §11 L201 "drop held beliefs and re-sample the world"; §11 L224 "invalidate cached percepts … the stale-
+            // Jagat problem"; Part 03 §11 L159 "On any arousal transition … refresh percepts before speaking"). Lazy +
+            // cheap: only a channel actually read is re-sampled. Fires on the rise only, so a sustained arousal does
+            // not re-sample every turn (signals are "actively cleared", Part 02 §11 L200).
+            if (rose) Dwar.I.invalidatePercepts();
         } catch (Exception ignored) { /* a source hiccup must never change the answer path */ }
         return modulateTier(level, b);
     }
 
     /**
-     * PHASE 5 — Bhaav retunes the effort tier (§C.3: NE = faster/shallower/tighter; 5-HT = patience → deeper). Pure
-     * + static so it is fully unit-testable without a model. <b>Neutral-gain parity (§E.4): neutral Bhaav returns
-     * {@code base} unchanged.</b> Bounded to ONE step, and only on the deep end, so the trade is conservative:
-     * <ul>
-     *   <li>clear NE arousal (low battery / urgency / error spike) trims the DEEPEST tier HARD→MEDIUM — conserve
-     *       under urgency (acceptance #1 "shallower tier"); it never pushes a SIMPLE/MEDIUM turn down (so a normal
-     *       turn is never degraded);</li>
-     *   <li>clear 5-HT (a sustained genuine reward context, not urgent) lifts MEDIUM→HARD — patience to deliberate
-     *       deeper (Part 02 §3 L73), which routes to the deeper Bodh debate (acceptance #2 "deeper deliberation");
-     *       it never debates a SIMPLE greeting.</li>
-     * </ul>
-     * Arousal takes precedence over calm (a tie resolves to conserve). A {@code null} Bhaav ⇒ unchanged. */
+     * PHASE 5 — Bhaav retunes the effort tier. Pure + static so it is fully unit-testable without a model.
+     * <b>Neutral-gain parity (§E.4): neutral Bhaav returns {@code base} unchanged.</b> One step, deep end only:
+     * clear 5-HT (a sustained genuine reward context, not urgent) lifts MEDIUM→HARD — patience to deliberate deeper
+     * (Part 02 §3 L73 "Activating serotonin neurons increases patience"), which routes to the deeper Bodh debate; it
+     * never debates a SIMPLE greeting.
+     * <p><b>NE no longer trims the tier</b> (BRAIN-AUDIT #4). The old "NE arousal → HARD→MEDIUM, conserve" rested on
+     * "NE = faster, shallower, tighter focus", which is in no dossier: Part 02 §3 L85 says high-tonic NE is
+     * "distractible, scanning … Supports exploration", §7 L154 makes "takes [PFC] offline" a stress FAILURE mode, and
+     * §11 L216 lists "Monotonic effects" as modelling mistake #5. NE's supported efferent is the percept re-sample in
+     * {@link #neuromodulate}. A {@code null} Bhaav ⇒ unchanged. */
     static Vivek.Level modulateTier(Vivek.Level base, Bhaav b) {
         if (base == null || b == null) return base;
-        if (b.aroused() && b.ne() >= b.sht() && base == Vivek.Level.HARD) return Vivek.Level.MEDIUM;  // conserve
         if (b.calm() && base == Vivek.Level.MEDIUM) return Vivek.Level.HARD;                           // deliberate
         return base;
     }

@@ -6,8 +6,18 @@ import java.util.function.LongSupplier;
  * (docs/brain-research/02-neurotransmitters-neuromodulators.md §10 "separate content from parameters"):
  *
  * <ul>
- *   <li><b>NE</b> (locus coeruleus) = arousal / urgency → <i>faster, shallower, tighter focus</i>. Rises on a
- *       deadline, an error spike, a low battery, resource pressure (Part 02 §3 "adaptive gain", §10; §C.3).</li>
+ *   <li><b>NE</b> (locus coeruleus) = arousal / <b>unexpected uncertainty</b> → <i>re-sample the world</i>. Part 02
+ *       §3 L86 NE "signals that the context has changed without warning and the current model is wrong"; §10 L184
+ *       "NE means 'the world changed, so throw out the model'"; §11 L201 "NE is the brain's cache-invalidation
+ *       signal … drop held beliefs and re-sample the world"; §11 L224 "NE: surprise → invalidate cached percepts".
+ *       Its efferent is therefore {@link Dwar#invalidatePercepts} on an arousal RISE (Part 03 §11 L159 "On any
+ *       arousal transition … run an orienting/re-sampling step: refresh percepts before speaking"). Rises on an
+ *       error spike (a surprise IS unexpected uncertainty), urgency, a critically low battery (Part 03 §11 L165
+ *       "Homeostatic threats (… battery critical …) need privileged, fast, non-negotiable access to arousal") and
+ *       resource pressure. <b>Not</b> "faster, shallower, tighter focus" (BRAIN-AUDIT #4): that phrase is in no
+ *       dossier (it came from roadmap §C.3); high-tonic NE is "distractible, scanning … exploration" (§3 L85), and
+ *       PFC going shallow under a catecholamine flood is a FAILURE mode (§7 L154), with "Monotonic effects" listed as
+ *       modelling mistake #5 (§11 L216) — so NE retunes no tier, no verification bar and no tone.</li>
  *   <li><b>5-HT</b> (raphe) = patience → <i>deeper deliberation</i> (Part 02 §3 L73 "Activating serotonin neurons
  *       <b>increases patience</b>"; §4 L113 "Time scale of prediction (discount factor)"; §10 L187 "serotonin asks
  *       'how long should I wait?'"). Its one rising source is a GENUINE reward context — Prerna momentum clearly
@@ -87,14 +97,14 @@ public final class Bhaav {
 
     // ============================= the roadmap §C.3 interface =============================
 
-    /** NE — arousal / urgency, 0..1 (neutral 0.5). High → faster, shallower, tighter focus. */
+    /** NE — arousal / unexpected uncertainty, 0..1 (neutral 0.5). High → held percepts are re-sampled (Part 02 §11 L201). */
     public double ne()  { return enabled ? ne.level(clock.getAsLong())  : NEUTRAL; }
     /** 5-HT — patience, 0..1 (neutral 0.5). High → deeper deliberation (Part 02 §3 L73). */
     public double sht() { return enabled ? sht.level(clock.getAsLong()) : NEUTRAL; }
     /** ACh — attention / learning-rate, 0..1 (neutral 0.5). High → sample more, learn faster. */
     public double ach() { return enabled ? ach.level(clock.getAsLong()) : NEUTRAL; }
 
-    /** true when NE is clearly high — urgency/low-battery/error arousal: conserve, go shallow + tight. */
+    /** true when NE is clearly high — a surprise / urgency / battery-critical arousal (the world may have changed). */
     public boolean aroused() { return ne() >= HIGH; }
     /** true when 5-HT is clearly high — a sustained genuine reward context: patience to deliberate deeper. */
     public boolean calm()    { return sht() >= HIGH; }
@@ -114,12 +124,15 @@ public final class Bhaav {
      *       "resists simple theories"; §5 L127 phasic bursts even follow punishment).</li>
      * </ul>
      * Each modulator first decays to now (a prior burst is partly cleared), then is nudged by a bounded,
-     * saturating {@link #STEP}. No-op when disabled. Never throws.
+     * saturating {@link #STEP}. No-op when disabled. Never throws. Returns true exactly when this update carried NE
+     * across into the aroused band (an arousal TRANSITION — the caller's cue to re-sample held percepts via
+     * {@link Dwar#invalidatePercepts}, Part 03 §11 L159; Part 02 §11 L201).
      */
-    public void set(Signal s) {
-        if (!enabled || s == null) return;
+    public boolean set(Signal s) {
+        if (!enabled || s == null) return false;
         long now = clock.getAsLong();
         ne.decayTo(now); sht.decayTo(now); ach.decayTo(now);
+        boolean wasAroused = ne.level(now) >= HIGH;
         double neDrive  = max4(obs(s.urgency), obs(s.lowBattery), obs(s.errorSpike), obs(s.resource));
         if (neDrive  > 0) ne.pushUp(neDrive);
         double achDrive = Math.max(obs(s.novelty), obs(s.errorSpike));
@@ -128,20 +141,23 @@ public final class Bhaav {
         if (calm > 0) sht.pushUp(calm);
         double stress = Math.max(obs(s.urgency), obs(s.errorSpike));
         if (stress > 0) sht.pushDown(stress);
+        return !wasAroused && ne.level(now) >= HIGH;   // the arousal TRANSITION (Part 03 §11 L159)
     }
 
     /**
      * A tone directive for the language layer ({@link Personality#voice}). <b>Neutral-gain parity (§E.4): returns ""
      * at the resting level</b>, so a neutral/disabled Bhaav adds nothing and the prompt is byte-identical to today.
-     * Clear NE arousal → crisp and to the point. <b>5-HT contributes NO tone</b> (BRAIN-AUDIT #1): "warmer when
+     * <b>NE contributes NO tone</b> (BRAIN-AUDIT #4, see the body). <b>5-HT contributes NO tone</b> (BRAIN-AUDIT #1): "warmer when
      * calm" is Part 02 §11 L213 mistake #2 ("Serotonin = happiness"); 5-HT's supported efferent is patience →
      * deeper deliberation ({@code AskTool.modulateTier}). Earned warmth already exists on the reward path
      * ({@link Prerna#selfMood}, admitted through the Dwar gate). Does NOT arbitrate truth — it only colours
      * delivery (Part 17 / P12: Vaani renders, it does not decide facts). */
     public String toneDirective() {
-        if (!enabled) return "";
-        if (aroused() && ne() >= sht())
-            return "Energy is high right now — keep the voice crisp and to the point: lead with the essential, trim the rest.";
+        // BRAIN-AUDIT #4: the NE "crisp, to the point" branch is gone too — "tighter focus" is not in Part 02 (§3 L85
+        // high-tonic NE is "distractible, scanning … exploration"), and modulators "tune parameters; their effects come
+        // from changing gain, threshold, learning rate and temperature" (§11 L215 mistake #4), not from scripting the
+        // voice. The USER's own urgency still reaches delivery through Manas.guidance (Personality.moodFor). So no
+        // neuromodulator sets tone; this stays as the single, documented seam (always "" — prompt parity).
         return "";
     }
 

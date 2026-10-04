@@ -313,6 +313,7 @@ public final class Dwar {
         volatile Fresh<?> datum;
         final Supplier<Fresh<?>> resampler;   // may be null (then a stale datum is withheld, not refreshed)
         volatile String disposition = "fresh";
+        volatile boolean invalidated = false; // NE cache-invalidation (BRAIN-AUDIT #4): next read must re-sample
         Channel(Fresh<?> datum, Supplier<Fresh<?>> resampler) { this.datum = datum; this.resampler = resampler; }
     }
 
@@ -342,15 +343,41 @@ public final class Dwar {
         if (c == null) return Fresh.none(channel);
         Fresh<?> d = c.datum;
         if (d == null || !d.present()) { c.disposition = "absent"; return Fresh.none(channel); }
-        if (!d.stale(horizonMs)) { c.disposition = "fresh"; return (Fresh<T>) d; }
+        boolean ne = c.invalidated;           // an NE surge invalidated the held percept: treat it as stale
+        if (!ne && !d.stale(horizonMs)) { c.disposition = "fresh"; return (Fresh<T>) d; }
         if (c.resampler != null) {
             Fresh<?> r = safeResample(c);
-            if (r != null && r.present()) { c.datum = r; c.disposition = "resampled"; return (Fresh<T>) r; }
-            c.disposition = "stale(resample-failed)"; return (Fresh<T>) d;
+            if (r != null && r.present()) {
+                c.datum = r; c.invalidated = false;
+                c.disposition = ne ? "resampled(NE)" : "resampled"; return (Fresh<T>) r;
+            }
+            c.disposition = ne ? "stale(NE,resample-failed)" : "stale(resample-failed)"; return (Fresh<T>) d;
         }
-        c.disposition = "withheld@gate";
+        c.disposition = ne ? "withheld@gate(NE)" : "withheld@gate";
         return Fresh.none(channel);
     }
+
+    /**
+     * BRAIN-AUDIT #4 — NE's research-prescribed efferent: <b>cache invalidation</b>. Part 02 §11 L201 "NE is the
+     * brain's cache-invalidation signal. 'Unexpected uncertainty' and 'network reset' mean that when observations break
+     * expectations, the system should <b>drop held beliefs and re-sample the world</b>. This is the missing half of a
+     * Freshness Contract: aging data is one trigger for a refresh, and <i>surprise</i> should be another"; §11 L224
+     * "NE: surprise → invalidate cached percepts … This directly addresses the stale-Jagat problem"; Part 03 §11 L159
+     * "On any arousal transition … run an orienting/re-sampling step: refresh percepts before speaking". Marks every
+     * published percept so its NEXT read through the gate re-samples it (or, with no re-sampler, withholds it) even
+     * inside its horizon. Lazy — no I/O here; a channel nobody reads is never re-sampled — so the warm path pays
+     * nothing. A later {@link #publish} replaces the channel (fresh by construction). Never throws.
+     */
+    public void invalidatePercepts() {
+        int n = 0;
+        for (Channel c : channels.values()) if (c.datum != null && c.datum.present()) { c.invalidated = true; n++; }
+        invalidations++;
+        if (n > 0) System.out.println("NE re-sample: " + n + " held percept(s) invalidated — next read refreshes them");
+    }
+
+    private volatile long invalidations = 0;
+    /** how many NE cache-invalidations have fired this run (observability + tests). */
+    public long invalidationCount() { return invalidations; }
 
     /** Force a fresh re-sample of a channel now (the refresh-on-demand move, used when a question makes a field
      *  acutely relevant - e.g. a power question forces a fresh battery). Returns the fresh datum, or the

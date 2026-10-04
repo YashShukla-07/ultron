@@ -69,9 +69,9 @@ unchanged whenever Bhaav is neutral or unavailable — the "broadcast, then re-g
 |---|---|---|---|
 | **`Bhaav` core** — ne/sht/ach + set(Signal), neutral default, bounded, separate decay | Part 02 §3/§10/§11; §C.3; §E.4 | `Phase5Tests`: `neutral_is_the_resting_state`, `gain_is_exactly_one_at_neutral`, `set_drives_the_right_modulators`, `signals_are_actively_cleared` (NE decays ~half over one NE half-life; returns to ~neutral; 5-HT half-life ≫ NE), `singleton_is_neutral_at_rest` | NOTHING changes at rest — the whole suite runs at neutral (parity). A signal retunes gain, then decays away. |
 | **Sanchalan learning rate from ACh** (acceptance #3 "higher learning rate") | Part 02 §8 "ACh sets the learning rate / speed of memory update" | `sanchalan_learning_rate_from_ach`: neutral ⇒ `SUCCESS_LR` **exactly**; ACh↑ ⇒ faster; bounded `[0.05, 0.6]`. The Sanchalan **unit-test seam uses a FRESH isolated Bhaav**, so Phase-4 convergence stays byte-identical (no global leak). | Under a prediction-error spike / novelty, the forward model learns faster from the new evidence; at rest it is `SUCCESS_LR` (0.25). |
-| **Nirnay escalation threshold from Bhaav** (EVC seam, Phase-3 → live-valued) | §C.3 (NE = shallower/tighter); P13 | `nirnay_escalation_threshold_from_bhaav`: neutral ⇒ `0.15` exactly (Phase-3 seam test still holds); NE↑ raises the bar (conserve), ACh↑ lowers it (investigate). | The bar the optional re-check spend is measured against now moves with gain. The **live escalate decision stays the ambiguity signal** (upgrade-only, no dropped escalation → no quality regression). |
+| **Nirnay escalation threshold from Bhaav** (EVC seam, Phase-3 → live-valued) | Part 02 §4 L115 ACh = attention/expected-uncertainty; P13 | `nirnay_escalation_threshold_from_bhaav`: neutral ⇒ `0.15` exactly (Phase-3 seam test still holds); ACh↑ lowers it (investigate novelty); **NE no longer moves it** (BRAIN-AUDIT #4). | The bar the optional re-check spend is measured against now moves with gain. The **live escalate decision stays the ambiguity signal** (upgrade-only, no dropped escalation → no quality regression). |
 | **EVC gate on Samiksha** (acceptance #4; §B.2 scope item 3) | P13 "spend control where it pays"; Part 11 ACC | `evc_gate_skips_trivial_runs_hard` + `spend_threshold_from_ach` (pure `Dhyaan.worthSpending`/`expectedValueOfControl`); the in-path driver prints the per-turn `EVC samiksha=…` line. | A **trivial** confident+backed turn is SKIPPED (the latency win); a confident-but-UNBACKED claim, a HARD high-stakes turn, and a low-confidence turn all still RUN (no quality regression). ACh lowers the bar → sample more. |
-| **Tier modulation** (acceptance #1 NE→shallower, #2 5-HT→deeper) | §C.3; Part 02 §3 adaptive gain | `modulate_tier_ne_shallower_sht_deeper`: neutral ⇒ unchanged for every level; NE↑ trims HARD→MEDIUM (and NEVER pushes a normal MEDIUM/SIMPLE down); 5-HT↑ lifts MEDIUM→HARD (never debates a SIMPLE greeting). | Under low battery / urgency the deepest tier is trimmed (conserve); under calm high-momentum a MEDIUM turn goes one tier deeper (→ the deeper Bodh debate). Bounded to ONE step. |
+| **Tier modulation** (#2 5-HT→deeper; the NE→shallower half retired, BRAIN-AUDIT #4) | Part 02 §3 L73 (5-HT patience) | `modulate_tier_ne_shallower_sht_deeper`: neutral ⇒ unchanged for every level; 5-HT↑ lifts MEDIUM→HARD (never debates a SIMPLE greeting); **NE does not trim the tier** (a catecholamine flood going shallow is a FAILURE mode, Part 02 §7 L154). | Under a genuine reward context a MEDIUM turn goes one tier deeper (→ the deeper Bodh debate). Bounded to ONE step. NE's efferent is the percept re-sample (Dwar), not the tier. |
 | **Tone from NE only** (the 5-HT "warmer tone" was REMOVED in the fix pass, BRAIN-AUDIT #1) | P12 (Vaani renders, does not arbitrate truth); Part 02 §11 L213 mistake #2 "Serotonin = happiness" rules out a 5-HT warmth efferent | `tone_directive_calm_warm_aroused_crisp`: neutral ⇒ `""`; calm ⇒ `""` (5-HT adds no tone); aroused ⇒ "crisp"; disabled ⇒ `""`. | `Personality.voice` appends a delivery directive only under NE arousal; it colours voice, never facts. |
 | **Sources → `set(Signal)`** | §C.3 afferents; Part 02 §3 "surprise broadcast" | `battery_pressure_only_when_low` (NE source); `Sanchalan.correct` feeds `Signal.error` on a surprise; `AskTool` per-turn `Signal.turn` (urgency/momentum/novelty) + battery + `resource` under `FastRouter.underPressure()`. | A low battery / urgent mood / resource pressure raises NE; calm momentum raises 5-HT; a surprising prediction error (Phase-4 link) raises ACh+NE and lowers 5-HT. |
 | **LAP surfacing** | §D Phase 5 in-app verification | `Lap.bhaav` thread-local → `bhaav=ne=.. sht=.. ach=..` on the LAP line; `BHAAV tier …` + `EVC samiksha=…` printed per turn. | Every turn's gain state and the EVC disposition are observable. |
@@ -81,14 +81,15 @@ unchanged whenever Bhaav is neutral or unavailable — the "broadcast, then re-g
 ## Acceptance (§D Phase 5) — all met (in-path driver output)
 
 ```
-1) low battery (NE↑):   bhaav ne=0.75 sht=0.50 ach=0.50 → BHAAV tier HARD→MEDIUM ; Nirnay escalationThreshold 0.15→0.19
+1) surprise/low battery (NE↑): bhaav ne=0.84 → Dwar re-samples held percepts (cache invalidation) ; tier UNCHANGED, escalationThreshold UNCHANGED (fix pass, BRAIN-AUDIT #4)
 2) calm (5-HT↑):        bhaav ne=0.50 sht=0.82 ach=0.50 → BHAAV tier MEDIUM→HARD ; tone="" (fix pass: 5-HT sets no tone)
 3) novel/uncertain (ACh↑): bhaav ach=0.81 → Dhyaan spendThreshold 0.05→0.03 (sample more) ; Sanchalan LR 0.25→0.35
 4) EVC gate:            skipped(EVC) trivial(evc=0.02) ; ran unbacked(0.08) / HARD(0.06) / hedged(0.16)
                         Phase-2 ran 4/4 → Phase-5 ran 3/4 (skipped 1 trivial) — lower avg latency, hard/unbacked/doubtful preserved
 ```
 
-1. ✅ **Low battery / error spike (NE↑) → tighter + shallower**, visible in LAP (`BHAAV tier HARD→MEDIUM`,
+1. ✅ **Surprise / low battery (NE↑) → held percepts re-sampled** (cache invalidation at the gate — Part 02 §11 L201),
+   visible in LAP. ⚠ The original "tighter + shallower (`BHAAV tier HARD→MEDIUM`,
    escalation bar 0.15→0.19).
 2. ✅ **A genuine reward context (5-HT↑) → deeper deliberation** (`MEDIUM→HARD` → the deeper Bodh debate). The
    original "+ warmer tone" half was removed in the fix pass (BRAIN-AUDIT #1; Part 02 §11 mistake #2), and 5-HT now
@@ -125,11 +126,12 @@ unchanged whenever Bhaav is neutral or unavailable — the "broadcast, then re-g
 
 ## Note on research/roadmap alignment (one nuance, resolved)
 
-One **internal** disagreement was found and resolved (no dossier-vs-dossier contradiction, so no STOP-and-flag
-was triggered): the **Phase-3 log's forward-looking aside** said that under NE/ACh ↑ Vyom should "escalate more
-freely." The **authoritative mapping** is Roadmap §C.3 + Part 02: **NE = faster / shallower / tighter focus**
-(arousal conserves and narrows). Phase 5 follows the dossier: **NE raises** the escalation bar (conserve under
-urgency) and **ACh lowers** it (investigate novelty). The Phase-3 code comment's parenthetical guess is
+⚠ **BRAIN-AUDIT #4 correction.** This paragraph originally resolved a Phase-3 aside by appeal to "the authoritative
+mapping … **NE = faster / shallower / tighter focus**". That phrase is **not in Part 02** — it came from Roadmap
+§C.3, not a dossier. Part 02 §3 L85 says high-tonic NE is "distractible, scanning … exploration"; §11 L201 says NE
+is "the brain's cache-invalidation signal … drop held beliefs and re-sample the world". So NE no longer raises the
+escalation bar or trims the tier; its one efferent is the percept re-sample (`Dwar.invalidatePercepts`). ACh lowers
+the escalation bar (expected uncertainty, §4 L115). The original (now-retired) text read: the Phase-3 comment's guess is
 superseded; this is flagged inline in `Nirnay.escalationThreshold()`.
 
 A second shape nuance: §C.3 lists `Bodh` (deliberation length from 5-HT) as a consumer. Rather than reshape the

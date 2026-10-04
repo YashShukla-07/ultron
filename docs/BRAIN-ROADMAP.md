@@ -289,8 +289,10 @@ Ordered as they are built in Section D.
 ### C.3 — `Bhaav` (भाव, "state/disposition") — the neuromodulation layer
 
 - **Brain basis.** Nothing is passed at fixed gain. Beyond dopamine, three nuclei globally retune the
-  whole brain (Part 2): **NE** (locus coeruleus) = arousal/urgency → faster, shallower, tighter
-  focus; **5-HT** = patience/mood → deeper deliberation, warmer tone; **ACh** = attention/
+  whole brain (Part 2): **NE** (locus coeruleus) = arousal / **unexpected uncertainty** → **drop held beliefs
+  and re-sample the world** (Part 02 §11 L201; BRAIN-AUDIT #4 — the earlier "faster, shallower, tighter focus"
+  here was not in Part 02 and is retired); **5-HT** = patience → deeper deliberation (not "warmer tone" —
+  Part 02 §11 mistake #2, BRAIN-AUDIT #1); **ACh** = attention/
   learning-rate → sample more and learn faster under novelty/uncertainty. Gain control and gating are
   everywhere (P4, P5, P11; Parts 2, 3).
 - **The gap it fills.** Only `Prerna` (DA) exists. Every other faculty hard-codes its own thresholds
@@ -457,7 +459,7 @@ A phase does not proceed until its acceptance criteria pass **and** the full sui
 - **Deliverables.** `Bhaav.ne/sht/ach` updated from state; faculties read gain from `Bhaav` instead of
   magic numbers; `Samiksha`/`Nirnay`/`Kalpana` gate on EVC (`Ahamkara` confidence × `Dhyaan` stakes).
 - **Acceptance criteria.**
-  1. Low battery / error spike (NE↑) → tighter timeouts and shallower tier, visible in LAP.
+  1. NE↑ (surprise / low battery / urgency) → held percepts re-sampled at the gate (cache invalidation), visible in LAP. (The original "tighter timeouts / shallower tier" is retired — BRAIN-AUDIT #4.)
   2. Calm, high-momentum context (5-HT↑) → deeper deliberation + warmer tone.
   3. Novel/uncertain input (ACh↑) → more sampling + higher learning rate.
   4. `Samiksha` runs on low-confidence/high-stakes turns and is **skipped** on trivial ones (EVC),

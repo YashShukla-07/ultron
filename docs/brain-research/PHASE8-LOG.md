@@ -4,7 +4,7 @@
 in-app verification), §E.1 (invariants — the suite stays green, the answer path keeps working, offline
 degradation preserved, the latency envelope holds, boundaries + privacy unchanged), §E.4 (the cross-cutting
 risks this phase is judged against — **over-gating / false silence**, **neuromodulation coupling**).
-**Dossiers:** `02-neurotransmitters-neuromodulators.md` (§3 NE = "faster, shallower, tighter focus" / ACh =
+**Dossiers:** `02-neurotransmitters-neuromodulators.md` (§3 NE — ⚠ cited as "faster, shallower, tighter focus", a phrase NOT in the dossier; retired by BRAIN-AUDIT #4, dial 2 below / ACh =
 "cue detection, sample more, learn faster" / §8 "ACh sets the learning rate / speed of memory update" / §10.7
 "broadcast, then re-gate at the target"), `15-parietal-attention.md` (the one priority map — "relevance gates
 salience; a salient-but-irrelevant item is actively suppressed"), `19-brain-networks-switching.md` (§11 the
@@ -80,21 +80,24 @@ quality drop" acceptance forbids. **Holding 0.05 with the evidence for why is th
 win is taken on NE urgency instead (dial 2). *Guard* (`Phase8Tests.fast_spend_bar_held_and_ne_urgency`): the
 HARD turn and the confident-but-UNBACKED claim both still RUN at the resting bar; the trivial quip is skipped.
 
-**2. NE urgency → the spend bar — `Dhyaan.spendThreshold()` now NE-aware — span `0 → 0.4`** (`VYOM_SPEND_NE_SPAN`).
-Mirroring ACh (which *lowers* the bar under novelty → check more), **NE arousal now RAISES it** (Part 02 §3 "NE
-= faster, shallower, tighter") so under genuine urgency / low battery / resource pressure Vyom skips the
-quality-luxury cross-check and answers fast. Neutral-parity by construction (`Bhaav.gain` is 1.0 at rest):
+**2. NE urgency → the spend bar — ⚠ WITHDRAWN by BRAIN-AUDIT #4 (`VYOM_SPEND_NE_SPAN` shipped `0.0`; was `0.4`).**
+As first shipped, this dial made **NE arousal RAISE the spend bar** so Vyom skipped the cross-check under
+urgency, citing *Part 02 §3 "NE = faster, shallower, tighter"* — **a phrase that is not in Part 02**. What the
+dossier says points the other way: NE means "the world changed, so throw out the model" (§10 L184) and "drop held
+beliefs and **re-sample the world**" (§11 L201). Having NE *skip verification* is exactly backwards, and the one
+NE bus also carries the battery-critical alarm (Part 03 §11 L165), where spending fewer checks has no evidential
+basis. So the span now ships at **0** (NE does not move the EVC bar), and NE's real efferent — re-sampling held
+percepts — is implemented at the gate (`Dwar.invalidatePercepts`; see the fix-pass correction in PHASE5-LOG).
+Reversible for a Mac A/B: `VYOM_SPEND_NE_SPAN=0.4` restores the withdrawn behaviour.
 
 ```
 spendThreshold neutral NE+ACh:                 0.0500   (== base 0.05, parity)
-spendThreshold aroused (low battery, NE=0.84): 0.0636   (+27% → borderline checks skipped under urgency)
-→ under arousal 1 careful turn flips run→skip (conserve/shallow); at neutral ALL still run.
+spendThreshold aroused (low battery, NE=0.84): 0.0500   (shipped span 0 → arousal no longer skips verification)
 ```
 
-*Guard*: neutral ⇒ bar `== SPEND_THRESHOLD` exactly; NE arousal raises it; bounded in `[0.02, 0.25]`; and the
-**over-fast guard** proves ordinary (neutral) turns never lose their check — the skip happens *only* under real
-arousal, and is fully reversible (`VYOM_SPEND_NE_SPAN=0` restores pre-Phase-8 behaviour).
-*(The existing NE lever `AskTool.modulateTier` — HARD→MEDIUM under arousal — is unchanged and complements this.)*
+*Guard* (`Phase8Tests.fast_spend_bar_held_and_ne_urgency`): neutral ⇒ bar `== SPEND_THRESHOLD`; **NE arousal now
+leaves the bar unchanged**; the over-fast guard still proves every careful turn runs its check.
+*(The companion NE lever `AskTool.modulateTier` HARD→MEDIUM was withdrawn by the same finding.)*
 
 ### UNDERSTANDING — the gate admits the *right* context (fix over- AND under-gating)
 
@@ -221,7 +224,7 @@ could not exercise. The `tail -f` targets `~/vyom-workspace/app.log` (or whereve
       average `done` should be flat-or-down and the warm-`hii` fast path unchanged, with **no labelled answer
       regressing**. Confirm every trivial turn shows `EVC samiksha=skipped(EVC)` and every careful/HARD/UNBACKED
       turn shows `EVC samiksha=ran`.
-- [ ] **FAST — NE urgency.** Unplug / drop to a low battery (or `export VYOM_SPEND_NE_SPAN` higher to force it)
+- [ ] **FAST — NE urgency (WITHDRAWN, BRAIN-AUDIT #4; the shipped span is 0, so this is only a restore-and-compare A/B).** Unplug / drop to a low battery (or `export VYOM_SPEND_NE_SPAN` higher to force it)
       and ask a borderline-confident factual question; confirm the LAP `bhaav=` shows raised `ne=` and the EVC
       line flips to `skipped(EVC)` where at neutral it ran — and that plugging back in restores the check.
       Sanity: `export VYOM_SPEND_NE_SPAN=0` restores pre-Phase-8 behaviour.

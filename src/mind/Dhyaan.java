@@ -121,27 +121,31 @@ public class Dhyaan {
      *  {@code 0.05}: the deterministic EVC sweep (Phase8Telemetry) shows 0.05 already SKIPS every trivial turn
      *  (EVC ≈ 0.02) while RUNNING every careful one — the hard high-stakes turn lands at EVC ≈ 0.06, so raising
      *  the bar to 0.07 would wrongly skip it (a quality regression the "no quality drop" acceptance forbids).
-     *  The FAST win is taken via NE urgency in {@link #spendThresholdFor} instead, which only skips MORE when
-     *  arousal is genuinely high. Env-configurable so a user can still move it; the OLD/shipped value is 0.05. */
+     *  (The Phase-8 "FAST win via NE urgency" was withdrawn by BRAIN-AUDIT #4 — see {@link #SPEND_NE_SPAN}.)
+     *  Env-configurable so a user can still move it; the OLD/shipped value is 0.05. */
     public static final double SPEND_THRESHOLD = Env.d("VYOM_SPEND_THRESHOLD", 0.05);
 
-    /** <b>Phase 8 — NE→EVC coupling span</b> (env {@code VYOM_SPEND_NE_SPAN}; 0 = off = pre-Phase-8 parity). NE
-     *  (arousal/urgency) RAISES the spend bar so Vyom verifies LESS and goes shallower under genuine pressure
-     *  (Part 02 §3 "NE = faster, shallower, tighter focus"; §C.3) — the mirror of ACh LOWERING it under novelty.
-     *  A bounded {@link Bhaav#gain} span, neutral-parity by construction; shipped default 0.4. */
-    static final double SPEND_NE_SPAN = Env.d("VYOM_SPEND_NE_SPAN", 0.4);
+    /** <b>NE→EVC coupling span — now OFF (shipped 0.0; BRAIN-AUDIT #4)</b> (env {@code VYOM_SPEND_NE_SPAN}; 0.4 =
+     *  the withdrawn Phase-8 value). Phase 8 made NE RAISE the bar so Vyom verified LESS under arousal, citing
+     *  "Part 02 §3 NE = faster, shallower, tighter focus" — a phrase the dossier does not contain. What Part 02 does
+     *  say points the other way: NE means "the world changed, so throw out the model" (§10 L184) and "when
+     *  observations break expectations, the system should drop held beliefs and re-sample the world" (§11 L201).
+     *  It is NOT inverted here either, because the one NE bus also carries the battery-critical alarm (Part 03 §11
+     *  L165), where more cross-checks would spend energy for no evidential reason; NE's supported efferent — the
+     *  re-sample of held percepts — is implemented at the gate ({@link Dwar#invalidatePercepts}). A positive value
+     *  restores the Phase-8 behaviour for an A/B on the Mac. */
+    static final double SPEND_NE_SPAN = Env.d("VYOM_SPEND_NE_SPAN", 0.0);
 
     /**
      * The Bhaav-tuned EVC spend threshold (BRAIN-ROADMAP §D Phase 5/8; Part 02 §3). Under ACh (novelty /
      * uncertainty / a prediction-error spike) the bar FALLS, so Vyom verifies more readily ("sample more");
-     * under NE (arousal / urgency / low battery / resource pressure — Phase 8) the bar RISES, so Vyom skips the
-     * expensive check and answers fast when the moment demands speed. <b>Neutral-gain parity (§E.4):</b> at the
+     * NE no longer moves it by default (BRAIN-AUDIT #4, {@link #SPEND_NE_SPAN}). <b>Neutral-gain parity (§E.4):</b> at the
      * resting ACh AND NE levels both gains are exactly 1.0, so this returns {@link #SPEND_THRESHOLD} unchanged.
      * Bounded to a sane band. Reads the global bus; {@link #spendThresholdFor} takes an explicit bus for tests. */
     public static double spendThreshold() { return spendThresholdFor(Bhaav.I); }
 
     /** the EVC spend bar for an explicit {@link Bhaav} (test seam; the live path uses {@link #spendThreshold}).
-     *  ach↑ → lower bar → check more; ne↑ → higher bar → skip more (Phase 8). Neutral ⇒ {@link #SPEND_THRESHOLD}. */
+     *  ach↑ → lower bar → check more; NE: no effect at the shipped span 0 (BRAIN-AUDIT #4). Neutral ⇒ {@link #SPEND_THRESHOLD}. */
     public static double spendThresholdFor(Bhaav b) {
         double ach = b == null ? Bhaav.NEUTRAL : b.ach();
         double ne  = b == null ? Bhaav.NEUTRAL : b.ne();

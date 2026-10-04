@@ -31,11 +31,13 @@ public class Phase8Tests {
         Bhaav neutral = new Bhaav(new Clk());
         check("phase8: neutral NE+ACh ⇒ spend bar == SPEND_THRESHOLD exactly (parity)",
               Dhyaan.spendThresholdFor(neutral) == Dhyaan.SPEND_THRESHOLD);
-        // NE urgency (low battery) RAISES the bar → skip more / go shallow (Part 02 §3).
+        // BRAIN-AUDIT #4: the Phase-8 "NE urgency raises the bar → skip verification" is WITHDRAWN (SPEND_NE_SPAN 0.4 →
+        // 0): it cited "Part 02 §3 NE = faster, shallower, tighter", which the dossier does not say (§11 L201 NE = "drop
+        // held beliefs and re-sample the world" points the other way). Arousal no longer skips any check.
         Bhaav aroused = new Bhaav(new Clk());
         aroused.set(Bhaav.Signal.battery(1.0));
-        check("phase8: NE arousal RAISES the spend bar (skip more under urgency)",
-              Dhyaan.spendThresholdFor(aroused) > Dhyaan.SPEND_THRESHOLD);
+        check("phase8: NE arousal no longer moves the spend bar (verification never skipped for arousal; BRAIN-AUDIT #4)",
+              aroused.aroused() && Dhyaan.spendThresholdFor(aroused) == Dhyaan.SPEND_THRESHOLD);
         // bounded both ways (no single signal can slam it out of a sane band).
         Bhaav ach = new Bhaav(new Clk());
         ach.set(Bhaav.Signal.turn(0.0, -1, 1.0));   // ACh ↑ lowers the bar
