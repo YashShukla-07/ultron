@@ -18,8 +18,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  *             steps down with the answer pipeline.
  *
  * Live experience/memory learning (Playbook, Lessons, Habits, plain memory) is unaffected - only the heavy
- * background daemons are gated. Set VYOM_BG_ALWAYS=1 to force them on regardless (a bigger box that wants
- * constant background thinking).
+ * background daemons are gated. That includes the PAIRED weakening of that learning: Manthan's model-free
+ * REPLAY / DOWNSCALE / MAINTAIN stages consult only {@link #allowedLocal()} (BUSY), never EFFORT/BRAIN, so the
+ * learning loops are never left reinforce-only under QUICK or LOCAL. Set VYOM_BG_ALWAYS=1 to force the heavy
+ * passes on regardless (a bigger box that wants constant background thinking).
  */
 public final class BackgroundGate {
     private BackgroundGate() {}
@@ -33,13 +35,31 @@ public final class BackgroundGate {
     /** true while at least one user turn is being produced. */
     public static boolean busy()   { return inFlight.get() > 0; }
 
-    /** May the background mind do a pass right now? Checks BUSY + EFFORT + BRAIN (see class doc). */
-    public static boolean allowed(AiRouter router) {
-        if ("1".equals(Env.get("VYOM_BG_ALWAYS"))) return true;   // explicit opt-out of the gate
-        if (busy()) return false;                                  // an answer is being produced - don't compete
-        if (Vivek.effort() == Vivek.Effort.QUICK) return false;    // user wants lean/fast
-        if (router != null && router.brain() == AiRouter.Brain.LOCAL) return false;   // on-device: spare the RAM
-        return true;
+    /** May the background mind do a (model-calling) pass right now? Checks BUSY + EFFORT + BRAIN (see class doc). */
+    public static boolean allowed(AiRouter router) { return blockReason(router) == null; }
+
+    /**
+     * Why the HEAVY (model-calling) background mind may NOT run now - {@code "busy"} | {@code "quick"} |
+     * {@code "local"} - or null when it may. Same decision as {@link #allowed(AiRouter)}, but it names the
+     * lever so a stage trace can say which one held it back.
+     */
+    public static String blockReason(AiRouter router) {
+        if ("1".equals(Env.get("VYOM_BG_ALWAYS"))) return null;   // explicit opt-out of the gate
+        if (busy()) return "busy";                                 // an answer is being produced - don't compete
+        if (Vivek.effort() == Vivek.Effort.QUICK) return "quick";  // user wants lean/fast
+        if (router != null && router.brain() == AiRouter.Brain.LOCAL) return "local";   // on-device: spare the RAM
+        return null;
+    }
+
+    /**
+     * May CHEAP, MODEL-FREE background bookkeeping run now - Manthan's REPLAY / DOWNSCALE / MAINTAIN (a few local
+     * file writes, no model, no RAM/GPU spike)? Only BUSY applies: EFFORT and BRAIN are RAM levers for MODEL work
+     * (class doc), and the paired downscale is part of "live experience learning", which they must not switch off
+     * (docs/brain-research/21-sleep-memory.md L115/L129 - never let the offline mode stop running).
+     */
+    public static boolean allowedLocal() {
+        if ("1".equals(Env.get("VYOM_BG_ALWAYS"))) return true;
+        return !busy();
     }
 
     /** Router-less variant for daemons that don't hold the router (checks BUSY + EFFORT only). */

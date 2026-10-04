@@ -14,6 +14,29 @@ prune → maintain → prospect").
 **Depends on:** Phase 4 (`Sanchalan` RPE — PHASE4-LOG) and Phase 5 (`Bhaav` ACh learning-rate — PHASE5-LOG).
 **Branch:** `feat/f1-powertrain`. **Did NOT touch `VyomUI.java`** (another session owns a change there).
 
+> **Fix-pass correction — BRAIN-AUDIT #2 (RESOLVED) + the ACh-direction research row.** As first shipped, the whole
+> five-stage cycle was gated by `dueForPass`, which returned false whenever the router was offline / had no cloud, under
+> a LOCAL pin or QUICK effort (`BackgroundGate`), or when there was nothing for the cloud stage to churn. So the paired
+> DOWNSCALE/MAINTAIN — the very thing this phase adds — **never ran** in those configurations while
+> `Playbook.reinforce` / `PlanCache.reinforce` kept running: reinforce-only, the failure this phase claims to close.
+> The tests called `runCycle()` directly, so the gate was never exercised. Fix: the cycle is scheduled by idle + sleep
+> pressure ONLY (`Manthan.tick` → `dueForCycle`, BUSY via `BackgroundGate.allowedLocal`) — Part 21 §11 L108
+> "scheduled by idle + 'sleep pressure'", L119 "**always** pairs selective strengthening with pruning", L129 "Never
+> scheduling offline mode at all → the sleep-deprivation failure"; the MODEL-calling stages (ABSTRACT, PROSPECT) keep
+> today's gate via `modelBlock()` and are traced `skipped (offline|no-cloud|local|quick|…)`. The Knowledge soft-cap
+> trim now runs only after ABSTRACT merged the gist (Part 21 §11 L110). The cycle engages the arbiter's default mode
+> (`Dwar.I.arbitrate(false,false)`; Part 18 §11 L99) and yields to a mid-cycle arbiter switch (Part 18 L109) as well as
+> to `touch()`, and ABSTRACT yields between its blocking model calls.
+> **ACh direction was inverted:** "higher ACh = more plasticity = deeper downscale" contradicts Part 02 §8 L163 "ACh
+> sets the memory mode. High ACh means encode new input; low ACh means consolidate", §11 L208 "Don't run both at full
+> strength at once", and Part 21 L30/L72 (consolidation is a low-ACh state). `Vismriti.factorFor/pullFor` now LIGHTEN
+> the pass while ACh is raised by recent encoding and give the full pass at resting/low ACh (neutral parity kept);
+> `Phase6Tests` pins the corrected direction. Proven by `Audit02ManthanTests` (the real idle scheduler, 40 turn+idle
+> sessions offline / no-cloud / LOCAL / QUICK / fresh-user: 40/40 cycles, PlanCache score 5 not 40, Playbook 6 rows not
+> 41, cloud stage 0 calls; a real Sanchalan surprise → ACh → a lighter downscale; QUICK idle → INTERNAL; mid-cycle
+> yield; trim-after-abstract). The rows below that say "higher ACh ⇒ deeper" and "yields when the arbiter reports user
+> activity" are amended accordingly.
+
 > The thesis of this phase: stop learning from running away. Every reinforce-only loop gets its paired
 > SHY weakening (proportional, keep the strong), and `Manthan` becomes a real five-stage, interruptible sleep
 > cycle instead of a single flat pass. The overriding risk the dossiers name — pruning that deletes value — is
@@ -69,7 +92,7 @@ Dhyaan tag. **`src/core/VyomCore.java`** — `setConsolidationOrgans(...)` wirin
 |---|---|---|
 | **No reinforce-only loop** — each has a visible pruning counterpart | P6 / Part 22 §11 "always pair plastic with homeostatic"; Part 21 §11 SHY | `plancache_downscale_*` (3), `playbook_downscale_fades_unused_prunes_dead_spares_strong`, `knowledge_downscale_plateaus_a_field_at_the_soft_cap` — each paired prune proven in isolation. |
 | **Homeostatic, proportional, spares the strong** — never a hard delete of value | Part 22 "multiplicative rescale preserves content"; Part 21 "spare the large synapses" | `vismriti_scale_is_proportional_and_preserves_ranking`, `vismriti_spares_the_strong_and_fades_the_weak`, `plancache_downscale_bounds_score_but_keeps_the_strong`, `plancache_recently_used_plan_is_protected_from_fading`, `…the proven-strong skill is spared`, `…the freshest fact is spared`. |
-| **RPE-shaped at the ACh rate** (Phase 4/5 link) | Part 02 §8 "ACh sets the learning rate"; Phase 4 RPE | Playbook skill confidence is already error-driven (Phase 4, unchanged); the DOWNSCALE magnitude is ACh-gated — `vismriti_factor_and_pull_are_ach_gated_with_neutral_parity` pins NEUTRAL ACh ⇒ the base factor/pull EXACTLY (parity), higher ACh ⇒ a deeper, bounded renormalisation. |
+| **RPE-shaped, ACh-gated** (Phase 4/5 link) | Part 02 §8 L163 "ACh sets the memory mode … low ACh means consolidate"; Phase 4 RPE | Playbook skill confidence is already error-driven (Phase 4, unchanged); the DOWNSCALE magnitude is ACh-gated — `vismriti_factor_and_pull_are_ach_gated_with_neutral_parity` pins NEUTRAL ACh ⇒ the base factor/pull EXACTLY (parity); fix pass: raised ACh (encoding) ⇒ a LIGHTER pass, low ACh (consolidation) ⇒ the full/deeper pass (Part 02 §8 L163; Part 21 L30/L72). |
 | **Episodic → semantic by replay; de-dup onto invariant concepts** | Part 8/21 replay handoff; Part 16 hub-and-spoke identity | REPLAY (`replayTagged`, salient-first) feeds ABSTRACT; `Manthan.semanticDedup` folds near-paraphrases via `Vichar` (degrades to exact-dedup offline). |
 | **specific → general graceful degradation** under low support | Part 16 §110/§117 "low support → a more general concept, not a confident specific" | `knowledge_thin_support_degrades_specific_to_general` (pure decision + measured directive, rich/thin/none). |
 | **Five-stage interruptible cycle** | §C.4; Part 21 "protected, interruptible offline mode"; Part 18 prospection | `manthan_runs_the_five_stages_in_order` (order pinned), `manthan_cycle_yields_the_instant_the_user_returns` (touch mid-cycle → ABORT, no completion). |

@@ -15,9 +15,12 @@ import java.util.function.Consumer;
  * and Netra (vision). See docs/JARVIS-ROADMAP.md.
  *
  * Follows Prahari's daemon contract for SCHEDULING: a low-priority daemon thread on a slow interval, safe
- * defaults, never blocks a turn, and a complete no-op when offline. It only ever runs a consolidation pass
- * when: online with a cloud, the user has been idle a while, enough time has passed since the last pass, and
- * there are enough facts to be worth churning. The rewrite itself is the model's call (full autonomy) - the
+ * defaults, never blocks a turn. The sleep CYCLE is scheduled by idle + sleep pressure only (the user has been
+ * idle a while and enough time has passed since the last cycle - Part 21 §11), so its MODEL-FREE stages
+ * (REPLAY, DOWNSCALE, MAINTAIN) run offline, without a cloud, under a LOCAL pin and under QUICK effort too. The
+ * stages that CALL A MODEL (ABSTRACT, PROSPECT) keep today's gate: online with a cloud, not LOCAL/QUICK/busy, quota
+ * not scarce, and (ABSTRACT) enough to be worth churning - otherwise they are traced as skipped, a no-op. The
+ * rewrite itself is the model's call (full autonomy) - the
  * only guardrails are a memory.bak written before each write (in {@link Memory#replaceAll}) and skipping the
  * write entirely if the model returns nothing usable (never overwrite good memory with garbage).
  */
@@ -29,8 +32,8 @@ public class Manthan {
     //      compounds over use; the Phase-6 store plateau still holds — DOWNSCALE is unchanged). Reversible (the
     //      OLD value is each default); the live consolidation is a deferred Mac check (no cloud/network here). ----
     private static final long CHECK_INTERVAL_MS = Env.l("VYOM_MANTHAN_CHECK_MS", 30_000);   // how often the daemon wakes to consider a pass
-    private static final long IDLE_MS           = Env.l("VYOM_MANTHAN_IDLE_MS", 30_000);    // Phase 8: was 45_000 (consolidate sooner)
-    private static final long MIN_GAP_MS        = Env.l("VYOM_MANTHAN_MIN_GAP_MS", 90_000L);// Phase 8: was 120_000 (churn more often)
+    static final long IDLE_MS                   = Env.l("VYOM_MANTHAN_IDLE_MS", 30_000);    // Phase 8: was 45_000 (consolidate sooner)
+    static final long MIN_GAP_MS                = Env.l("VYOM_MANTHAN_MIN_GAP_MS", 90_000L);// Phase 8: was 120_000 (churn more often)
     private static final int  MIN_FACTS         = Env.i("VYOM_MANTHAN_MIN_FACTS", 5);       // nothing to churn below this
 
     private final Memory memory;
@@ -63,6 +66,13 @@ public class Manthan {
     private volatile long activitySeq;                   // monotonic tick bumped on every touch() (abort seam)
     private volatile long cycleStartActivity;            // the activitySeq a cycle began with
     Runnable betweenStagesForTest;                       // test seam: invoked after REPLAY to simulate a mid-cycle touch()
+    private volatile boolean inCycle;                    // true only while runCycle() runs (scopes the intra-stage yield)
+    private volatile long cycleStartSwitches;            // Dwar.I.switchCount() when the cycle began (arbiter-yield seam)
+
+    // the scheduler's clock and the ACh source — wall clock + the global Bhaav bus live; injectable (package-private
+    // seams below) so the IDLE SCHEDULER path (tick → dueForCycle → runCycle) is driven deterministically, no sleeps.
+    private volatile java.util.function.LongSupplier clock = System::currentTimeMillis;
+    private volatile Bhaav bhaav = Bhaav.I;
 
     private volatile long lastActivity = System.currentTimeMillis();
     private volatile long lastPass     = System.currentTimeMillis();   // don't churn the instant the app opens
@@ -111,7 +121,20 @@ public class Manthan {
 
     /** the front end calls this on every user turn so Manthan knows the user is active (defers a pass). The
      *  activity tick also makes an in-flight sleep cycle yield instantly (§C.4 "yield on Mastak.touch()"). */
-    public void touch() { lastActivity = System.currentTimeMillis(); activitySeq++; }
+    public void touch() { lastActivity = now(); activitySeq++; }
+
+    private long now() { return clock.getAsLong(); }
+
+    /** test seam: drive the scheduler from a controllable clock (the idle/gap windows restart at the clock's now). */
+    void setClock(java.util.function.LongSupplier c) {
+        if (c == null) return;
+        clock = c;
+        long t = c.getAsLong();
+        lastActivity = t; lastPass = t;
+    }
+
+    /** test seam: the ACh source the DOWNSCALE stage reads (live: {@link Bhaav#I}, the bus Sanchalan writes). */
+    void setBhaav(Bhaav b) { bhaav = b; }
 
     /** start the background daemon (idempotent). Called when the app opens (from VyomCore). */
     public synchronized void start() {
@@ -137,7 +160,7 @@ public class Manthan {
         while (!stopped) {
             try {
                 Thread.sleep(CHECK_INTERVAL_MS);
-                if (dueForPass()) runCycle();
+                tick();
             } catch (InterruptedException e) {
                 return;
             } catch (Exception ignored) {
@@ -149,36 +172,93 @@ public class Manthan {
     // =====================================================================================================
     // The staged sleep cycle (BRAIN-ROADMAP §C.4; Part 21 "protected offline mode: replay → abstract → downscale
     // → maintain → prospect"; Part 18 the resting brain is the productive default mode). ORDERED and INTERRUPTIBLE:
-    // every stage yields the instant the arbiter reports user activity (Mastak.touch → lastActivity jumps) or a
-    // barge-in cancels. Offline/erroring → a no-op, so Vyom behaves exactly as today. ZERO hot-path cost: this only
-    // ever runs on the idle daemon, never on a turn.
+    // every stage yields the instant the user returns (Mastak.touch → activitySeq bumps), the arbiter (Dwar.I) switches
+    // away from the default mode, or a barge-in cancels — and ABSTRACT also yields between its model calls. Offline /
+    // no cloud / LOCAL / QUICK → the model stages are skipped (a no-op, as today) while the model-free REPLAY /
+    // DOWNSCALE / MAINTAIN still run, so no learning loop is left reinforce-only. ZERO hot-path cost: this only ever
+    // runs on the idle daemon, never on a turn.
     // =====================================================================================================
 
-    /** Run one protected offline consolidation cycle through its five stages, aborting the moment the user returns. */
+    /**
+     * ONE daemon wake-up — exactly what the live loop runs every {@link #CHECK_INTERVAL_MS}, exposed (package-private)
+     * so the idle scheduler path is testable without threads or sleeps. The cycle is scheduled by idle + sleep
+     * pressure ONLY (Part 21 §11 L108), never by network/cloud/effort/brain: those gate the model-calling stages
+     * inside it ({@link #modelBlock}). Returns true when a cycle ran.
+     */
+    boolean tick() {
+        if (!dueForCycle()) return false;
+        if (!engageDefaultMode()) return false;          // the arbiter holds TASK/REORIENT (dwell) → try next tick
+        runCycle();
+        return true;
+    }
+
+    /**
+     * Phase 7 — the cycle IS the default mode's work (Part 18 §11 L99 "When no user task is active, Vyom enters a
+     * default mode: Manthan consolidates…"), and one component owns which mode drives (Part 19 §11 L102). So the
+     * arbiter is asked to engage INTERNAL (idle + quiet). It refuses only inside its hysteresis dwell or for a live
+     * REORIENT, and then the cycle simply waits for the next tick. A broken arbiter never blocks hygiene.
+     */
+    private boolean engageDefaultMode() {
+        try { return Dwar.I.arbitrate(false, false) == Dhyaan.Mode.INTERNAL; }
+        catch (Throwable t) { return true; }
+    }
+
+    /**
+     * Run one protected offline consolidation cycle through its five stages, aborting the moment the user returns.
+     * The MODEL-FREE stages (REPLAY, DOWNSCALE, MAINTAIN) always run; the stages that can call a model (ABSTRACT,
+     * PROSPECT) run only when {@link #modelBlock} allows, otherwise they are traced as skipped — so the paired
+     * weakening is never held hostage by the cloud stage (Part 21 §11 L111/L119; Part 22 §11 L109).
+     */
     void runCycle() {
-        lastPass = System.currentTimeMillis();        // set first, so a failure never causes a tight retry loop
+        lastPass = now();                             // set first, so a failure never causes a tight retry loop
         cycleStartActivity = activitySeq;             // the abort seam: any touch() bumps activitySeq off this
+        cycleStartSwitches = arbiterSwitches();       // the arbiter-yield seam: a switch to TASK/REORIENT after this
         lastTrace.clear();
+        inCycle = true;
         trace("cycle start");
         try {
             List<String> replayed = stageReplay();
             if (betweenStagesForTest != null) betweenStagesForTest.run();   // test seam only; null in production
             if (aborted()) { trace("ABORT after replay (user active)"); return; }
-            stageAbstract(replayed);                         if (aborted()) { trace("ABORT after abstract (user active)"); return; }
-            stageDownscale();                                if (aborted()) { trace("ABORT after downscale (user active)"); return; }
+            String block = modelBlock();                      // null ⇒ model stages allowed (probes online() once, cached)
+            String abstractBlock = block != null ? block : (worthAbstracting() ? null : "nothing-to-churn");
+            if (abstractBlock == null) stageAbstract(replayed);
+            else trace("abstract: skipped (" + abstractBlock + ")");
+            if (aborted()) { trace("ABORT after abstract (user active)"); return; }
+            stageDownscale(abstractBlock == null);           if (aborted()) { trace("ABORT after downscale (user active)"); return; }
             stageMaintain();                                 if (aborted()) { trace("ABORT after maintain (user active)"); return; }
-            stageProspect(replayed);
+            if (block == null) stageProspect(replayed);
+            else trace("prospect: skipped (" + block + ")");
             trace("cycle done");
         } catch (Exception e) {
             Fault.note("manthan:cycle", e);               // a bad cycle is logged, never fatal
+        } finally {
+            inCycle = false;
         }
     }
 
     /** the cycle yields the instant the user returns (touch() bumps lastActivity off the start snapshot), a
-     *  barge-in cancels, or the daemon is stopping — "yield instantly on Mastak.touch()" (§C.4). */
+     *  barge-in cancels, the daemon is stopping, or the ARBITER switched away from the default mode since the cycle
+     *  began — "yield instantly on Mastak.touch()" (§C.4); Part 18 §11 L109 "it yields immediately to a salient
+     *  interrupt". */
     private boolean aborted() {
-        return stopped || SpeakStream.cancelled() || activitySeq != cycleStartActivity;
+        return stopped || SpeakStream.cancelled() || activitySeq != cycleStartActivity || arbiterLeftDefault();
     }
+
+    /** the arbiter switched to TASK or REORIENT during this cycle. Keyed on a switch AFTER the cycle began, so a stale
+     *  global mode (e.g. a unit test calling runCycle() directly) never aborts a cycle nobody interrupted. */
+    private boolean arbiterLeftDefault() {
+        try { return Dwar.I.switchCount() != cycleStartSwitches && Dwar.I.mode() != Dhyaan.Mode.INTERNAL; }
+        catch (Throwable t) { return false; }
+    }
+
+    private static long arbiterSwitches() {
+        try { return Dwar.I.switchCount(); } catch (Throwable t) { return 0; }
+    }
+
+    /** intra-stage yield for ABSTRACT's blocking model calls: true only INSIDE a cycle whose user has come back
+     *  (so a direct consolidate() outside a cycle behaves exactly as before). */
+    private boolean yieldNow() { return inCycle && aborted(); }
 
     /**
      * Stage 1 — REPLAY (Part 21 "replay the TAGGED memories in a protected state", prioritised salient-first).
@@ -210,22 +290,32 @@ public class Manthan {
      * is reinforce-only (§D acceptance #1). PlanCache win/loss counters and Playbook skill confidence are
      * PROPORTIONALLY downscaled toward their baselines — sparing the proven-strong, protecting the recently-used,
      * fading the weak + stale — and each knowledge field is trimmed back toward its soft cap (the gist survives in the
-     * refined facts from ABSTRACT). The downscale magnitude is ACh-gated (Phase 5): a neutral/offline Bhaav gives the
-     * default factors exactly (parity). This is the step that makes the stores PLATEAU instead of growing unbounded.
+     * refined facts from ABSTRACT). The downscale magnitude is gated by the ACh encode/consolidate switch (Phase 5;
+     * see {@link Vismriti#factorFor}): full strength at resting/low ACh, lighter while ACh is still raised by recent
+     * encoding; a neutral/offline Bhaav gives the default factors exactly (parity). This is the step that makes the
+     * stores PLATEAU instead of growing unbounded.
+     *
+     * <p>The Knowledge soft-cap trim runs only when ABSTRACT ran in this cycle ({@code abstracted}): it drops the
+     * OLDEST raw facts on the premise that their gist was just merged (Part 21 §11 L110 "Episodes are promoted into
+     * semantic gist offline, then the raw episode can age out"). Without that merge (offline / LOCAL / QUICK) the trim
+     * is deferred and the field stays bounded by Knowledge's hard FIFO ceiling — exactly today's offline behaviour.
      */
-    void stageDownscale() {
+    void stageDownscale() { stageDownscale(true); }
+
+    void stageDownscale(boolean abstracted) {
         double ach = achLevel();
         double factor = Vismriti.factorFor(Vismriti.DOWNSCALE_FACTOR, ach);
         double pull   = Vismriti.pullFor(Playbook.CONFIDENCE_PULL, ach);
         int pc = 0, pb = 0, kf = 0;
         if (planCache != null) try { pc = planCache.downscale(factor); } catch (Exception e) { Fault.note("manthan:downscale:plancache", e); }
         if (playbook  != null) try { pb = playbook.downscale(pull); }   catch (Exception e) { Fault.note("manthan:downscale:playbook", e); }
-        if (knowledge != null)
+        if (knowledge != null && abstracted)
             for (String f : Knowledge.FIELDS)
                 try { kf += knowledge.downscale(f, Knowledge.SOFT_CAP_PER_FIELD, Knowledge.KEEP_FRACTION); }
                 catch (Exception e) { Fault.note("manthan:downscale:knowledge", e); }
         trace("downscale: ach=" + fmt(ach) + " factor=" + fmt(factor) + " pull=" + fmt(pull)
-            + " plancache-pruned=" + pc + " playbook-pruned=" + pb + " knowledge-trimmed=" + kf);
+            + " plancache-pruned=" + pc + " playbook-pruned=" + pb
+            + (knowledge != null && !abstracted ? " knowledge-trim=deferred(no-abstract)" : " knowledge-trimmed=" + kf));
     }
 
     /**
@@ -251,9 +341,9 @@ public class Manthan {
         trace("prospect: " + (target == null ? "nothing to rehearse" : "rehearsed \"" + shorten(target) + "\""));
     }
 
-    /** the ACh learning-rate level (Phase 5, {@link Bhaav}); neutral 0.5 when Bhaav is unavailable → parity. */
-    private static double achLevel() {
-        try { return Bhaav.I.ach(); } catch (Throwable t) { return 0.5; }
+    /** the ACh encode/consolidate level (Phase 5, {@link Bhaav}); neutral 0.5 when Bhaav is unavailable → parity. */
+    private double achLevel() {
+        try { Bhaav b = bhaav; return b == null ? Bhaav.NEUTRAL : b.ach(); } catch (Throwable t) { return Bhaav.NEUTRAL; }
     }
 
     private void trace(String line) {
@@ -267,17 +357,46 @@ public class Manthan {
         return t.length() <= 60 ? t : t.substring(0, 60) + "…";
     }
 
-    private boolean dueForPass() {
-        long now = System.currentTimeMillis();
-        if (!BackgroundGate.allowed(router)) return false;          // busy / QUICK / LOCAL -> stay light (RAM)
+    /**
+     * Is a sleep cycle due? Idle + sleep pressure ONLY (Part 21 §11 L108 "scheduled by idle + 'sleep pressure' (time
+     * since last consolidation…)"; L119 "Consolidation runs only offline (no live task, idle + sufficient sleep
+     * pressure)"). Deliberately NOT gated on network / cloud keys / LOCAL / QUICK: those are levers for MODEL work and
+     * gate only the stages that call a model ({@link #modelBlock}). Gating the whole cycle on them left every learning
+     * loop reinforce-only offline (BRAIN-AUDIT finding #2; Part 21 L129 "Never scheduling offline mode at all → the
+     * sleep-deprivation failure"). Cheap, in-memory, no I/O.
+     */
+    boolean dueForCycle() {
+        long now = now();
+        if (stopped) return false;
+        if (!BackgroundGate.allowedLocal()) return false;          // a user turn is in flight - never mid-task (L108)
         if (now - lastActivity < IDLE_MS) return false;             // user is active - stay out of the way
-        if (now - lastPass < MIN_GAP_MS) return false;              // not long enough since the last pass
+        if (now - lastPass < MIN_GAP_MS) return false;              // not long enough since the last cycle
         if (SpeakStream.cancelled()) return false;                  // mid barge-in - leave it alone
-        if (!router.online() || router.clouds().isEmpty()) return false;   // offline - no-op
-        if (FastRouter.underPressure()) return false;               // quota scarce - yield it to live answers
-        if (memory.snapshot().size() >= MIN_FACTS) return true;
+        return true;
+    }
+
+    /**
+     * May the MODEL-CALLING stages (ABSTRACT, PROSPECT) run in this cycle? null when yes, else a one-word reason
+     * for the stage trace: {@code no-router} · {@code busy}/{@code quick}/{@code local} (BackgroundGate's RAM levers)
+     * · {@code no-cloud} · {@code quota} · {@code offline}. The network probe ({@link AiRouter#online}, cached 15 s)
+     * is consulted last so the cheaper vetoes never pay for it. Today's exact gate for the cloud work, moved here.
+     */
+    String modelBlock() {
+        if (router == null) return "no-router";
+        String gate = BackgroundGate.blockReason(router);
+        if (gate != null) return gate;                              // busy / QUICK / LOCAL -> stay light (RAM)
+        if (router.clouds().isEmpty()) return "no-cloud";
+        if (FastRouter.underPressure()) return "quota";             // quota scarce - yield it to live answers
+        if (!router.online()) return "offline";
+        return null;
+    }
+
+    /** is there anything for ABSTRACT to churn? (today's "worth a pass" test, now scoped to the model stage only;
+     *  null-safe on every organ). */
+    boolean worthAbstracting() {
+        if (memory != null && memory.snapshot().size() >= MIN_FACTS) return true;
         if (bodh != null && playbook != null && bodh.hasInsights()) return true;  // debates to fold in
-        if (knowledge != null && anyFieldRefinable()) return true;                      // raw Gyan pool to churn
+        if (knowledge != null && anyFieldRefinable()) return true;                 // raw Gyan pool to churn
         return habits != null && !habits.detect(3, 2).isEmpty();    // or there's a fresh habit worth folding in
     }
 
@@ -287,7 +406,7 @@ public class Manthan {
      * actually changed - so a quiet pass writes nothing (and makes no backup).
      */
     void consolidate() {
-        lastPass = System.currentTimeMillis();   // set first, so a failure doesn't cause a tight retry loop
+        lastPass = now();                        // set first, so a failure doesn't cause a tight retry loop
         // Null-safe (BRAIN-ROADMAP §E.1 "degrade to today's behaviour"): an unwired/offline Manthan (no Memory or
         // no router — e.g. the staged-cycle degradation path) still runs the Bodh/knowledge/soul steps it CAN, and
         // simply skips the Memory rewrite it cannot. In production both are always present.
@@ -295,7 +414,7 @@ public class Manthan {
         List<String> working = new ArrayList<>(facts);
 
         // (1) model consolidation of the existing facts (only worth a call once there are a few)
-        if (router != null && facts.size() >= MIN_FACTS) {
+        if (router != null && facts.size() >= MIN_FACTS && !yieldNow()) {   // yield before a blocking model call
             List<String> cleaned = parseReply(router.askClouds(prompt(facts), List.of("mistral-small", "gemini")));
             if (cleaned != null && !sameSet(facts, cleaned)) working = cleaned;
         }
@@ -323,7 +442,7 @@ public class Manthan {
         // (4) churn Gyan's RAW knowledge pool into refined, connected knowledge - the mythological heart of
         // this daemon: gyan gathers raw, manthan does the churning (merge, drop contradictions, connect the
         // dots). One field per pass (round-robin), so it stays cheap and every field is refined over time.
-        if (knowledge != null && router != null) refineKnowledge();
+        if (knowledge != null && router != null && !yieldNow()) refineKnowledge();
 
         // (5) mature his SOUL: once he's genuinely grown, add one TRUE reflection to his self-narrative (Atma).
         // Runs before the memory short-circuit below, since it depends on knowledge growth, not memory changes.
@@ -391,12 +510,13 @@ public class Manthan {
         int refinedFields = 0;
         try {
             for (String field : fields) {
-                if (SpeakStream.cancelled()) break;                       // user came back mid-churn - stop politely
+                if (SpeakStream.cancelled() || yieldNow()) break;         // user came back mid-churn - stop politely
                 List<String> raw = knowledge.snapshot(field);
                 List<List<String>> batches = chunk(raw, REFINE_BATCH);
                 List<Future<List<String>>> futures = new ArrayList<>();
                 for (List<String> batch : batches)                        // each batch refines concurrently
                     futures.add(pool.submit(() -> {
+                        if (yieldNow()) return batch;                     // user is back: skip the call, keep the raw
                         List<String> r = parseReply(router.askClouds(refinePrompt(field, batch), REFINE_ORDER));
                         return (r == null || r.isEmpty()) ? batch : r;    // unusable churn -> keep this batch's raw
                     }));

@@ -58,12 +58,15 @@ public class Phase6Tests {
         // Phase-5 link: neutral/offline ACh (0.5) returns the base EXACTLY — today's behaviour (parity).
         check("phase6: neutral ACh → base factor (parity)", near(Vismriti.factorFor(0.9, 0.5), 0.9));
         check("phase6: neutral ACh → base pull (parity)",   near(Vismriti.pullFor(0.2, 0.5), 0.2));
-        // higher ACh = more plasticity = a deeper downscale (smaller factor) and a stronger pull.
-        check("phase6: high ACh → deeper downscale", Vismriti.factorFor(0.9, 1.0) < 0.9);
-        check("phase6: high ACh → stronger pull",    Vismriti.pullFor(0.2, 1.0) > 0.2);
+        // ACh is the encode/consolidate switch (Part 02 L163/L208; Part 21 L30/L72): raised ACh = still ENCODING →
+        // a LIGHTER downscale (larger factor) and a gentler pull; low ACh = consolidation mode → the full pass.
+        check("phase6: high ACh (encoding) → lighter downscale", Vismriti.factorFor(0.9, 1.0) > 0.9);
+        check("phase6: high ACh (encoding) → gentler pull",      Vismriti.pullFor(0.2, 1.0) < 0.2);
+        check("phase6: low ACh (consolidation) → deeper downscale", Vismriti.factorFor(0.9, 0.0) < 0.9);
+        check("phase6: low ACh (consolidation) → stronger pull",    Vismriti.pullFor(0.2, 0.0) > 0.2);
         // bounded both ways so a bad Bhaav signal can tug but never wipe a store.
-        check("phase6: factor is bounded below", Vismriti.factorFor(0.9, 1.0) >= 0.5);
-        check("phase6: pull is bounded above",   Vismriti.pullFor(0.2, 1.0) <= 0.40);
+        check("phase6: factor is bounded below", Vismriti.factorFor(0.9, 0.0) >= 0.5 && Vismriti.factorFor(0.9, 1.0) <= 0.99);
+        check("phase6: pull is bounded above",   Vismriti.pullFor(0.2, 0.0) <= 0.40 && Vismriti.pullFor(0.2, 1.0) >= 0.05);
     }
 
     // =====================================================================================================

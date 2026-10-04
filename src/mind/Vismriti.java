@@ -84,27 +84,37 @@ public final class Vismriti {
     /** prunable: a weight has faded to/below {@code floor} and no longer carries usable signal. Pure + static. */
     public static boolean faded(double w, double floor) { return w <= floor; }
 
+    // ACh is the ENCODE / CONSOLIDATE mode switch, not a "more plasticity → prune harder" dial:
+    //   · Part 02 §8 (L163): "ACh sets the memory mode. High ACh means encode new input; low ACh means consolidate
+    //     and retrieve (Hasselmo 2006)."  §11 (L208): "Use 'encoding' mode when the user is present and engaged, and
+    //     'consolidation' mode when idle. Don't run both at full strength at once."  (L225: "the encode/consolidate
+    //     switch that should gate Manthan.")
+    //   · Part 21 §2 (L30): "SWS is a low-acetylcholine, low-noradrenaline state — precisely the condition that
+    //     favours hippocampus→cortex information flow rather than encoding"; §7 (L72): "Low ACh/NE during SWS opens
+    //     the consolidation channel"; §5 (L57): global downscaling happens "across sleep, esp. SWS".
+    // So the renormalisation runs at FULL strength when ACh is resting/low (consolidation mode) and is LIGHTENED
+    // while ACh is still raised by recent encoding (a fresh surprise/novelty) — never the reverse.
+
     /**
-     * The per-pass downscale FACTOR, modulated by the ACh learning-rate gate (Phase 5, {@link Bhaav#ach()}):
-     * higher ACh = more plasticity = a slightly DEEPER renormalisation; lower ACh = lighter. Crucially, NEUTRAL
-     * or unavailable ACh ({@code 0.5}) returns {@code base} EXACTLY — so a neutral/offline Bhaav gives today's
-     * behaviour (parity, §E.4). Bounded to a tight band so a bad Bhaav signal can tug but never wipe a store.
-     * Pure + static.
+     * The per-pass downscale FACTOR, gated by the ACh encode/consolidate switch ({@link Bhaav#ach()}): raised ACh
+     * (still encoding) → a LIGHTER renormalisation (factor nearer 1); low ACh (consolidation mode) → the full,
+     * slightly deeper pass. NEUTRAL/unavailable ACh ({@code 0.5}) returns {@code base} EXACTLY (parity, §E.4).
+     * Bounded to a tight band so a bad Bhaav signal can tug but never wipe a store. Pure + static.
      */
     public static double factorFor(double base, double ach) {
         double adj = (clamp01(ach) - 0.5) * 0.2;          // −0.1 .. +0.1 around neutral
-        double f = base - adj;                            // higher ach → smaller factor → deeper downscale
+        double f = base + adj;                            // higher ach (encoding) → larger factor → lighter downscale
         double lo = Math.max(0.50, base - 0.15), hi = Math.min(0.99, base + 0.10);
         return f < lo ? lo : (f > hi ? hi : f);
     }
 
     /**
-     * The homeostatic PULL toward baseline for this pass, modulated by ACh: higher ACh pulls the un-rehearsed
-     * back toward neutral a little harder; NEUTRAL/unavailable ACh ({@code 0.5}) returns {@code base} exactly
-     * (parity). Bounded to [0.05, 0.40] so it is always gentle. Pure + static.
+     * The homeostatic PULL toward baseline for this pass, gated by the same switch: raised ACh (encoding) pulls the
+     * un-rehearsed back toward neutral more GENTLY; low ACh (consolidation) a little harder. NEUTRAL/unavailable ACh
+     * ({@code 0.5}) returns {@code base} exactly (parity). Bounded to [0.05, 0.40] so it is always gentle. Pure + static.
      */
     public static double pullFor(double base, double ach) {
-        double f = base + (clamp01(ach) - 0.5) * 0.2;     // neutral → base; ach 1 → base+0.1; ach 0 → base−0.1
+        double f = base - (clamp01(ach) - 0.5) * 0.2;     // neutral → base; ach 1 → base−0.1; ach 0 → base+0.1
         return f < 0.05 ? 0.05 : (f > 0.40 ? 0.40 : f);
     }
 }
