@@ -144,7 +144,8 @@ public final class Sanchalan {
     /** one context's running expectation (success + timing). Mutable, guarded by the model map + save lock. */
     private static final class Stat {
         volatile int samples = 0;
-        volatile double successRate = PRIOR_SUCCESS;
+        volatile double slowRate = PRIOR_SUCCESS;
+        volatile double fastRate = PRIOR_SUCCESS;
         volatile double latMean = 0;   // ms
         volatile double latVar = 0;    // ms^2
         volatile int latSamples = 0;
@@ -211,7 +212,7 @@ public final class Sanchalan {
             if (st == null || st.samples == 0) {
                 es = PRIOR_SUCCESS; conf = 0.15; latMean = 0; window = 0;   // never seen → prior, low confidence
             } else {
-                es = clamp01(st.successRate);
+                es = clamp01(st.fastRate);
                 conf = clamp01(Math.min(1.0, st.samples / (double) CONF_FULL));
                 latMean = Math.round(st.latMean);
                 double sd = Math.sqrt(Math.max(0.0, st.latVar));
@@ -385,11 +386,16 @@ public final class Sanchalan {
     private void updateModel(String tool, boolean ok, long latencyMs) {
         if (tool == null || tool.isBlank()) return;
         Stat st = model.computeIfAbsent(tool, k -> new Stat());
-        double lr = effectiveSuccessLr();   // ACh-tuned (neutral ⇒ SUCCESS_LR exactly, §E.4)
+        double fastLr = effectiveSuccessLr();   // ACh-tuned (neutral ⇒ SUCCESS_LR exactly, §E.4)
+        double slowLr = 0.05; // The slow adapter learns weakly (Part 07 §8)
         synchronized (st) {
             int n = st.samples + 1;
             double obs = ok ? 1.0 : 0.0;
-            st.successRate = (st.samples == 0) ? obs : st.successRate + lr * (obs - st.successRate);
+            // BRAIN-AUDIT #5: Genuine two-rate learner. Stop prior wipe.
+            // Part 07 §8: "Two learners running at once: a fast process that learns strongly but forgets quickly; a slow process that learns weakly but retains."
+            // Part 07 §11 lists "catastrophic overwrite" as mistake #3.
+            st.fastRate = st.fastRate + fastLr * (obs - st.fastRate);
+            st.slowRate = st.slowRate + slowLr * (obs - st.slowRate);
             st.samples = n;
             if (latencyMs > 0) {
                 if (st.latSamples == 0) { st.latMean = latencyMs; st.latVar = 0; }
@@ -407,7 +413,7 @@ public final class Sanchalan {
     /** a tool's learned success estimate (for tests / inspection), or the prior when unseen. */
     public double successRate(String tool) {
         Stat st = model.get(tool);
-        return st == null || st.samples == 0 ? PRIOR_SUCCESS : clamp01(st.successRate);
+        return st == null || st.samples == 0 ? PRIOR_SUCCESS : clamp01(st.fastRate);
     }
     /** how many times a tool has been observed (for tests / inspection). */
     public int samples(String tool) { Stat st = model.get(tool); return st == null ? 0 : st.samples; }
@@ -438,7 +444,8 @@ public final class Sanchalan {
                 try {
                     Stat st = new Stat();
                     st.samples = Integer.parseInt(p[1]);
-                    st.successRate = Double.parseDouble(p[2]);
+                    st.slowRate = Double.parseDouble(p[2]); // The slow adapter survives a reload
+                    st.fastRate = st.slowRate;              // The fast adapter forgets quickly
                     st.latMean = Double.parseDouble(p[3]);
                     st.latVar = Double.parseDouble(p[4]);
                     st.latSamples = p.length > 5 ? Integer.parseInt(p[5]) : (st.latMean > 0 ? st.samples : 0);
@@ -454,7 +461,7 @@ public final class Sanchalan {
             StringBuilder sb = new StringBuilder();
             for (Map.Entry<String, Stat> en : model.entrySet()) {
                 Stat s = en.getValue();
-                sb.append(en.getKey()).append('\t').append(s.samples).append('\t').append(s.successRate)
+                sb.append(en.getKey()).append('\t').append(s.samples).append('\t').append(s.slowRate)
                   .append('\t').append(s.latMean).append('\t').append(s.latVar).append('\t').append(s.latSamples)
                   .append('\n');
             }
