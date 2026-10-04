@@ -79,6 +79,26 @@ public class Prahari implements ModelHealth {
         return s == null || s.state != State.DOWN;     // unknown model -> optimistic
     }
 
+    /**
+     * Phase 9 (BRAIN-ROADMAP §D Phase 9): the richer routing grade. Maps the watchdog's own tri-state health
+     * (UP / DEGRADED / DOWN) straight onto {@link Grade} so the router can PREFER a healthy cloud over a merely
+     * slow one and route AROUND a failing one, instead of the flat "DOWN or not" that {@link #usable} gives.
+     * An unobserved model is UNKNOWN (optimistic, Prahari's safe-start contract) — tried before a known-slow
+     * one but after a known-healthy one. One volatile read, never mid-write; the DEGRADED tier itself is already
+     * anti-flap (slow-EMA / cooldown hysteresis in {@link #positive}/{@link #negative}).
+     * Research: "arbitrate ... by reliability — use the cache only while it has recently been right in this
+     * context" (docs/brain-research/06-basal-ganglia.md §11, Daw 2005).
+     */
+    @Override public Grade grade(String model) {
+        Stat s = stats.get(model);
+        if (s == null) return Grade.UNKNOWN;           // never observed -> optimistic (same spirit as usable())
+        switch (s.state) {
+            case UP:       return Grade.UP;
+            case DEGRADED: return Grade.DEGRADED;
+            default:       return Grade.DOWN;
+        }
+    }
+
     /** SIGNAL from a REAL call: failures drive DOWN, successes drive recovery. */
     public void observe(String model, boolean ok, long latencyMs) {
         if (ok) positive(model, latencyMs); else negative(model);

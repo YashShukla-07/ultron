@@ -52,6 +52,17 @@ public final class Lap {
     /** Attach this turn's mode + ignition read-out so it rides the next LAP line emitted on this thread. */
     public static void mind(String mind) { if (mind != null) MIND.set(mind); }
 
+    // Route-trace seam (BRAIN-ROADMAP §D Phase 9 — the engine + online/cloud path). The cloud-routing decision
+    // for this turn — which health tier served it (cloud=HEALTHY/DEGRADED/DOWN) and the models raced — is made
+    // in AiRouter.resolveCands, called on the Ai.ask thread for the hot path, and carried across to the Lap via
+    // a thread-local like the others. This is what makes "a degraded cloud is detected + routed around, visible
+    // in LAP" true, and the no-silent-failure rule enforceable (11-cingulate-acc.md §11, "no monitor → silent
+    // failures"). A background hedge/debate racer on another thread simply doesn't set it — best-effort, cheap.
+    private static final ThreadLocal<String> ROUTE = new ThreadLocal<>();
+
+    /** Attach this turn's cloud-routing decision so it rides the next LAP line emitted on this thread. */
+    public static void route(String route) { if (route != null) ROUTE.set(route); }
+
     public Lap(FastRouter.Complexity cx) { this.cx = cx; }
 
     /** Record the first streamed token (idempotent — only the first call counts). */
@@ -76,12 +87,15 @@ public final class Lap {
             if (bh != null) BHAAV.remove();   // consume once (same as the faculty-trace)
             String mn = MIND.get();
             if (mn != null) MIND.remove();    // consume once (same as the faculty-trace)
+            String rt = ROUTE.get();
+            if (rt != null) ROUTE.remove();   // consume once (same as the faculty-trace)
             System.out.println("LAP goal=" + cx + " path=" + path + " ftt=" + ftt
                     + " done=" + doneMs + "ms model=" + model + " fallbacks=" + fallbacks
                     + (answered ? "" : " EMPTY")
                     + (tg != null ? " triage=" + tg : "")
                     + (bh != null ? " bhaav=" + bh : "")
                     + (mn != null ? " mind=" + mn : "")
+                    + (rt != null ? " route=" + rt : "")
                     + (tr != null ? " trace=" + tr : ""));
         } catch (Exception ignored) {}
     }

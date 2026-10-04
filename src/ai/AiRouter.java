@@ -27,6 +27,13 @@ public class AiRouter {
     /** name of the cloud model that produced the most recent race/askClouds answer. */
     public String lastCloudWinner() { return lastCloudWinner; }
 
+    // Phase 9 (BRAIN-ROADMAP §D): the most recent cloud-ROUTING decision — which health tier served the turn
+    // (cloud=HEALTHY/DEGRADED/DOWN + the models raced). Surfaced on the LAP line and here so a degraded/dead
+    // cloud is a DETECTED, reportable event, never a silent fall-through to the slow local tier
+    // (11-cingulate-acc.md §11, "Checking nothing ... → silent failures"). "" until the first cloud routing.
+    private volatile String lastRouteReason = "";
+    public String lastRouteReason() { return lastRouteReason; }
+
     // optional health watchdog (Prahari). null -> every model is usable (safe default).
     private volatile ModelHealth health;
     public void setHealth(ModelHealth h) { this.health = h; }
@@ -184,10 +191,25 @@ public class AiRouter {
         return askClouds(prompt, List.of("groq", "openrouter", "mistral", "gemini"));
     }
 
+    /**
+     * Health-tier a goal-ranked name order for the SEQUENTIAL (first-valid-wins) cloud paths — the planner and
+     * Bodh's debate seats. Prefers the healthy brains and de-ranks the degraded ones (Phase 9), so a debate seat
+     * or a planning call routes AROUND a slow/failing provider instead of stalling on whoever is first in the
+     * goal list. With no watchdog (health == null) or the knob off this is the identity of {@code order}, so the
+     * sequential paths stay byte-parity with pre-Phase-9. Research: 06-basal-ganglia.md §11 "arbitrate ... by
+     * reliability"; it never DROPS a model here (first-valid-wins already stops at the first good answer), it
+     * only reorders, so a reachable-but-unranked model is still a fallback.
+     */
+    private List<String> tiered(List<String> order) {
+        ModelHealth h = health;
+        if (h == null || Env.i("VYOM_ROUTE_HEALTH_TIERS", 1) == 0) return order;
+        return CloudRoute.tier(order, h::grade);
+    }
+
     /** Try clouds in the given name-order; first non-empty answer wins. */
     public String askClouds(String prompt, List<String> order) {
         if (brain == Brain.LOCAL) return "";   // LOCAL pin -> caller falls back to local ollama
-        for (String wantName : order) {
+        for (String wantName : tiered(order)) {
             for (CloudModel c : clouds) {
                 if (!c.name.equals(wantName)) continue;
                 if (!c.available()) continue;   // skip un-keyed or rate-limit-cooling models
@@ -214,7 +236,7 @@ public class AiRouter {
     public String askCloudsStream(String prompt, List<String> order, java.util.function.Consumer<String> onPartial) {
         if (brain == Brain.LOCAL) return "";   // LOCAL pin -> caller falls back to local ollama
         if (onPartial == null) return askClouds(prompt, order);
-        for (String wantName : order) {
+        for (String wantName : tiered(order)) {   // health-tiered (Phase 9): the healthy seat streams first
             for (CloudModel c : clouds) {
                 if (!c.name.equals(wantName)) continue;
                 if (!c.available()) continue;
@@ -243,10 +265,10 @@ public class AiRouter {
 
     public String askCloudsRace(String prompt, List<String> order) {
         if (brain == Brain.LOCAL) return "";   // LOCAL pin -> caller falls back to local ollama
-        // Resolve names -> keyed models, capped to RACE_LIMIT. Prefer models Prahari says are
-        // healthy; if that leaves NONE, fall back to the full set (safe default - never block).
-        List<CloudModel> cands = resolveCands(order, true);
-        if (cands.isEmpty()) cands = resolveCands(order, false);
+        // Resolve names -> keyed models, capped to RACE_LIMIT, HEALTH-tiered (Phase 9): route to the healthy
+        // brains and around the failing ones; never block (resolveCands keeps a DOWN last-resort), and record
+        // the route for the LAP so a degraded/dead path is visible, not a silent stall.
+        List<CloudModel> cands = resolveCands(order);
 
         if (cands.isEmpty()) return "";
         if (cands.size() == 1) {                       // nothing to race - call the one healthy model
@@ -307,8 +329,7 @@ public class AiRouter {
                                       java.util.function.Consumer<String> onPartial) {
         if (brain == Brain.LOCAL) return "";                 // LOCAL pin -> caller falls back to local ollama
         if (onPartial == null) return askCloudsRace(prompt, order);
-        List<CloudModel> cands = resolveCands(order, true);
-        if (cands.isEmpty()) cands = resolveCands(order, false);
+        List<CloudModel> cands = resolveCands(order);        // health-tiered selection (Phase 9); never blocks
         if (cands.isEmpty()) return "";
 
         if (cands.size() == 1) {                             // nothing to race - stream the one healthy model
@@ -375,8 +396,7 @@ public class AiRouter {
      */
     public String askWithTools(String prompt, String toolsJson, List<String> order) {
         if (brain == Brain.LOCAL || !online() || toolsJson == null || toolsJson.isBlank()) return "";
-        List<CloudModel> cands = resolveCands(order, true);
-        if (cands.isEmpty()) cands = resolveCands(order, false);
+        List<CloudModel> cands = resolveCands(order);        // health-tiered selection (Phase 9); never blocks
         for (CloudModel c : cands) {
             if (!c.available() || !c.supportsOpenAiStream()) continue;   // OpenAI-shaped only (excludes gemini/anthropic)
             String body = "";
@@ -387,17 +407,66 @@ public class AiRouter {
         return "";
     }
 
-    /** resolve ordered names to keyed models (<= RACE_LIMIT); when useHealth, skip models Prahari marks DOWN. */
-    private List<CloudModel> resolveCands(List<String> order, boolean useHealth) {
+    /**
+     * Phase 9 (BRAIN-ROADMAP §D Phase 9): resolve ordered names to the keyed cloud models to race (<= RACE_LIMIT),
+     * HEALTH-tiered so the turn routes TO the best available brain and AROUND the failing one.
+     *
+     * <p>The goal order (from {@link CloudPicker}) is re-partitioned by the watchdog's grade via
+     * {@link CloudRoute#tier} (UP, then never-observed, then DEGRADED, then DOWN), preserving goal rank within
+     * each tier — quality and reliability composed, not one overriding the other. Then a first pass selects the
+     * available non-DOWN models; only if that leaves NOTHING does a last-resort pass include DOWN, so the router
+     * NEVER blocks (safe default, the Prahari contract). The chosen set + its health tier is recorded for the
+     * LAP via {@link #recordRoute}, so a degraded/dead path is observable, not silent.
+     *
+     * <p><b>Parity:</b> with no watchdog ({@code health == null}, the offline/un-instrumented case) the grade is
+     * uniformly UNKNOWN, {@link CloudRoute#tier} is the identity, the DOWN-skip is a no-op, and this reduces
+     * EXACTLY to the pre-Phase-9 selection (goal order, available models, capped at RACE_LIMIT). Reversible:
+     * {@code VYOM_ROUTE_HEALTH_TIERS=0} disables the tiering even when a watchdog is present (grade still gates
+     * the DOWN-skip, as before). Research: 06-basal-ganglia.md §11 "arbitrate ... by reliability — use the cache
+     * only while it has recently been right"; 11-cingulate-acc.md §11 "abandon [a failing approach] at a
+     * threshold ... replaces fixed retry counts".
+     */
+    private List<CloudModel> resolveCands(List<String> order) {
         ModelHealth h = health;
+        boolean tier = Env.i("VYOM_ROUTE_HEALTH_TIERS", 1) != 0;   // default on = the shipped Phase-9 behaviour
+        List<String> names = (tier && h != null) ? CloudRoute.tier(order, h::grade) : order;
+        List<CloudModel> cands = select(names, h, true);           // pass 1: prefer non-DOWN (abandon the failing path)
+        if (cands.isEmpty()) cands = select(names, h, false);      // last resort: never block (try even a DOWN model)
+        recordRoute(cands, h);                                     // classify + LAP visibility (no silent failure)
+        return cands;
+    }
+
+    /** One selection pass: walk {@code names} (already health-tiered), take the available models (keyed AND not
+     *  in 429 cooldown), capped at RACE_LIMIT. When {@code skipDown}, a model the watchdog grades DOWN is passed
+     *  over (the "abandon the failing approach" rule); with no watchdog this skip is a no-op (full parity). */
+    private List<CloudModel> select(List<String> names, ModelHealth h, boolean skipDown) {
         List<CloudModel> cands = new ArrayList<>();
-        for (String want : order) {
+        for (String want : names) {
             if (cands.size() >= RACE_LIMIT) break;
             for (CloudModel c : clouds)
-                if (c.name.equals(want) && c.available() && !cands.contains(c)   // available() = keyed AND not in 429 cooldown
-                        && (!useHealth || h == null || h.usable(c.name))) cands.add(c);
+                if (c.name.equals(want) && c.available() && !cands.contains(c)
+                        && !(skipDown && h != null && h.grade(c.name) == ModelHealth.Grade.DOWN)) cands.add(c);
         }
         return cands;
+    }
+
+    /** Classify the resolved candidate set by health and record the decision for the LAP + {@link #lastRouteReason}.
+     *  The DOWN-with-keyed case (every cloud cooling/dead) is the one the research insists must be reported, not
+     *  swallowed — so the local fall-through that follows is a detected event. The LAP token is omitted only when
+     *  NO cloud is keyed at all (a benign local-by-config box), keeping the LAP line byte-identical there. */
+    private void recordRoute(List<CloudModel> cands, ModelHealth h) {
+        List<ModelHealth.Grade> grades = new ArrayList<>(cands.size());
+        List<String> picked = new ArrayList<>(cands.size());
+        for (CloudModel c : cands) {
+            grades.add(h == null ? ModelHealth.Grade.UNKNOWN : h.grade(c.name));
+            picked.add(c.name);
+        }
+        int keyed = 0;
+        for (CloudModel c : clouds) if (c.hasKey()) keyed++;
+        CloudRoute.Cloud state = CloudRoute.classify(grades);
+        String reason = CloudRoute.reason(state, picked, keyed);
+        lastRouteReason = reason;
+        if (keyed > 0) Lap.route(reason);   // only when a cloud path genuinely exists (no LAP change on a local-only box)
     }
 
     /** record latency/success for stats AND feed Prahari the real outcome (fires for every racer). */
