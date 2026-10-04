@@ -553,6 +553,89 @@ A phase does not proceed until its acceptance criteria pass **and** the full sui
 
 ---
 
+> **Maturation phases (10–15).** 0–7 BUILT the brain, 8 TUNED it, 9 hardened QUALITY. 10–15 mature it
+> from "architecturally complete" to "reliable, self-aware, perceptive, skilled, personal, and shipped."
+> Each builds on all prior phases, is research-anchored, and follows the same discipline (§E): verify-first,
+> suite green, reversible, no regression, with live-only checks deferred to a Mac checklist. None change 0–9.
+
+### Phase 10 — Robustness & failure-mode hardening
+
+- **Goal.** The integrated brain stays correct and bounded under stress — offline, degraded clouds, errors,
+  resource pressure, long runs. No deadlocks, no leaks, no runaway, always graceful degradation.
+- **Brain basis.** Brainstem/RAS + homeostasis keep the organism alive under insult (Parts 3/4; P11).
+- **Touched.** Every new system (`Dwar`/`Sanchalan`/`Bhaav`/staged `Manthan`) + the hot path; `Powertrain`.
+- **Deps.** Phases 0–9.
+- **Deliverables.** A stress/chaos test suite (each faculty forced to fail/stall/return stale → the turn
+  still completes, degraded not broken); bounded resource use proven over a long run; every model-backed
+  path degrades to today's behaviour offline.
+- **Acceptance.** Fault injected into any faculty → the answer path still returns (degraded), no hang/leak;
+  long-run memory/thread/handle counts flat; suite green incl. the new chaos checks.
+
+### Phase 11 — Self-diagnosis & active self-repair
+
+- **Goal.** The brain NOTICES its own malfunctions (stuck faculty, stale channel, thrash, mis-salience) and
+  corrects them, instead of silently degrading — the metacognitive loop, closed.
+- **Brain basis.** ACC error/conflict monitoring (Part 11); metacognition (`Ahamkara`); the Phase-7
+  thrash/stuck detectors; interoceptive alarm (Part 10). P13 self-monitor.
+- **Touched.** `Ahamkara`, `Dhyaan`/`Dwar` (modeHealth), the faculty-trace, `Prahari`, `Samiksha`.
+- **Deps.** Phases 7 (detectors) + 10 (fault surface).
+- **Deliverables.** A self-check pass that reads the faculty-trace/mode-health, flags a degraded faculty,
+  and takes a corrective action (re-sample, reset mode, widen a gate, escalate) — reportable via the
+  self-model.
+- **Acceptance.** Injected degradation is DETECTED in the trace and auto-corrected; the self-report names
+  the issue honestly; no false alarms on healthy turns.
+
+### Phase 12 — Perception depth: vision & hearing into the gate
+
+- **Goal.** Wire `Netra` (vision) and `Karna` (prosody) through `Dwar` with the Freshness Contract (aged
+  percepts), and let a salient perceptual event reorient (Phase-7 mode switch) — real exteroception, gated.
+- **Brain basis.** Sensory cortices + the ventral/dorsal streams (Part 13); salience-driven reorienting (19).
+- **Touched.** `Netra`, `Karna`, `Dwar`/`Dhyaan`, `Fresh<T>` feeds.
+- **Deps.** Phases 1–2 (gate + firing), 7 (reorient).
+- **Deliverables.** Perceptual channels publish `Fresh<T>` to `Dwar`; recognition vs action-guidance split;
+  a salient visual/audio event raises salience and can reorient; percepts carry capture-time age.
+- **Acceptance.** A stale frame is re-captured/withheld at the gate; a salient perceptual event is a visible
+  reorient in the trace; perception never asserted as "now" without its age.
+
+### Phase 13 — Action mastery: forward-modeled tool & desktop control
+
+- **Goal.** Extend `Sanchalan`'s predict→compare→correct to real desktop/tool actions (`Kara`/cua): predict
+  an action's outcome, detect the surprise, build reliable skill — the hands get the mind's forward model.
+- **Brain basis.** Motor system + cerebellar forward models for action (Parts 14/07); basal-ganglia skill (06).
+- **Touched.** `Kara`/cua action path, `Sanchalan`, `Playbook` (motor skill), `Seema` (boundary), `Kalpana`.
+- **Deps.** Phase 4 (`Sanchalan`), 10 (robustness).
+- **Deliverables.** Every outward action predicted + compared + corrected; action RPE → skill confidence;
+  a large action-surprise reorients; confirm-once + `Seema` boundary unchanged (no new autonomy).
+- **Acceptance.** Each action logs predicted vs actual + signed error; a failed action spikes error +
+  reorients; repeated success raises action-skill confidence by low error; boundaries intact.
+
+### Phase 14 — Long-horizon personalization
+
+- **Goal.** `Antara` + `Smriti` + staged `Manthan` + `Gyan` compound a persistent, evolving user-model over
+  weeks — Vyom genuinely learns Yash's patterns/preferences/context and adapts, without losing the self/other wall.
+- **Brain basis.** Theory of mind (Part 15/18) + complementary learning systems (Part 08) + consolidation (21).
+- **Touched.** `Antara`, `Smriti`, `Manthan` (ABSTRACT→user-model), `Gyan`, `Memory` (facts about Yash).
+- **Deps.** Phase 6 (consolidation), 8 (learning turned up), 11 (self-repair so the model stays clean).
+- **Deliverables.** A durable user-model that consolidation grows + prunes; preferences/patterns feed depth
+  + tone + proactivity; strictly separate from the self-model (`Antahkarana`/`Atma`), never echoing the user.
+- **Acceptance.** Over a simulated multi-week run the user-model measurably sharpens (better anticipation)
+  while staying bounded + accurate; self/other separation tests still hold; no confident fabrication.
+
+### Phase 15 — Final integration audit & ship
+
+- **Goal.** Prove the whole rebuilt+tuned+hardened brain end-to-end, then ship it: every faculty fires right,
+  on fresh data, wired right — the steering wheel, complete and validated.
+- **Brain basis.** Whole-system integration (Part 23 + §E); the project thesis closed.
+- **Touched.** None new — a full-system audit + the Mac validation battery + `./package.sh`.
+- **Deps.** Phases 0–14.
+- **Deliverables.** A complete faculty-trace audit across a representative turn set (each faculty observably
+  fires right); the full deferred-Mac checklist run and green; packaged `Vyom.app` on the real engine; a
+  final BRAIN.md/roadmap reconciliation.
+- **Acceptance.** The end-to-end Mac battery passes; `./package.sh` + a live `hii`/`am I charging?`/self-report
+  all correct; no open deferred checks; suite green; the roadmap marked COMPLETE.
+
+---
+
 ## E. Risks & sequencing notes
 
 ### E.1 — What must not break (invariants, every phase)
