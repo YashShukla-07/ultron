@@ -39,6 +39,7 @@ public class Antahkarana {
     private final Gyan gyan;           // the gatherer he points at what mattered (may be null)
     private final Kalpana kalpana;     // imagination - rehearse a hard unresolved problem ahead of time (may be null)
     private volatile Sadhana sadhana;  // the training-data flywheel: fold proven plans into the offline dataset (may be null)
+    private volatile Atma atma;        // his soul/identity, folded into the honest self-report (Phase 7; may be null)
 
     private static final int MAX_FORESIGHTS = 16;   // keep only a handful of pre-thought problems
     private final java.util.LinkedHashMap<String, String> foresights = new java.util.LinkedHashMap<>();   // goal -> prior thinking
@@ -65,6 +66,9 @@ public class Antahkarana {
 
     /** attach the training-data flywheel so idle mulling also grows Vyom's offline dataset from proven plans. */
     public void setSadhana(Sadhana s) { this.sadhana = s; }
+
+    /** attach the soul so the reportable self-model ({@link #report}) can fold in honest identity (Phase 7). */
+    public void setAtma(Atma a) { this.atma = a; }
 
     /** the front end calls this every user turn: the user is active, so hold the inner mulling and defer. */
     public void touch() { lastActivity = System.currentTimeMillis(); }
@@ -115,6 +119,11 @@ public class Antahkarana {
 
     /** one turn of the inner life: find the thing worth turning over, point Gyan at it, and note that he's mulling. */
     private synchronized void mull() {
+        // Phase 7 — the mode switch (Part 18/19): a mull is the DEFAULT mode's work (DMN). The user is idle (dueForMull
+        // enforced ≥60 s quiet), so engage INTERNAL mode — the arbiter flips TASK→INTERNAL once the hysteresis dwell
+        // has passed, which it long since has. This is the anticorrelated counterpart to AskTool engaging TASK on a
+        // live turn: consolidation/mulling runs only when task-execution is NOT (Fox 2005). Cheap, swallow-safe.
+        try { Dwar.I.arbitrate(false, false); } catch (Exception ignored) {}
         growTrainingData();   // flywheel: fold proven plans into the offline dataset (a no-op outside a dev checkout)
         String target = pickTarget(Chetana.I.recent(12), mulled, MIN_SALIENCE);
         if (target == null) {
@@ -172,6 +181,120 @@ public class Antahkarana {
             return target;
         } catch (Exception ignored) {
             return null;   // prospection is best-effort; a bad prospect never disturbs the sleep cycle
+        }
+    }
+
+    // ===================== Phase 7: the reportable self-model (Part 23 / P10 · P13; Part 18 self-hub) =====================
+    //
+    // "A reportable self-model, and report ≠ state." Vyom should represent and REPORT its own current global state —
+    // what it is doing, attending to, and confident of — while keeping the STATE and the REPORT of it as separate
+    // objects (23-consciousness.md §11; 00-synthesis.md P10/P13). Part 18 makes this the DMN's job: "maintain an
+    // explicit model of Vyom itself — capabilities, state, recent history — as the core hub, DISTINCT from the
+    // user-model." So the self-report is assembled HERE (Antahkarana, the inner life / self-hub), from the REAL
+    // state only:
+    //   · Atma      — identity/essence (who he is),
+    //   · Dhyaan.Mode (Dwar.I) — the mode now driving (task / internal / reorient),
+    //   · Chetana   — what has his attention (the single global winner that crossed ignition),
+    //   · Ahamkara  — his calibration + open gaps (honest uncertainty).
+    //
+    // Honesty (Personality's never-invent rule, P12): every clause is guarded by presence — nothing is claimed that
+    // isn't in the state. Self/other separation (P12; Part 18 "self and other are separate hubs"): the assembler takes
+    // ONLY self-state — it never reads {@link Antara} (the user-model), never tells the user what THEY said, and never
+    // assumes the user sees what only Vyom sees. That is why it reports the global WINNER (Vyom's own attention), not
+    // the incoming question.
+
+    /** the self-state questions this reflex answers from the real self-model — "what are you doing / how sure are you".
+     *  Deliberately specific multi-word phrases so an identity question ("who are you", handled by {@link Atma}) and a
+     *  greeting are NOT hijacked; this is the "what/how is my current state" family, not "who am I". */
+    private static final java.util.List<String> STATE_CUES = java.util.List.of(
+        "what are you doing", "what're you doing", "what are you working on", "what are you up to",
+        "what are you focused on", "what have you been doing", "what are you busy with",
+        "what are you thinking about", "what are you thinking", "what's on your mind", "whats on your mind",
+        "how sure are you", "how confident are you", "how certain are you", "what's your status",
+        "whats your status", "what is your status", "your current state", "what are you mulling");
+
+    /** is this a question about Vyom's current STATE (what he's doing / how sure he is)? → answer it from the real
+     *  self-model via {@link #report}, not an improvised line. Keyword-bounded + pure, so it's deterministic. */
+    public static boolean isStateQuestion(String goal) {
+        if (goal == null) return false;
+        return Words.hasAny(goal.toLowerCase(), STATE_CUES);
+    }
+
+    /**
+     * Assemble the honest self-report from the real state — PURE + static, so the exact wording is unit-testable
+     * without a daemon or a model. Every clause is presence-guarded (never invent): a null/empty input simply drops
+     * its clause. Reads ONLY self-state (no {@link Antara}, no echo of the user's words) — the self/other wall (P12).
+     *
+     * @param essence     Atma's one-line essence, or null
+     * @param mode        the mode now driving (never null in practice; defaults to a neutral line if null)
+     * @param winner      Chetana's single global winner — the last substantive thing that crossed ignition — or null
+     * @param selfSummary Ahamkara's calibration line ("sure N · hedged N · unsure N …"), or null
+     * @param gapCount    how many open gaps he knows he's unsure about (0 = none)
+     * @param mullTarget  the thing he's been turning over while idle, or null
+     */
+    static String assembleReport(String essence, Dhyaan.Mode mode, Chetana.Focus winner,
+                                 String selfSummary, int gapCount, String mullTarget) {
+        StringBuilder sb = new StringBuilder();
+        if (essence != null && !essence.isBlank()) sb.append(essence.strip()).append(' ');
+
+        // what I'm doing — keyed on the MODE (never echoes the incoming question; self-state only).
+        Dhyaan.Mode m = mode == null ? Dhyaan.Mode.INTERNAL : mode;
+        switch (m) {
+            case TASK:
+                sb.append("Right now I'm focused on what you're asking me.");
+                break;
+            case REORIENT:
+                sb.append("Something just came up and I've turned my attention to it.");
+                break;
+            default: // INTERNAL
+                if (mullTarget != null && !mullTarget.isBlank())
+                    sb.append("Nothing's in front of me right now, so I'm turning things over in the background — still mulling \"")
+                      .append(shorten(mullTarget)).append("\".");
+                else
+                    sb.append("Nothing's in front of me right now — I'm idle, just ticking over in the background.");
+        }
+
+        // what's had my attention — the global WINNER (my own focus), not the question (self/other wall).
+        if (winner != null && winner.goal != null && !winner.goal.isBlank()) {
+            sb.append(" The last thing that really had my attention was \"").append(shorten(winner.goal)).append("\"");
+            if (winner.confidence != null) sb.append(", and on that I'd call myself ").append(confidenceWord(winner.confidence)).append(" of my answer");
+            sb.append('.');
+        }
+
+        // how sure I am, in general + what I know I don't know — honest uncertainty (never claimed when absent).
+        if (selfSummary != null && !selfSummary.isBlank()) sb.append(" Overall ").append(selfSummary.strip()).append('.');
+        if (gapCount > 0)
+            sb.append(" There ").append(gapCount == 1 ? "is 1 thing" : "are " + gapCount + " things")
+              .append(" I know I'm unsure about and still want to chase down.");
+        return sb.toString().strip();
+    }
+
+    /** plain-English confidence word for the self-report (honest, never overstated). */
+    private static String confidenceWord(Ahamkara.Confidence c) {
+        switch (c) {
+            case HIGH:   return "confident";
+            case MEDIUM: return "reasonably sure";
+            default:     return "not fully sure";
+        }
+    }
+
+    /**
+     * The reportable self-model (acceptance #2): answer "what are you doing / how sure are you?" from the REAL state —
+     * identity ({@link Atma}), the mode now driving ({@link Dwar}), the global winner ({@link Chetana}), and the
+     * calibration + gaps ({@link Ahamkara}) — with NO fabrication and NO leakage from the user-model. Best-effort +
+     * swallow-safe: if the state can't be read it returns an honest fallback, never throws, never invents.
+     */
+    public synchronized String report() {
+        try {
+            Dhyaan.Mode mode = Dwar.I.mode();
+            Chetana.Focus winner = Chetana.I.broadcast();      // the single ignited winner — my own attention
+            String essence = atma != null ? atma.essence() : null;
+            String selfSummary = ahamkara != null ? ahamkara.selfSummary() : null;
+            int gaps = ahamkara != null ? ahamkara.gaps().size() : 0;
+            String mull = mulled.isEmpty() ? null : mulled.peekLast();
+            return assembleReport(essence, mode, winner, selfSummary, gaps, mull);
+        } catch (Exception e) {
+            return "I'm here. I can't fully read my own state right now, to be honest.";   // honest, never invented
         }
     }
 

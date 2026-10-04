@@ -88,6 +88,14 @@ public class Main {
                 continue;
             }
 
+            // Phase 7 — the reportable self-model: "what are you doing / how sure are you?" is answered instantly
+            // from the REAL state (model-free), mirroring the built-in reflex in VyomEngine.runInner (the GUI path).
+            Antahkarana selfModel = core.mastak.buddhi.antahkarana;
+            if (selfModel != null && Antahkarana.isStateQuestion(goal)) {
+                String self = selfModel.report();
+                if (self != null && !self.isBlank()) { System.out.println(self); conversation.add(goal, self); continue; }
+            }
+
             List<Step> plan = planCache.get(goal);
             boolean fromCache = false;
             if (plan != null) {

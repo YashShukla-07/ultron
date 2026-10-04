@@ -139,4 +139,79 @@ public class Dhyaan {
     public static boolean worthSpending(double stakes, double confidence, double threshold) {
         return expectedValueOfControl(stakes, confidence) >= threshold;
     }
+
+    // ===================== Phase 7: the mode switch (the steering wheel) — Part 18/19 / P10 =====================
+    //
+    // The audit's core finding was "a strong engine with no steering wheel" — the brain's commonest failure class:
+    // good networks, broken arbitration (19-brain-networks-switching.md §11). The fix is a dedicated, salience-driven
+    // switch that OWNS which mode drives right now. Three modes, ANTICORRELATED (one at a time — Part 18 the DMN/CEN
+    // toggle, Fox 2005; structurally enforced by this being a single enum):
+    //   · TASK      — task-execution (CEN): focused on the user's request.
+    //   · INTERNAL  — the default mode (DMN): idle consolidation / mulling / prospection (Antahkarana, Manthan).
+    //   · REORIENT  — the transient attention-grab: a salient external event interrupting the default mode.
+    //
+    // Dhyaan owns the DECISION logic (salience → mode), kept PURE + static here so the switch is unit-testable without
+    // state; Dwar.I holds the stateful arbiter (current mode, dwell, switch history) and calls these (19 §11 "the
+    // salience layer only decides WHAT matters now, separate from the executive that acts"). The research names the
+    // one real risk — a salience-driven switch can OSCILLATE (anxiety-like thrash) or get STUCK (rumination/ADHD-like
+    // missed tasks); the mitigation is "transient switching with HYSTERESIS + an instrumented thrash detector"
+    // (BRAIN-ROADMAP §E.4). The hysteresis lives in {@link #nextMode} (a non-salient flip is held until a minimum
+    // dwell elapses); the failure modes are made observable by {@link #thrashing} / {@link #stuck}.
+
+    public enum Mode { TASK, INTERNAL, REORIENT }
+
+    /** the minimum a mode must hold before a NON-salient change may switch it away — the hysteresis that stops a
+     *  wobble at a change-point from thrashing the switch (§E.4). A salient interrupt bypasses it (instant reorient,
+     *  Part 18 "the default mode yields immediately to a salient interrupt"). */
+    public static final long MIN_DWELL_MS = 2_000;
+
+    /**
+     * The switch rule (Part 19 §10 "a dedicated, transient switch that reassigns control on salient change"), pure +
+     * static so every transition is deterministic and testable. Given the current mode and the two cheap signals —
+     * is the user active, and did a salient external event just arrive — return the mode that should drive next:
+     *
+     * The asymmetry IS the hysteresis (engage fast, disengage slow — the thrash mitigation, §E.4):
+     * <ul>
+     *   <li><b>User active</b> → TASK, immediately, from any mode (responsiveness; engaging TASK suppresses the
+     *       default mode — anticorrelation, Part 18). This is the direct INTERNAL→TASK flip the acceptance wants
+     *       ("idle→active flips internal→task").</li>
+     *   <li><b>Idle + a salient external event</b> (a reminder came due, an inbound message landed) → REORIENT: the
+     *       transient attention-grab (the VAN circuit-breaker, Part 15/19), entered instantly — the default mode
+     *       yields at once to a salient interrupt (Part 18) — but NOT yet full task engagement.</li>
+     *   <li><b>Idle and quiet</b> → the default mode (DMN) re-engages: TASK/REORIENT → INTERNAL, but only once the
+     *       current mode has held {@link #MIN_DWELL_MS} (hysteresis — don't dive into consolidation the instant a
+     *       turn ends and a follow-up might still land). Below the dwell, hold the current mode.</li>
+     * </ul>
+     *
+     * Anticorrelation is structural: the return is one mode, so TASK and INTERNAL can never be co-active (Part 18).
+     */
+    public static Mode nextMode(Mode current, boolean userActive, boolean salientInterrupt, long dwellMs) {
+        if (current == null) current = Mode.INTERNAL;                 // the resting default is the DMN (Part 18)
+        if (userActive) return Mode.TASK;                             // engage fast: active → task-execution (CEN)
+        if (salientInterrupt && current != Mode.REORIENT) return Mode.REORIENT;   // instant yield to a salient event
+        // idle + quiet: the default mode re-engages, but only after the hysteresis dwell (disengage slow)
+        if (current == Mode.TASK || current == Mode.REORIENT)
+            return dwellMs >= MIN_DWELL_MS ? Mode.INTERNAL : current;
+        return Mode.INTERNAL;
+    }
+
+    /** two modes are ANTICORRELATED when one is TASK-positive and the other the (task-negative) default — the
+     *  DMN↔CEN exclusion (Part 18, Fox 2005). Used by the arbiter's own test to prove the modes never co-activate. */
+    public static boolean anticorrelated(Mode a, Mode b) {
+        return (a == Mode.TASK && b == Mode.INTERNAL) || (a == Mode.INTERNAL && b == Mode.TASK);
+    }
+
+    /** the over-switching failure mode made observable (Part 19 §11 "over-switching = anxiety-like thrash"): more
+     *  than {@code maxSwitches} transitions within {@code windowMs} is thrash. Pure over a ring of switch timestamps
+     *  (epoch millis); counts only those inside the trailing window, so it is cheap and testable. */
+    public static boolean thrashing(long[] switchTimes, long now, long windowMs, int maxSwitches) {
+        if (switchTimes == null) return false;
+        int recent = 0;
+        for (long t : switchTimes) if (t > 0 && now - t <= windowMs) recent++;
+        return recent > maxSwitches;
+    }
+
+    /** the stuck-mode failure (Part 19 §11 "stuck internal = rumination/missed tasks; stuck task = can't disengage"):
+     *  a mode that has driven for longer than {@code maxDwellMs} without switching is stuck. Pure + static. */
+    public static boolean stuck(long dwellMs, long maxDwellMs) { return dwellMs > maxDwellMs; }
 }

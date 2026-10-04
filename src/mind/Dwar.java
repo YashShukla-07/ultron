@@ -367,4 +367,100 @@ public final class Dwar {
     void clearChannels() { channels.clear(); }
 
     private static double clamp01(double v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
+
+    // ===================== Phase 7: the mode arbiter (the steering wheel) — Part 18/19 / P10 =====================
+    //
+    // Dhyaan owns the DECISION (salience → mode, pure + static — hysteresis, thrash/stuck detectors); Dwar.I is where
+    // that switch LIVES as state. The gate and the arbiter belong together: in the brain the thalamus/salience system
+    // gates what reaches cortex AND drives the mode switch (19-brain-networks-switching.md §11 "one component owns
+    // which mode drives, fed by salience, emitting a transient switch"). One stateful place, so the self-report, the
+    // background mind and the LAP line all read the SAME mode — no second source of truth. Transient switching: the
+    // arbiter fires at CHANGE POINTS (a turn starts, idle onset, a salient event), not every tick (§E.4). The resting
+    // state is INTERNAL — the default mode is ON when external demands fall away (Part 18).
+
+    private volatile Dhyaan.Mode mode = Dhyaan.Mode.INTERNAL;        // the one current mode (anticorrelated: one only)
+    private volatile long modeSince = System.currentTimeMillis();     // when the current mode began (dwell clock)
+    private final long[] switchLog = new long[16];                    // ring of recent switch timestamps (thrash)
+    private volatile int switchIdx = 0;
+    private volatile long switchCount = 0;
+
+    /** the arbiter's clock — wall-clock live, overridable in tests so dwell/thrash transitions are deterministic
+     *  (no sleeps), the same verify-first seam style the rest of the mind uses. */
+    private volatile java.util.function.LongSupplier clock = System::currentTimeMillis;
+    private long nowMs() { return clock.getAsLong(); }
+
+    /** test seam: drive the arbiter from a controllable clock so mode transitions are deterministic. */
+    void setClock(java.util.function.LongSupplier c) { if (c != null) this.clock = c; }
+
+    /** the over-switching window + cap, and the stuck-mode ceiling — the three numbers the instrumented detectors
+     *  judge against (Part 19 §11). Chosen so a normal cadence (a turn, an idle period, a reorient) never trips them;
+     *  only a genuinely oscillating or frozen switch does. */
+    public static final long THRASH_WINDOW_MS = 10_000;
+    public static final int  THRASH_MAX       = 5;        // > this many switches inside the window = thrash
+    public static final long STUCK_MS         = 15 * 60_000;   // a mode driving > 15 min without a switch = stuck
+
+    /**
+     * ARBITRATE (Part 19 §10 "a dedicated, transient switch that reassigns control on salient change"). Fed the two
+     * cheap signals — is the user active, did a salient external event just arrive — it asks Dhyaan for the next mode
+     * (hysteresis applied there), and if it changed, records the switch (dwell reset + thrash ring) and logs the
+     * transition with its health so a stuck/thrashing switch is visible in app.log. Returns the mode now driving.
+     * Synchronized + in-memory + cheap; called only at change points, never per token. Never throws.
+     */
+    public synchronized Dhyaan.Mode arbitrate(boolean userActive, boolean salientInterrupt) {
+        long now = nowMs();
+        Dhyaan.Mode next = Dhyaan.nextMode(mode, userActive, salientInterrupt, now - modeSince);
+        if (next != mode) {
+            Dhyaan.Mode from = mode;
+            mode = next;
+            modeSince = now;
+            switchLog[switchIdx] = now;
+            switchIdx = (switchIdx + 1) % switchLog.length;
+            switchCount++;
+            String health = modeHealth();
+            System.out.println("MODE " + from.name().toLowerCase() + "→" + next.name().toLowerCase()
+                    + " (active=" + userActive + " salient=" + salientInterrupt
+                    + (health.equals("ok") ? "" : " HEALTH=" + health) + ")");
+        }
+        return mode;
+    }
+
+    /** the mode now driving (the single source of truth read by the self-report, the background mind and LAP). */
+    public Dhyaan.Mode mode() { return mode; }
+
+    /** how long the current mode has driven, in millis (dwell) — the input to the stuck detector. */
+    public long dwellMs() { return nowMs() - modeSince; }
+
+    /** total mode switches this run (observability). */
+    public long switchCount() { return switchCount; }
+
+    /** over-switching (anxiety-like thrash, Part 19 §11), made observable: too many switches in the window. */
+    public boolean modeThrashing() { return Dhyaan.thrashing(switchLog, nowMs(), THRASH_WINDOW_MS, THRASH_MAX); }
+
+    /** stuck-mode (rumination/missed-task failure, Part 19 §11), made observable: a mode frozen past the ceiling. */
+    public boolean modeStuck() { return Dhyaan.stuck(dwellMs(), STUCK_MS); }
+
+    /** the switch's health in one word: {@code thrash} (over-switching) · {@code stuck:<mode>} (frozen) · {@code ok}.
+     *  Thrash is checked first (it is the acute failure). This is what makes Part 19's failure modes monitorable. */
+    public String modeHealth() {
+        if (modeThrashing()) return "thrash";
+        if (modeStuck())     return "stuck:" + mode.name().toLowerCase();
+        return "ok";
+    }
+
+    /** a compact mode read-out for the LAP line: {@code task@1200ms} · and {@code !thrash}/{@code !stuck:...} appended
+     *  when the switch is unhealthy, so a stuck or thrashing mode is detectable in LAP (acceptance #3). */
+    public String modeTrace() {
+        String h = modeHealth();
+        return mode.name().toLowerCase() + "@" + dwellMs() + "ms" + (h.equals("ok") ? "" : "!" + h);
+    }
+
+    /** test seam: reset the arbiter to its resting default (INTERNAL, no switch history) so the mode switch can be
+     *  unit-tested in isolation, exactly as {@link #clearChannels} isolates the freshness mechanism. */
+    void resetMode() {
+        mode = Dhyaan.Mode.INTERNAL;
+        modeSince = nowMs();
+        java.util.Arrays.fill(switchLog, 0L);
+        switchIdx = 0;
+        switchCount = 0;
+    }
 }

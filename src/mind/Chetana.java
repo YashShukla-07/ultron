@@ -22,6 +22,31 @@ public class Chetana {
 
     private static final int STREAM = 1000;  // God-Tier: massive working memory window
 
+    // ============================= Phase 7: the ignition threshold (Part 23 / P10) =============================
+    //
+    // "Access is all-or-none." Most of the brain's work is unconscious, local and parallel; only a small, strong,
+    // relevant, consistent subset crosses an IGNITION threshold and is broadcast brain-wide as the single current
+    // winner (docs/brain-research/23-consciousness.md §2/§10 "ignition threshold — only strong/relevant/consistent
+    // content becomes globally available; the rest stays local"; 00-synthesis.md P10 "one global state broadcasts
+    // the single winner; ignition keeps routine work local"). Below the threshold a turn is handled LOCALLY by the
+    // answer path and NEVER posted to the global winner — so a greeting or a simple answer is behaviour-parity: the
+    // shared bus stays quiet (the fix for "everything is global → the bus thrashes", 00-synthesis Part B.5).
+    //
+    // The threshold is Dhyaan's salience (strength × relevance, already written to the Focus by weigh()): anchored
+    // to the same 0.5 line as Dhyaan.worthKeeping, so exactly the moments that mattered enough to remember are the
+    // ones that ignite. Single-winner coherence (integration + differentiation, Part 23 §10.4): the workspace holds
+    // ONE broadcast winner at a time — a new ignition replaces the prior, never two contradictory winners at once.
+
+    /** the ignition threshold: a Focus with at least this salience crosses into the global workspace (Part 23). */
+    public static final double IGNITION = 0.5;
+
+    /** does a moment of this salience cross the ignition threshold? Pure + static, so the all-or-none decision is
+     *  unit-testable without any state. Below it, content stays LOCAL (no global broadcast) — routine parity. */
+    public static boolean ignites(double salience) { return salience >= IGNITION; }
+
+    private volatile Focus broadcast;     // the SINGLE current global winner (null = nothing has ignited; routine)
+    private volatile long  ignitions;     // how many times content has ignited this run (observability / health)
+
     /** one moment of awareness: what Vyom is attending to, enriched by faculties as the turn unfolds. */
     public static final class Focus {
         public final String goal;
@@ -60,6 +85,39 @@ public class Chetana {
     /** enrich the current focus with how much this matters (Dhyaan). */
     public synchronized void weigh(double salience) { if (now != null) now.salience = Math.max(0, Math.min(1, salience)); }
 
+    /**
+     * IGNITION (Part 23 / P10): consider the current focus for the global workspace. Routine, sub-threshold content
+     * stays LOCAL — returns {@code false}, the broadcast winner is left untouched, and the common path is unchanged
+     * (a greeting never ignites). Content whose salience crosses {@link #IGNITION} ignites: it becomes the SINGLE
+     * broadcast winner (replacing any prior — one coherent winner, never two at once, Part 23 §10.4), the ignition
+     * count ticks for health/observability, and it returns {@code true}. Call it once per turn after {@link #weigh}.
+     * Cheap, in-memory, nothing on the warm path reads the winner, so answers are byte-identical.
+     */
+    public synchronized boolean igniteNow() {
+        Focus f = now;
+        if (f == null || !ignites(f.salience)) return false;   // local only — the bus stays quiet (parity)
+        broadcast = f;                                          // single winner (coherence); replaces the prior
+        ignitions++;
+        return true;
+    }
+
+    /** the current single global winner — the content that last crossed ignition — or null when nothing has
+     *  ignited (routine run). This is the one coherent "now" any faculty may read (flexible routing, Part 23). */
+    public Focus broadcast() { return broadcast; }
+
+    /** how many times content has crossed the ignition threshold this run (observability). */
+    public long ignitionCount() { return ignitions; }
+
+    /** a compact ignition read-out for the LAP line: {@code broadcast(0.72)} when the current focus just became the
+     *  global winner, else {@code local} (sub-threshold — handled locally, no global broadcast). Pure read. */
+    public synchronized String ignitionTrace() {
+        Focus f = now;
+        if (f == null) return "idle";
+        return ignites(f.salience)
+            ? "broadcast(" + String.format(java.util.Locale.ROOT, "%.2f", f.salience) + ")"
+            : "local";
+    }
+
     /** the recent stream of consciousness, newest last (bounded). */
     public synchronized List<Focus> recent(int n) {
         List<Focus> all = new ArrayList<>(stream);
@@ -91,7 +149,7 @@ public class Chetana {
     }
 
     /** clear the workspace (app close / test reset). */
-    public synchronized void clear() { now = null; stream.clear(); }
+    public synchronized void clear() { now = null; stream.clear(); broadcast = null; ignitions = 0; }
 
     /** one-line read of what's on Vyom's mind right now, for the HUD. */
     public String summary() {

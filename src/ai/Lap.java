@@ -43,6 +43,15 @@ public final class Lap {
     /** Attach this turn's Bhaav levels + EVC dispositions so they ride the next LAP line emitted on this thread. */
     public static void bhaav(String bhaav) { if (bhaav != null) BHAAV.set(bhaav); }
 
+    // Mind-trace seam (BRAIN-ROADMAP §D Phase 7). The integration state for this turn — the mode now driving
+    // (task/internal/reorient, with a stuck/thrash flag) and whether the turn crossed the ignition threshold into a
+    // global broadcast or stayed local — is set in the answer path and, like the others, carried across to the Lap via
+    // a thread-local so the LAP line shows mode transitions + ignition events (acceptance #1/#3).
+    private static final ThreadLocal<String> MIND = new ThreadLocal<>();
+
+    /** Attach this turn's mode + ignition read-out so it rides the next LAP line emitted on this thread. */
+    public static void mind(String mind) { if (mind != null) MIND.set(mind); }
+
     public Lap(FastRouter.Complexity cx) { this.cx = cx; }
 
     /** Record the first streamed token (idempotent — only the first call counts). */
@@ -65,11 +74,14 @@ public final class Lap {
             if (tg != null) TRIAGE.remove();  // consume once (same as the faculty-trace)
             String bh = BHAAV.get();
             if (bh != null) BHAAV.remove();   // consume once (same as the faculty-trace)
+            String mn = MIND.get();
+            if (mn != null) MIND.remove();    // consume once (same as the faculty-trace)
             System.out.println("LAP goal=" + cx + " path=" + path + " ftt=" + ftt
                     + " done=" + doneMs + "ms model=" + model + " fallbacks=" + fallbacks
                     + (answered ? "" : " EMPTY")
                     + (tg != null ? " triage=" + tg : "")
                     + (bh != null ? " bhaav=" + bh : "")
+                    + (mn != null ? " mind=" + mn : "")
                     + (tr != null ? " trace=" + tr : ""));
         } catch (Exception ignored) {}
     }

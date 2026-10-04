@@ -575,6 +575,19 @@ public class VyomEngine {
         String reminder = core.mastak.buddhi.kaal.capture(goal);
         if (reminder != null) { conversation.add(goal, reminder); phase("idle"); return reminder; }
 
+        // PHASE 7 — the reportable self-model (BRAIN-ROADMAP §D Phase 7 acceptance #2; docs/brain-research/
+        // 23-consciousness.md §11 "a reportable self-model for honest status + uncertainty"; 18-default-mode-network.md
+        // §11 the self-hub). "What are you doing / how sure are you?" is a self-STATE question — answered INSTANTLY from
+        // the REAL state (identity, the mode now driving, the global winner, the calibration + gaps), model-free, like
+        // the memory/faults/kaal reflexes above. No LLM, no improvisation (Personality's never-invent rule, P12), and
+        // the self/other wall holds (the report reads only self-state, never the user-model, P12). A reflex, so it never
+        // waits on the planner — the answer MATCHES the trace because it is read from the same live faculties.
+        Antahkarana selfModel = core.mastak.buddhi.antahkarana;
+        if (selfModel != null && Antahkarana.isStateQuestion(goal)) {
+            String self = selfModel.report();
+            if (self != null && !self.isBlank()) { conversation.add(goal, self); phase("idle"); return self; }
+        }
+
         // Outbound conversational messaging (the old Sampark "send/reply" interception) was removed: outbound
         // messaging now goes through the cua desktop-automation subsystem, so "send X" falls straight through to
         // normal planning. Sampark's reply-context is still populated by the Doot inbound listener.

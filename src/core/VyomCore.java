@@ -349,6 +349,7 @@ public class VyomCore {
         registry.register(new TrainTool(sadhana));   // opt-in, DANGEROUS-gated retrain of the offline model (compute-heavy)
         registry.register(new LearnTool());           // toggle constant background learning (headless daemon + login agent)
         buddhi.antahkarana.setSadhana(sadhana);   // fold proven plans into the dataset during idle mulling too
+        buddhi.antahkarana.setAtma(buddhi.atma);  // Phase 7: fold identity into the honest reportable self-model
 
         // Phase 6 (BRAIN-ROADMAP §C.4): give Manthan the organs its staged sleep cycle needs — the episodic store
         // it REPLAYS, the PlanCache it DOWNSCALES (the paired weakening for reinforce), and the inner life it

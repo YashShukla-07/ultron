@@ -73,6 +73,9 @@ public class AskTool implements Tool {
             }
         }
 
+        // NOTE: the self-state reflex ("what are you doing / how sure are you?") is handled upstream as a built-in in
+        // VyomEngine.runInner (Phase 7), model-free, so it never reaches the planner/AskTool — see Antahkarana.report().
+
         // recent dialogue so answers always understand the flow ("it", "that", "the last one"):
         // the FULL rolling memory of the last 20 turns, so Vyom keeps continuity across the chat.
         String flow = conversation != null ? conversation.flowContext() : "";
@@ -164,6 +167,19 @@ public class AskTool implements Tool {
         // much it matters, into the same shared focus.
         Chetana.I.attend(question.toString(), turnMood, level);
         Chetana.I.weigh(Dhyaan.salience(question.toString(), turnMood, level));
+
+        // PHASE 7 — INTEGRATION (BRAIN-ROADMAP §D Phase 7; Part 18/19/23, P10). A live user turn is TASK-execution:
+        // engage the mode switch (the arbiter flips INTERNAL→TASK the instant a request arrives — "idle→active flips
+        // internal→task"; anticorrelation: the default/internal mode stands down while a task is live, Part 18). Then
+        // consider the focus for IGNITION: a routine turn stays LOCAL (sub-threshold salience, NO global broadcast —
+        // common-path parity), a salient one ignites as the single coherent global winner (Part 23). Both are cheap,
+        // in-memory reads; nothing on the warm path depends on the result, so answers are byte-identical. The mode
+        // transition + ignition ride THIS turn's LAP line (set before ai.ask, which creates + emits the Lap).
+        try {
+            Dwar.I.arbitrate(true, false);
+            Chetana.I.igniteNow();
+            Lap.mind("mode=" + Dwar.I.modeTrace() + " ign=" + Chetana.I.ignitionTrace());
+        } catch (Exception ignored) { /* integration state is observability — it never changes the answer path */ }
 
         if (bodh != null && level != Vivek.Level.SIMPLE && !SpeakStream.cancelled()) {
             String verdict = (level == Vivek.Level.HARD)
