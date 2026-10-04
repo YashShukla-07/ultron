@@ -508,6 +508,51 @@ A phase does not proceed until its acceptance criteria pass **and** the full sui
 
 ---
 
+> **Extension phases (added after Phases 0–7 shipped + were reviewed).** Phases 0–7 BUILT the brain,
+> deliberately conservative (neutral/parity defaults). The two phases below do not change any of 0–7;
+> they are forward additions: **8 TUNES** the built brain, **9** addresses the one lever wiring can't —
+> the model/engine. Added because live testing showed the brain is "a bit better" (machinery in, dials
+> low) and because answer *quality* on hard turns is model/cloud-bound, not architecture-bound.
+
+### Phase 8 — Tuning: fast output + better understanding + hungry to learn
+
+- **Goal.** Turn up the dials the Phase 0–7 systems expose so three qualities are *noticeably* better —
+  speed, understanding, and appetite to learn — driven by telemetry, bounded, reversible, no regression.
+  NOT new architecture; calibration + audit only.
+- **Touched (dials, not structure).** `Dwar` (ADMIT_THRESHOLD/budget), `Dhyaan` (priority/EVC), `Bhaav`
+  (NE/5-HT/ACh gains + drive thresholds), `Sanchalan` (error weighting / learning rate), `Manthan`
+  (consolidation cadence), `Gyan`/`Prerna` (curiosity/drive), `Vichar` (semantic recall).
+- **Dependencies.** Phases 0–7 complete (all the dials + the telemetry to tune against).
+- **Deliverables.** Evidence-tuned, env-configurable, reversible dials: (1) FAST — more turns fast
+  (EVC/admit/NE), no quality drop; (2) UNDERSTANDING — the gate admits the *right* context (fix over-
+  AND under-gating), better recall (Vichar/Smriti); (3) HUNGRY — ACh rate / error weighting / Gyan
+  curiosity / Manthan cadence / Prerna drive turned up so learning COMPOUNDS over use (stores still
+  plateau, Phase-6 bound intact).
+- **Acceptance.** (1) measurable latency improvement on real turns with no labelled-quality-set
+  regression; (2) relevance gate trace-verified to admit the right context (over- and under-gating both
+  checked); (3) learning measurably compounds over a multi-session run while stores plateau; (4) every
+  dial change reversible (env) with its old value + the telemetry that justified it in PHASE8-LOG.
+- **In-app verification.** `./run.sh`; show BEFORE/AFTER — average LAP latency down, faculty-trace
+  admitting the right context, a learning-accumulation run that measurably improves, quality set held.
+
+### Phase 9 — Quality: the engine + the online/cloud path
+
+- **Goal.** The one lever wiring can't move: raw answer *quality* on hard turns. Harden the online/cloud
+  routing (the frontier engine) and the local heavy tier so hard answers are reliably good, not degraded.
+- **Touched.** `AiRouter`/`CloudPicker`/`CloudModel` (health, keys, fallback, goal-aware routing),
+  `Prahari` (cloud-health → routing), the local heavy tier (Ollama 30B), `Bodh` (debate quality).
+- **Dependencies.** Phase 8 (so the brain is tuned before judging engine quality in isolation).
+- **Deliverables.** A reliable cloud path (no silent all-DEGRADED fall-through to the slow local tier);
+  goal-aware routing to the best available brain; a measured quality bar on a labelled hard-question set.
+  Honest ceiling noted: offline on 16 GB the local model caps quality — only a better model/hardware or
+  solid cloud routing lifts it (see [[model-training-and-routing]]).
+- **Acceptance.** On a labelled hard-question set: measurably better answers vs today; no silent cloud
+  failure (a degraded cloud is detected + routed around, visible in LAP); latency within budget.
+- **In-app verification.** `./run.sh`; a hard question answers well via the best available brain; induce
+  a cloud outage → LAP shows detection + reroute, not a silent 75 s local stall.
+
+---
+
 ## E. Risks & sequencing notes
 
 ### E.1 — What must not break (invariants, every phase)
