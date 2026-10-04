@@ -141,6 +141,11 @@ public class Personality {
     }
 
     public static String voice(String goal, String task) {
-        return CORE + "\n\nRIGHT NOW: " + moodFor(goal) + "\n\n" + task;
+        // PHASE 5: Bhaav 5-HT/NE colours DELIVERY (warmer when calm, crisp when aroused) — never truth. Empty at
+        // the resting level, so a neutral/disabled Bhaav appends nothing and this is byte-identical to before (§E.4).
+        String tone = "";
+        try { tone = Bhaav.I.toneDirective(); } catch (Exception ignored) {}
+        String mood = moodFor(goal) + (tone.isBlank() ? "" : " " + tone);
+        return CORE + "\n\nRIGHT NOW: " + mood + "\n\n" + task;
     }
 }

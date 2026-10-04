@@ -127,20 +127,29 @@ public final class Sanchalan {
 
     private final Prerna prerna;        // efferent: the error IS the RPE (may be null → skip)
     private final Playbook playbook;    // efferent: low error raises skill confidence (may be null → skip)
+    private final Bhaav bhaav;          // Phase 5: a surprise feeds ACh/NE; ACh tunes the learning rate
     private final Path dir;             // persistence (workspace/sanchalan)
     private final Map<String, Stat> model = new ConcurrentHashMap<>();
     private volatile boolean enabled = true;
     private volatile Error lastSurprise = null;
     private volatile Consumer<String> traceSink = s -> {};
 
-    /** live constructor: the engine hands its real Prerna + Playbook so the error routes into learning. */
+    /** live constructor: the engine hands its real Prerna + Playbook, and the error routes into the GLOBAL
+     *  {@link Bhaav} bus so a surprise retunes gain for the whole mind (Phase 5). */
     public Sanchalan(Prerna prerna, Playbook playbook) {
-        this(prerna, playbook, Paths.get(AppDirs.workspace(), "sanchalan"));
+        this(prerna, playbook, Paths.get(AppDirs.workspace(), "sanchalan"), Bhaav.I);
     }
 
-    /** test seam: an explicit dir (and any efferents, which may be null) so unit tests never touch the real one. */
+    /** test seam: an explicit dir (and any efferents, which may be null) so unit tests never touch the real
+     *  one. Uses a FRESH, ISOLATED {@link Bhaav} so a surprising-error test can't leak gain onto the global bus
+     *  (keeps Phase-4 learning-rate convergence at exact parity: a private neutral Bhaav ⇒ SUCCESS_LR exactly). */
     Sanchalan(Prerna prerna, Playbook playbook, Path dir) {
-        this.prerna = prerna; this.playbook = playbook; this.dir = dir; load();
+        this(prerna, playbook, dir, new Bhaav(System::currentTimeMillis));
+    }
+
+    /** full test seam: inject the Bhaav bus too, so the ACh→learning-rate coupling is unit-testable in isolation. */
+    Sanchalan(Prerna prerna, Playbook playbook, Path dir, Bhaav bhaav) {
+        this.prerna = prerna; this.playbook = playbook; this.dir = dir; this.bhaav = bhaav; load();
     }
 
     /** turn the forward model off (then predict() returns {@link Prediction#none()} and observe() no-ops). */
@@ -251,6 +260,11 @@ public final class Sanchalan {
                     Dwar.I.publish(SURPRISE_CHANNEL,
                         Fresh.now("surprise on " + e.tool + " (" + e.note + ")", "sanchalan", 1.0));
                 } catch (Exception ex) { Fault.note("sanchalan:dwar", ex); }
+                // PHASE 5 — the prediction error IS the ACh/NE source (BRAIN-ROADMAP §D Phase 5 dep; Part 02 §3
+                // "surprise broadcast": a surprising outcome raises ACh — sample more, learn faster — and NE —
+                // arousal/reorient). This is the Phase-4→Phase-5 link: a genuine error signal now retunes gain.
+                // Best-effort; a disabled Bhaav no-ops, so it never changes the degraded path.
+                try { if (bhaav != null) bhaav.set(Bhaav.Signal.error(e.magnitude)); } catch (Exception ex) { Fault.note("sanchalan:bhaav", ex); }
             }
         } catch (Exception ex) { Fault.note("sanchalan:correct", ex); }
     }
@@ -317,13 +331,28 @@ public final class Sanchalan {
 
     // ============================= model learning + persistence =============================
 
+    /**
+     * PHASE 5 (BRAIN-ROADMAP §D Phase 5; Part 02 §8 "ACh sets the learning rate / speed of memory update") —
+     * the effective success-learning rate, tuned by {@link Bhaav} ACh: under novelty / uncertainty / a
+     * prediction-error spike (ACh ↑) the forward model learns FASTER from the new evidence; when ACh is low it
+     * updates more conservatively. <b>Neutral-gain parity (§E.4):</b> at the resting ACh level (0.5) the gain is
+     * exactly 1.0, so this returns {@link #SUCCESS_LR} unchanged — byte-identical to pre-Phase-5 behaviour and
+     * to every Phase-4 test. Per-consumer opt-in: Sanchalan reads the bus; it is not pushed to. Bounded in [lo,hi].
+     */
+    double effectiveSuccessLr() {
+        double ach = bhaav == null ? Bhaav.NEUTRAL : bhaav.ach();
+        double lr = SUCCESS_LR * Bhaav.gain(ach, 0.6);   // ach 0.5 → ×1.0 (parity); 1.0 → ×1.6; 0 → ×0.4
+        return lr < 0.05 ? 0.05 : (lr > 0.6 ? 0.6 : lr);
+    }
+
     private void updateModel(String tool, boolean ok, long latencyMs) {
         if (tool == null || tool.isBlank()) return;
         Stat st = model.computeIfAbsent(tool, k -> new Stat());
+        double lr = effectiveSuccessLr();   // ACh-tuned (neutral ⇒ SUCCESS_LR exactly, §E.4)
         synchronized (st) {
             int n = st.samples + 1;
             double obs = ok ? 1.0 : 0.0;
-            st.successRate = (st.samples == 0) ? obs : st.successRate + SUCCESS_LR * (obs - st.successRate);
+            st.successRate = (st.samples == 0) ? obs : st.successRate + lr * (obs - st.successRate);
             st.samples = n;
             if (latencyMs > 0) {
                 if (st.latSamples == 0) { st.latMean = latencyMs; st.latVar = 0; }

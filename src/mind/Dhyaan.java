@@ -110,4 +110,33 @@ public class Dhyaan {
         // low-confidence turn is where a re-check pays; a trivial, confident turn is where it is wasted.
         return s * (1.0 - c);
     }
+
+    // ===================== Phase 5: the EVC gate, now WIRED (P13; §D Phase 5 scope item 3) =====================
+
+    /** the neutral spend threshold an expensive check (Samiksha verification) must clear in EVC to run — the
+     *  bar at the resting {@link Bhaav} level. Tuned so only a genuinely TRIVIAL turn (low stakes AND no real
+     *  doubt) falls below it; a substantial or doubtful turn clears it (no quality regression). */
+    public static final double SPEND_THRESHOLD = 0.05;
+
+    /**
+     * The Bhaav-tuned EVC spend threshold (BRAIN-ROADMAP §D Phase 5; Part 02 §3 ACh "cue detection / sample
+     * more"). Under ACh (novelty / uncertainty / a prediction-error spike) the bar FALLS, so Vyom verifies more
+     * readily ("sample more"); when ACh is low it spends the check more sparingly. <b>Neutral-gain parity
+     * (§E.4):</b> at the resting ACh level the gain is exactly 1.0, so this returns {@link #SPEND_THRESHOLD}
+     * unchanged. Bounded to a sane band. */
+    public static double spendThreshold() {
+        double t = SPEND_THRESHOLD * Bhaav.gain(Bhaav.I.ach(), -0.5);   // ach↑ → lower bar → check more
+        return t < 0.02 ? 0.02 : (t > 0.25 ? 0.25 : t);
+    }
+
+    /**
+     * EVC gate: should an expensive check RUN on this turn? (P13 "spend control where it pays"; §B.2 — Samiksha,
+     * Nirnay re-triage, Kalpana simulation gate on expected value: run when stakes are high or confidence is low,
+     * skip on trivial turns.) The two inputs are {@code stakes} (Dhyaan salience) and {@code confidence}
+     * (Ahamkara, evidence-aware); the decision is {@code expectedValueOfControl(stakes, confidence) >= threshold}.
+     * Pure + static, so the whole gate is unit-testable without a model. The {@code threshold} is
+     * {@link #spendThreshold()} live (Bhaav-tuned), passed in here so the decision stays pure/testable. */
+    public static boolean worthSpending(double stakes, double confidence, double threshold) {
+        return expectedValueOfControl(stakes, confidence) >= threshold;
+    }
 }

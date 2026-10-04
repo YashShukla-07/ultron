@@ -134,6 +134,31 @@ public class AskTool implements Tool {
             Lap.triage(Nirnay.traceLine(gist, level, esc));
         }
 
+        // PHASE 5 — NEUROMODULATION (BRAIN-ROADMAP §D Phase 5; Part 02 §3 / §C.3). Fold this turn's SOURCE
+        // observations into the one global Bhaav bus, then let the gain RETUNE the effort tier. Every read is
+        // cheap + in-memory and NEUTRAL Bhaav is a no-op, so an ordinary turn is byte-identical to Phase 2/3/4.
+        //   · urgency (Manas URGENT) + low battery (Jagat, cached) + resource pressure (Powertrain) → NE↑
+        //   · calm high-momentum (Prerna) → 5-HT↑ · an ambiguous/HARD turn is novel/uncertain → ACh↑
+        if (!grounded && !casual) {
+            try {
+                double urgency  = (turnMood == Manas.Mood.URGENT) ? 0.9 : 0.0;
+                double momentum = prerna != null ? (prerna.momentum() + 1.0) / 2.0 : -1.0;   // −1 = not observed
+                double novelty  = (gist != level || level == Vivek.Level.HARD) ? 0.6 : 0.0;  // escalated / hard
+                Bhaav.I.set(Bhaav.Signal.turn(urgency, momentum, novelty));
+                double batPressure = batteryPressure(Jagat.I.now().battery);                 // cached read, no probe
+                if (batPressure > 0) Bhaav.I.set(Bhaav.Signal.battery(batPressure));
+                if (FastRouter.underPressure()) Bhaav.I.set(Bhaav.Signal.resource(1.0));
+            } catch (Exception ignored) { /* a source hiccup must never change the answer path */ }
+            // NE → shallower + tighter (conserve under urgency/low battery); 5-HT → one tier deeper (room to
+            // deliberate when calm). Bounded one step; neutral ⇒ unchanged. Visible in LAP via the changed level.
+            Vivek.Level tuned = modulateTier(level, Bhaav.I);
+            if (tuned != level) System.out.println("BHAAV tier " + level + "→" + tuned
+                    + " (ne=" + fmt2(Bhaav.I.ne()) + " sht=" + fmt2(Bhaav.I.sht()) + ")");
+            level = tuned;
+        }
+        // Surface the per-turn gain state on THIS turn's LAP line (set before ai.ask, which creates + emits the Lap).
+        Lap.bhaav(Bhaav.I.trace());
+
         // Chetana (global workspace): make this the shared "now" - the goal, how it feels, how hard it is - so
         // every faculty acts with awareness of the whole turn, not just its own narrow input. Dhyaan weighs how
         // much it matters, into the same shared focus.
@@ -277,9 +302,28 @@ public class AskTool implements Tool {
         // Under heavy rate-limiting, the second-opinion cross-check (potentially a forced web lookup + a judge
         // call) yields its quota to the live answer - it's a quality luxury, and the answer is already in hand.
         // Self-restoring: the moment the 429 burst passes, full verification resumes.
-        boolean confidentCheckable = !grounded && !casual && samiksha != null && !SpeakStream.cancelled()
+        // PHASE 5 — EVC GATE (BRAIN-ROADMAP §D Phase 5 scope item 3; P13 "spend control where it pays"). The
+        // confident-answer cross-check is EXPENSIVE (a forced web lookup + a judge call), so it now gates on the
+        // Expected Value of Control = stakes (Dhyaan salience) × DOUBT (1 − Ahamkara evidence-aware confidence).
+        // A genuinely TRIVIAL turn (low salience, no real doubt) is SKIPPED — the latency win — while a
+        // substantial or doubtful one still RUNS (no quality regression: a confident-but-UNBACKED claim scores as
+        // MEDIUM, so it clears the bar on any non-trivial turn). The spend bar is Bhaav/ACh-tuned (novelty lowers
+        // it → check more); at neutral it is Dhyaan.SPEND_THRESHOLD. Only reached on an already-HIGH-confidence,
+        // checkable, non-casual answer — exactly the Phase-2 condition, now spent where it pays.
+        boolean highCheckable = !grounded && !casual && samiksha != null && !SpeakStream.cancelled()
                 && !FastRouter.underPressure()
                 && Ahamkara.assess(answer) == Ahamkara.Confidence.HIGH && worthChecking(question.toString());
+        boolean confidentCheckable = highCheckable;
+        if (highCheckable) {
+            double stakes = Dhyaan.salience(question.toString(), turnMood, level);
+            double conf   = Ahamkara.score(answer, backed);
+            double thr    = Dhyaan.spendThreshold();
+            double evc    = Dhyaan.expectedValueOfControl(stakes, conf);
+            confidentCheckable = Dhyaan.worthSpending(stakes, conf, thr);
+            System.out.println("EVC samiksha=" + (confidentCheckable ? "ran" : "skipped(EVC)")
+                    + " evc=" + fmt2(evc) + (confidentCheckable ? ">=" : "<") + "thr=" + fmt2(thr)
+                    + " stakes=" + fmt2(stakes) + " conf=" + fmt2(conf) + " ach=" + fmt2(Bhaav.I.ach()));
+        }
         if (confidentCheckable && !backed && registry != null) {
             String web = Grounding.web(registry, question.toString(), true);   // FORCE a lookup even w/o a fresh cue
             if (web != null && !web.isBlank()) {
@@ -434,6 +478,43 @@ public class AskTool implements Tool {
         for (String m : GROUNDING_MARKERS) if (q.contains(m)) return true;
         return false;
     }
+
+    /**
+     * PHASE 5 — Bhaav retunes the effort tier (§C.3: NE = faster/shallower/tighter; 5-HT = deeper/warmer). Pure
+     * + static so it is fully unit-testable without a model. <b>Neutral-gain parity (§E.4): neutral Bhaav returns
+     * {@code base} unchanged.</b> Bounded to ONE step, and only on the deep end, so the trade is conservative:
+     * <ul>
+     *   <li>clear NE arousal (low battery / urgency / error spike) trims the DEEPEST tier HARD→MEDIUM — conserve
+     *       under urgency (acceptance #1 "shallower tier"); it never pushes a SIMPLE/MEDIUM turn down (so a normal
+     *       turn is never degraded);</li>
+     *   <li>clear 5-HT calm (high momentum, relaxed) lifts MEDIUM→HARD — room to deliberate deeper, which routes
+     *       to the deeper Bodh debate (acceptance #2 "deeper deliberation"); it never debates a SIMPLE greeting.</li>
+     * </ul>
+     * Arousal takes precedence over calm (a tie resolves to conserve). A {@code null} Bhaav ⇒ unchanged. */
+    static Vivek.Level modulateTier(Vivek.Level base, Bhaav b) {
+        if (base == null || b == null) return base;
+        if (b.aroused() && b.ne() >= b.sht() && base == Vivek.Level.HARD) return Vivek.Level.MEDIUM;  // conserve
+        if (b.calm() && base == Vivek.Level.MEDIUM) return Vivek.Level.HARD;                           // deliberate
+        return base;
+    }
+
+    /** Battery pressure 0..1 for the NE source (Jagat §B.1 cached value, no probe): 0 while comfortably charged,
+     *  rising only once the level is genuinely low (≤ {@value #BAT_LOW}%), so an ordinary turn drives NE not at
+     *  all (parity). A "(charging)" reading is never pressure — plugged in is not arousal. Pure + static. */
+    static final int BAT_LOW = 30;
+    static double batteryPressure(String battery) {
+        if (battery == null) return 0;
+        String b = battery.toLowerCase();
+        if (b.contains("charging")) return 0;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d{1,3})%").matcher(b);
+        if (!m.find()) return 0;
+        int pct; try { pct = Integer.parseInt(m.group(1)); } catch (NumberFormatException e) { return 0; }
+        if (pct >= BAT_LOW) return 0;
+        double p = (BAT_LOW - pct) / (double) BAT_LOW;        // 29% → ~0.03 … 0% → 1.0
+        return p < 0 ? 0 : (p > 1 ? 1 : p);
+    }
+
+    private static String fmt2(double v) { return String.format(java.util.Locale.ROOT, "%.2f", v); }
 
     /** The literal labels the web-synthesis path substitutes fetched data behind. A real user question does
      *  not contain these; a fetch/search synthesis step always does. Keep in sync with the producers above. */

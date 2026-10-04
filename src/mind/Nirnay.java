@@ -156,13 +156,25 @@ public final class Nirnay {
      * ({@code Bhaav} neuromodulation) will drive to move the escalation threshold: under arousal / novelty
      * (NE / ACh ↑) Vyom should escalate more freely; when calm and confident, more sparingly.
      *
-     * <p><b>Phase 3 leaves it a fixed neutral constant and does NOT consult it:</b> the live escalation decision
-     * is the ambiguity signal in {@link #decide} (parity with today), and the {@code evc} it records is the raw
-     * material this threshold will one day gate. Keeping the seam present + tested — but unwired — is the same
-     * discipline Phase 2 used for its EVC seam. Pure + static.
-     */
-    public static double escalationThreshold() { return ESCALATION_THRESHOLD; }
-    /** neutral default — the EVC seam is unwired in Phase 3; Phase 5 ({@code Bhaav}) sets this from NE/ACh. */
+     * <p><b>PHASE 5 (BRAIN-ROADMAP §D Phase 5) — the seam is now driven by {@link Bhaav}.</b> Per §C.3, NE =
+     * arousal → <i>faster, shallower, tighter focus</i>, so under NE (low battery / error spike / deadline) the
+     * threshold RISES — Vyom escalates more sparingly and conserves; ACh = attention under novelty/uncertainty,
+     * so under ACh the threshold FALLS — Vyom investigates an ambiguous turn more readily. <b>Neutral-gain parity
+     * (§E.4):</b> at the resting NE/ACh level (0.5) both gains are exactly 1.0, so this returns
+     * {@link #ESCALATION_THRESHOLD} (0.15) unchanged — identical to Phase 3, and the Phase-3 seam test still holds.
+     * The <i>live escalate decision</i> in {@link #decide} remains the ambiguity signal (upgrade-only, no quality
+     * regression — Phase 5 does not DROP a needed escalation); this threshold is the EVC gate for the <i>optional</i>
+     * spend and is surfaced in the trace. Bounded to a sane band so an extreme Bhaav can tune but never break it.
+     *
+     * <p>Flagged nuance (resolved): the Phase-3 log's forward-looking aside said "under NE/ACh ↑ escalate more
+     * freely". The authoritative mapping is §C.3 + Part 02 (NE = faster/shallower/tighter), which this follows —
+     * NE raises the bar (conserve under urgency), ACh lowers it (investigate novelty). The dossier governs. */
+    public static double escalationThreshold() {
+        double t = ESCALATION_THRESHOLD * Bhaav.gain(Bhaav.I.ne(), 0.5) * Bhaav.gain(Bhaav.I.ach(), -0.4);
+        return t < 0.03 ? 0.03 : (t > 0.40 ? 0.40 : t);
+    }
+    /** neutral default — Phase 5 ({@code Bhaav}) tunes {@link #escalationThreshold()} around this from NE/ACh;
+     *  at rest (neutral gain) the threshold equals this exactly. */
     static final double ESCALATION_THRESHOLD = 0.15;
 
     /** One readable LAP token for the triage decision (BRAIN-ROADMAP §D Phase 3 in-app verification): the cheap

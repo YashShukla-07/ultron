@@ -35,6 +35,14 @@ public final class Lap {
     /** Attach this turn's triage decision so it rides the next LAP line emitted on this thread. */
     public static void triage(String triage) { if (triage != null) TRIAGE.set(triage); }
 
+    // Bhaav-trace seam (BRAIN-ROADMAP §D Phase 5). The neuromodulation levels for this turn (NE/5-HT/ACh) and the
+    // EVC-gated disposition of the expensive checks (e.g. Samiksha ran/skipped) are set in the answer path and, like
+    // the faculty-trace, carried across to the Lap via a thread-local so the LAP line shows the gain state per turn.
+    private static final ThreadLocal<String> BHAAV = new ThreadLocal<>();
+
+    /** Attach this turn's Bhaav levels + EVC dispositions so they ride the next LAP line emitted on this thread. */
+    public static void bhaav(String bhaav) { if (bhaav != null) BHAAV.set(bhaav); }
+
     public Lap(FastRouter.Complexity cx) { this.cx = cx; }
 
     /** Record the first streamed token (idempotent — only the first call counts). */
@@ -55,10 +63,13 @@ public final class Lap {
             if (tr != null) TRACE.remove();   // consume once, so a later same-thread ask doesn't re-emit it
             String tg = TRIAGE.get();
             if (tg != null) TRIAGE.remove();  // consume once (same as the faculty-trace)
+            String bh = BHAAV.get();
+            if (bh != null) BHAAV.remove();   // consume once (same as the faculty-trace)
             System.out.println("LAP goal=" + cx + " path=" + path + " ftt=" + ftt
                     + " done=" + doneMs + "ms model=" + model + " fallbacks=" + fallbacks
                     + (answered ? "" : " EMPTY")
                     + (tg != null ? " triage=" + tg : "")
+                    + (bh != null ? " bhaav=" + bh : "")
                     + (tr != null ? " trace=" + tr : ""));
         } catch (Exception ignored) {}
     }

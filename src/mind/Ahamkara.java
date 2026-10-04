@@ -97,6 +97,19 @@ public class Ahamkara {
         }
     }
 
+    /** evidence-aware 0..1 confidence (from {@link #assess(String, boolean)}): a confident-but-UNBACKED claim is
+     *  capped to MEDIUM (0.6) — it carries real doubt a check could resolve — while a hedged-but-SUPPORTED answer
+     *  is lifted to MEDIUM. This is the {@code confidence} input the Phase-5 EVC gate feeds to
+     *  {@link Dhyaan#expectedValueOfControl}, so a confident hallucination (HIGH words, no backing) still scores
+     *  as doubtful enough to be worth checking on a substantial turn. Pure + static. */
+    public static double score(String answer, boolean supported) {
+        switch (assess(answer, supported)) {
+            case HIGH: return 0.9;
+            case MEDIUM: return 0.6;
+            default: return 0.2;
+        }
+    }
+
     /**
      * SURFACE the uncertainty: a short, honest calibration line to append when Vyom is genuinely UNSURE of an
      * answer, so the user knows how much to trust it - a reliable "trust badge" even when the answer's own
