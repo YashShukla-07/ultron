@@ -34,7 +34,11 @@ prune → maintain → prospect").
 > `Phase6Tests` pins the corrected direction. Proven by `Audit02ManthanTests` (the real idle scheduler, 40 turn+idle
 > sessions offline / no-cloud / LOCAL / QUICK / fresh-user: 40/40 cycles, PlanCache score 5 not 40, Playbook 6 rows not
 > 41, cloud stage 0 calls; a real Sanchalan surprise → ACh → a lighter downscale; QUICK idle → INTERNAL; mid-cycle
-> yield; trim-after-abstract). The rows below that say "higher ACh ⇒ deeper" and "yields when the arbiter reports user
+> yield; trim-after-abstract). **Follow-up — one renormalisation per waking period:** because the cycle now runs
+> whenever idle, the PlanCache/Playbook downscale runs only when a user turn happened since the last one (SHY: strength
+> "rises in waking and is globally, proportionally downscaled in sleep", Part 21 L10, ~18% "across sleep" L57), so a
+> long idle renormalises once rather than compounding every 90 s (`a02_long_idle_renormalises_once_per_waking_period`:
+> 100 idle cycles → 1 renormalisation). The rows below that say "higher ACh ⇒ deeper" and "yields when the arbiter reports user
 > activity" are amended accordingly.
 
 > The thesis of this phase: stop learning from running away. Every reinforce-only loop gets its paired

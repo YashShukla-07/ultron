@@ -65,6 +65,7 @@ public class Manthan {
     private final List<String> lastTrace = Collections.synchronizedList(new ArrayList<>());
     private volatile long activitySeq;                   // monotonic tick bumped on every touch() (abort seam)
     private volatile long cycleStartActivity;            // the activitySeq a cycle began with
+    private volatile long lastDownscaleActivity = -1;    // the activitySeq of the last PlanCache/Playbook renormalisation
     Runnable betweenStagesForTest;                       // test seam: invoked after REPLAY to simulate a mid-cycle touch()
     private volatile boolean inCycle;                    // true only while runCycle() runs (scopes the intra-stage yield)
     private volatile long cycleStartSwitches;            // Dwar.I.switchCount() when the cycle began (arbiter-yield seam)
@@ -306,15 +307,27 @@ public class Manthan {
         double ach = achLevel();
         double factor = Vismriti.factorFor(Vismriti.DOWNSCALE_FACTOR, ach);
         double pull   = Vismriti.pullFor(Playbook.CONFIDENCE_PULL, ach);
+        // ONE renormalisation per waking period (BRAIN-AUDIT #2 follow-up). SHY: "Net synaptic strength rises in
+        // waking and is globally, proportionally downscaled in sleep" (Part 21 L10; ~18% "across sleep", L57) — the
+        // downscale compensates a waking period's potentiation. Now that the cycle runs whenever idle (offline /
+        // LOCAL / QUICK too), it repeats every MIN_GAP_MS through one long idle; renormalising again with NO new
+        // waking would compound the shrink pass after pass (an overnight idle = hundreds of pulls) — forgetting, not
+        // homeostasis. So the PlanCache/Playbook renormalisation runs only when a user turn (touch) happened since
+        // the last one; the Knowledge soft-cap trim is a cap (idempotent) and is unaffected.
+        boolean woke = cycleStartActivity != lastDownscaleActivity;
         int pc = 0, pb = 0, kf = 0;
-        if (planCache != null) try { pc = planCache.downscale(factor); } catch (Exception e) { Fault.note("manthan:downscale:plancache", e); }
-        if (playbook  != null) try { pb = playbook.downscale(pull); }   catch (Exception e) { Fault.note("manthan:downscale:playbook", e); }
+        if (woke) {
+            lastDownscaleActivity = cycleStartActivity;
+            if (planCache != null) try { pc = planCache.downscale(factor); } catch (Exception e) { Fault.note("manthan:downscale:plancache", e); }
+            if (playbook  != null) try { pb = playbook.downscale(pull); }   catch (Exception e) { Fault.note("manthan:downscale:playbook", e); }
+        }
         if (knowledge != null && abstracted)
             for (String f : Knowledge.FIELDS)
                 try { kf += knowledge.downscale(f, Knowledge.SOFT_CAP_PER_FIELD, Knowledge.KEEP_FRACTION); }
                 catch (Exception e) { Fault.note("manthan:downscale:knowledge", e); }
-        trace("downscale: ach=" + fmt(ach) + " factor=" + fmt(factor) + " pull=" + fmt(pull)
-            + " plancache-pruned=" + pc + " playbook-pruned=" + pb
+        trace("downscale: " + (woke ? "ach=" + fmt(ach) + " factor=" + fmt(factor) + " pull=" + fmt(pull)
+                                    + " plancache-pruned=" + pc + " playbook-pruned=" + pb
+                                  : "renormalise=skipped(no waking since the last pass)")
             + (knowledge != null && !abstracted ? " knowledge-trim=deferred(no-abstract)" : " knowledge-trimmed=" + kf));
     }
 

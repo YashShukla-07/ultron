@@ -177,6 +177,45 @@ public class Audit02ManthanTests {
     }
 
     // ---------------------------------------------------------------------------------------------------------
+    // A'. Sleep pressure: ONE renormalisation per waking period. Now that the cycle runs offline/LOCAL/QUICK, a long
+    //     idle would otherwise re-run the downscale every MIN_GAP_MS and compound it (an overnight idle = hundreds of
+    //     pulls). SHY: strength "rises in waking and is … downscaled in sleep" (Part 21 L10, ~18% per sleep L57).
+    // ---------------------------------------------------------------------------------------------------------
+    public static void a02_long_idle_renormalises_once_per_waking_period() throws Exception {
+        try {
+            Path d = Files.createTempDirectory("vyom-a02-night");
+            Clk clk = new Clk();
+            Dwar.I.setClock(clk);
+            int[] calls = {0}, cycles = {0};
+            AiRouter r = router(d, false, true, AiRouter.Brain.AUTO, calls, null);          // offline
+            Bhaav b = new Bhaav(clk);
+            Playbook pb = new Playbook(d.resolve("pb.db"));
+            PlanCache pc = new PlanCache(d.resolve("plancache.txt"));
+            Smriti sm = new Smriti(d.resolve("smriti"));
+            Sanchalan s = new Sanchalan(null, pb, d.resolve("sanchalan"), b);
+            Manthan m = manthan(r, pb, null, sm, pc, b, clk, cycles);
+            for (int i = 0; i < 12; i++) turn(i, m, s, pc, sm);                                 // one waking session
+            int before = winScore(pc, "recurring task");
+            int renorm = 0;
+            for (int night = 0; night < 100; night++) {                                         // ~2.5 h of idle
+                clk.t += gap();
+                m.tick();
+                if (String.join(" | ", m.lastCycleTrace()).contains("factor=")) renorm++;
+            }
+            int after = winScore(pc, "recurring task");
+            check("a02 night: 100 idle cycles after one waking session renormalise ONCE (not 100×)",
+                  cycles[0] == 100 && renorm == 1);
+            check("a02 night: the proven plan keeps its strength through the night (" + before + " → " + after + ")",
+                  after > 0 && pc.get("recurring task") != null);
+            turn(99, m, s, pc, sm);                                                             // he wakes and uses it
+            clk.t += gap();
+            m.tick();
+            check("a02 night: the next waking period earns the next renormalisation",
+                  String.join(" | ", m.lastCycleTrace()).contains("factor="));
+        } finally { restoreGlobals(); }
+    }
+
+    // ---------------------------------------------------------------------------------------------------------
     // B. ACh direction, through the real coupling: a real Sanchalan surprise → Bhaav ACh ↑ (encoding) → the next
     //    idle cycle's DOWNSCALE is LIGHTER; once ACh settles (consolidation mode) the full base pass returns.
     //    Unfixed: high ACh gave factor 0.83 / pull 0.27 (deeper) — inverted vs Part 21 L30/L72, Part 02 L163/L208.
@@ -205,6 +244,7 @@ public class Audit02ManthanTests {
             clk.t += gap();
             m.tick();
             String t1 = String.join(" | ", m.lastCycleTrace());
+            m.touch();                                           // a new waking period (one renormalisation per wake)
             clk.t += 450_000;                                    // ten ACh half-lives: back to resting
             m.tick();
             String t2 = String.join(" | ", m.lastCycleTrace());
