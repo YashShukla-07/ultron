@@ -46,18 +46,45 @@ public final class Sanchalan {
     public static final double PRIOR_SUCCESS = 0.80;
     /** samples at which the model's confidence in a context is considered "full". */
     static final int CONF_FULL = 8;
-    /** EMA rate for the learned success estimate (the cerebellar two-rate learner's fast adapter). */
-    static final double SUCCESS_LR = 0.25;
+    /** EMA rate for the learned success estimate (the cerebellar two-rate learner's fast adapter).
+     *
+     *  <p><b>Phase 8 — hungrier (BRAIN-ROADMAP §D Phase 8; env {@code VYOM_SUCCESS_LR}).</b> Raised {@code 0.25 →
+     *  0.30}: the forward model folds a larger share of each new observation into its learned expectation, so a
+     *  tool's success estimate converges toward reality FASTER and the loop "gets better at running plans"
+     *  compounds over fewer uses (Part 02 §8 "ACh sets the speed of memory update"; Part 22 error-based
+     *  plasticity). Bounded + stable: an EMA with rate &lt; 1 is monotone toward its target — it never
+     *  overshoots or oscillates (the over-learning guard). The OLD/shipped value was 0.25. */
+    public static final double SUCCESS_LR = Env.d("VYOM_SUCCESS_LR", 0.30);
     /** EMA rate for the learned latency estimate + variance. */
     static final double LAT_LR = 0.25;
-    /** the graded surprise (0..1) at/above which an error is "surprising" → a reorient (noise-adjusted line). */
-    public static final double SURPRISE_THRESHOLD = 0.50;
+    /** the graded surprise (0..1) at/above which an error is "surprising" → a reorient (noise-adjusted line).
+     *  Phase 8: exposed as {@code VYOM_SURPRISE_THRESHOLD}, HELD at 0.50 — lowering it would reorient on ordinary
+     *  noise (over-learning), raising it would miss genuine surprise; the hungrier learning is taken on the rate
+     *  and the error→drive weighting, not by widening what counts as a surprise. */
+    public static final double SURPRISE_THRESHOLD = Env.d("VYOM_SURPRISE_THRESHOLD", 0.50);
     /** a floor on the learned-timing tolerance window, so a fast tool isn't "late" on jitter. */
     static final long LATENCY_MIN_WINDOW_MS = 400;
     /** how many standard deviations beyond the mean still counts as on-time. */
     static final double LATENCY_K = 2.0;
-    /** how much of the signed RPE folds into Prerna's momentum per step (small: momentum is an EMA). */
-    static final double RPE_TO_PRERNA = 0.05;
+    /** how much of the signed RPE folds into Prerna's momentum per step (small: momentum is an EMA).
+     *
+     *  <p><b>Phase 8 — hungrier (BRAIN-ROADMAP §D Phase 8; env {@code VYOM_RPE_TO_PRERNA}).</b> Raised {@code 0.05
+     *  → 0.08}: a surprising outcome moves Vyom's drive MORE, so a run of misses raises his hunger to improve
+     *  (Gyan grinds harder) and a run of wins eases it, sooner — the Sanchalan error signal is weighted up into
+     *  the reward loop (Part 20 RPE). Still small (momentum is an EMA, clamped to [-1,1]), so it sharpens the
+     *  response without destabilising it. The OLD/shipped value was 0.05. */
+    static final double RPE_TO_PRERNA = Env.d("VYOM_RPE_TO_PRERNA", 0.08);
+    /** <b>Phase 8 — ACh→learning-rate coupling span</b> (env {@code VYOM_ACH_LR_SPAN}). Raised {@code 0.6 → 0.8}:
+     *  a surprising prediction error (which raises ACh) now drives the forward model to learn even faster from
+     *  the new evidence — "sample more, learn faster on surprise" (Part 02 §3/§8). Neutral-parity by construction
+     *  ({@link Bhaav#gain} is 1.0 at the resting ACh level, so {@link #effectiveSuccessLr} == {@link #SUCCESS_LR}
+     *  exactly when ACh is neutral) and the result stays bounded in [0.05, 0.6]. The OLD/shipped value was 0.6. */
+    static final double ACH_LR_SPAN = Env.d("VYOM_ACH_LR_SPAN", 0.8);
+
+    /** the ACh→learning-rate coupling span (Phase 8 dial; read by {@link #effectiveSuccessLr} + the telemetry harness). */
+    public static double achLrSpan() { return ACH_LR_SPAN; }
+    /** how much of the signed RPE folds into Prerna's momentum per step (Phase 8 dial; read by {@link #correct} + telemetry). */
+    public static double rpeToPrerna() { return RPE_TO_PRERNA; }
     /** below this |rpe| the reward is pure noise → skip the Prerna write (learning fires on error, Part 07 §11). */
     static final double RPE_NOISE_FLOOR = 0.02;
     /** base salience a surprise adds to Dhyaan's field before the magnitude term. */
@@ -341,7 +368,7 @@ public final class Sanchalan {
      */
     double effectiveSuccessLr() {
         double ach = bhaav == null ? Bhaav.NEUTRAL : bhaav.ach();
-        double lr = SUCCESS_LR * Bhaav.gain(ach, 0.6);   // ach 0.5 → ×1.0 (parity); 1.0 → ×1.6; 0 → ×0.4
+        double lr = SUCCESS_LR * Bhaav.gain(ach, ACH_LR_SPAN);   // ach 0.5 → ×1.0 (parity); Phase 8 span 0.8: 1.0 → ×1.8; 0 → ×0.2
         return lr < 0.05 ? 0.05 : (lr > 0.6 ? 0.6 : lr);
     }
 

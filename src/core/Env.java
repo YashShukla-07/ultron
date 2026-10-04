@@ -28,9 +28,37 @@ public final class Env {
 
     /** Environment variable if set, else the value from the keys file, else null. */
     public static String get(String name) {
+        String p = System.getProperty(name);
+        if (p != null && !p.isBlank()) return p;      // a -D system property wins (test seam)
         String v = System.getenv(name);
         if (v != null && !v.isBlank()) return v;      // real env wins (terminal launch)
         return FILE.get(name);                        // else the keys file (Finder launch)
+    }
+
+    // ---- typed, defaulted readers (BRAIN-ROADMAP §D Phase 8: dials must be env-configurable VYOM_* + reversible,
+    //      so every tuned constant is `Env.d("VYOM_X", OLD)` — the OLD value is the default, documented at the call
+    //      site, and a user restores it by setting VYOM_X back. Unset/blank/unparseable ⇒ the default, so a bad
+    //      override degrades to the shipped value rather than crashing a hot path. Never throws. ----
+
+    /** a double dial: {@code VYOM_X} if set + parseable, else {@code def}. */
+    public static double d(String name, double def) {
+        String v = get(name);
+        if (v == null || v.isBlank()) return def;
+        try { return Double.parseDouble(v.trim()); } catch (NumberFormatException e) { return def; }
+    }
+
+    /** an int dial: {@code VYOM_X} if set + parseable, else {@code def}. */
+    public static int i(String name, int def) {
+        String v = get(name);
+        if (v == null || v.isBlank()) return def;
+        try { return Integer.parseInt(v.trim()); } catch (NumberFormatException e) { return def; }
+    }
+
+    /** a long dial: {@code VYOM_X} if set + parseable, else {@code def}. */
+    public static long l(String name, long def) {
+        String v = get(name);
+        if (v == null || v.isBlank()) return def;
+        try { return Long.parseLong(v.trim()); } catch (NumberFormatException e) { return def; }
     }
 
     private static Map<String, String> load() {

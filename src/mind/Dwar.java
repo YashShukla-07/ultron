@@ -45,11 +45,25 @@ public final class Dwar {
     //      top-N — so a loud-but-irrelevant item is SUPPRESSED, not merely out-competed (Part 15/19 P5; the
     //      basal-ganglia select-one-inhibit-rest, Part 06). Deliberately low + cheap; the faculty-trace shows
     //      every suppressed item so these are tunable against the regression set, not guessed (§E.4). ----
-    /** the salience-threshold a contribution's priority must clear to be admitted (default-closed below it). */
-    public static final double ADMIT_THRESHOLD = 0.08;
+    /** the salience-threshold a contribution's priority must clear to be admitted (default-closed below it).
+     *
+     *  <p><b>Phase 8 (BRAIN-ROADMAP §D Phase 8; env {@code VYOM_ADMIT_THRESHOLD}).</b> HELD at {@code 0.08}:
+     *  the deterministic gate sweep (Phase8Telemetry) shows 0.08 cleanly separates the genuine DRIVERS — which
+     *  clear it even on a low-salience turn (sankalp 0.70, hetu 0.80, atma 0.70, episodic 0.60, situational
+     *  jagat 1.00) — from the low-relevance ambient FILLERS (sambandh 0.35, arc 0.30, prerna 0.25), so raising
+     *  it would silence genuine context (over-gating, §E.4) and lowering it would admit filler noise. The
+     *  false-silence fix is taken on the BUDGET instead. Env-configurable + reversible; shipped value 0.08. */
+    public static final double ADMIT_THRESHOLD = Env.d("VYOM_ADMIT_THRESHOLD", 0.08);
     /** the per-turn top-N budget: at most this many ambient contributions reach the workspace (the brain
-     *  admits few things, Part 23 ignition; Part 06 §11 "vigour / select per moment"). */
-    public static final int ADMIT_BUDGET = 5;
+     *  admits few things, Part 23 ignition; Part 06 §11 "vigour / select per moment").
+     *
+     *  <p><b>Phase 8 (BRAIN-ROADMAP §D Phase 8; env {@code VYOM_ADMIT_BUDGET}).</b> Raised {@code 5 → 6}. On a
+     *  genuinely salient turn MORE than five faculties can clear the threshold, and a flat top-5 then SUPPRESSED
+     *  a sixth genuinely-relevant contribution purely by budget — false silence exactly where context matters
+     *  most (§E.4 over-gating). The sweep shows the extra slot only ever releases an item on an already-salient
+     *  turn; on a low-salience turn fewer than five clear the threshold, so the budget never bites and OLD==NEW.
+     *  The OLD/shipped value was 5. */
+    public static final int ADMIT_BUDGET = Env.i("VYOM_ADMIT_BUDGET", 6);
 
     /** The current wall-clock as an always-fresh {@link Fresh} datum, read through the gate so a faculty never
      *  keeps a private clock (BRAIN-ROADMAP §B.1 — time is read via Dwar; Part 05: the relay is where "now"

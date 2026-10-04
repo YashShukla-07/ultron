@@ -26,8 +26,10 @@ public final class Vichar {
 
     private Vichar() {}
 
-    /** default similarity floor - below this, "closest" isn't close enough to trust; tune per caller. */
-    public static final double DEFAULT_MIN = 0.60;
+    /** default similarity floor - below this, "closest" isn't close enough to trust; tune per caller.
+     *  Phase 8 (env {@code VYOM_VICHAR_MIN}): exposed + reversible, HELD at 0.60 — like {@code VYOM_CTX_MIN} its
+     *  recall effect needs live embeddings, so any change is a measured Mac-side experiment, not a cloud guess. */
+    public static final double DEFAULT_MIN = Env.d("VYOM_VICHAR_MIN", 0.60);
 
     private static final Map<String, float[]> anchorCache = new ConcurrentHashMap<>();
 

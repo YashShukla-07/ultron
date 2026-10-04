@@ -29,14 +29,23 @@ import java.util.function.Consumer;
 public class Gyan {
 
     // ---- tuning: grind HARD. Aggressive, continuous gathering that expands its own frontier. Still a good
-    // citizen in the two ways that matter: it never runs while the user is active, and it's a no-op offline. ----
-    private static final long CHECK_INTERVAL_MS = 15_000;        // wake often to consider a pass
-    private static final long IDLE_MS           = 25_000;        // brief idle is enough - then start grinding
-    private static final long MIN_GAP_MS        = 15_000;        // fast cadence when passes are succeeding
-    private static final long MAX_GAP_MS        = 5 * 60_000L;   // backoff cap when rate-limited (429) - self-throttle
-    private static final int  MAX_INTERESTS     = 1000;          // God-Tier: immense interest tracking
-    private static final int  MAX_FRONTIER      = 5000;          // God-Tier: massive topic crawl frontier
-    private static final int  PAGES_PER_TOPIC   = 3;             // read several top results per topic, not just one
+    // citizen in the two ways that matter: it never runs while the user is active, and it's a no-op offline.
+    // Phase 8 (BRAIN-ROADMAP §D Phase 8 — "hungrier to learn"): the cadence is env-configurable + turned up so
+    // idle gathering starts sooner and reads deeper. Bounded + reversible (the OLD value is each default), and
+    // safe: the adaptive 429 self-throttle (adjustPace → MAX_GAP_MS) still caps the API load, and it stays a
+    // no-op while the user is active / offline. The live grind is a deferred Mac check (no network in cloud). ----
+    private static final long CHECK_INTERVAL_MS = Env.l("VYOM_GYAN_CHECK_MS", 15_000);  // wake often to consider a pass
+    private static final long IDLE_MS           = Env.l("VYOM_GYAN_IDLE_MS", 20_000);   // Phase 8: was 25_000 (grind sooner)
+    private static final long MIN_GAP_MS        = Env.l("VYOM_GYAN_MIN_GAP_MS", 15_000);// fast cadence when passes are succeeding
+    private static final long MAX_GAP_MS        = Env.l("VYOM_GYAN_MAX_GAP_MS", 5 * 60_000L); // backoff cap on 429 - self-throttle
+    private static final int  MAX_INTERESTS     = Env.i("VYOM_GYAN_MAX_INTERESTS", 1000);// God-Tier: immense interest tracking
+    private static final int  MAX_FRONTIER      = Env.i("VYOM_GYAN_MAX_FRONTIER", 5000); // God-Tier: massive topic crawl frontier
+    private static final int  PAGES_PER_TOPIC   = Env.i("VYOM_GYAN_PAGES", 4);           // Phase 8: was 3 (deeper raw material per topic)
+    /** Phase 8 — how hard Prerna's drive shortens the idle gap: gap ×= (BASE − SPAN×drive). Turned up (SPAN
+     *  0.6→0.8) so when Vyom isn't landing (drive→1) he grinds ~2× faster to improve, and eases off on a roll
+     *  (drive→0 ⇒ ×BASE, unchanged). Env {@code VYOM_GYAN_GAP_BASE}/{@code VYOM_GYAN_DRIVE_SPAN}; reversible. */
+    private static final double DRIVE_GAP_BASE  = Env.d("VYOM_GYAN_GAP_BASE", 1.3);
+    private static final double DRIVE_GAP_SPAN  = Env.d("VYOM_GYAN_DRIVE_SPAN", 0.8);    // Phase 8: was 0.6
 
     /** the local Ollama model to distil with - NO API limit, so grinding runs unbounded when Ollama is up. */
     private static final String DEFAULT_LOCAL = "qwen2.5:7b";
@@ -134,7 +143,8 @@ public class Gyan {
         if (now - lastActivity < IDLE_MS) return false;                     // user is active - stay out of the way
         // adaptive gap (grows under 429s, resets on success), further shortened by Prerna's drive: when Vyom
         // hasn't been landing well, drive is high and he grinds harder to improve; on a roll, he eases off.
-        long gap = prerna == null ? currentGapMs : (long) (currentGapMs * (1.3 - 0.6 * prerna.drive()));
+        long gap = prerna == null ? currentGapMs
+                 : (long) (currentGapMs * Math.max(0.2, DRIVE_GAP_BASE - DRIVE_GAP_SPAN * prerna.drive()));
         if (now - lastPass < gap) return false;
         if (SpeakStream.cancelled()) return false;                          // mid barge-in - leave it alone
         if (!router.online() || router.clouds().isEmpty()) return false;    // offline - no-op

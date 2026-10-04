@@ -545,7 +545,13 @@ public class AskTool implements Tool {
         "TABLE DATA FROM PAGE", "LIST ITEMS FROM PAGE", "DIRECT ANSWER:", "SEARCH RESULTS:", "PAGE:", "URL:");
 
     /** the similarity floor a question must clear to be read (by MEANING) as a causal/episodic follow-up. */
-    private static final double CTX_MIN = 0.62;
+    // Phase 8 (BRAIN-ROADMAP §D Phase 8; env VYOM_CTX_MIN): the semantic floor a question must clear for Vichar to
+    // read it as causal/episodic/self (→ Hetu/Smriti/Atma grounding fires). HELD at 0.62 and exposed as a reversible
+    // env dial: its real effect needs live embeddings (offline Vichar.matches returns false and the keyword path
+    // stands), so the "admits the RIGHT grounding context" recall tuning — lowering it a little to catch more
+    // paraphrases without false episodic matches — is a measured Mac-side experiment (see PHASE8-LOG checklist),
+    // not a blind cloud default change. The OLD/shipped value is 0.62.
+    private static final double CTX_MIN = Env.d("VYOM_CTX_MIN", 0.62);
 
     private static final java.util.List<String> CAUSAL_KEYWORDS = java.util.List.of(
         "what led to", "led up to", "leading up to", "what led up", "what came before",

@@ -23,11 +23,15 @@ import java.util.function.Consumer;
  */
 public class Manthan {
 
-    // ---- tuning (deterministic scheduling; the pass itself is a single cheap cloud call) ----
-    private static final long CHECK_INTERVAL_MS = 30_000;        // how often the daemon wakes to consider a pass
-    private static final long IDLE_MS           = 45_000;        // user must be idle this long before a pass
-    private static final long MIN_GAP_MS        = 2 * 60_000L;   // min time between consolidation passes (God-Tier rapid churn)
-    private static final int  MIN_FACTS         = 5;             // nothing to churn below this
+    // ---- tuning (deterministic scheduling; the pass itself is a single cheap cloud call). Phase 8 (BRAIN-ROADMAP
+    //      §D Phase 8 — "hungrier to learn"): env-configurable + the idle/gap turned down so Vyom consolidates
+    //      sooner and more often, so what Gyan gathers is churned into refined knowledge faster (learning
+    //      compounds over use; the Phase-6 store plateau still holds — DOWNSCALE is unchanged). Reversible (the
+    //      OLD value is each default); the live consolidation is a deferred Mac check (no cloud/network here). ----
+    private static final long CHECK_INTERVAL_MS = Env.l("VYOM_MANTHAN_CHECK_MS", 30_000);   // how often the daemon wakes to consider a pass
+    private static final long IDLE_MS           = Env.l("VYOM_MANTHAN_IDLE_MS", 30_000);    // Phase 8: was 45_000 (consolidate sooner)
+    private static final long MIN_GAP_MS        = Env.l("VYOM_MANTHAN_MIN_GAP_MS", 90_000L);// Phase 8: was 120_000 (churn more often)
+    private static final int  MIN_FACTS         = Env.i("VYOM_MANTHAN_MIN_FACTS", 5);       // nothing to churn below this
 
     private final Memory memory;
     private final Habits habits;

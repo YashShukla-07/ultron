@@ -115,17 +115,37 @@ public class Dhyaan {
 
     /** the neutral spend threshold an expensive check (Samiksha verification) must clear in EVC to run — the
      *  bar at the resting {@link Bhaav} level. Tuned so only a genuinely TRIVIAL turn (low stakes AND no real
-     *  doubt) falls below it; a substantial or doubtful turn clears it (no quality regression). */
-    public static final double SPEND_THRESHOLD = 0.05;
+     *  doubt) falls below it; a substantial or doubtful turn clears it (no quality regression).
+     *
+     *  <p><b>Phase 8 (BRAIN-ROADMAP §D Phase 8; env {@code VYOM_SPEND_THRESHOLD}).</b> Deliberately HELD at
+     *  {@code 0.05}: the deterministic EVC sweep (Phase8Telemetry) shows 0.05 already SKIPS every trivial turn
+     *  (EVC ≈ 0.02) while RUNNING every careful one — the hard high-stakes turn lands at EVC ≈ 0.06, so raising
+     *  the bar to 0.07 would wrongly skip it (a quality regression the "no quality drop" acceptance forbids).
+     *  The FAST win is taken via NE urgency in {@link #spendThresholdFor} instead, which only skips MORE when
+     *  arousal is genuinely high. Env-configurable so a user can still move it; the OLD/shipped value is 0.05. */
+    public static final double SPEND_THRESHOLD = Env.d("VYOM_SPEND_THRESHOLD", 0.05);
+
+    /** <b>Phase 8 — NE→EVC coupling span</b> (env {@code VYOM_SPEND_NE_SPAN}; 0 = off = pre-Phase-8 parity). NE
+     *  (arousal/urgency) RAISES the spend bar so Vyom verifies LESS and goes shallower under genuine pressure
+     *  (Part 02 §3 "NE = faster, shallower, tighter focus"; §C.3) — the mirror of ACh LOWERING it under novelty.
+     *  A bounded {@link Bhaav#gain} span, neutral-parity by construction; shipped default 0.4. */
+    static final double SPEND_NE_SPAN = Env.d("VYOM_SPEND_NE_SPAN", 0.4);
 
     /**
-     * The Bhaav-tuned EVC spend threshold (BRAIN-ROADMAP §D Phase 5; Part 02 §3 ACh "cue detection / sample
-     * more"). Under ACh (novelty / uncertainty / a prediction-error spike) the bar FALLS, so Vyom verifies more
-     * readily ("sample more"); when ACh is low it spends the check more sparingly. <b>Neutral-gain parity
-     * (§E.4):</b> at the resting ACh level the gain is exactly 1.0, so this returns {@link #SPEND_THRESHOLD}
-     * unchanged. Bounded to a sane band. */
-    public static double spendThreshold() {
-        double t = SPEND_THRESHOLD * Bhaav.gain(Bhaav.I.ach(), -0.5);   // ach↑ → lower bar → check more
+     * The Bhaav-tuned EVC spend threshold (BRAIN-ROADMAP §D Phase 5/8; Part 02 §3). Under ACh (novelty /
+     * uncertainty / a prediction-error spike) the bar FALLS, so Vyom verifies more readily ("sample more");
+     * under NE (arousal / urgency / low battery / resource pressure — Phase 8) the bar RISES, so Vyom skips the
+     * expensive check and answers fast when the moment demands speed. <b>Neutral-gain parity (§E.4):</b> at the
+     * resting ACh AND NE levels both gains are exactly 1.0, so this returns {@link #SPEND_THRESHOLD} unchanged.
+     * Bounded to a sane band. Reads the global bus; {@link #spendThresholdFor} takes an explicit bus for tests. */
+    public static double spendThreshold() { return spendThresholdFor(Bhaav.I); }
+
+    /** the EVC spend bar for an explicit {@link Bhaav} (test seam; the live path uses {@link #spendThreshold}).
+     *  ach↑ → lower bar → check more; ne↑ → higher bar → skip more (Phase 8). Neutral ⇒ {@link #SPEND_THRESHOLD}. */
+    public static double spendThresholdFor(Bhaav b) {
+        double ach = b == null ? Bhaav.NEUTRAL : b.ach();
+        double ne  = b == null ? Bhaav.NEUTRAL : b.ne();
+        double t = SPEND_THRESHOLD * Bhaav.gain(ach, -0.5) * Bhaav.gain(ne, SPEND_NE_SPAN);
         return t < 0.02 ? 0.02 : (t > 0.25 ? 0.25 : t);
     }
 
