@@ -875,9 +875,27 @@ public class VyomEngine {
         if (fast != null && registry.get(fast.get(0).tool()) != null) {
             status("fast path (" + fast.get(0).tool() + ") - no planning needed"); return new Planned(fast, true, false);
         }
-        List<Step> cached = planCache.get(goal);
+        List<Step> cached = trustedCachedPlan(planCache.get(goal), Dwar.I);
         if (cached != null) { status("(using remembered plan)"); return new Planned(cached, false, true); }
         return new Planned(planner.plan(goal), false, false);   // fresh LLM plan (may be empty)
+    }
+
+    /**
+     * BRAIN-AUDIT #3 — the efferent of a surprise. A remembered plan is a HABIT, "stale by design" (Part 06 §11), so it
+     * is trusted only while its tools have not just failed their prediction: if the gate's circuit-breaker is armed for
+     * any tool the cached plan uses, the breaker is consumed and the plan is NOT reused (null ⇒ re-plan), per Part 07
+     * §11 L158 "If the prediction fails mid-plan, correct or re-plan; don't keep executing blind" and Part 06 §11 "a
+     * PlanCache or Playbook entry must be re-validated when … prediction errors start rising". Relevance-filtered
+     * (Part 15 §11 L109): a surprise on an unrelated tool leaves the cached plan trusted. Package-private + static so
+     * the multi-turn integration test drives the exact production decision. Null-safe; never throws.
+     */
+    static List<Step> trustedCachedPlan(List<Step> cached, Dwar gate) {
+        if (cached == null || cached.isEmpty() || gate == null) return cached;
+        try {
+            java.util.Set<String> tools = new java.util.LinkedHashSet<>();
+            for (Step s : cached) if (s != null && s.tool() != null) tools.add(s.tool());
+            return gate.consumeBreak(tools) == null ? cached : null;
+        } catch (Exception e) { return cached; }   // a gate hiccup must never block a working plan
     }
 
     /**

@@ -19,6 +19,16 @@ self-model").
 feed the integration layer this phase closes.
 **Branch:** `feat/f1-powertrain`. **Did NOT touch `VyomUI.java`** (another session owns a change there).
 
+> **Fix-pass correction — BRAIN-AUDIT #3 (RESOLVED).** As first shipped, nothing in production ever called
+> `Dwar.arbitrate(_, salientInterrupt=true)` (the only callers were `AskTool` `(true,false)` and `Antahkarana`
+> `(false,false)`), so REORIENT was **unreachable live** and acceptance #3's "salience-driven switch" was met only in
+> tests. The producer the arbiter was designed for — "a reminder came due" (`Dhyaan.nextMode`) — now exists:
+> `Kaal.fireDue` drives `Dwar.I.arbitrate(BackgroundGate.busy(), true)`, so a due reminder while idle REORIENTs (the
+> default mode yields at once, Part 18 §11 L109 — an in-flight Manthan cycle aborts; the self-report says "Something
+> just came up"), decays back to INTERNAL after the dwell (transient), and leaves a live TASK in control. The mid-task
+> surprise reorients WITHIN task execution via the circuit-breaker (PHASE4-LOG correction). Proven by
+> `Audit03ReorientTests`.
+
 > The thesis of this phase: give the strong engine its **steering wheel**, and make the mind able to say — honestly
 > — what it is doing and how sure it is. One global state with an **ignition threshold** so routine work stays local
 > and only a bottleneck winner goes global; a **reportable self-model** assembled from the real state with no

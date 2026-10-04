@@ -286,6 +286,10 @@ public final class Sanchalan {
                 try {
                     Dwar.I.publish(SURPRISE_CHANNEL,
                         Fresh.now("surprise on " + e.tool + " (" + e.note + ")", "sanchalan", 1.0));
+                    // BRAIN-AUDIT #3: the surprise now has an EFFERENT — it arms the gate's relevance-filtered
+                    // circuit-breaker for this tool, so the next remembered plan that relies on it is re-validated
+                    // (re-planned) instead of executed blind (Part 07 §11 L158; Part 19 §11 L107; see Dwar.armBreak).
+                    Dwar.I.armBreak(e.tool);
                 } catch (Exception ex) { Fault.note("sanchalan:dwar", ex); }
                 // PHASE 5 — the prediction error IS the ACh/NE source (BRAIN-ROADMAP §D Phase 5 dep; Part 02 §3
                 // "surprise broadcast": a surprising outcome raises ACh — sample more, learn faster — and NE —

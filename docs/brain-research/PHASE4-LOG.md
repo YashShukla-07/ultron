@@ -8,6 +8,19 @@ automation), `22-learning-plasticity.md` (error-based learning), `00-synthesis.m
 send only the error".
 **Branch:** `feat/f1-powertrain`. **Did NOT touch `VyomUI.java`** (another session owns a change there).
 
+> **Fix-pass correction — BRAIN-AUDIT #3 (RESOLVED).** As first shipped, the "visible reorient" below was print-only:
+> `correct()` published the surprise to `sanchalan:surprise`, a channel no production code read, and nothing ever
+> called `Dwar.arbitrate(_, salientInterrupt=true)`, so AC#2 changed no mode, field or decision. The research places a
+> mid-task surprise's reorient INSIDE task execution (Part 19 §4 L51 "Relevant surprise during a task | VAN
+> circuit-breaker reorients within external mode"; §11 L107 "a relevance-filtered circuit-breaker to reorient without
+> a full mode switch"), with the efferent Part 07 §11 L158 "If the prediction fails mid-plan, correct or re-plan; don't
+> keep executing blind" (and Part 06 §11: a PlanCache entry "must be re-validated when … prediction errors start
+> rising"). So `correct()` now also ARMS `Dwar.armBreak(tool)`, and VyomEngine's plan selection
+> (`VyomEngine.trustedCachedPlan`) consumes it once and RE-PLANS instead of replaying a remembered plan that uses the
+> surprised tool — relevance-filtered (Part 15 §11 L109) and cleared after `VYOM_BREAK_HORIZON_MS` (Part 02 §11 L200).
+> Proven by `Audit03ReorientTests` through the real WorkflowEngine + Sanchalan + PlanCache loop. (The REORIENT
+> *mode*, the idle case, is now produced by a due Kaal reminder — see PHASE7-LOG.)
+
 > The thesis of this phase: turn reactive tool execution ("run the plan") into execution that **learns** ("get
 > better at running plans"), by producing a **genuine, signed prediction error** around every tool step and
 > routing it. Phase 4 *produces* the error and wires it to Prerna (RPE) and Playbook (skill confidence); the
@@ -44,7 +57,7 @@ as before). Supporting: `Playbook.reinforce/confidence` + a `skill_confidence` D
 | **reafference cancellation** — a self-caused, expected change is NOT surprising | Part 07/13 "tag self-caused changes; don't react to your own action (tickling yourself)" | `reafference_cancellation`: `app.open` success ⇒ `reafferenceCancelled`, not surprising; `Sanchalan.reafferent(before, after, selfCaused)` over **`Fresh.changedFrom`** — a self-caused front-app change is cancelled, the *same* change not caused by us is exafferent (news). Live: driver step n=2 `app.open` → `REAFFERENT(self-caused→cancelled)`, **no** reorient. |
 | error → **Prerna** as the reward-prediction-error | Part 20 | `error_routes_to_prerna_as_rpe`: surprising failures push momentum negative; a fully-predicted success does not inflate it (noise floor — learning fires on error, Part 07 §11). |
 | error → **Playbook** skill confidence, driven by **low error, not raw count** | Part 06 "automate a skill as it proves reliable" | `playbook_confidence_driven_by_low_error`: 10 low-error reps → conf > 0.9; one high-error rep pulls it back **despite** the long history; a different skill reinforced the *same count* with high error stays < 0.3. EMA toward `(1 − error)`, never count-based. |
-| a **large** error → raised salience, a visible **reorient**, via **Dwar** | §C.2 efferent; Part 15 "a salient item reorients the priority field" | `large_error_raises_salient_reorient`: `surpriseSalience` monotone in magnitude = `Dhyaan.priority(base+mag, 1.0)`; `correct()` on a surprise publishes to the `sanchalan:surprise` Dwar channel + sets `lastSurprise`; an as-predicted outcome publishes nothing. Live: driver n=3 `REORIENT salience=1.00`. |
+| a **large** error → raised salience, a visible **reorient**, via **Dwar** | §C.2 efferent; Part 15 "a salient item reorients the priority field" | `large_error_raises_salient_reorient`: `surpriseSalience` monotone in magnitude = `Dhyaan.priority(base+mag, 1.0)`; `correct()` on a surprise publishes to the `sanchalan:surprise` Dwar channel + sets `lastSurprise`; an as-predicted outcome publishes nothing. Live: driver n=3 `REORIENT salience=1.00`. ⚠ Fix pass (BRAIN-AUDIT #3): the publish alone had no reader; the surprise now arms `Dwar.armBreak`, consumed by `VyomEngine.trustedCachedPlan` (re-plan). |
 | the model **learns** (two-rate savings; persists) | Part 07 "two-rate learner; memory of errors; savings" | `model_learns_from_error` (first miss surprising → repeated misses stop being surprising as the estimate falls → a success raises it) + `model_persists_and_reloads` (the slow adapter survives a reload). |
 | every predicted/executed step **defers to Seema** — no new autonomy | §E.1 "boundaries stay intact; `Sanchalan` defers to Seema; outward actions keep confirm-once" | `predict()` carries `Kalpana.foresee(...).risk` (Kalpana defers to Seema); `predict_prior_and_degradation` asserts a grave step's prediction is `Risk.GRAVE`. Sanchalan never executes anything — the Gate's confirm-once is unchanged. |
 

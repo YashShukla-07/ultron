@@ -277,14 +277,24 @@ public class Kaal {
     }
 
     /** fire everything now due, prune long-fired intents, and persist once if anything changed. */
-    synchronized void fireDue() {
-        long now = System.currentTimeMillis();
+    synchronized void fireDue() { fireDue(System.currentTimeMillis()); }
+
+    /** test seam: the same pass against an explicit "now", so the reminder → REORIENT path is deterministic. */
+    synchronized void fireDue(long now) {
         boolean changed = false;
         for (Intent i : intents) {
             if (!i.fired && i.dueAt <= now) {
                 i.fired = true;
                 log.accept("⏰ reminder - you asked me to " + i.text);   // HUD activity feed
                 if (onFire != null) { try { onFire.accept(i.text); } catch (Throwable ignore) {} }   // spoken by the GUI
+                // BRAIN-AUDIT #3: a reminder coming due IS the salient external event the arbiter's REORIENT mode was
+                // built for (Dhyaan.nextMode: "Idle + a salient external event (a reminder came due …) → REORIENT"),
+                // but nothing ever produced it, so REORIENT was unreachable. Now the fire drives the one arbiter: while
+                // idle it reorients (the default mode yields at once — Part 18 §11 L109 "it yields immediately to a
+                // salient interrupt" — so an in-flight Manthan cycle aborts, and the self-report says something came
+                // up), then decays back to INTERNAL after the dwell (Part 19 transient switching); during a live turn
+                // (BackgroundGate.busy) the task holds. Best-effort: an arbiter hiccup never blocks the reminder.
+                try { Dwar.I.arbitrate(BackgroundGate.busy(), true); } catch (Throwable ignore) {}
                 changed = true;
             }
         }

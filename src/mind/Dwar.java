@@ -476,5 +476,64 @@ public final class Dwar {
         java.util.Arrays.fill(switchLog, 0L);
         switchIdx = 0;
         switchCount = 0;
+        armed.clear();
+        breaks = 0;
     }
+
+    // ===================== BRAIN-AUDIT #3: the nested circuit-breaker (surprise → reorient, with an efferent) =====
+    // A Sanchalan surprise used to be published to a channel nobody read, so "surprise → reorient" changed nothing.
+    // The research places that reorient INSIDE task execution, not as a mode switch: Part 19 §11 L107 "Within
+    // task-execution, keep the DAN/VAN split from D.15: sustain the goal, but allow a relevance-filtered
+    // circuit-breaker to reorient without a full mode switch"; §4 L51 "Relevant surprise during a task | VAN
+    // circuit-breaker reorients within external mode"; Part 15 §11 L109 a circuit-breaker "breaks the current focus
+    // only for salient-AND-relevant/unexpected events". Its EFFERENT is the cerebellar rule Part 07 §11 L158 "If the
+    // prediction fails mid-plan, correct or re-plan; don't keep executing blind" with the basal-ganglia rule Part 06
+    // §11 "a PlanCache or Playbook entry must be re-validated when … prediction errors start rising" — so a surprise
+    // ARMS the breaker for the tool that surprised, and the next plan selection that would replay a remembered plan
+    // using that tool CONSUMES it and re-plans instead. Consumed ONCE and EXPIRING (Part 02 §11 L200 "Signals are
+    // actively cleared … A 'surprise' flag that is still set three turns later is a bug, not memory"). The idle-time
+    // case — a salient external event while nothing holds the task — is the REORIENT *mode* (see Kaal.fireDue).
+
+    /** how long an armed breaker stays live before it is cleared unconsumed (env {@code VYOM_BREAK_HORIZON_MS}). */
+    public static final long BREAK_HORIZON_MS = Env.l("VYOM_BREAK_HORIZON_MS", 120_000L);
+
+    private final Map<String, Long> armed = new ConcurrentHashMap<>();   // surprised tool → when (arbiter clock)
+    private volatile long breaks = 0;
+
+    /** A surprising prediction error on {@code tool} arms the circuit-breaker for it (called by Sanchalan.correct).
+     *  Re-arming refreshes the time. Cheap, in-memory; never throws. */
+    public void armBreak(String tool) {
+        if (tool == null || tool.isBlank()) return;
+        armed.put(tool, nowMs());
+    }
+
+    /**
+     * The relevance-filtered circuit-breaker: if any tool in {@code planTools} carries a LIVE armed surprise, consume
+     * it (cleared — it fires once) and return that tool, so the caller re-plans instead of replaying a habit that just
+     * failed its prediction. Returns null when nothing relevant is armed (the cached plan may be trusted). Expired
+     * entries are dropped on every call, so a surprise never lingers. Never throws.
+     */
+    public String consumeBreak(java.util.Collection<String> planTools) {
+        long now = nowMs();
+        armed.entrySet().removeIf(e -> now - e.getValue() > BREAK_HORIZON_MS);   // actively cleared on expiry
+        if (planTools == null) return null;
+        for (String t : planTools) {
+            if (t != null && armed.remove(t) != null) {
+                breaks++;
+                System.out.println("REORIENT circuit-break: a recent prediction failed on " + t
+                        + " — re-validating the remembered plan (re-plan, don't execute blind)");
+                return t;
+            }
+        }
+        return null;
+    }
+
+    /** is a live (unexpired, unconsumed) surprise armed for {@code tool}? Observability + tests; never mutates. */
+    public boolean breakArmed(String tool) {
+        Long t = tool == null ? null : armed.get(tool);
+        return t != null && nowMs() - t <= BREAK_HORIZON_MS;
+    }
+
+    /** how many times the circuit-breaker has fired this run (observability). */
+    public long breakCount() { return breaks; }
 }
