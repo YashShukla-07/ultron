@@ -29,6 +29,13 @@ public class WorkflowEngine {
     private Checkpoints checkpoints;
     public void setCheckpoints(Checkpoints c) { this.checkpoints = c; }
 
+    /** Sanchalan (BRAIN-ROADMAP §D Phase 4) — the cerebellar forward model. Optional: null = no prediction, so
+     *  the classic path and the unit tests construct an engine without one and execute EXACTLY as before. When
+     *  set, every tool step is wrapped predict → (run) → compare/correct, producing a genuine prediction error
+     *  that routes to Prerna (RPE), Playbook (skill confidence) and Dwar (a large error → salient reorient). */
+    private Sanchalan sanchalan;
+    public void setSanchalan(Sanchalan s) { this.sanchalan = s; }
+
     private String lastError = "";
     /** why the most recent step stopped (empty if it completed). */
     public String lastError() { return lastError; }
@@ -100,6 +107,12 @@ public class WorkflowEngine {
             return StepStatus.DECLINED;
         }
 
+        // Sanchalan (Phase 4): predict this step's outcome BEFORE it runs (the efference copy / forward model).
+        // Cheap, in-memory, degrades to a no-op; it never blocks, delays or alters the step. The planned step's
+        // prediction stands for the whole attempt (incl. any retry/recovery below) and is compared once at the
+        // terminal outcome via sense(...). null when no forward model is wired (classic path / tests).
+        Sanchalan.Prediction pred = sanchalan == null ? null : sanchalan.predict(filled, null);
+
         ctx.budget().tick();
         if (checkpoints != null) checkpoints.snapshotBefore(tool.name(), filled.args());   // undo net before a WRITE
         ToolResult result;
@@ -149,6 +162,7 @@ public class WorkflowEngine {
                         journal.record(n, tool.name(), "DONE", r.output());
                         ctx.record(tool.name(), filled.args(), true, r.output());
                         System.out.println("  step " + n + " recovered on retry " + attempt);
+                        sense(pred, n, true, null);
                         return StepStatus.OK;
                     }
                     if (r != null && r.error() != null && !r.error().isBlank()) err = r.error();
@@ -178,6 +192,7 @@ public class WorkflowEngine {
                             journal.record(n, altTool.name(), "DONE", r2.output());
                             ctx.record(altTool.name(), altFilled.args(), true, r2.output());
                             System.out.println("  step " + n + " recovered via " + altTool.name());
+                            sense(pred, n, true, null);   // the planned step succeeded (via recovery)
                             return StepStatus.OK;
                         }
                         if (r2 != null && r2.error() != null && !r2.error().isBlank()) err = r2.error();
@@ -189,6 +204,7 @@ public class WorkflowEngine {
             ctx.record(tool.name(), filled.args(), false, err);
             Fault.note(tool.name(), err);
             System.out.println("  step " + n + " FAILED - " + err);
+            sense(pred, n, false, err);   // a predicted-success→failure is a large, surprising error
             return StepStatus.FAILED;
         }
 
@@ -204,6 +220,7 @@ public class WorkflowEngine {
             ctx.record(tool.name(), filled.args(), false, verifyErr);
             Fault.note(tool.name() + " (verify)", verifyErr);
             System.out.println("  step " + n + " FAILED verification - " + verifyErr);
+            sense(pred, n, false, verifyErr);   // "succeeded" onto nothing is still a failure to predict against
             return StepStatus.FAILED;
         }
 
@@ -211,7 +228,15 @@ public class WorkflowEngine {
         journal.record(n, tool.name(), "DONE", result.output());
         ctx.record(tool.name(), filled.args(), true, result.output());
         System.out.println("  step " + n + " ok - " + result.output());
+        sense(pred, n, true, null);   // predict → compare → correct: the error folds into Prerna/Playbook/Dwar
         return StepStatus.OK;
+    }
+
+    /** Compare a step's actual outcome against its prediction and route the error (Sanchalan, Phase 4). A no-op
+     *  when no forward model is wired or the step was unpredicted; never throws, never alters control flow. */
+    private void sense(Sanchalan.Prediction pred, int n, boolean ok, String err) {
+        if (sanchalan == null || pred == null) return;
+        try { sanchalan.observe(pred, n, ok, err); } catch (Throwable ignore) {}
     }
 
     /**
@@ -250,6 +275,11 @@ public class WorkflowEngine {
         Map<Integer, String> results = ctx.results();
         // Use the shared daemon pool — no per-call pool creation/teardown.
         java.util.concurrent.ExecutorService pool = parallelPool;
+        // Sanchalan (Phase 4): predict each parallel step before it fires, so every tool step — sequential or
+        // parallel — is wrapped predict → compare/correct. null entries when no forward model is wired.
+        Sanchalan.Prediction[] preds = new Sanchalan.Prediction[group.size()];
+        for (int i = 0; i < group.size(); i++)
+            preds[i] = sanchalan == null ? null : sanchalan.predict(group.get(i), null);
         // 1) fire the read-only tool calls concurrently (independent args, so no fill/substitution)
         java.util.List<java.util.concurrent.Future<ToolResult>> futs = new java.util.ArrayList<>();
         for (Step s : group) {
@@ -276,12 +306,14 @@ public class WorkflowEngine {
                 journal.record(n, s.tool(), "DONE", r.output());
                 ctx.record(s.tool(), s.args(), true, r.output());
                 System.out.println("  step " + n + " ok (parallel) - " + r.output());
+                sense(preds[i], n, true, null);
             } else {
                 String err = (r == null || r.error() == null) ? "" : r.error();
                 lastError = err;
                 journal.record(n, s.tool(), "FAILED", null);
                 ctx.record(s.tool(), s.args(), false, err);
                 System.out.println("  step " + n + " FAILED (parallel) - " + err);
+                sense(preds[i], n, false, err);
                 if (agg == StepStatus.OK) agg = StepStatus.FAILED;
             }
         }

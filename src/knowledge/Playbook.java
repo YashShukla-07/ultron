@@ -53,6 +53,63 @@ public class Playbook {
         } catch (Exception e) {}
     }
 
+    // ============================= skill confidence (BRAIN-ROADMAP §D Phase 4) =============================
+    //
+    // A skill's confidence is an error-driven estimate, NOT a count: it tracks how reliably a tool/chain
+    // meets its prediction. Research: Part 06 (basal ganglia automate a skill as it proves reliable) + the
+    // cerebellar forward model (Part 07) — learning is driven by the prediction error (Sanchalan), so a skill
+    // that keeps surprising us never "ages into" high confidence just by being run often. Each reinforcement
+    // moves confidence toward (1 - error) by a fixed rate, so a run of low-error reps climbs toward 1 while a
+    // single high-error rep pulls it back down regardless of how many reps preceded it.
+
+    /** the prior confidence for a never-reinforced skill (neither trusted nor distrusted). */
+    public static final double PRIOR_CONFIDENCE = 0.5;
+    /** how fast confidence moves toward the latest (1 - error) target — the cerebellar learning rate. */
+    static final double CONFIDENCE_LR = 0.25;
+
+    /**
+     * Fold ONE prediction-error observation into a skill's confidence (Sanchalan's efferent). {@code error} is
+     * the graded magnitude in 0..1 (0 = perfectly predicted, 1 = maximal surprise). Confidence is an EMA toward
+     * {@code 1 - error}: repeated low-error runs raise it toward 1; a surprising run lowers it. Driven by the
+     * error, never by the rep count. Best-effort + synchronized; a DB hiccup is swallowed like the rest.
+     */
+    public synchronized void reinforce(String skill, double error) {
+        if (skill == null || skill.isBlank()) return;
+        String s = skill.strip();
+        double e = error < 0 ? 0 : (error > 1 ? 1 : error);
+        double target = 1.0 - e;
+        try {
+            double cur = PRIOR_CONFIDENCE; int samples = 0; boolean seen = false;
+            try (PreparedStatement q = this.conn.prepareStatement(
+                    "SELECT confidence, samples FROM skill_confidence WHERE skill = ?")) {
+                q.setString(1, s);
+                try (ResultSet rs = q.executeQuery()) {
+                    if (rs.next()) { cur = rs.getDouble(1); samples = rs.getInt(2); seen = true; }
+                }
+            }
+            double next = seen ? cur + CONFIDENCE_LR * (target - cur)
+                               : PRIOR_CONFIDENCE + CONFIDENCE_LR * (target - PRIOR_CONFIDENCE);
+            if (next < 0) next = 0; else if (next > 1) next = 1;
+            try (PreparedStatement up = this.conn.prepareStatement(
+                    "INSERT INTO skill_confidence (skill, confidence, samples) VALUES (?, ?, 1) " +
+                    "ON CONFLICT(skill) DO UPDATE SET confidence = ?, samples = samples + 1")) {
+                up.setString(1, s); up.setDouble(2, next); up.setDouble(3, next);
+                up.executeUpdate();
+            }
+        } catch (Exception ignore) {}
+    }
+
+    /** a skill's current confidence (0..1), or {@link #PRIOR_CONFIDENCE} when it has never been reinforced. */
+    public synchronized double confidence(String skill) {
+        if (skill == null || skill.isBlank()) return PRIOR_CONFIDENCE;
+        try (PreparedStatement q = this.conn.prepareStatement(
+                "SELECT confidence FROM skill_confidence WHERE skill = ?")) {
+            q.setString(1, skill.strip());
+            try (ResultSet rs = q.executeQuery()) { if (rs.next()) return rs.getDouble(1); }
+        } catch (Exception ignore) {}
+        return PRIOR_CONFIDENCE;
+    }
+
     public synchronized boolean isEmpty() {
         try (Statement st = this.conn.createStatement();
              ResultSet rs = st.executeQuery("SELECT COUNT(*) FROM playbook")) {

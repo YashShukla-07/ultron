@@ -331,6 +331,12 @@ public class VyomCore {
         Checkpoints checkpoints = new Checkpoints(access);
         engine = new WorkflowEngine(registry, gate);
         engine.setCheckpoints(checkpoints);
+        // Sanchalan (संचालन) — the cerebellar forward model (BRAIN-ROADMAP §D Phase 4). It wraps every tool step
+        // predict → compare → correct, producing a genuine prediction error that routes to Prerna (the RPE,
+        // Part 20), Playbook (skill confidence, driven by low error — Part 06) and Dwar (a large error → a
+        // salient reorient — Part 05/15). Hands it the engine's real Prerna + Playbook so the error lands in
+        // learning; degrades to a no-op offline/erroring, adds no autonomy (every step still defers to Seema).
+        engine.setSanchalan(new Sanchalan(buddhi.prerna, playbook));
         registry.register(new CheckpointTool(checkpoints));
 
         planner   = new AiPlanner(registry, memory, lessons, playbook, router, conversation);

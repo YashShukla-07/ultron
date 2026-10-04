@@ -89,6 +89,14 @@ public class Db {
                          "content TEXT UNIQUE NOT NULL, " +
                          "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)");
 
+            // Skill confidence (BRAIN-ROADMAP §D Phase 4; Part 06 basal-ganglia skill automation): a skill's
+            // confidence rises when it runs with LOW prediction error (Sanchalan) and falls on surprise -
+            // driven by the error, not the raw rep count. One row per skill key (a tool / a proven chain).
+            stmt.execute("CREATE TABLE IF NOT EXISTS skill_confidence (" +
+                         "skill TEXT PRIMARY KEY, " +
+                         "confidence REAL NOT NULL, " +
+                         "samples INTEGER NOT NULL)");
+
             stmt.execute("CREATE TABLE IF NOT EXISTS habits (" +
                          "id INTEGER PRIMARY KEY AUTOINCREMENT, " +
                          "goal TEXT NOT NULL, " +
