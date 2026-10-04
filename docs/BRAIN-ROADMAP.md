@@ -640,6 +640,13 @@ A phase does not proceed until its acceptance criteria pass **and** the full sui
 
 ### E.1 — What must not break (invariants, every phase)
 
+- **Research-grounded, never invented (the first invariant).** Every deliverable in every phase (0–15)
+  must trace to a SPECIFIC finding in a `docs/brain-research/` dossier. The builder reads that dossier's
+  **SOFTWARE-REPLICATION NOTES before coding**, cites the exact part + the actual claim in the code comment
+  AND the `PHASE<n>-LOG.md` (not a bare part number), and the reviewer **verifies the cited claim really
+  appears in that dossier**. A design choice with no real research basis is rejected — find the research in
+  `docs/brain-research/`, or STOP and flag the gap for a research pass. Never invent the neuroscience, never
+  anchor to a part that doesn't support the claim. This is what "the brain, faithfully" means in practice.
 - **The 1284 passing tests stay green.** No phase merges on a red suite. Faculties are built
   "verify-first" (pure/static cores unit-tested without a model, as the current faculties already are),
   so each new contract (`Fresh<T>`, `Enrichment`, `Dwar.admit`, `Sanchalan.compare`, `Bhaav`) ships
