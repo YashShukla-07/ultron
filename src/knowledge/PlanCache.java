@@ -131,6 +131,51 @@ public class PlanCache {
     public int size() { return cache.size(); }
 
     /**
+     * Homeostatic DOWNSCALE — the paired weakening for {@link #reinforce} (BRAIN-ROADMAP §D Phase 6; SHY,
+     * Part 21 §11; Turrigiano multiplicative rescale, Part 22 §11). Without this, a plan replayed forever grows
+     * its win count without bound (saturation): reinforce only ever strengthens. Each pass PROPORTIONALLY shrinks
+     * every entry's win/loss counters toward zero (so the score magnitude plateaus instead of running away), while:
+     *   · SPARING the proven-strong — an entry within {@link Vismriti#SPARE_FRACTION} of the top score is left
+     *     untouched (SHY spares the large synapses), so what is clearly working never fades;
+     *   · PROTECTING the recently-used — a plan used within the horizon keeps at least one win, so an active skill
+     *     is never silently demoted below replayable;
+     *   · letting the WEAK + STALE fade — only an entry that has decayed to a non-positive score AND has gone
+     *     unused past {@link Vismriti#HORIZON_MS} is evicted. Nothing valuable (strong, or recently used) is lost.
+     * Relative ranking is preserved (same factor applied to all), so {@link #winners} is unchanged in order.
+     * Returns the number of entries pruned. Called by Manthan's DOWNSCALE stage; a no-op on an empty cache.
+     */
+    public synchronized int downscale(double factor) { return downscale(factor, System.currentTimeMillis()); }
+
+    /** test seam: downscale as of an explicit {@code now}, so staleness-driven eviction is deterministic. */
+    synchronized int downscale(double factor, long now) {
+        if (cache.isEmpty()) return 0;
+        int max = 0;
+        for (Entry e : cache.values()) max = Math.max(max, e.score());
+        List<String> evict = new ArrayList<>();
+        for (Map.Entry<String, Entry> me : cache.entrySet()) {
+            Entry e = me.getValue();
+            // PROPORTIONALLY scale every counter (ranking preserved — Part 22); floor() so an unprotected
+            // weight can actually reach zero and fade, rather than sticking at 1 under rounding.
+            boolean strong = Vismriti.strong(e.score(), max, Vismriti.SPARE_FRACTION);  // SHY: a large synapse
+            boolean recent = !Vismriti.stale(e.lastUsed, now);                          // an active skill
+            boolean protect = strong || recent;
+            // Protected entries RETAIN their strength (round → they plateau near 1/(1−factor), not collapse); the
+            // unprotected FADE (floor → they can reach zero). Either way the scale is proportional, so when several
+            // entries share the same rule their relative ranking — the learned content — survives (Part 22).
+            int w = protect ? (int) Math.round(Vismriti.scale(e.wins, factor))
+                            : (int) Math.floor(Vismriti.scale(e.wins, factor));
+            int l = protect ? (int) Math.round(Vismriti.scale(e.losses, factor))
+                            : (int) Math.floor(Vismriti.scale(e.losses, factor));
+            e.wins   = protect && e.wins >= 1 ? Math.max(1, w) : Math.max(0, w);        // never demote an active skill below replayable
+            e.losses = Math.max(0, l);
+            if (!strong && !recent && e.score() <= 0 && e.wins <= 0) evict.add(me.getKey());  // weak AND stale → fade
+        }
+        for (String k : evict) cache.remove(k);
+        save();
+        return evict.size();
+    }
+
+    /**
      * Proven goal -> plan pairs: entries that have really worked (at least one win and a net score >= minScore).
      * This is the raw material the training-data flywheel ({@link Sadhana}) learns Vyom's own successful
      * behaviour from. Read-only snapshot (a copy of the map); the Step plans are shared and never mutated here.

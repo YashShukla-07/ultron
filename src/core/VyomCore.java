@@ -350,6 +350,11 @@ public class VyomCore {
         registry.register(new LearnTool());           // toggle constant background learning (headless daemon + login agent)
         buddhi.antahkarana.setSadhana(sadhana);   // fold proven plans into the dataset during idle mulling too
 
+        // Phase 6 (BRAIN-ROADMAP §C.4): give Manthan the organs its staged sleep cycle needs — the episodic store
+        // it REPLAYS, the PlanCache it DOWNSCALES (the paired weakening for reinforce), and the inner life it
+        // PROSPECTS with. Wired before the daemon starts; all null-safe, so this never changes offline behaviour.
+        buddhi.manthan.setConsolidationOrgans(buddhi.smriti, planCache, buddhi.antahkarana, buddhi.prerna);
+
         // Start the mind's background daemons (Gyan gathering + Manthan refining). Safe when offline (no-op)
         // and never block a turn; started here like the Prahari guardian.
         buddhi.start();

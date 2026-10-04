@@ -150,6 +150,80 @@ public class Knowledge {
         return a;
     }
 
+    // =====================================================================================================
+    // Homeostatic DOWNSCALE + graceful specific→general degradation (BRAIN-ROADMAP §D Phase 6).
+    // =====================================================================================================
+
+    /** a field is trimmed back toward this once it exceeds the soft cap — well below the hard {@link #MAX_PER_FIELD}
+     *  FIFO ceiling, so the size curve PLATEAUS via downscale rather than riding the hard cap. */
+    public static final int    SOFT_CAP_PER_FIELD = 400;
+    public static final double KEEP_FRACTION      = 0.85;
+
+    /**
+     * Homeostatic DOWNSCALE — the paired weakening for Gyan's add-only gathering ({@link #add}) (BRAIN-ROADMAP
+     * §D Phase 6; SHY, Part 21 §11 "episodes are promoted into semantic gist offline, then the raw can age out";
+     * glymphatic housekeeping). Gyan only ever ADDS; left alone a field climbs to the hard FIFO ceiling and sits
+     * there. Once a field exceeds {@code softCap}, this trims it back to {@code keepFraction·softCap} by dropping
+     * the OLDEST (least-fresh) facts — the recent, strongest facts are spared, and Manthan's ABSTRACT stage has
+     * already merged the gist into fewer durable facts BEFORE this runs, so nothing valuable is lost. The field
+     * then plateaus at the soft cap. Returns facts pruned; a no-op for an unknown field or one under the cap.
+     */
+    public synchronized int downscale(String field, int softCap, double keepFraction) {
+        if (!FIELDS.contains(field) || softCap < 1) return 0;
+        Deque<String> d = byField.get(field);
+        if (d == null || d.size() <= softCap) return 0;
+        double kf = keepFraction < 0 ? 0 : (keepFraction > 1 ? 1 : keepFraction);
+        int target = Math.max(0, (int) Math.round(softCap * kf));
+        int pruned = 0;
+        while (d.size() > target) { d.removeFirst(); pruned++; }   // drop oldest; the recent (freshest) spared
+        if (pruned > 0) save(field);
+        return pruned;
+    }
+
+    // ---- graceful degradation: specific → general under low support (Part 16 §110/§117) ----
+    //
+    // "When knowledge is sparse or confidence is low, degrade SPECIFIC → GENERAL instead of failing or
+    // hallucinating a specific; confidence tracks hub support" (Patterson 2007; Lambon Ralph 2017). Semantic
+    // dementia loses fine detail before coarse structure — the RIGHT failure mode. So when retrieval support is
+    // thin, the answer path is told to stay general rather than commit to a name/number/date/file it can't ground.
+
+    /** at most this strongest token-overlap still counts as thin support. */
+    public static final int THIN_SUPPORT_MAX_OVERLAP = 1;
+    /** at most this many overlapping facts still counts as thin support. */
+    public static final int THIN_SUPPORT_MAX_FACTS   = 1;
+
+    /** the directive appended to a thin-support prompt (empty otherwise, so rich/no support is byte-identical). */
+    public static final String GENERAL_DIRECTIVE =
+        "\nSupport for a specific answer is thin: answer at a GENERAL level and say plainly what you don't know — "
+      + "do NOT state a confident specific (a name, number, date, or file) you cannot ground.\n";
+
+    /**
+     * Pure decision (Part 16 §117 "low support → return a more general concept, not a confident specific"): is
+     * retrieval support thin enough that the answer should stay general? {@code hits} = facts that overlapped the
+     * query, {@code topOverlap} = the strongest single overlap. Thin = at most one weak hit; zero hits is NOT thin
+     * here (no knowledge is injected at all then, so there is no specific to over-commit to). Pure + static + testable.
+     */
+    public static boolean thinSupport(int hits, int topOverlap) {
+        return hits >= 1 && hits <= THIN_SUPPORT_MAX_FACTS && topOverlap <= THIN_SUPPORT_MAX_OVERLAP;
+    }
+
+    /**
+     * The degradation directive for a goal given the current store, or "" when support is sufficient (rich) or
+     * absent (no overlap at all). Measures hits/top-overlap with the same {@link Relevance} scoring retrieval uses,
+     * so the directive tracks real hub support. Used by the answer path; a no-op (empty) in the common cases → parity.
+     */
+    public synchronized String degradeDirective(String goal) {
+        if (goal == null || goal.isBlank()) return "";
+        java.util.Set<String> q = Relevance.tokens(goal);
+        int hits = 0, top = 0;
+        for (Deque<String> d : byField.values())
+            for (String f : d) {
+                int s = Relevance.score(f, q);
+                if (s > 0) { hits++; if (s > top) top = s; }
+            }
+        return thinSupport(hits, top) ? GENERAL_DIRECTIVE : "";
+    }
+
     /** total facts across all fields. */
     public synchronized int size() {
         int n = 0;

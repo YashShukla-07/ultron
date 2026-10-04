@@ -618,9 +618,11 @@ public class VyomEngine {
         Dharma.Verdict conscience = Dharma.weigh(goal);
         String conscienceNote = conscience.aligned ? null : conscience.note;
         if (conscienceNote != null) status("conscience - " + conscienceNote);
-        if (goal.strip().length() >= 12 && Dhyaan.worthKeeping(Dhyaan.salience(goal, mood, Vivek.classify(goal))))
+        double epSalience = Dhyaan.salience(goal, mood, Vivek.classify(goal));
+        if (goal.strip().length() >= 12 && Dhyaan.worthKeeping(epSalience))
+            // carry the Dhyaan salience tag so Manthan's REPLAY stage replays the salient first (Phase 6, §C.4).
             core.mastak.buddhi.smriti.remember("Yash asked: " + goal.strip()
-                + (mood != Manas.Mood.NEUTRAL ? " (" + mood.toString().toLowerCase() + ")" : ""));
+                + (mood != Manas.Mood.NEUTRAL ? " (" + mood.toString().toLowerCase() + ")" : ""), epSalience);
         core.mastak.noteGoal(goal);   // seed the mind's research with what the user actually asks about
         phase("thinking");
 

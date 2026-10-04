@@ -151,6 +151,30 @@ public class Antahkarana {
         }
     }
 
+    /**
+     * PROSPECT (BRAIN-ROADMAP §C.4 Stage 5; Part 18 "the resting brain runs the default mode — prospection,
+     * simulation"): ONE on-demand prospection, so Manthan's sleep cycle ends by rehearsing the last hard thing and
+     * seeding Gyan — the "replay → … → prospect" close. It reuses the same selection core as the idle {@link #mull}
+     * (most-salient-unresolved from the workspace, else an open gap), points Gyan at it (think-only), rehearses it
+     * via Kalpana, and returns the target it turned over (or null when nothing is worth rehearsing). Best-effort +
+     * swallow-safe: a failure returns null and never disturbs the cycle. Does NOT touch the daemon's own pacing.
+     */
+    public synchronized String prospectOnce() {
+        try {
+            String target = pickTarget(Chetana.I.recent(12), mulled, MIN_SALIENCE);
+            if (target == null && ahamkara != null && ahamkara.hasGaps()) {
+                for (String g : ahamkara.gaps()) if (!mulled.contains(g)) { target = g; break; }
+            }
+            if (target == null) return null;
+            if (gyan != null) gyan.noteGoal(target);   // think-only: bias the gatherer toward what mattered
+            rehearse(target);
+            remember(target);
+            return target;
+        } catch (Exception ignored) {
+            return null;   // prospection is best-effort; a bad prospect never disturbs the sleep cycle
+        }
+    }
+
     /** the prior thinking Vyom did on this (or a near-identical) goal while idle, or null. Exact match first,
      *  then a high-threshold semantic match (a near-paraphrase) when embeddings are available. */
     public synchronized String preparedThought(String goal) {

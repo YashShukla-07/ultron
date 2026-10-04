@@ -1,4 +1,5 @@
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -47,6 +48,18 @@ public class Manthan {
     private static final int REFLECT_DELTA = 15;    // only mature the soul after this much genuine new knowledge
     private int lastReflectSize = 0;                // knowledge size at his last self-reflection
 
+    // ---- Phase 6: staged sleep cycle (BRAIN-ROADMAP §C.4) + paired downscaling organs (optional; null ⇒ that
+    //      stage degrades to a no-op, so offline/unwired Manthan behaves exactly as before) ----
+    private static final int REPLAY_N = 24;              // how many Dhyaan-tagged episodes a REPLAY stage revisits
+    private Smriti smriti;                                // Stage 1 REPLAY source (episodic timeline)
+    private PlanCache planCache;                          // Stage 3 DOWNSCALE target (paired with reinforce)
+    private Antahkarana antahkarana;                      // Stage 5 PROSPECT (rehearse the last hard thing)
+    private Prerna prerna;                                // RPE / drive (reserved for prioritised replay)
+    private final List<String> lastTrace = Collections.synchronizedList(new ArrayList<>());
+    private volatile long activitySeq;                   // monotonic tick bumped on every touch() (abort seam)
+    private volatile long cycleStartActivity;            // the activitySeq a cycle began with
+    Runnable betweenStagesForTest;                       // test seam: invoked after REPLAY to simulate a mid-cycle touch()
+
     private volatile long lastActivity = System.currentTimeMillis();
     private volatile long lastPass     = System.currentTimeMillis();   // don't churn the instant the app opens
     private volatile boolean started   = false;
@@ -76,8 +89,25 @@ public class Manthan {
     /** route Manthan's notices to a log sink (e.g. the HUD activity feed). */
     public void setLog(Consumer<String> log) { if (log != null) this.log = log; }
 
-    /** the front end calls this on every user turn so Manthan knows the user is active (defers a pass). */
-    public void touch() { lastActivity = System.currentTimeMillis(); }
+    /**
+     * Phase 6 wiring (BRAIN-ROADMAP §C.4): hand Manthan the organs its staged sleep cycle needs beyond the ones it
+     * was built with — the episodic store it REPLAYS ({@link Smriti}), the learning loop it DOWNSCALES
+     * ({@link PlanCache}), and the inner life it PROSPECTS with ({@link Antahkarana}). All optional and null-safe:
+     * any that is null simply makes that stage a no-op, so an unwired Manthan runs exactly as it did before.
+     */
+    public void setConsolidationOrgans(Smriti smriti, PlanCache planCache, Antahkarana antahkarana, Prerna prerna) {
+        this.smriti = smriti;
+        this.planCache = planCache;
+        this.antahkarana = antahkarana;
+        this.prerna = prerna;
+    }
+
+    /** the stage-by-stage trace of the most recent sleep cycle (for the HUD + deterministic tests). */
+    public List<String> lastCycleTrace() { return new ArrayList<>(lastTrace); }
+
+    /** the front end calls this on every user turn so Manthan knows the user is active (defers a pass). The
+     *  activity tick also makes an in-flight sleep cycle yield instantly (§C.4 "yield on Mastak.touch()"). */
+    public void touch() { lastActivity = System.currentTimeMillis(); activitySeq++; }
 
     /** start the background daemon (idempotent). Called when the app opens (from VyomCore). */
     public synchronized void start() {
@@ -103,13 +133,134 @@ public class Manthan {
         while (!stopped) {
             try {
                 Thread.sleep(CHECK_INTERVAL_MS);
-                if (dueForPass()) consolidate();
+                if (dueForPass()) runCycle();
             } catch (InterruptedException e) {
                 return;
             } catch (Exception ignored) {
                 // never let a bad pass kill the daemon; try again next interval.
             }
         }
+    }
+
+    // =====================================================================================================
+    // The staged sleep cycle (BRAIN-ROADMAP §C.4; Part 21 "protected offline mode: replay → abstract → downscale
+    // → maintain → prospect"; Part 18 the resting brain is the productive default mode). ORDERED and INTERRUPTIBLE:
+    // every stage yields the instant the arbiter reports user activity (Mastak.touch → lastActivity jumps) or a
+    // barge-in cancels. Offline/erroring → a no-op, so Vyom behaves exactly as today. ZERO hot-path cost: this only
+    // ever runs on the idle daemon, never on a turn.
+    // =====================================================================================================
+
+    /** Run one protected offline consolidation cycle through its five stages, aborting the moment the user returns. */
+    void runCycle() {
+        lastPass = System.currentTimeMillis();        // set first, so a failure never causes a tight retry loop
+        cycleStartActivity = activitySeq;             // the abort seam: any touch() bumps activitySeq off this
+        lastTrace.clear();
+        trace("cycle start");
+        try {
+            List<String> replayed = stageReplay();
+            if (betweenStagesForTest != null) betweenStagesForTest.run();   // test seam only; null in production
+            if (aborted()) { trace("ABORT after replay (user active)"); return; }
+            stageAbstract(replayed);                         if (aborted()) { trace("ABORT after abstract (user active)"); return; }
+            stageDownscale();                                if (aborted()) { trace("ABORT after downscale (user active)"); return; }
+            stageMaintain();                                 if (aborted()) { trace("ABORT after maintain (user active)"); return; }
+            stageProspect(replayed);
+            trace("cycle done");
+        } catch (Exception e) {
+            Fault.note("manthan:cycle", e);               // a bad cycle is logged, never fatal
+        }
+    }
+
+    /** the cycle yields the instant the user returns (touch() bumps lastActivity off the start snapshot), a
+     *  barge-in cancels, or the daemon is stopping — "yield instantly on Mastak.touch()" (§C.4). */
+    private boolean aborted() {
+        return stopped || SpeakStream.cancelled() || activitySeq != cycleStartActivity;
+    }
+
+    /**
+     * Stage 1 — REPLAY (Part 21 "replay the TAGGED memories in a protected state", prioritised salient-first).
+     * Revisits the Dhyaan-tagged episodes so the later stages consolidate what actually mattered. Read-only — replay
+     * never mutates the episodic store. Returns the replayed episode texts for ABSTRACT + PROSPECT; empty when there
+     * is no episodic store wired (degrade to today).
+     */
+    List<String> stageReplay() {
+        if (smriti == null) { trace("replay: no episodic store"); return Collections.emptyList(); }
+        List<String> ep = smriti.replayTagged(REPLAY_N);
+        trace("replay: " + ep.size() + " episode(s) (" + smriti.taggedCount() + " Dhyaan-tagged)");
+        return ep;
+    }
+
+    /**
+     * Stage 2 — ABSTRACT (Part 8/21 "promote episodic → semantic; extract gist, de-dup onto invariant concepts").
+     * The existing consolidation pass IS the abstraction: it distils Memory (merge/prune), churns Gyan's raw pool
+     * into refined connected knowledge (episodic/raw → semantic gist, now with a Vichar near-paraphrase guard), folds
+     * resolved Bodh debates into the Playbook, and matures the soul. {@code replayed} biases nothing destructive — it
+     * is passed for provenance/trace. All of it already degrades to a no-op offline.
+     */
+    void stageAbstract(List<String> replayed) {
+        consolidate();
+        trace("abstract: consolidated memory + refined knowledge (replayed " + replayed.size() + ")");
+    }
+
+    /**
+     * Stage 3 — DOWNSCALE (Part 21 SHY / Part 22 homeostasis): the paired WEAKENING for every learning loop, so none
+     * is reinforce-only (§D acceptance #1). PlanCache win/loss counters and Playbook skill confidence are
+     * PROPORTIONALLY downscaled toward their baselines — sparing the proven-strong, protecting the recently-used,
+     * fading the weak + stale — and each knowledge field is trimmed back toward its soft cap (the gist survives in the
+     * refined facts from ABSTRACT). The downscale magnitude is ACh-gated (Phase 5): a neutral/offline Bhaav gives the
+     * default factors exactly (parity). This is the step that makes the stores PLATEAU instead of growing unbounded.
+     */
+    void stageDownscale() {
+        double ach = achLevel();
+        double factor = Vismriti.factorFor(Vismriti.DOWNSCALE_FACTOR, ach);
+        double pull   = Vismriti.pullFor(Playbook.CONFIDENCE_PULL, ach);
+        int pc = 0, pb = 0, kf = 0;
+        if (planCache != null) try { pc = planCache.downscale(factor); } catch (Exception e) { Fault.note("manthan:downscale:plancache", e); }
+        if (playbook  != null) try { pb = playbook.downscale(pull); }   catch (Exception e) { Fault.note("manthan:downscale:playbook", e); }
+        if (knowledge != null)
+            for (String f : Knowledge.FIELDS)
+                try { kf += knowledge.downscale(f, Knowledge.SOFT_CAP_PER_FIELD, Knowledge.KEEP_FRACTION); }
+                catch (Exception e) { Fault.note("manthan:downscale:knowledge", e); }
+        trace("downscale: ach=" + fmt(ach) + " factor=" + fmt(factor) + " pull=" + fmt(pull)
+            + " plancache-pruned=" + pc + " playbook-pruned=" + pb + " knowledge-trimmed=" + kf);
+    }
+
+    /**
+     * Stage 4 — MAINTAIN (Part 21 housekeeping / glymphatic analogue): stale-horizon sweeps and compaction folded
+     * into the same offline window. Today it sweeps the episodic timeline past the forgetting horizon; other stores
+     * self-compact on write. Light and best-effort.
+     */
+    void stageMaintain() {
+        int forgotten = 0;
+        if (smriti != null) try { forgotten = smriti.maintain(); } catch (Exception e) { Fault.note("manthan:maintain", e); }
+        trace("maintain: episodic-forgotten=" + forgotten);
+    }
+
+    /**
+     * Stage 5 — PROSPECT (Part 18 default-mode prospection): close the cycle by rehearsing the last hard thing and
+     * seeding Gyan with it, via {@link Antahkarana#prospectOnce}. Think-only, inside the boundary, best-effort — a
+     * no-op when the inner life isn't wired.
+     */
+    void stageProspect(List<String> replayed) {
+        if (antahkarana == null) { trace("prospect: no inner life"); return; }
+        String target = null;
+        try { target = antahkarana.prospectOnce(); } catch (Exception e) { Fault.note("manthan:prospect", e); }
+        trace("prospect: " + (target == null ? "nothing to rehearse" : "rehearsed \"" + shorten(target) + "\""));
+    }
+
+    /** the ACh learning-rate level (Phase 5, {@link Bhaav}); neutral 0.5 when Bhaav is unavailable → parity. */
+    private static double achLevel() {
+        try { return Bhaav.I.ach(); } catch (Throwable t) { return 0.5; }
+    }
+
+    private void trace(String line) {
+        lastTrace.add(line);
+        log.accept("manthan[sleep]: " + line);
+    }
+
+    private static String fmt(double v) { return String.format("%.2f", v); }
+    private static String shorten(String s) {
+        String t = s == null ? "" : s.strip().replaceAll("\\s+", " ");
+        return t.length() <= 60 ? t : t.substring(0, 60) + "…";
     }
 
     private boolean dueForPass() {
@@ -133,11 +284,14 @@ public class Manthan {
      */
     void consolidate() {
         lastPass = System.currentTimeMillis();   // set first, so a failure doesn't cause a tight retry loop
-        List<String> facts = memory.snapshot();
+        // Null-safe (BRAIN-ROADMAP §E.1 "degrade to today's behaviour"): an unwired/offline Manthan (no Memory or
+        // no router — e.g. the staged-cycle degradation path) still runs the Bodh/knowledge/soul steps it CAN, and
+        // simply skips the Memory rewrite it cannot. In production both are always present.
+        List<String> facts = memory == null ? new ArrayList<>() : memory.snapshot();
         List<String> working = new ArrayList<>(facts);
 
         // (1) model consolidation of the existing facts (only worth a call once there are a few)
-        if (facts.size() >= MIN_FACTS) {
+        if (router != null && facts.size() >= MIN_FACTS) {
             List<String> cleaned = parseReply(router.askClouds(prompt(facts), List.of("mistral-small", "gemini")));
             if (cleaned != null && !sameSet(facts, cleaned)) working = cleaned;
         }
@@ -165,7 +319,7 @@ public class Manthan {
         // (4) churn Gyan's RAW knowledge pool into refined, connected knowledge - the mythological heart of
         // this daemon: gyan gathers raw, manthan does the churning (merge, drop contradictions, connect the
         // dots). One field per pass (round-robin), so it stays cheap and every field is refined over time.
-        if (knowledge != null) refineKnowledge();
+        if (knowledge != null && router != null) refineKnowledge();
 
         // (5) mature his SOUL: once he's genuinely grown, add one TRUE reflection to his self-narrative (Atma).
         // Runs before the memory short-circuit below, since it depends on knowledge growth, not memory changes.
@@ -256,6 +410,7 @@ public class Manthan {
                 for (String fresh : knowledge.snapshot(field))
                     if (!hadRaw.contains(fresh)) refined.add(fresh);
                 refined = dedup(refined);
+                refined = semanticDedup(refined);   // ABSTRACT: fold near-paraphrases onto one invariant concept (Vichar)
                 if (!refined.isEmpty() && !sameSet(raw, refined)) {
                     knowledge.replaceField(field, refined);
                     refinedFields++;
@@ -281,6 +436,28 @@ public class Manthan {
     /** order-preserving de-duplication, so concatenated refined batches don't reintroduce repeats. Pure + static. */
     static List<String> dedup(List<String> items) {
         return new ArrayList<>(new LinkedHashSet<>(items));
+    }
+
+    /** near-paraphrases collapse onto one concept above this meaning-similarity (ABSTRACT, Part 16 "invariant concepts"). */
+    static final double SEMANTIC_DEDUP_MIN = 0.92;
+
+    /**
+     * ABSTRACT de-dup onto invariant concepts (Part 16 §110 hub-and-spoke; Part 8 "dedupe on true identity, not
+     * surface words"): keep the first of any set of near-paraphrases, drop the rest — two facts that MEAN the same
+     * thing collapse to one even when the words differ. A PURE optional accelerator: when embeddings are unavailable
+     * {@link Vichar#similarity} returns −1 (< the floor), so nothing is dropped and the exact-dedup result stands —
+     * zero behaviour change offline. Order-preserving. Package-private + static (near-deterministic with a stub embedder).
+     */
+    static List<String> semanticDedup(List<String> items) {
+        if (items == null || items.size() < 2 || !Vichar.available()) return items;
+        List<String> kept = new ArrayList<>();
+        for (String it : items) {
+            boolean dup = false;
+            for (String k : kept)
+                if (Vichar.similarity(it, k) >= SEMANTIC_DEDUP_MIN) { dup = true; break; }
+            if (!dup) kept.add(it);
+        }
+        return kept;
     }
 
     private static String refinePrompt(String field, List<String> raw) {

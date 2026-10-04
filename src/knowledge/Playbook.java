@@ -99,6 +99,67 @@ public class Playbook {
         } catch (Exception ignore) {}
     }
 
+    // a proven-reliable skill (high confidence AND well-sampled) is SPARED from homeostatic decay — SHY spares
+    // the large synapses (Part 21 §11). A row that has returned to ~neutral with little evidence carries no
+    // signal and is pruned, so the table can't grow one dead row per skill ever tried.
+    static final double STRONG_CONFIDENCE = 0.85;
+    static final int    STRONG_SAMPLES    = 5;
+    static final double NEUTRAL_EPS       = 0.02;
+    static final int    PRUNE_SAMPLES     = 2;
+    /** the default homeostatic pull toward the neutral prior applied by one consolidation pass. */
+    public static final double CONFIDENCE_PULL = 0.20;
+
+    /**
+     * Homeostatic DOWNSCALE — the paired weakening for {@link #reinforce} (BRAIN-ROADMAP §D Phase 6; SHY, Part 21
+     * §11; Turrigiano synaptic scaling toward a set-point, Part 22 §11). {@link #reinforce} only ever moves a
+     * skill's confidence toward {@code 1 − error}; on its own the {@code skill_confidence} table keeps one row per
+     * skill ever tried, forever. This pulls every skill's confidence a {@code pull} fraction back toward the
+     * neutral {@link #PRIOR_CONFIDENCE} (the un-rehearsed drifts to neutral; a skill still in use is re-reinforced
+     * straight back up next run, so nothing proven is lost), while:
+     *   · SPARING the proven-strong — a high-confidence, well-sampled skill ({@link #STRONG_CONFIDENCE} /
+     *     {@link #STRONG_SAMPLES}) is left untouched (SHY);
+     *   · PRUNING the dead rows — a skill that has returned to ~neutral with few samples is deleted (no signal).
+     * {@code pull == 0} is a no-op (parity). Best-effort + synchronized; a DB hiccup is swallowed. Returns rows pruned.
+     */
+    public synchronized int downscale(double pull) {
+        double p = pull < 0 ? 0 : (pull > 1 ? 1 : pull);
+        int pruned = 0;
+        try {
+            List<String[]> rows = new ArrayList<>();   // {skill, confidence, samples}
+            try (Statement st = this.conn.createStatement();
+                 ResultSet rs = st.executeQuery("SELECT skill, confidence, samples FROM skill_confidence")) {
+                while (rs.next()) rows.add(new String[]{rs.getString(1), String.valueOf(rs.getDouble(2)), String.valueOf(rs.getInt(3))});
+            }
+            for (String[] r : rows) {
+                String skill = r[0];
+                double conf = Double.parseDouble(r[1]);
+                int samples = Integer.parseInt(r[2]);
+                if (conf >= STRONG_CONFIDENCE && samples >= STRONG_SAMPLES) continue;   // spare the proven-strong
+                double next = Vismriti.towardBaseline(conf, PRIOR_CONFIDENCE, p);
+                if (Math.abs(next - PRIOR_CONFIDENCE) <= NEUTRAL_EPS && samples <= PRUNE_SAMPLES) {
+                    try (PreparedStatement d = this.conn.prepareStatement("DELETE FROM skill_confidence WHERE skill = ?")) {
+                        d.setString(1, skill); d.executeUpdate();
+                    }
+                    pruned++;
+                } else if (Math.abs(next - conf) > 1e-9) {
+                    try (PreparedStatement u = this.conn.prepareStatement("UPDATE skill_confidence SET confidence = ? WHERE skill = ?")) {
+                        u.setDouble(1, next); u.setString(2, skill); u.executeUpdate();
+                    }
+                }
+            }
+        } catch (Exception ignore) {}
+        return pruned;
+    }
+
+    /** the number of skills currently tracked (for the bounded-growth proof + the HUD). */
+    public synchronized int skillCount() {
+        try (Statement st = this.conn.createStatement();
+             ResultSet rs = st.executeQuery("SELECT COUNT(*) FROM skill_confidence")) {
+            if (rs.next()) return rs.getInt(1);
+        } catch (Exception ignore) {}
+        return 0;
+    }
+
     /** a skill's current confidence (0..1), or {@link #PRIOR_CONFIDENCE} when it has never been reinforced. */
     public synchronized double confidence(String skill) {
         if (skill == null || skill.isBlank()) return PRIOR_CONFIDENCE;

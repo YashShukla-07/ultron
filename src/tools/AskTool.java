@@ -188,6 +188,12 @@ public class AskTool implements Tool {
         String kFacts  = (!grounded && knowledge != null) ? knowledge.forPrompt(question.toString(), 6) : "";
         String webData = (!grounded && !casual) ? Grounding.web(registry, question.toString(), forceFresh) : "";
         boolean backed = !kFacts.isBlank() || !webData.isBlank();
+        // Graceful degradation (BRAIN-ROADMAP §D Phase 6; Part 16 §110/§117): when the gathered knowledge gives
+        // only THIN support AND there is no live web backing, tell the model to stay GENERAL rather than fabricate
+        // a confident specific. degradeDirective() returns "" unless support is genuinely thin, so this is empty
+        // (parity) when support is rich/absent or the web already backs the answer.
+        String kDegrade = (!grounded && webData.isBlank() && knowledge != null)
+                        ? knowledge.degradeDirective(question.toString()) : "";
 
         String today = java.time.LocalDate.now().toString();   // e.g. 2026-08-31
         String task = grounded
@@ -227,6 +233,7 @@ public class AskTool implements Tool {
               + "access: say you'll do it, and ask only for the specific file or target if it's genuinely unclear."
               + kFacts        // refined knowledge (Gyan/Manthan), gathered above
               + webData       // + live web when the question needs it, gathered above
+              + kDegrade      // specific→general degradation directive when support is thin (Phase 6)
               + flow
               + "\n\nQuestion: " + question;
 

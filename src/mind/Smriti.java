@@ -29,8 +29,9 @@ public class Smriti {
     private static final ZoneId ZONE = ZoneId.systemDefault();
 
     private static final class Episode {
-        final long at; final String what;
-        Episode(long at, String what) { this.at = at; this.what = what; }
+        final long at; final String what; final double salience;   // Dhyaan tag (−1 = untagged legacy episode)
+        Episode(long at, String what) { this(at, what, -1); }
+        Episode(long at, String what, double salience) { this.at = at; this.what = what; this.salience = salience; }
     }
 
     private final Path dir;
@@ -42,17 +43,27 @@ public class Smriti {
     Smriti(Path dir) { this.dir = dir; load(); }
 
     /** record an event at a given time (deduped against the immediate previous, capped, persisted). */
-    public synchronized void record(long at, String what) {
+    public synchronized void record(long at, String what) { record(at, what, -1); }
+
+    /**
+     * Record an event with its Dhyaan SALIENCE tag (0..1), so Manthan's REPLAY stage can replay the salient
+     * first (prioritised, steerable replay — Part 21 §11). A negative salience means "untagged" (legacy / caller
+     * without a score); such episodes still replay, just after the tagged ones. Deduped, capped, persisted.
+     */
+    public synchronized void record(long at, String what, double salience) {
         if (what == null) return;
         String w = what.strip().replaceAll("\\s+", " ");
         if (w.length() < 8) return;
         if (w.length() > 200) w = w.substring(0, 200) + " …";
         if (!episodes.isEmpty() && episodes.peekLast().what.equals(w)) return;   // don't log the same thing twice in a row
-        episodes.addLast(new Episode(at, w));
+        episodes.addLast(new Episode(at, w, salience));
         while (episodes.size() > MAX_EPISODES) episodes.removeFirst();
         forgetStale(at);   // Vismriti: let go of episodes past the horizon (keeping the most-recent floor)
         save();
     }
+
+    /** remember something happening now, carrying its Dhyaan salience tag for prioritised replay. */
+    public void remember(String what, double salience) { record(System.currentTimeMillis(), what, salience); }
 
     /**
      * Vismriti (forgetting): fade episodes older than the decay horizon, but never drop below {@link Vismriti#KEEP_MIN}
@@ -100,22 +111,67 @@ public class Smriti {
         return out;
     }
 
+    /**
+     * REPLAY (BRAIN-ROADMAP §C.4 Stage 1; Part 21 "offline, replay the TAGGED memories in a protected state",
+     * prioritised — Part 21 §11 "replay the salient/rewarded/novel first; let the mundane decay"). Returns up to
+     * {@code n} episode texts ordered by Dhyaan salience (highest first), recency breaking ties. Everything in the
+     * timeline is already Dhyaan-gated at write time (the engine only records a turn that cleared
+     * {@link Dhyaan#worthKeeping}), so this is "replay the Dhyaan-tagged episodes," with the tag sharpening the
+     * ORDER. Empty when the timeline is empty. Read-only (no mutation) — replay never changes the episode store.
+     */
+    public synchronized List<String> replayTagged(int n) {
+        if (episodes.isEmpty() || n <= 0) return new ArrayList<>();
+        List<Episode> all = new ArrayList<>(episodes);
+        all.sort((a, b) -> {
+            int s = Double.compare(b.salience, a.salience);   // most salient first (untagged −1 sinks below tagged)
+            return s != 0 ? s : Long.compare(b.at, a.at);     // then most recent
+        });
+        List<String> out = new ArrayList<>();
+        for (Episode e : all) { if (out.size() >= n) break; out.add(line(e)); }
+        return out;
+    }
+
+    /**
+     * MAINTAIN (BRAIN-ROADMAP §C.4 Stage 4; Part 21 housekeeping / the glymphatic analogue): a stale-horizon sweep
+     * of the episodic timeline. {@link #record} already forgets on write, but a long idle session records nothing,
+     * so Manthan runs this during its offline window. Persists only when something was actually forgotten. Returns
+     * the number of episodes let go. Safe + swallow-free (caller holds no lock; this one does).
+     */
+    public synchronized int maintain() {
+        int forgotten = forgetStale(System.currentTimeMillis());
+        if (forgotten > 0) save();
+        return forgotten;
+    }
+
     public synchronized int size() { return episodes.size(); }
+
+    /** how many episodes carry a Dhyaan salience tag at/above the keep threshold (for the HUD / trace). */
+    public synchronized int taggedCount() {
+        int n = 0;
+        for (Episode e : episodes) if (e.salience >= 0.5) n++;
+        return n;
+    }
 
     private static String line(Episode e) {
         return LocalDate.ofInstant(Instant.ofEpochMilli(e.at), ZONE) + " - " + e.what;
     }
 
-    // ---- persistence (one line per episode: epochMillis \t text) ----
+    // ---- persistence (one line per episode: epochMillis \t text [ \t salience ]) ----
+    // Back-compatible: a legacy 2-column line (no salience) loads as an untagged episode (salience −1), so an
+    // existing timeline upgrades losslessly; new lines carry the Dhyaan tag as a 3rd column.
     private void load() {
         try {
             Path f = dir.resolve("episodes.txt");
             if (!Files.exists(f)) return;
             for (String l : Files.readAllLines(f)) {
-                String[] p = l.split("\t", 2);
-                if (p.length != 2) continue;
-                try { episodes.addLast(new Episode(Long.parseLong(p[0].strip()), p[1].strip())); }
-                catch (NumberFormatException ignore) {}
+                String[] p = l.split("\t", 3);
+                if (p.length < 2) continue;
+                try {
+                    long at = Long.parseLong(p[0].strip());
+                    double sal = -1;
+                    if (p.length >= 3) { try { sal = Double.parseDouble(p[2].strip()); } catch (NumberFormatException ignore) {} }
+                    episodes.addLast(new Episode(at, p[1].strip(), sal));
+                } catch (NumberFormatException ignore) {}
             }
             while (episodes.size() > MAX_EPISODES) episodes.removeFirst();
         } catch (IOException e) { System.out.println("  smriti load failed: " + e.getMessage()); }
@@ -125,7 +181,11 @@ public class Smriti {
         try {
             Files.createDirectories(dir);
             StringBuilder sb = new StringBuilder();
-            for (Episode e : episodes) sb.append(e.at).append('\t').append(e.what).append('\n');
+            for (Episode e : episodes) {
+                sb.append(e.at).append('\t').append(e.what);
+                if (e.salience >= 0) sb.append('\t').append(e.salience);   // omit the tag for untagged episodes
+                sb.append('\n');
+            }
             AppDirs.writeAtomic(dir.resolve("episodes.txt"), sb.toString());
         } catch (IOException e) { System.out.println("  smriti save failed: " + e.getMessage()); }
     }
