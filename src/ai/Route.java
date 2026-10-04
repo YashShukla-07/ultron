@@ -4,6 +4,11 @@
  * re-ran {@link FastRouter#complexity}. Collapsing them into one immutable value makes the decision cheap and,
  * more importantly, INSPECTABLE: a single object that can be logged and reasoned about, instead of logic smeared
  * across a conditional cascade. Behaviour is unchanged — same tiers, same thresholds, same fallback order.
+ *
+ * <p>PHASE 3 note (BRAIN-ROADMAP §D Phase 3): this is the Powertrain's ENGINE-SIZE routing (which local brain
+ * carries the turn), a layer BELOW the cognition-tier escalation (Vivek → Nirnay → Bodh). The cognition
+ * hierarchy is where "spend depth only on ambiguous input" (P9) is now made explicit and ambiguity-driven; the
+ * engine tiering here stays the fast deterministic complexity read by design, so the warm fast path is untouched.
  */
 public final class Route {
 

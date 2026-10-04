@@ -23,6 +23,12 @@ import java.util.concurrent.CompletableFuture;
  *     durable knowledge. Bodh's own conclusions become part of what Vyom knows.
  *
  * A complete no-op when offline/un-keyed ({@link #deliberate} returns null, caller falls back to one model).
+ *
+ * <p>PHASE 3 (BRAIN-ROADMAP §D Phase 3) — the higher tiers ({@link #uuchBodh}, {@link #paramBodh}) ARE the
+ * "recurrent refinement" of the fast→escalate hierarchy (P9): they run only when the cheap gist (Vivek) plus
+ * the ambiguity-gated re-triage (Nirnay) escalated the turn past SIMPLE, so depth is spent on hard cases, not
+ * a keyword. The escalation trigger is explicit and traceable upstream (Nirnay.decide → the LAP {@code triage=}
+ * token); Bodh simply honours the level it is handed.
  */
 public class Bodh {
 

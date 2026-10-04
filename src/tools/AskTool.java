@@ -95,11 +95,18 @@ public class AskTool implements Tool {
         // question still gets the full grounded pipeline.
         boolean casual = !grounded && FastRouter.isCasualChat(question.toString());
 
-        // Vivek (discernment layer): decide the cognition tier BEFORE answering, then route. The three tiers,
-        // ascending: BODH (basic, the fast single-model path below) < UUCH BODH (higher, a light debate) <
-        // PARAM BODH (supreme, the deep debate). SIMPLE stays on the fast path; MEDIUM -> uuchBodh; HARD ->
-        // paramBodh. Skipped for a web-grounded synthesis step (must answer strictly from the fetched data).
+        // Mood (words + heard tone) is read once up front so the Phase-3 triage EVC seam and Chetana share one
+        // read; it is Vivek/Nirnay-independent, so computing it here changes nothing downstream.
+        Manas.Mood turnMood = Karna.blend(Manas.read(question.toString()), Karna.recent());
+
+        // Vivek (discernment layer): the CHEAP GIST pass — decide the cognition tier BEFORE answering, then route.
+        // The three tiers, ascending: BODH (basic, the fast single-model path below) < UUCH BODH (higher, a light
+        // debate) < PARAM BODH (supreme, the deep debate). SIMPLE stays on the fast path; MEDIUM -> uuchBodh; HARD
+        // -> paramBodh. Skipped for a web-grounded synthesis step (must answer strictly from the fetched data).
+        // P9 (fast gist then recurrent refinement): this cheap, deterministic pass ALWAYS runs; recurrence/debate
+        // is spent only on the ambiguous cases the gist can't confidently place (Nirnay, below).
         Vivek.Level level = grounded ? Vivek.Level.SIMPLE : Vivek.effective(question.toString());
+        Vivek.Level gist  = level;   // the cheap gist verdict, before any model-checked re-triage
 
         // Nirnay: have a MODEL second-opinion the keyword triage before anything downstream inherits it. Vivek and
         // Grounding are word lists - fast and usually right, but they fail FALSE-SIMPLE: a hard question phrased
@@ -108,18 +115,28 @@ public class AskTool implements Tool {
         // thinking; it can never make an answer shallower. Skipped when the user pinned effort to QUICK (that's an
         // explicit "stay snappy" instruction and it outranks the router), for a grounded synthesis step, and for
         // anything too short to be worth the round-trip. Cached, and a no-op offline or on any failure.
+        //
+        // PHASE 3 — TRIAGE AS HIERARCHY (BRAIN-ROADMAP §D Phase 3): the escalation from the fast gist to this
+        // re-triage is now an EXPLICIT, TRACEABLE decision (Nirnay.decide) driven by AMBIGUITY, never a keyword
+        // (P9; Part 11 ACC conflict→control). The decision carries its reason + the EVC of the re-check (the
+        // Phase-5 Bhaav seam, recorded but not yet gating) onto this turn's LAP line via Lap.triage, so a
+        // plainly-worded hard question shows WHY it escalated while a greeting stays fast-tier (the casual branch
+        // above skips this whole block). The re-check itself (Nirnay.check) is unchanged: upgrade-only, cached,
+        // fail-safe offline.
         boolean forceFresh = false;
         if (!grounded && !casual && Vivek.effort() != Vivek.Effort.QUICK) {
-            Nirnay.Read nr = Nirnay.check(question.toString(), level,
-                                          Grounding.needsFresh(question.toString()), router);
+            boolean kwFresh = Grounding.needsFresh(question.toString());
+            Nirnay.Escalation esc = Nirnay.decide(question.toString(), gist, kwFresh,
+                    Dhyaan.salience(question.toString(), turnMood, gist));
+            Nirnay.Read nr = Nirnay.check(question.toString(), level, kwFresh, router);
             level = nr.level();
             forceFresh = nr.fresh();
+            Lap.triage(Nirnay.traceLine(gist, level, esc));
         }
 
         // Chetana (global workspace): make this the shared "now" - the goal, how it feels, how hard it is - so
         // every faculty acts with awareness of the whole turn, not just its own narrow input. Dhyaan weighs how
         // much it matters, into the same shared focus.
-        Manas.Mood turnMood = Karna.blend(Manas.read(question.toString()), Karna.recent());   // words + heard tone
         Chetana.I.attend(question.toString(), turnMood, level);
         Chetana.I.weigh(Dhyaan.salience(question.toString(), turnMood, level));
 

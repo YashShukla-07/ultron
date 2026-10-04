@@ -24,6 +24,28 @@ public final class Nirnay {
     /** the routing verdict for one request: how hard it is, and whether it needs live facts. */
     public record Read(Vivek.Level level, boolean fresh) {}
 
+    /**
+     * PHASE 3 (BRAIN-ROADMAP §D Phase 3) — the explicit, traceable escalation decision: whether the cheap
+     * keyword gist ({@link Vivek#classify}) escalates to this model-checked re-triage, and WHY.
+     *
+     * <p>The trigger is <b>ambiguity</b>, never a keyword cue (P9 "fast gist then recurrent refinement — spend
+     * depth only on ambiguous input"; Part 11 / P13 ACC "conflict → control"): the cheap pass is re-checked only
+     * when it returned an easy / under-read verdict on a substantial, self-contained ask — the FALSE-SIMPLE
+     * quadrant — where a wrong "easy" would actually cost something. A greeting, an acknowledgement, a settled
+     * deep+grounded verdict, or a pasted payload never escalate.
+     *
+     * <ul>
+     *   <li>{@code escalate} — does the re-check run? (identical, by construction, to {@link #worthAsking}.)</li>
+     *   <li>{@code reason} — the ambiguity signal that fired, so the escalation is traceable in the LAP.</li>
+     *   <li>{@code evc} — the Expected Value of Control of spending the re-check ({@link Dhyaan#expectedValueOfControl}):
+     *       it rises with stakes and with the cheap pass's doubt. <b>Recorded, not yet gating</b> — the live
+     *       decision is the ambiguity signal (parity with today); Phase 5 ({@code Bhaav}) will gate on this via
+     *       {@link #escalationThreshold()}. This mirrors the Phase-2 EVC seam: the hook exists and is honest
+     *       about doing nothing live yet.</li>
+     * </ul>
+     */
+    public record Escalation(boolean escalate, String reason, double evc) {}
+
     /** fast, cheap cloud tier - this is a one-line classification, so latency matters more than depth. */
     private static final java.util.List<String> FAST_ORDER = java.util.List.of("groq", "mistral-small", "gemini");
     /** offline, the same read is done by the local workhorse rather than skipped. */
@@ -85,15 +107,73 @@ public final class Nirnay {
     /**
      * The dangerous quadrant: is this request worth spending a classification call on? Only when it is substantial
      * enough that a wrong "easy" verdict would actually cost something, and there is still something to upgrade.
-     * Pure + static.
+     * Pure + static. Now a thin wrapper over {@link #decide} so the escalate decision has ONE source of truth
+     * (the stakes term doesn't affect {@code escalate}, so every existing caller/test is unchanged).
      */
     static boolean worthAsking(String goal, Vivek.Level kwLevel, boolean kwFresh) {
-        if (goal == null) return false;
+        return decide(goal, kwLevel, kwFresh, 0.0).escalate();
+    }
+
+    /**
+     * PHASE 3 — the explicit, ambiguity-driven escalation decision (see {@link Escalation}). Pure + static, so
+     * the whole fast→escalate contract is unit-testable without a model. {@code stakes} (0..1, Dhyaan's salience)
+     * feeds only the recorded {@code evc} (the Phase-5 seam) — it does NOT change WHETHER the turn escalates, so
+     * today's behaviour is preserved exactly and the EVC hook stays honestly unwired.
+     *
+     * <p>No-escalate reasons: {@code trivial} (empty / too short to be worth a round-trip), {@code payload}
+     * (too long — a pasted doc, not a question being triaged), {@code settled} (already graded deep AND grounded,
+     * so an upgrade-only re-check can add nothing). Escalate reasons (both AMBIGUITY, never a keyword):
+     * {@code ambiguity:false-simple} (the cheap pass graded a substantial ask SIMPLE) and
+     * {@code ambiguity:under-read} (graded some depth but freshness / exact depth is still open).
+     */
+    static Escalation decide(String goal, Vivek.Level kwLevel, boolean kwFresh, double stakes) {
+        Vivek.Level lvl = (kwLevel == null) ? Vivek.Level.SIMPLE : kwLevel;
+        if (goal == null) return new Escalation(false, "trivial", 0.0);
         String g = goal.strip();
-        if (g.isEmpty() || g.length() > MAX_CHARS) return false;
+        if (g.isEmpty()) return new Escalation(false, "trivial", 0.0);
+        if (g.length() > MAX_CHARS) return new Escalation(false, "payload", 0.0);
         // already graded hard AND already grounded -> nothing left for an upgrade-only check to add.
-        if (kwFresh && kwLevel != Vivek.Level.SIMPLE) return false;
-        return g.split("\\s+").length >= MIN_WORDS;
+        if (kwFresh && lvl != Vivek.Level.SIMPLE) return new Escalation(false, "settled", 0.0);
+        if (g.split("\\s+").length < MIN_WORDS) return new Escalation(false, "trivial", 0.0);
+
+        // ESCALATE on ambiguity (P9 / Part 11 ACC conflict→control). The EVC is the value of the re-check:
+        // stakes × the cheap pass's DOUBT (1 − cheapConfidence). Recorded for the trace + the Phase-5 seam.
+        boolean falseSimple = (lvl == Vivek.Level.SIMPLE);
+        String reason = falseSimple ? "ambiguity:false-simple" : "ambiguity:under-read";
+        double cheapConfidence = falseSimple ? CHEAP_CONFIDENCE_LOW : CHEAP_CONFIDENCE_MED;
+        double evc = Dhyaan.expectedValueOfControl(stakes, cheapConfidence);
+        return new Escalation(true, reason, evc);
+    }
+
+    /** the cheap keyword pass's assumed confidence when it graded a substantial ask SIMPLE — very low (this is
+     *  exactly the false-SIMPLE quadrant), so the EVC of a re-check is high. Pure constant. */
+    static final double CHEAP_CONFIDENCE_LOW = 0.20;
+    /** the cheap pass's assumed confidence when it already graded some depth but freshness/depth is still open. */
+    static final double CHEAP_CONFIDENCE_MED = 0.50;
+
+    /**
+     * PHASE 3 EVC SEAM (BRAIN-ROADMAP §D Phase 3 deliverable 3; §B.2 EVC) — the single, well-named hook Phase 5
+     * ({@code Bhaav} neuromodulation) will drive to move the escalation threshold: under arousal / novelty
+     * (NE / ACh ↑) Vyom should escalate more freely; when calm and confident, more sparingly.
+     *
+     * <p><b>Phase 3 leaves it a fixed neutral constant and does NOT consult it:</b> the live escalation decision
+     * is the ambiguity signal in {@link #decide} (parity with today), and the {@code evc} it records is the raw
+     * material this threshold will one day gate. Keeping the seam present + tested — but unwired — is the same
+     * discipline Phase 2 used for its EVC seam. Pure + static.
+     */
+    public static double escalationThreshold() { return ESCALATION_THRESHOLD; }
+    /** neutral default — the EVC seam is unwired in Phase 3; Phase 5 ({@code Bhaav}) sets this from NE/ACh. */
+    static final double ESCALATION_THRESHOLD = 0.15;
+
+    /** One readable LAP token for the triage decision (BRAIN-ROADMAP §D Phase 3 in-app verification): the cheap
+     *  gist, the final level after any re-triage, and the ambiguity/stakes reason + EVC. Pure + static. */
+    public static String traceLine(Vivek.Level gist, Vivek.Level finalLevel, Escalation esc) {
+        String g = (gist == null) ? "SIMPLE" : gist.name();
+        String step = (finalLevel != null && finalLevel != gist) ? g + "→" + finalLevel.name() : g;
+        String ev = String.format(java.util.Locale.ROOT, "%.2f", esc == null ? 0.0 : esc.evc());
+        String why = (esc == null) ? "-" : esc.reason();
+        boolean up = (esc != null && esc.escalate());
+        return "[gist=" + step + " escalate=" + up + " why=" + why + " evc=" + ev + "]";
     }
 
     /** the classification prompt - one strict line back, so the parse can be exact. Pure + static. */

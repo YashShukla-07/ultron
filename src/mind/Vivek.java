@@ -13,6 +13,12 @@ import java.util.List;
  * scales the effort to the task - so ordinary questions stay snappy while genuinely hard ones get the full
  * churn. Deterministic and instant (no model call), so the triage itself never adds latency; pure + static so
  * it is fully unit-testable.
+ *
+ * <p>PHASE 3 (BRAIN-ROADMAP §D Phase 3) — this is the CHEAP GIST pass of the fast→escalate hierarchy (P9 "fast
+ * gist then recurrent refinement — spend depth only on ambiguous input"). It ALWAYS runs and never calls a
+ * model. The recurrent refinement — the model-checked re-triage ({@link Nirnay}) and the debate tiers
+ * ({@link Bodh}) — is spent ONLY on the ambiguous cases this gist can't confidently place; that escalation is
+ * {@code Nirnay}'s explicit, ambiguity-driven decision (never a keyword), not {@code Vivek}'s.
  */
 public class Vivek {
 

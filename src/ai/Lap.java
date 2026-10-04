@@ -27,6 +27,14 @@ public final class Lap {
     /** Attach this turn's faculty-trace so it rides the next LAP line emitted on this thread. */
     public static void trace(String trace) { if (trace != null) TRACE.set(trace); }
 
+    // Triage-trace seam (BRAIN-ROADMAP §D Phase 3). The triage escalation decision (Nirnay) is made in the
+    // answer path (AskTool); like the faculty-trace, a thread-local carries the one-line decision across to the
+    // Lap emitted in Ai.ask, so the LAP line shows WHY the cheap gist escalated (the ambiguity/stakes reason).
+    private static final ThreadLocal<String> TRIAGE = new ThreadLocal<>();
+
+    /** Attach this turn's triage decision so it rides the next LAP line emitted on this thread. */
+    public static void triage(String triage) { if (triage != null) TRIAGE.set(triage); }
+
     public Lap(FastRouter.Complexity cx) { this.cx = cx; }
 
     /** Record the first streamed token (idempotent — only the first call counts). */
@@ -45,9 +53,12 @@ public final class Lap {
             String ftt = firstTokenNs < 0 ? "-" : ((firstTokenNs - t0) / 1_000_000) + "ms";
             String tr = TRACE.get();
             if (tr != null) TRACE.remove();   // consume once, so a later same-thread ask doesn't re-emit it
+            String tg = TRIAGE.get();
+            if (tg != null) TRIAGE.remove();  // consume once (same as the faculty-trace)
             System.out.println("LAP goal=" + cx + " path=" + path + " ftt=" + ftt
                     + " done=" + doneMs + "ms model=" + model + " fallbacks=" + fallbacks
                     + (answered ? "" : " EMPTY")
+                    + (tg != null ? " triage=" + tg : "")
                     + (tr != null ? " trace=" + tr : ""));
         } catch (Exception ignored) {}
     }
