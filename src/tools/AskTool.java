@@ -173,12 +173,39 @@ public class AskTool implements Tool {
             Lap.mind("mode=" + Dwar.I.modeTrace() + " ign=" + Chetana.I.ignitionTrace());
         } catch (Exception ignored) { /* integration state is observability — it never changes the answer path */ }
 
+        // Dwar (द्वार — the thalamic relay + gate): the ONE place context reaches a turn. The faculties that used to
+        // hard-inject here — Atma, Smriti(episodic), Hetu, Prerna, Chetana.arc, Antara, Jagat, Sankalp, Sambandh,
+        // Antahkarana — now PUBLISH aged contributions to the gate (see Enrich), and the answer path reads only what
+        // the gate ADMITS (default-closed, P4; freshness in one place, P2/Part 05; firing discipline, Phase 2 — the
+        // priority field salience×relevance sorts, thresholds and budgets, so a loud-but-irrelevant item is
+        // SUPPRESSED, Part 19). The gate is cheap + in-memory and calls the expensive contribute() only for a
+        // contribution that clears it, so the warm-path latency envelope holds.
+        //
+        // BRAIN-AUDIT #7 — the gate is computed HERE, BEFORE the Bodh debate, so a MEDIUM/HARD (debate) turn receives
+        // the SAME gated faculty context (episodic memory, identity, causal lead-up, situational Jagat, …) and emits
+        // the SAME faculty-trace as a SIMPLE turn. Previously the debate returned before Dwar.admit, so every
+        // non-SIMPLE answer was blind to that context and left no trace (the gate covered SIMPLE turns only).
+        Dwar.TurnContext tc = new Dwar.TurnContext(
+                question.toString(), grounded, casual, level, turnMood,
+                Chetana.I.now() != null ? Chetana.I.now().salience : 0.0);
+        Dwar.Admit admit = Dwar.I.admit(
+                tc, Enrich.standard(timeline, smriti, antara, antahkarana, prerna, atma),
+                Dwar.ADMIT_BUDGET, Dwar.ADMIT_THRESHOLD);
+        // Faculty-trace (§B.2): per turn, for each faculty {fired?, relevance, datum age, source, admitted/
+        // suppressed}. Handed to the per-turn Lap so it rides THIS turn's LAP line — the instrument Phase 2+ are
+        // judged by. Set before ai.ask / the debate (the Lap is created inside ask); a thread-local seam keeps it nil.
+        Lap.trace(admit.trace);
+
         if (bodh != null && level != Vivek.Level.SIMPLE && !SpeakStream.cancelled()) {
+            // BRAIN-AUDIT #7: the debate reasons over the gated context too — the admitted faculty context is
+            // prepended to the conversation flow it receives (the same context the single-model path gets below),
+            // so episodic/identity/causal/situational context reaches the deepest answers, not just the shallow ones.
+            String debateFlow = admit.context.isBlank() ? flow : admit.context + flow;
             String verdict = (level == Vivek.Level.HARD)
-                    ? bodh.paramBodh(question.toString(), flow)
-                    : bodh.uuchBodh(question.toString(), flow);
+                    ? bodh.paramBodh(question.toString(), debateFlow)
+                    : bodh.uuchBodh(question.toString(), debateFlow);
             if ((verdict == null || verdict.isBlank()) && !SpeakStream.cancelled())
-                verdict = bodh.localBodh(question.toString(), flow);   // OFFLINE (or cloud failed): debate across LOCAL models
+                verdict = bodh.localBodh(question.toString(), debateFlow);   // OFFLINE (or cloud failed): debate across LOCAL models
             if (verdict != null && !verdict.isBlank() && !SpeakStream.cancelled()) {
                 var sink = SpeakStream.current();
                 if (sink != null) sink.accept(verdict.strip());
@@ -186,6 +213,13 @@ public class AskTool implements Tool {
                 if (pratibha != null) pratibha.learn(question.toString(), verdict);        // remember a confident, stable answer as a reflex
                 noticeCharacter(question.toString(), verdict);                             // catch a value lived out in this answer
                 Chetana.I.reachedConfidence(Ahamkara.assess(verdict));                     // close the loop: how sure the mind ended up
+                // BRAIN-AUDIT #7: the debate path returns here WITHOUT going through Ai.ask, so it must emit its OWN
+                // LAP line — otherwise a MEDIUM/HARD turn leaves no faculty-trace (the §B.2 instrument) AND the
+                // thread-local trace/triage/bhaav/mind tokens leak, stale, onto the next turn's lap (audit §7). One
+                // println; consumes the thread-locals exactly like Ai.ask's emit.
+                Lap debateLap = new Lap(FastRouter.complexity(question.toString()));
+                debateLap.won("debate:" + (level == Vivek.Level.HARD ? "param" : "uuch"), "-");
+                debateLap.emit(true);
                 return ToolResult.ok(withUncertainty(question.toString(), verdict.strip(), grounded));
             }
         }
@@ -245,33 +279,9 @@ public class AskTool implements Tool {
               + flow
               + "\n\nQuestion: " + question;
 
-        // Dwar (द्वार — the thalamic relay + gate): the ONE place context reaches a turn. The faculties that
-        // used to hard-inject here — Atma, Smriti(episodic), Hetu, Prerna, Chetana.arc, Antara, Jagat, Sankalp,
-        // Sambandh, Antahkarana — now PUBLISH aged contributions to the gate (see Enrich), and the answer path
-        // reads only what the gate ADMITS. This retires the ungated reach-ins (in brain terms a TRN-less
-        // thalamus: every channel at full gain, all the time) for a default-closed gate (P4), and makes freshness
-        // enforceable in one place (P2; Part 05 thalamus, Part 23 ignition).
-        //
-        // PHASE 2 — FIRING DISCIPLINE: relevance-gated enrichment (BRAIN-ROADMAP §D Phase 2). The gate now makes
-        // Dhyaan's one priority field ACTIVE (salience × relevance, P5): it sorts the fired faculties by priority,
-        // applies a salience THRESHOLD, and BUDGETS the turn to the top-N — so a loud-but-irrelevant contribution
-        // (the ambient world line on a factual question) is SUPPRESSED, not admitted (the notification/keyword-
-        // hijack fix, Part 19). Each faculty's fires() is a genuine precondition and relevance() grades how much
-        // it matters now (see Enrich); a faculty with nothing relevant stays silent. The trace shows every
-        // suppressed item so the threshold is tunable against evidence, not guessed (§E.4). The gate is cheap +
-        // in-memory and calls the expensive contribute() only for a contribution that clears the gate, so the
-        // warm-path latency envelope holds.
-        Dwar.TurnContext tc = new Dwar.TurnContext(
-                question.toString(), grounded, casual, level, turnMood,
-                Chetana.I.now() != null ? Chetana.I.now().salience : 0.0);
-        Dwar.Admit admit = Dwar.I.admit(
-                tc, Enrich.standard(timeline, smriti, antara, antahkarana, prerna, atma),
-                Dwar.ADMIT_BUDGET, Dwar.ADMIT_THRESHOLD);
+        // The admitted gated context (computed once above, before the debate — BRAIN-AUDIT #7) prefixes the task for
+        // the single-model answer path, exactly as it is prepended to the debate's flow above. One gate per turn.
         task = admit.context + task;
-        // Faculty-trace (§B.2): per turn, for each faculty {fired?, relevance, datum age, source, admitted/
-        // suppressed}. Handed to the per-turn Lap so it rides THIS turn's LAP line — the instrument Phase 2+ are
-        // judged by. Set before ai.ask (the Lap is created inside it); a thread-local seam keeps the coupling nil.
-        Lap.trace(admit.trace);
 
         // Depth calibration: make the answer match (or exceed) the question's level. Uses the TRUE question
         // level even when grounded (grounding forces `level` to SIMPLE to skip the debate, but a grounded factual
