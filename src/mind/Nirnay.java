@@ -136,13 +136,64 @@ public final class Nirnay {
         if (kwFresh && lvl != Vivek.Level.SIMPLE) return new Escalation(false, "settled", 0.0);
         if (g.split("\\s+").length < MIN_WORDS) return new Escalation(false, "trivial", 0.0);
 
-        // ESCALATE on ambiguity (P9 / Part 11 ACC conflict→control). The EVC is the value of the re-check:
-        // stakes × the cheap pass's DOUBT (1 − cheapConfidence). Recorded for the trace + the Phase-5 seam.
+        // BRAIN-AUDIT #10 — ESCALATE on MEASURED AMBIGUITY, not length. The old gate escalated EVERY substantial
+        // 5-word..400-char ask, so a settled lookup ("what is the capital of France") paid a model re-check in front
+        // of time-to-first-token (driver C). Now a cheap, deterministic ambiguity score (evaluative/choice/
+        // deliberative/open-ended markers — the properties that make the cheap keyword gist unreliable: P9 "spend
+        // depth only on ambiguous input"; Part 11 ACC "conflict → control") is compared against the Bhaav-tuned
+        // escalationThreshold() — which this consumes, closing the "read only by tests" gap. Under ACh (expected
+        // uncertainty — "my cues are noisy") the threshold falls, so re-checks happen more readily; at rest it is
+        // 0.15 exactly (Phase-5 parity). A clearly-unambiguous substantial ask no longer escalates.
         boolean falseSimple = (lvl == Vivek.Level.SIMPLE);
-        String reason = falseSimple ? "ambiguity:false-simple" : "ambiguity:under-read";
+        double amb = ambiguity(g, lvl);
+        double thr = escalationThreshold();
         double cheapConfidence = falseSimple ? CHEAP_CONFIDENCE_LOW : CHEAP_CONFIDENCE_MED;
         double evc = Dhyaan.expectedValueOfControl(stakes, cheapConfidence);
+        if (amb < thr) return new Escalation(false, falseSimple ? "clear:simple" : "clear:read", evc);
+        String reason = falseSimple ? "ambiguity:false-simple" : "ambiguity:under-read";
         return new Escalation(true, reason, evc);
+    }
+
+    // ---- the ambiguity measure (BRAIN-AUDIT #10): a cheap, deterministic read of how UNRELIABLE the keyword gist
+    //      is for this request — the signals that mark a question as open-ended rather than a settled lookup. Pure +
+    //      static + offline (no model), so the escalate contract stays unit-testable. ----
+
+    /** evaluative asks — a request for a JUDGEMENT ("is this right/safe/sound", "would it be smarter") has no single
+     *  determinate answer, so the keyword gist that graded it SIMPLE is inherently suspect. */
+    private static final java.util.List<String> EVAL_CUES = java.util.List.of(
+        "right way", "the right", "is it right", "is this right", "safe", "sound", "smarter", "better",
+        "best way", "should i", "should we", "would it be", "worth", "makes sense", "a good idea", "good idea",
+        "ought", "wise", "advisable", "overkill", "idiomatic", "correct way");
+    /** a choice between alternatives — several options to WEIGH, not one fact to look up. */
+    private static final java.util.List<String> CHOICE_CUES = java.util.List.of(
+        " or ", " vs ", " versus ", "between", "instead of", "rather than", "which one", "which is better",
+        "trade-off", "tradeoff", "trade off");
+    /** deliberation / design — open engineering work (an approach, a plan, a refactor) rather than a lookup. */
+    private static final java.util.List<String> DELIB_CUES = java.util.List.of(
+        "approach", "plan", "structure", "design", "architect", "strategy", "refactor", "rewrit", "decide",
+        "handle", "handling", "split", "migrate", "scale", "optimis", "optimiz", "debug", "troubleshoot");
+    /** open-ended interrogatives — a "why / how do / should" question needs reasoning; the CLOSED quantitative
+     *  "how many / how much / how old / how long / how far" are deliberately excluded (those are lookups). */
+    private static final java.util.List<String> OPEN_Q = java.util.List.of(
+        "why", "how do", "how should", "how can", "how to", "should i", "should we", "what if", "what's the best");
+
+    /**
+     * How ambiguous this request is for the cheap keyword gist, 0..1 (BRAIN-AUDIT #10). Pure + static. A closed
+     * lookup ("what is the capital of France", "who wrote hamlet") scores near zero; an evaluative, multi-option or
+     * open-ended ask scores high. A small base reflects the gist's own doubt (a substantial ask graded SIMPLE is the
+     * FALSE-SIMPLE quadrant), below the resting threshold on its own, so a clean lookup does NOT escalate.
+     */
+    static double ambiguity(String goal, Vivek.Level kwLevel) {
+        if (goal == null) return 0.0;
+        String s = goal.toLowerCase();
+        double a = (kwLevel == Vivek.Level.SIMPLE) ? 0.10 : 0.08;   // base doubt (below the resting threshold alone)
+        if (Words.hasAny(s, EVAL_CUES))   a += 0.50;   // a judgement, no single answer
+        if (Words.hasAny(s, CHOICE_CUES)) a += 0.50;   // alternatives to weigh
+        if (Words.hasAny(s, DELIB_CUES))  a += 0.40;   // open design / deliberation
+        if (Words.hasAny(s, OPEN_Q))      a += 0.30;   // open-ended interrogative (closed "how many/much" excluded)
+        int parts = (s.contains(",") ? 1 : 0) + (Words.has(s, "and") ? 1 : 0) + (s.split("\\?").length > 2 ? 1 : 0);
+        if (parts >= 2) a += 0.20;                      // a multi-part ask
+        return a > 1.0 ? 1.0 : a;
     }
 
     /** the cheap keyword pass's assumed confidence when it graded a substantial ask SIMPLE — very low (this is
@@ -160,8 +211,12 @@ public final class Nirnay {
      *
      * <p><b>NE no longer raises it (BRAIN-AUDIT #4).</b> The Phase-5 "NE → escalate more sparingly, conserve" rested on
      * "NE = faster, shallower, tighter focus", which Part 02 does not say (§3 L85 high-tonic NE = "distractible,
-     * scanning … exploration"; §11 L201 NE = "drop held beliefs and re-sample the world"). The threshold is consumed
-     * by the ambiguity measure in {@link #decide} (BRAIN-AUDIT #10). */
+     * scanning … exploration"; §11 L201 NE = "drop held beliefs and re-sample the world").
+     *
+     * <p><b>Now genuinely consumed (BRAIN-AUDIT #10).</b> {@link #decide} compares this threshold against the measured
+     * {@link #ambiguity} to decide WHETHER to escalate — so this is read on the live triage path (via
+     * {@link #worthAsking} → {@link #check}), not only by tests as the audit found. ACh lowering it means a noisier
+     * cue earns a model re-check more readily. */
     public static double escalationThreshold() {
         double t = ESCALATION_THRESHOLD * Bhaav.gain(Bhaav.I.ach(), -0.4);
         return t < 0.03 ? 0.03 : (t > 0.40 ? 0.40 : t);
