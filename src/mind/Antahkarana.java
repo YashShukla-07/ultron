@@ -94,6 +94,7 @@ public class Antahkarana {
         while (!stopped) {
             try {
                 Thread.sleep(CHECK_INTERVAL_MS);
+                settleModeIfIdle();        // BRAIN-AUDIT #11 — keep the self-model honest even when WORK is gated
                 if (dueForMull()) mull();
             } catch (InterruptedException e) {
                 return;
@@ -102,6 +103,25 @@ public class Antahkarana {
             }
         }
     }
+
+    /**
+     * BRAIN-AUDIT #11 — the self-model must not go stale. The idle→INTERNAL mode flip is STATE, not background WORK:
+     * the actual mulling ({@link #growTrainingData}, pointing Gyan) is rightly gated by {@link BackgroundGate} (RAM
+     * under QUICK/busy), but the MODE the self-report reads must still tell the truth. Previously the ONLY TASK→INTERNAL
+     * flip lived inside {@link #mull} (behind that gate), so under QUICK the mode stayed TASK forever and the self-report
+     * said "focused on what you're asking me" while the user was idle. So once the user has been quiet past the idle
+     * horizon, let the arbiter re-engage the resting default REGARDLESS of the work gate (it still honours its own
+     * hysteresis dwell). Part 18: "the default mode is ON when external demands fall away." Cheap, swallow-safe, no IO.
+     */
+    void settleModeIfIdle() {
+        try {
+            if (System.currentTimeMillis() - lastActivity < IDLE_MS) return;   // still active → leave TASK engaged
+            Dwar.I.arbitrate(false, false);                                     // idle + quiet → resting default (DMN)
+        } catch (Exception ignored) {}
+    }
+
+    /** test seam: backdate the last-activity clock so {@link #settleModeIfIdle} sees the user as idle (no sleeping). */
+    void markIdleForTest() { lastActivity = System.currentTimeMillis() - IDLE_MS - 1000; }
 
     private boolean dueForMull() {
         long now = System.currentTimeMillis();

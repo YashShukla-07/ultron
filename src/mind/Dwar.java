@@ -486,6 +486,12 @@ public final class Dwar {
             System.out.println("MODE " + from.name().toLowerCase() + "→" + next.name().toLowerCase()
                     + " (active=" + userActive + " salient=" + salientInterrupt
                     + (health.equals("ok") ? "" : " HEALTH=" + health) + ")");
+        } else if (userActive || salientInterrupt) {
+            // BRAIN-AUDIT #11 — same mode, but genuine ACTIVITY this moment: refresh the dwell so "stuck" measures a
+            // mode held WITHOUT activity, not merely a long-but-busy session. A 20-minute ACTIVE conversation (a turn
+            // every minute, each re-engaging TASK) is not stuck; a mode frozen with no turns/events is. Part 19 §11
+            // "stuck task = can't disengage" — the failure is the ABSENCE of change, not the duration of use.
+            modeSince = now;
         }
         return mode;
     }
@@ -502,8 +508,13 @@ public final class Dwar {
     /** over-switching (anxiety-like thrash, Part 19 §11), made observable: too many switches in the window. */
     public boolean modeThrashing() { return Dhyaan.thrashing(switchLog, nowMs(), THRASH_WINDOW_MS, THRASH_MAX); }
 
-    /** stuck-mode (rumination/missed-task failure, Part 19 §11), made observable: a mode frozen past the ceiling. */
-    public boolean modeStuck() { return Dhyaan.stuck(dwellMs(), STUCK_MS); }
+    /** stuck-mode (Part 19 §11 "stuck task = can't disengage"), made observable: an ACTIVE mode frozen past the
+     *  ceiling. BRAIN-AUDIT #11 — the resting default (INTERNAL) is excluded: being in the DMN when external demands
+     *  have fallen away is the baseline, not a pathology (Part 18), so a long idle no longer false-alarms as stuck.
+     *  INTERNAL's real failure (rumination — looping the same thought) is prevented structurally by Antahkarana's
+     *  mull-dedup, not detectable by dwell alone. Combined with the activity-refreshed dwell (see arbitrate) and the
+     *  idle→INTERNAL auto-disengage, a stuck ACTIVE mode now means a genuinely frozen one. */
+    public boolean modeStuck() { return mode != Dhyaan.Mode.INTERNAL && Dhyaan.stuck(dwellMs(), STUCK_MS); }
 
     /** the switch's health in one word: {@code thrash} (over-switching) · {@code stuck:<mode>} (frozen) · {@code ok}.
      *  Thrash is checked first (it is the acute failure). This is what makes Part 19's failure modes monitorable. */
