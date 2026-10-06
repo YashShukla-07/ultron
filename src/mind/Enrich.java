@@ -40,22 +40,27 @@ final class Enrich {
                                           Antahkarana antahkarana, Prerna prerna, Atma atma) {
         List<Dwar.Enrichment> es = new ArrayList<>();
 
-        // 1. Antahkarana (forethought): prior idle thinking on this. Fires on a non-casual turn; relevance is
-        //    moderate (useful when it has turned this over, suppressed on a turn where it adds little).
+        // 1. Antahkarana (forethought): prior idle thinking on this. Fires on a non-casual turn; relevance is now
+        //    QUESTION-AWARE (BRAIN-AUDIT #6): high only when its idle thinking actually bears on THIS question,
+        //    the floor otherwise — so a keyword-pumped salience can no longer admit stale forethought about some
+        //    other topic (Part 15 §11 L96 "relevance gates salience"). Cheap lexical probe (no embedding); the
+        //    full preparedThought lookup stays lazy in contribute.
         es.add(Dwar.enrichment("antahkarana",
             t -> !t.grounded && !t.casual && antahkarana != null,
-            t -> 0.45,
+            t -> antahkarana.gateRelevance(t.question, 0.05, 0.55),
             t -> {
                 String prior = antahkarana.preparedThought(t.question);
                 return frag((prior == null || prior.isBlank()) ? ""
                     : "(You already turned this over while idle — your earlier thinking:\n" + prior + ")\n", "antahkarana");
             }));
 
-        // 2. Sambandh (relationship graph): connected files/people/topics. Low relevance ambient — admitted
-        //    only when the moment is salient enough, suppressed on an ordinary factual turn (Part 15 P5).
+        // 2. Sambandh (relationship graph): connected files/people/topics. Relevance is QUESTION-AWARE
+        //    (BRAIN-AUDIT #6): it rises only when the graph has a node this question actually names (the same
+        //    cheap lexical match forPrompt uses to decide its content), the floor otherwise — so an ambient link
+        //    can no longer ride a pumped salience into an unrelated turn (Part 15 §11 L96).
         es.add(Dwar.enrichment("sambandh",
             t -> !t.grounded && !t.casual,
-            t -> 0.35,
+            t -> Sambandh.I.forPrompt(t.question).isBlank() ? 0.05 : 0.45,
             t -> { String linked = Sambandh.I.forPrompt(t.question);
                    return frag(linked.isBlank() ? "" : linked + "\n", "sambandh"); }));
 
@@ -97,19 +102,27 @@ final class Enrich {
             t -> { String depth = antara.read(t.question);
                    return frag(depth.isBlank() ? "" : "(What Yash knows: " + depth + ")\n", "antara"); }));
 
-        // 6. Chetana.arc (global workspace): a sustained arc across turns. Low relevance ambient — suppressed
-        //    on an ordinary turn, admitted when the moment is salient enough to want the conversation's shape.
+        // 6. Chetana.arc (global workspace): a sustained arc across turns. The arc text is a generic STANCE cue
+        //    ("hold the thread", "acknowledge how it's going") — not keyed to the question's words — so lexical
+        //    overlap is the wrong gate (it would silence a genuine arc, §E.4 over-gating). Its honest relevance is
+        //    CONTENT-PRESENCE (BRAIN-AUDIT #6): arc() self-gates, returning non-blank ONLY when a real sustained
+        //    pattern exists (≥3 turns, ≥2 negative or ≥2 hard), so a present arc genuinely matters and an absent
+        //    one scores the floor — a constant relevance is no longer what decides, and "important:" alone (no real
+        //    pattern → blank arc) can no longer admit it. The present-value 0.30 keeps production admission
+        //    unchanged; only the no-content relevance (was a dishonest constant 0.30) drops to the floor.
         es.add(Dwar.enrichment("arc",
             t -> !t.grounded && !t.casual,
-            t -> 0.30,
+            t -> Chetana.I.arc().isBlank() ? 0.05 : 0.30,
             t -> { String arc = Chetana.I.arc();
                    return frag(arc.isBlank() ? "" : "(Where this conversation has been: " + arc + ")\n", "chetana"); }));
 
-        // 7. Prerna (his own affective state): colour the voice by momentum. Low relevance ambient (his own
-        //    mood is a light touch, not the content) — suppressed unless the moment is salient.
+        // 7. Prerna (his own affective state): colour the voice by momentum. His mood is never ABOUT the question,
+        //    so lexical overlap is the wrong gate; its relevance is instead "how pronounced the state is right now"
+        //    — a genuine per-turn measure (BRAIN-AUDIT #6), the magnitude of momentum banded low. A flat mood scores
+        //    the floor (suppressed even when salience is pumped); only a strong mood is worth colouring the voice.
         es.add(Dwar.enrichment("prerna",
             t -> !t.grounded && !t.casual && prerna != null,
-            t -> 0.25,
+            t -> 0.05 + 0.35 * Math.min(1.0, Math.abs(prerna.momentum())),
             t -> { String sm = Prerna.selfMood(prerna.momentum());
                    return frag(sm.isBlank() ? "" : "(Your own state right now: " + sm + ")\n", "prerna"); }));
 

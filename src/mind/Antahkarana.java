@@ -308,6 +308,30 @@ public class Antahkarana {
         return near == null ? null : foresights.get(near);
     }
 
+    /**
+     * BRAIN-AUDIT #6 — a CHEAP, question-aware relevance for the gate (Enrich's antahkarana adapter), banded into
+     * {@code [floor, ceil]}. It answers "how much does my idle thinking bear on THIS question" purely by lexical
+     * overlap between the question and the GOALS I have turned over ({@link #foresights} keys) — no embedding, so
+     * it is safe to run for every fired faculty in the gate's cheap pass (the full {@link #preparedThought} lookup,
+     * which may embed, stays lazy in {@code contribute}). Part 15 §11 L96 "Relevance gates salience. Salient-but-
+     * irrelevant input is suppressed": a constant relevance let a keyword-pumped salience ("important:") admit this
+     * ambient line even when nothing I have thought about relates to the question; scoring it by real overlap makes
+     * it score the floor on an unrelated turn, so salience can no longer drag it in. Returns {@code floor} when
+     * there is nothing to say. Never throws.
+     */
+    public synchronized double gateRelevance(String question, double floor, double ceil) {
+        if (question == null || question.isBlank() || foresights.isEmpty()) return floor;
+        java.util.Set<String> q = Relevance.tokens(question);
+        if (q.isEmpty()) return floor;
+        int best = 0;
+        for (String goal : foresights.keySet()) {
+            int hit = Relevance.score(goal, q);
+            if (hit > best) best = hit;
+        }
+        double frac = Math.min(1.0, best / (double) q.size());
+        return floor + (ceil - floor) * frac;
+    }
+
     synchronized void recordForesight(String goal, String foresight) {
         foresights.remove(norm(goal));
         foresights.put(norm(goal), foresight.strip());
