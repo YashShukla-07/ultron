@@ -190,9 +190,18 @@ public class Phase4Tests {
         Path dir = tmp("persist");
         Sanchalan s = new Sanchalan(null, null, dir);
         for (int i = 0; i < 4; i++) s.observe(s.predict(step("git"), null), i + 1, true, null);
-        double rate = s.successRate("git"); int n = s.samples("git");
+        double fast = s.successRate("git"); int n = s.samples("git");
         Sanchalan reloaded = new Sanchalan(null, null, dir);
-        check("phase4: the learned model persists + reloads", Math.abs(reloaded.successRate("git") - rate) < 1e-9 && reloaded.samples("git") == n);
+        double savings = reloaded.successRate("git");
+        // BRAIN-AUDIT #5 (Part 07 §8): the two-rate learner persists the SLOW adapter — the one that
+        // "learns weakly but retains". On a reload the fast adapter re-initialises to that retained
+        // value, so the reloaded estimate carries real *savings*: it sits ABOVE the naive prior
+        // (knowledge was retained across the break) yet BELOW the pre-reload fast estimate (the fast
+        // adapter, which "forgets quickly", did not survive). The sample count persists exactly.
+        check("phase4: the learned model persists + reloads (slow-adapter savings)",
+            reloaded.samples("git") == n
+            && savings > Sanchalan.PRIOR_SUCCESS + 1e-9
+            && savings < fast - 1e-9);
     }
 
     // ---------------------------------------------------------------------------------------------------
