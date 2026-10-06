@@ -340,16 +340,34 @@ public final class Jagat {
             || g.contains("should i take a break") || g.contains("what's going on") || g.contains("whats going on");
     }
 
+    /** relative-time cues: a number of days/weeks/months/years next to one of these is a value COMPUTED from
+     *  "now" (a countdown, an elapsed span, an age), which goes stale as the clock advances (BRAIN-AUDIT #9). */
+    private static final java.util.List<String> REL_TIME_CUES = java.util.List.of(
+        "left", "until", "ago", "remaining", "from now", "to go", "away", "old",
+        "this year", "from today", "as of today", "days left", "countdown", "elapsed", "so far this");
+
     /**
-     * true when an ANSWER text embeds a live world-state value - the Jagat ambient line, or a battery
-     * "NN% (charging)" reading. Belt-and-suspenders for the frozen-replay rule: an answer that parroted the
-     * live state is never settled as a reflex, even if the question itself looked stable. Pure + static.
+     * true when an ANSWER text embeds a live or time-derived value that must never be frozen as a reflex. Belt-and-
+     * suspenders for the frozen-replay rule (BRAIN-ROADMAP §B.1 — P2; Part 08 "memory answers what WAS; only
+     * perception answers what IS"): an answer that parroted the live state, OR computed a value off TODAY's date,
+     * would re-assert a stale "now" the next time the reflex fired. Pure + static. Catches:
+     * <ul>
+     *   <li>the Jagat ambient line {@code (Right now: …)} and a live battery {@code NN% (charging)} reading;</li>
+     *   <li><b>BRAIN-AUDIT #9</b> — TODAY's exact date in the text (the task prompt injects today's date, so a
+     *       "from today (YYYY-MM-DD) …" countdown/age answer echoes it), or a {@code <N> day/week/month/year(s)}
+     *       figure next to a relative-time cue (left/until/ago/old/…): both are computed from the clock and expire.
+     *       This generalises the old guard beyond its two fixed formats ("how many days until christmas",
+     *       "how old is someone born in 1990" were previously cacheable with a 365-day TTL).</li>
+     * </ul>
      */
     static boolean embedsLiveValue(String answer) {
         if (answer == null) return false;
         String s = answer.toLowerCase();
-        if (s.contains("(right now:")) return true;                 // the Jagat ambient context line
-        return s.matches("(?s).*\\b\\d{1,3}%\\s*\\(charging\\).*");  // a live battery reading
+        if (s.contains("(right now:")) return true;                      // the Jagat ambient context line
+        if (s.matches("(?s).*\\b\\d{1,3}%\\s*\\(charging\\).*")) return true;  // a live battery reading
+        if (s.contains(java.time.LocalDate.now().toString())) return true;    // a value anchored on TODAY's date
+        boolean relSpan = s.matches("(?s).*\\b\\d{1,6}\\s+(day|days|week|weeks|month|months|year|years)\\b.*");
+        return relSpan && Words.hasAny(s, REL_TIME_CUES);               // a countdown / elapsed / age figure
     }
 
     /** render a snapshot into one ambient line, omitting unknown fields. Pure + static (unit-testable).
