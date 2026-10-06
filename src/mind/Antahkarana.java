@@ -43,6 +43,7 @@ public class Antahkarana {
 
     private static final int MAX_FORESIGHTS = 16;   // keep only a handful of pre-thought problems
     private final java.util.LinkedHashMap<String, String> foresights = new java.util.LinkedHashMap<>();   // goal -> prior thinking
+    private final java.util.Map<String, Long> foresightAt = new java.util.HashMap<>();   // goal -> when it was formed (BRAIN-AUDIT #8: real tSensed)
 
     private final Deque<String> mulled = new ArrayDeque<>();   // recently turned-over topics, to avoid looping
     private volatile long lastActivity = System.currentTimeMillis();
@@ -301,11 +302,27 @@ public class Antahkarana {
     /** the prior thinking Vyom did on this (or a near-identical) goal while idle, or null. Exact match first,
      *  then a high-threshold semantic match (a near-paraphrase) when embeddings are available. */
     public synchronized String preparedThought(String goal) {
-        if (goal == null || foresights.isEmpty()) return null;
+        Fresh<String> f = preparedThoughtFresh(goal);
+        return f.present() ? f.value() : null;
+    }
+
+    /**
+     * BRAIN-AUDIT #8 — the prepared thought as an AGED reading: the prior thinking stamped with WHEN it was formed
+     * (its real {@code tSensed}), not {@code Fresh.now}. Idle foresight is time-bound — a thought formed long ago may
+     * no longer fit a world that has moved on — so the gate can age it out past its validity window (Part 05 "the
+     * relay drops anything outside its validity window"; §B.1 "no faculty may assert a fact about the present without
+     * an age"). Resolves the goal key once (exact, then a semantic nearest) so the content and its age agree. Returns
+     * {@link Fresh#none} when there is no prepared thought. Never throws.
+     */
+    public synchronized Fresh<String> preparedThoughtFresh(String goal) {
+        if (goal == null || foresights.isEmpty()) return Fresh.none("antahkarana");
         String k = norm(goal);
-        if (foresights.containsKey(k)) return foresights.get(k);
-        String near = Vichar.nearest(goal, foresights.keySet(), 0.80);
-        return near == null ? null : foresights.get(near);
+        String key = foresights.containsKey(k) ? k : Vichar.nearest(goal, foresights.keySet(), 0.80);
+        if (key == null) return Fresh.none("antahkarana");
+        String thought = foresights.get(key);
+        if (thought == null || thought.isBlank()) return Fresh.none("antahkarana");
+        long at = foresightAt.getOrDefault(key, System.currentTimeMillis());
+        return Fresh.at(thought, at, "antahkarana", 0.9);
     }
 
     /**
@@ -333,9 +350,21 @@ public class Antahkarana {
     }
 
     synchronized void recordForesight(String goal, String foresight) {
-        foresights.remove(norm(goal));
-        foresights.put(norm(goal), foresight.strip());
-        while (foresights.size() > MAX_FORESIGHTS) foresights.remove(foresights.keySet().iterator().next());
+        recordForesight(goal, foresight, System.currentTimeMillis());
+    }
+
+    /** record a foresight stamped with WHEN it was formed (BRAIN-AUDIT #8: the gate ages it against this). The
+     *  {@code at} seam lets a test age a thought deterministically without sleeping. */
+    synchronized void recordForesight(String goal, String foresight, long at) {
+        String k = norm(goal);
+        foresights.remove(k);
+        foresights.put(k, foresight.strip());
+        foresightAt.put(k, at);
+        while (foresights.size() > MAX_FORESIGHTS) {
+            String evict = foresights.keySet().iterator().next();
+            foresights.remove(evict);
+            foresightAt.remove(evict);
+        }
     }
 
     private static String norm(String s) { return s == null ? "" : s.strip().toLowerCase().replaceAll("\\s+", " "); }

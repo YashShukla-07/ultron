@@ -118,17 +118,35 @@ public final class Dwar {
         boolean fires(TurnContext t);
         double relevance(TurnContext t);
         Fresh<String> contribute(TurnContext t);
+        /** BRAIN-AUDIT #8 — this contribution's <b>validity window</b> (ms): the gate WITHHOLDS an admitted datum
+         *  older than this (Part 05 "the relay drops anything outside its validity window"; §B.1 "no faculty may
+         *  assert a fact about the present without an age"). The default is timeless — a faculty whose content is
+         *  not a time-bound percept (episodic memory, identity, a causal timeline) never ages out — so only a
+         *  faculty that stamps a real {@code tSensed} AND opts into a horizon is age-enforced here. */
+        default long horizonMs() { return Long.MAX_VALUE; }
     }
 
-    /** build an {@link Enrichment} from its name + three functions (so callers stay terse and declarative). */
+    /** build an {@link Enrichment} from its name + three functions (so callers stay terse and declarative). The
+     *  contribution is timeless (no gate-level age enforcement); use the 5-arg overload to give it a horizon. */
     public static Enrichment enrichment(String name, Predicate<TurnContext> fires,
                                         ToDoubleFunction<TurnContext> relevance,
                                         Function<TurnContext, Fresh<String>> contribute) {
+        return enrichment(name, fires, relevance, contribute, Long.MAX_VALUE);
+    }
+
+    /** build an {@link Enrichment} with a freshness {@code horizonMs} (BRAIN-AUDIT #8): the gate withholds its
+     *  contribution once the datum is older than the window. The faculty must stamp a real {@code tSensed}
+     *  ({@link Fresh#at}) for this to mean anything — a {@link Fresh#now} stamp is always age 0. */
+    public static Enrichment enrichment(String name, Predicate<TurnContext> fires,
+                                        ToDoubleFunction<TurnContext> relevance,
+                                        Function<TurnContext, Fresh<String>> contribute,
+                                        long horizonMs) {
         return new Enrichment() {
             public String name() { return name; }
             public boolean fires(TurnContext t) { return fires.test(t); }
             public double relevance(TurnContext t) { return relevance.applyAsDouble(t); }
             public Fresh<String> contribute(TurnContext t) { return contribute.apply(t); }
+            public long horizonMs() { return horizonMs; }
         };
     }
 
@@ -259,8 +277,14 @@ public final class Dwar {
             try { d = enrichments.get(idx).contribute(t); }
             catch (Exception ex) { Fault.note("dwar:" + enrichments.get(idx).name(), ex); }
             boolean hasContent = d != null && d.present() && d.value() != null && !d.value().isBlank();
-            if (hasContent) { data[idx] = d; disp[idx] = "admitted"; admittedCount++; }
-            else            { disp[idx] = "empty"; }
+            // BRAIN-AUDIT #8 — freshness enforced in ONE place: a contribution older than its faculty's validity
+            // window is WITHHELD here, at the gate, not re-asserted as current (Part 05 "the relay drops anything
+            // outside its validity window"; §B.1). Timeless faculties (horizon MAX) always pass; only a datum that
+            // carries a real tSensed AND opts into a horizon can age out. The slot is freed for the next candidate.
+            if (hasContent && d.stale(enrichments.get(idx).horizonMs())) {
+                data[idx] = d; disp[idx] = "stale";
+            } else if (hasContent) { data[idx] = d; disp[idx] = "admitted"; admittedCount++; }
+            else                   { disp[idx] = "empty"; }
         }
         // assemble in ORIGINAL order (parity of adjacency/separators) + build the per-faculty record and trace.
         List<Contribution> cs = new ArrayList<>();
@@ -300,6 +324,7 @@ public final class Dwar {
         switch (disp) {
             case "admitted":   return name + "(A," + fmt(rel) + "," + datum.ageMs() + "ms," + datum.source() + ")";
             case "suppressed": return name + "(S," + fmt(rel) + ")";
+            case "stale":      return name + "(stale," + datum.ageMs() + "ms)";   // withheld past its validity window (#8)
             default:           return name + "(E)";   // fired but produced no content
         }
     }

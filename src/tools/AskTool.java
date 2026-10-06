@@ -144,8 +144,14 @@ public class AskTool implements Tool {
         // unchanged (BRAIN-AUDIT #1: neutral momentum used to be read as half-strength "calm" every turn).
         if (!grounded && !casual) {
             String battery = null; boolean pressure = false;
-            try { battery = Jagat.I.now().battery; pressure = FastRouter.underPressure(); }   // cached read, no probe
-            catch (Exception ignored) { /* a source hiccup must never change the answer path */ }
+            try {
+                // BRAIN-AUDIT #8 — the NE battery source is an AGED read (§B.1), not the bare un-aged Jagat.now():
+                // Jagat.battery(false) hands back a Fresh re-sampled past its horizon, so NE can never be driven by a
+                // stale battery value presented as "now". A no-reading datum simply leaves NE unmoved.
+                Fresh<String> bat = Jagat.I.battery(false);
+                battery = bat.present() ? bat.value() : null;
+                pressure = FastRouter.underPressure();
+            } catch (Exception ignored) { /* a source hiccup must never change the answer path */ }
             Vivek.Level tuned = neuromodulate(Bhaav.I, turnMood, prerna, gist, level, battery, pressure);
             if (tuned != level) System.out.println("BHAAV tier " + level + "→" + tuned
                     + " (ne=" + fmt2(Bhaav.I.ne()) + " sht=" + fmt2(Bhaav.I.sht()) + ")");

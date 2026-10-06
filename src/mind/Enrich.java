@@ -30,6 +30,10 @@ final class Enrich {
 
     private Enrich() {}
 
+    /** BRAIN-AUDIT #8 — the validity window for idle foresight: past this, the gate withholds a prepared thought as
+     *  stale (the world has moved on since it was formed). Env-configurable + reversible; default 6 h. §B.1/Part 05. */
+    private static final long FORESIGHT_HZ = Env.l("VYOM_FORESIGHT_HZ", 6L * 60 * 60 * 1000);
+
     /**
      * Build the standard ordered enrichment list for a turn, wired to the turn's faculties (any may be null -
      * then that adapter simply never fires, matching the old null-guards). The static singletons it reads
@@ -44,15 +48,19 @@ final class Enrich {
         //    QUESTION-AWARE (BRAIN-AUDIT #6): high only when its idle thinking actually bears on THIS question,
         //    the floor otherwise — so a keyword-pumped salience can no longer admit stale forethought about some
         //    other topic (Part 15 §11 L96 "relevance gates salience"). Cheap lexical probe (no embedding); the
-        //    full preparedThought lookup stays lazy in contribute.
+        //    full preparedThought lookup stays lazy in contribute. The contribution carries the REAL age it was
+        //    FORMED (BRAIN-AUDIT #8), and declares a validity window (FORESIGHT_HZ), so the gate withholds a
+        //    thought that has gone stale as the world moved on (§B.1 / Part 05 — the relay drops stale data).
         es.add(Dwar.enrichment("antahkarana",
             t -> !t.grounded && !t.casual && antahkarana != null,
             t -> antahkarana.gateRelevance(t.question, 0.05, 0.55),
             t -> {
-                String prior = antahkarana.preparedThought(t.question);
-                return frag((prior == null || prior.isBlank()) ? ""
-                    : "(You already turned this over while idle — your earlier thinking:\n" + prior + ")\n", "antahkarana");
-            }));
+                Fresh<String> prior = antahkarana.preparedThoughtFresh(t.question);
+                if (!prior.present()) return Fresh.<String>none("antahkarana");
+                String line = "(You already turned this over while idle — your earlier thinking:\n" + prior.value() + ")\n";
+                return new Fresh<>(line, prior.tSensed(), System.currentTimeMillis(), "antahkarana", 0.9);
+            },
+            FORESIGHT_HZ));
 
         // 2. Sambandh (relationship graph): connected files/people/topics. Relevance is QUESTION-AWARE
         //    (BRAIN-AUDIT #6): it rises only when the graph has a node this question actually names (the same
