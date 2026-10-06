@@ -289,7 +289,7 @@ public class AiPlanner {
                 + "into a self-contained request (e.g. after ISRO, 'about mission mars' -> search 'ISRO Mars "
                 + "mission Mangalyaan', not a bare 'mars mission'). Put the specific subject into your tool args.\n"
                 + "Available tools:\n" + catalog() + "\n"
-                + envBlock()
+                + envBlock(goal)
                 + memory.forPrompt(goal, 8)
                 + lessons.forPrompt(goal, 6)
                 + playbook.forPrompt(goal, 4)
@@ -385,13 +385,22 @@ public class AiPlanner {
      * offline, battery) plus today's date give it that footing, so plans land in the real moment instead of a
      * vacuum. Cheap: the snapshot is read from cache with no I/O, and it never throws onto the planning path.
      */
-    private static String envBlock() {
+    static String envBlock(String goal) {   // package-private: the Phase-12 firing-discipline gate is directly tested
         try {
             String today = java.time.LocalDate.now().toString();
             StringBuilder sb = new StringBuilder("## ENVIRONMENT\n- Today's date is " + today
                 + " — treat this as the present moment; do NOT rely on any date you recall from training.\n");
-            String world = Jagat.I.forPrompt();
-            if (world != null && !world.isBlank()) sb.append("- ").append(world.strip()).append("\n");
+            // BRAIN-AUDIT #12 — firing discipline on the PLANNER seat. The live world line (time-of-day / app /
+            // online / battery) is AMBIENT, so inject it only when the goal is SITUATIONAL — when the here-and-now
+            // genuinely bears on the plan ("what should I do now", "is it too late to…") — and suppress it on an
+            // ordinary tool plan where it is noise (Part 15 "relevance gates salience"; mirrors the answer-path
+            // Jagat gate, where a factual turn scores the world line relevance 0). The DATE anchor stays
+            // unconditional — it guards against a stale-year assumption on ANY plan. Freshness is honoured by
+            // gatedLine (battery re-sampled or omitted per its horizon; §B.1 / Part 05).
+            if (Jagat.isSituationalQuestion(goal)) {
+                String world = Jagat.I.gatedLine(goal);
+                if (world != null && !world.isBlank()) sb.append("- ").append(world.strip()).append("\n");
+            }
             return sb.append("\n").toString();
         } catch (Throwable t) {
             Fault.note("planner.env", t);   // env is a helper, never worth failing a plan over — but say so
@@ -414,7 +423,7 @@ public class AiPlanner {
                 + (FileAccess.accessibleFolders().isBlank() ? "" :
                    "For file tools, use REAL paths under these folders. NEVER invent paths:\n  "
                  + FileAccess.accessibleFolders() + "\n\n")
-                + envBlock()
+                + envBlock(goal)
                 + memory.forPrompt(goal, 8)
                 + lessons.forPrompt(goal, 6)
                 + playbook.forPrompt(goal, 4)
