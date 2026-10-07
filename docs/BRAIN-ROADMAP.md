@@ -720,10 +720,10 @@ low risk and can be reordered or parallelised if a phase stalls — it is the on
 | Section | Content | Lines |
 |---|---|---|
 | Header + thesis | purpose, thesis, how sections fit, anchors | 1–27 |
-| **A** | Faculty map — 29+ faculties → brain system → state → principle → gap → phase (6 sub-tables + read-out) | 29–112 |
-| **B** | The two contracts — Freshness (`Fresh<T>`, horizons, legal moves, change-detection) + Firing (`Enrichment`, gate rule, EVC, instrumentation) | 113–229 |
-| **C** | Four missing systems — `Dwar`, `Sanchalan`, `Bhaav`, staged `Manthan` (brain basis, interface, afferents/efferents, what it removes) | 230–340 |
-| **D** | Phased plan — Phases 0–7, each with goal / files / deps / deliverables / acceptance / in-app verification | 341–510 |
-| **E** | Risks & sequencing — invariants that must not break, sequencing rationale, pre-phase proofs, cross-cutting risks | 511–592 |
+| **A** | Faculty map — 29+ faculties → brain system → state → principle → gap → phase (6 sub-tables + read-out) | 29–111 |
+| **B** | The two contracts — Freshness (`Fresh<T>`, horizons, legal moves, change-detection) + Firing (`Enrichment`, gate rule, EVC, instrumentation) | 113–228 |
+| **C** | Four missing systems — `Dwar`, `Sanchalan`, `Bhaav`, staged `Manthan` (brain basis, interface, afferents/efferents, what it removes) | 230–341 |
+| **D** | Phased plan — Phases 0–15 (0–7 the core rebuild; 8 tuning; 9–15 quality → robustness → self-repair → perception → action → personalization → ship), each with goal / files / deps / deliverables / acceptance / in-app verification | 343–639 |
+| **E** | Risks & sequencing — invariants that must not break (§E.1 opens with the research-grounding invariant), sequencing rationale, pre-phase proofs, cross-cutting risks | 641–716 |
 
 The file is `docs/BRAIN-ROADMAP.md`.

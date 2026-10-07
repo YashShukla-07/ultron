@@ -10,7 +10,7 @@ A sourced, part-by-part study of the human brain, written to guide Vyom's facult
   - ⚠️ marks a debated or contested claim, with both sides cited.
   - 🔬 marks a recent or cutting-edge finding.
 - Each file ends with a **Caveats** note. It lists claims cited from abstracts, summaries or secondary sources rather than from the full text.
-- The study is written **one part at a time** and continues on "next".
+- The study was written **one part at a time**. It is **complete**: all 24 parts plus the synthesis (Parts 15–24 and the synthesis landed in `a1bc26c`, 2026-10-03).
 
 ## Dossier template (the same 13 sections in every part)
 
@@ -46,17 +46,17 @@ A sourced, part-by-part study of the human brain, written to guide Vyom's facult
 | 12 | D.12 Prefrontal cortex (dlPFC, vmPFC/OFC, vlPFC, frontopolar) | [12-prefrontal-cortex.md](12-prefrontal-cortex.md) | ✅ Done |
 | 13 | D.13 Sensory cortices (visual, auditory, somatosensory, olfactory) | [13-sensory-cortices.md](13-sensory-cortices.md) | ✅ Done |
 | 14 | D.14 Motor system (M1, premotor, SMA/pre-SMA) | [14-motor-system.md](14-motor-system.md) | ✅ Done |
-| 15 | D.15 Parietal cortex (attention, spatial integration, TPJ / theory of mind) | — | ⏳ Not written |
-| 16 | D.16 Temporal cortex & semantic memory (object/face recognition) | — | ⏳ Not written |
-| 17 | D.17 Language network (Broca, Wernicke, arcuate fasciculus) | — | ⏳ Not written |
-| 18 | E.18 Default Mode Network (self, autobiography, mind-wandering, prospection) | — | ⏳ Not written |
-| 19 | E.19 Large-scale networks & their switching (Salience, Central-Executive, Dorsal/Ventral Attention) | — | ⏳ Not written |
-| 20 | E.20 Reward circuit (VTA–nucleus accumbens–PFC) & reinforcement learning | — | ⏳ Not written |
-| 21 | E.21 Sleep architecture & memory consolidation (replay, pruning) | — | ⏳ Not written |
-| 22 | E.22 Neuroplasticity & learning rules (Hebbian, STDP, homeostatic, predictive coding) | — | ⏳ Not written |
-| 23 | E.23 Consciousness & global integration (GWT, IIT, predictive processing / free energy) | — | ⏳ Not written |
-| 24 | E.24 Cross-cutting principles (predictive brain, oscillations & binding, gain control & attention, freshness of representations) | — | ⏳ Not written |
-| — | **SYNTHESIS**: the 10–15 deepest cross-cutting design principles, plus the parts most often missing or mis-modelled in AI cognitive architectures | — | ⏳ Not written |
+| 15 | D.15 Parietal cortex (attention, spatial integration, TPJ / theory of mind) | [15-parietal-attention.md](15-parietal-attention.md) | ✅ Done |
+| 16 | D.16 Temporal cortex & semantic memory (object/face recognition) | [16-temporal-semantic-memory.md](16-temporal-semantic-memory.md) | ✅ Done |
+| 17 | D.17 Language network (Broca, Wernicke, arcuate fasciculus) | [17-language-areas.md](17-language-areas.md) | ✅ Done |
+| 18 | E.18 Default Mode Network (self, autobiography, mind-wandering, prospection) | [18-default-mode-network.md](18-default-mode-network.md) | ✅ Done |
+| 19 | E.19 Large-scale networks & their switching (Salience, Central-Executive, Dorsal/Ventral Attention) | [19-brain-networks-switching.md](19-brain-networks-switching.md) | ✅ Done |
+| 20 | E.20 Reward circuit (VTA–nucleus accumbens–PFC) & reinforcement learning | [20-reward-system.md](20-reward-system.md) | ✅ Done |
+| 21 | E.21 Sleep architecture & memory consolidation (replay, pruning) | [21-sleep-memory.md](21-sleep-memory.md) | ✅ Done |
+| 22 | E.22 Neuroplasticity & learning rules (Hebbian, STDP, homeostatic, predictive coding) | [22-learning-plasticity.md](22-learning-plasticity.md) | ✅ Done |
+| 23 | E.23 Consciousness & global integration (GWT, IIT, predictive processing / free energy) | [23-consciousness.md](23-consciousness.md) | ✅ Done |
+| 24 | E.24 Cross-cutting principles (predictive brain, oscillations & binding, gain control & attention, freshness of representations) | [24-big-picture-principles.md](24-big-picture-principles.md) | ✅ Done (13 cross-cutting principles + Sources, not the region template) |
+| — | **SYNTHESIS**: the 10–15 deepest cross-cutting design principles, plus the parts most often missing or mis-modelled in AI cognitive architectures | [00-synthesis.md](00-synthesis.md) | ✅ Done (principles → AI failure modes → priority order, not the region template) |
 
 ## Where the Vyom blueprints are
 
@@ -79,3 +79,13 @@ Most parts end §11 with a table mapping brain mechanisms to a Vyom module.
 | Planner, working memory, `Dharma`, metacognition | [12 §11](12-prefrontal-cortex.md) |
 | `Jagat` / `Netra` / `Vaani` (perception) | [13 §11](13-sensory-cortices.md) |
 | `Kara` (desktop automation via cua) | [14 §11](14-motor-system.md) |
+| `Dhyaan` (priority map: salience × relevance), user-model / theory of mind | [15 §11](15-parietal-attention.md) |
+| `Gyan` / `Smriti` / `Netra` (semantic memory, recognition) | [16 §11](16-temporal-semantic-memory.md) |
+| `Vaani` (generation, self-check; fluency ≠ truth) | [17 §11](17-language-areas.md) |
+| `Antahkarana` / `Manthan` / `Kaal` / self-model (internal mode, prospection) | [18 §11](18-default-mode-network.md) |
+| Mode switch / the steering wheel (`Dhyaan`/`Kavach` salience network, Powertrain `Route`, planner CEN) | [19 §11](19-brain-networks-switching.md) |
+| Reinforced PlanCache, Playbook, `Sadhana`, `Iccha` (reward prediction error) | [20 §11](20-reward-system.md) |
+| `Manthan` staged consolidation, `Smriti`→`Gyan`, pruning | [21 §11](21-sleep-memory.md) |
+| Every learning loop (error-driven, gated, paired with pruning) | [22 §11](22-learning-plasticity.md) |
+| Integration layer / one global state / honest self-report | [23 §11](23-consciousness.md) |
+| System-wide principles (predict, freshness, gating, arbitration, degradation) | [24](24-big-picture-principles.md), [synthesis](00-synthesis.md) |

@@ -26,7 +26,8 @@
 
 | R | Status | Fix (one line) | Integration test (BEFORE → AFTER) | Research anchor (verified in dossier) |
 |---|---|---|---|---|
-| **R1** | ✅ **RESOLVED** | Power reflex: word-bounded, **self-bound** reading; routed **through the `Dwar` gate** as a reflex-vs-deliberate bid so it can be out-voted; freshness enforced at the gate; answer matches the question's polarity | `AuditR1PowerReflexTests` (37 checks): **17 FAIL → 0 FAIL** | Part 10 §11 L137, L123, L125 · Part 06 §4 L78-81, §11 L170, L171, L180 · Part 05 §11 L174 · §B.2 |
+| **R1** | ✅ **RESOLVED** `f33f5ee` | Power reflex: word-bounded, **self-bound** reading; routed **through the `Dwar` gate** as a reflex-vs-deliberate bid so it can be out-voted; freshness enforced at the gate; answer matches the question's polarity | `AuditR1PowerReflexTests` (37 checks): **17 FAIL → 0 FAIL** | Part 10 §11 L137, L123, L125 · Part 06 §4 L78-81, §11 L170, L171, L180 · Part 05 §11 L174 · §B.2 |
+| **R2** | ✅ **RESOLVED** | `README.md` status table: Parts 15–24 + synthesis linked and marked ✅ Done (structure noted for 24 + synthesis); blueprint index extended to 15–24; "continues on next" → complete. Also the ROADMAP "Sections written" table (D said "Phases 0–7", line ranges stale) | `AuditR2DossierIndexTests` (102 row-level checks, README ↔ files on disk): **33 FAIL → 0 FAIL** | n/a (doc index) — §E.1 needs a truthful index to verify anchors against |
 
 ### R1 — the power reflex fired on substrings and could not be out-voted → ✅ RESOLVED
 
@@ -84,6 +85,23 @@ drop "why is my battery draining so fast" (a genuine self-power diagnostic, cove
 negative of the reflex costs only latency (the planner answers with a fresh world line); a false positive costs
 correctness — the asymmetry is why ties go to deliberation. **Reversible:** one commit; the release bar is the gate's
 env-tunable `VYOM_ADMIT_THRESHOLD`.
+
+### R2 — the research index said the anchor dossiers didn't exist → ✅ RESOLVED
+
+**Reproduced first:** `AuditR2DossierIndexTests` cross-checks the README status table against the dossiers on disk
+(every `NN-*.md` has a row that links it and says Done; no row claims "Not written" for an existing part; every link
+resolves). Against the unfixed README: **33 FAIL** — Parts 15–24 and `00-synthesis.md` (all present since `a1bc26c`,
+2026-10-03, and cited throughout the code and this audit) had no link and "⏳ Not written".
+
+**Checked before marking Done (no new false claim):** Parts 15–23 carry all 13 template sections (18/19/23 merge §2–3
+under one heading; every one has §11 SOFTWARE-REPLICATION NOTES and §13 Sources). Part 24 and the synthesis are
+cross-cutting capstones with their own declared structure (13 principles + Sources; principles → AI failure modes →
+priority order) — the table now says so instead of implying the region template.
+
+**Fix:** the eleven rows are linked + ✅ Done; the Method line now says the study is complete (`a1bc26c`); the
+"Where the Vyom blueprints are" index gains Parts 15–24 (each row taken from that dossier's actual §11 heading). The
+same stale-index defect in `BRAIN-ROADMAP.md` "Sections written" (§D described as "Phases 0–7"; §E given as lines
+511–592, actually 641–716) is corrected. **AFTER:** 102/102 green; suite **2000 → 2102 passed, 0 failed**.
 
 ---
 
@@ -151,7 +169,7 @@ present in this workspace, so the suite is fully green.)
 | # | Sev | Finding | Where |
 |---|---|---|---|
 | **R1** | ~~**LOW**~~ ✅ **RESOLVED** (residual fix pass, `AuditR1PowerReflexTests`) | **The power-state reflex is substring-keyed and short-circuits the planner, so a false positive returns a confidently wrong answer.** `isPowerQuestion` matches `"on ac"` (⊂ "on acc**ount**") and `"charging"` (non-power senses), and the reflex answers *before* any planning — e.g. "put it on account" → **"No — you're on battery, at 51%."** Conversely the conceptual-exclusion `" work"` false-*negatives* "is my battery working" (falls through, harmless). This is exactly the keyword-firing §B.2 warns against, now on a new reflex seam. Low frequency, but unlike an enrichment it cannot be out-voted at the gate. Tighten to possessive/first-person power phrasings. | `Jagat.java:287-294` (`isPowerQuestion`), `:305-316` (`isPowerStateQuestion`); `VyomEngine.java:598` |
-| **R2** | **LOW** | **`README.md`'s dossier status table is wrong and misleading** — Parts 15–24 and `00-synthesis.md` are marked "⏳ Not written", but **all exist** and are cited as load-bearing anchors throughout this very audit. A reader auditing research-grounding (§E.1) would be told the anchor dossiers don't exist. | `docs/brain-research/README.md:49-58` |
+| **R2** | ~~**LOW**~~ ✅ **RESOLVED** (residual fix pass, `AuditR2DossierIndexTests`) | **`README.md`'s dossier status table is wrong and misleading** — Parts 15–24 and `00-synthesis.md` are marked "⏳ Not written", but **all exist** and are cited as load-bearing anchors throughout this very audit. A reader auditing research-grounding (§E.1) would be told the anchor dossiers don't exist. | `docs/brain-research/README.md:49-58` |
 | **R3** | **LOW** | **Stale comment contradicts shipped code.** `Dhyaan`'s spend-threshold javadoc still says *"Phase 2 is a seam only … neuromodulation is NOT wired yet … Phase 5 will set the spend threshold"* — Phase 5 shipped and did wire it (`spendThresholdFor` reads `Bhaav`). | `src/mind/Dhyaan.java:~102` |
 | **R4** | **LOW** (disclosed, unscheduled) | **Dead / unwired seams persist.** `Dhyaan.selectOne` has **0** production callers; `Jagat.delta()` (P1 emit-on-change) has **no** consumer; `Iccha`/`Dharma` are not on the selection path. All are roadmap deliverables honestly deferred in `PHASE2-LOG`, not regressions. | `Dhyaan.java:73`, `Jagat.java:191` |
 | **R5** | **LOW** (disclosed) | **`Sanchalan.save()` writes `model.tsv` on every tool step** (`:410`, inside `updateModel`) — hot-path disk I/O the latency invariant (§E.1) asks to avoid. Small file, atomic write, low impact; worth batching/debouncing. | `src/mind/Sanchalan.java:410,458` |
