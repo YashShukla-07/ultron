@@ -22,6 +22,37 @@
 > driver proves it gone. Each R is committed + pushed on its own. Research anchors are quoted from the dossier at the
 > cited line (§E.1). `src/ui/VyomUI.java` is not touched.
 
+## Final verdict (residual pass, 2026-10-07 @ `c6824fd`): **HEALTHY** — R1–R7 all resolved or honestly documented
+
+| | |
+|---|---|
+| **Suite** | **2152 passed, 0 failed** (baseline 1963) — full compile of `src/` incl. `VyomUI.java`, run on this Mac after the last fix. +191 checks from 9 new integration test files; 2 retired with the removed `Jagat.delta`. |
+| **Fixed (code)** | R1 power reflex (+ two extra defects the driver found: answer polarity, and a stale reading asserted as now) · R4 `selectOne` wired / `delta` removed · R5 debounced persistence · R6a Prahari on the Freshness Contract · R6b reafference flags deviations |
+| **Fixed (false claims)** | R2 research index · R3 EVC javadoc · R4 `selectOne` caller claims · R6c "wraps every tool step" · R7 two mis-anchors in 7 places |
+| **Documented, not changed (with evidence)** | R6c direct tool calls stay outside Sanchalan (Part 07 §11 L157 context smearing + global efferents) · R6a routing advice keeps its hysteresis · R6d Netra/Karna → Phase 12 |
+| **Open items, disclosed (not defects of Phases 0–8)** | richer Sanchalan context keys + foreground-only efferents before extending coverage (R6c) · Prahari as a `Bhaav` afferent (§C.3, unwired since Phase 5) · unprompted need-gated emit-on-change (R4) · `Iccha`/`Dharma` field-driven re-wire (PHASE2-LOG deferral) · R1's broad predicate stays true for a self-bound non-power sense ("am I charging my clients enough": reflex out-voted, battery line admitted as harmless context) |
+| **Invariants** | `src/ui/VyomUI.java` untouched by every commit of this pass · no new autonomy · offline paths unchanged · each behaviour change reversible (`VYOM_ADMIT_THRESHOLD`, `VYOM_SANCHALAN_SAVE_MS=0`, `VYOM_REAFF_FLAG_DEVIATIONS=0`, or a single-commit revert) |
+
+**Live verification (this Mac).** After R1, the real `VyomEngine.run` turn path (the entry the GUI calls) with real
+`pmset`: "what's on account" and "tell me about the charging bull" got no power answer; "am I charging?" → *"No — you're
+on battery, at 45%."* in 14 ms. After R7 (final code), the reflex against the real `pmset`: "am I charging?" → *"No —
+you're on battery, at 2%."*, "is my laptop unplugged?" → *"Yes — you're on battery, at 2%."*, both non-power phrases →
+no reflex. The full GUI boot was **not** re-run after R4–R7: the Mac was at 2% battery, and launching the engines risked
+it sleeping mid-run.
+
+**Mac checklist (to run on mains power):**
+1. `./run.sh`, then check `app.log` for "Boot fully complete" and no exceptions (exercises every class touched here at
+   boot, incl. `Sanchalan`'s static save executor and `Jagat`'s new tables).
+2. Ask **"what's on account"** and **"tell me about the charging bull"**: neither may give a power answer, and `app.log`
+   must show **no** `power-reflex gate:` line for them.
+3. Ask **"am I charging?"** with the charger in and out: the answer must flip and match `pmset -g batt`; `app.log`
+   shows `power-reflex(A,1.00,…,pmset(resampled))`. Ask **"is my laptop unplugged?"** — the yes/no must be right.
+4. Ask **"am I charging my clients enough?"**: no power answer; `app.log` shows `power-reflex(S,0.33)` (out-voted).
+5. HUD chip: reads "clouds … · checking" for the first seconds, then "clouds N/M · ollama up|down" (no age label
+   while the watchdog is healthy).
+6. Run a multi-step tool plan, then `ls -l <workspace>/sanchalan/model.tsv`: it is written ~2 s **after** the plan,
+   not per step; quit the app and confirm the file's time updates (shutdown-hook flush).
+
 ## Resolution log
 
 | R | Status | Fix (one line) | Integration test (BEFORE → AFTER) | Research anchor (verified in dossier) |
@@ -35,7 +66,7 @@
 | **R6b** reafference | ✅ **RESOLVED** `083e0ca` | `Sanchalan.compare` cancels only a **predicted** self-effect; a self-caused success the model predicted would fail is **flagged** (better-than-predicted → REORIENT → gate breaker). Reversible: `VYOM_REAFF_FLAG_DEVIATIONS=0` | `AuditR6ReafferenceTests` (5 checks, real `WorkflowEngine` + `Sanchalan` + `Dwar` breaker): **3 FAIL → 0** | Part 13 §10 L103, §11 L129 · Part 07 §10 L139 · synthesis §2 L15 |
 | **R6c** direct tool calls | 📄 **DOCUMENTED (not wired — research says don't yet)**; false claims ✅ fixed `772d40e` | Grounding/Bodh/Gyan's direct calls stay outside Sanchalan: the context key is the tool name, so pooling them would smear errors across contexts, and the efferents are global. The two comments claiming it "wraps every tool step" corrected; the real scope pinned | `AuditR6SanchalanScopeTests` (6 checks: doc-truth + a real-`Registry` pin, plan step modeled / `Grounding.web` not): **3 FAIL → 0** | Part 07 §11 L157 *"so that the error lands on the right context and doesn't smear across all of them"* |
 | **R6d** Netra/Karna | 📄 **SCHEDULED** (Phase 12) | Perception into `Dwar` with aged percepts is Phase 12's stated deliverable — scope, not a defect of Phases 0–8 | n/a | BRAIN-ROADMAP §D Phase 12 L592-601 |
-| **R7** | ✅ **RESOLVED** | Both mis-anchors corrected **everywhere they occurred** — the greeting-reflex rule re-cited to BRAIN-ROADMAP §B.2 rule 3 (+P4) in 6 places (PHASE0-LOG, `FastRouter` ×2, `Dwar`, `PhaseZeroTests` ×2 — the audit had named only the log); "separate content from parameters" re-cited to Part 02 §10 in PHASE8-LOG | `AuditR7CitationTests` (6 checks, scans all of `src/` + every phase log; verifies the corrected anchors contain the claim): **3 FAIL → 0** | Part 02 §10 L183 *"Separate content from parameters"*; BRAIN-ROADMAP §B.2 L205 |
+| **R7** | ✅ **RESOLVED** `c6824fd` | Both mis-anchors corrected **everywhere they occurred** — the greeting-reflex rule re-cited to BRAIN-ROADMAP §B.2 rule 3 (+P4) in 6 places (PHASE0-LOG, `FastRouter` ×2, `Dwar`, `PhaseZeroTests` ×2 — the audit had named only the log); "separate content from parameters" re-cited to Part 02 §10 in PHASE8-LOG | `AuditR7CitationTests` (6 checks, scans all of `src/` + every phase log; verifies the corrected anchors contain the claim): **3 FAIL → 0** | Part 02 §10 L183 *"Separate content from parameters"*; BRAIN-ROADMAP §B.2 L205 |
 
 ### R1 — the power reflex fired on substrings and could not be out-voted → ✅ RESOLVED
 
