@@ -10,7 +10,8 @@ risks this phase is judged against — **over-gating / false silence**, **neurom
 salience; a salient-but-irrelevant item is actively suppressed"), `19-brain-networks-switching.md` (§11 the
 instrumented failure modes), `16-temporal-semantic-memory.md` / `08-hippocampus-mtl.md` (recall by meaning /
 episodic grounding), `20-reward-system.md` + `06-basal-ganglia.md` (RPE → drive; select-one-inhibit-rest),
-`00-synthesis.md` **P5** (one priority field), **P11** (separate content from parameters), **P13** ("spend
+`00-synthesis.md` **P5** (one priority field), **Part 02 §10** principle 1 (separate content from parameters — corrected by BRAIN-AUDIT R7 from a mislabelled
+"P11", which is embodied value / homeostatic set-points), **P13** ("spend
 control where it pays").
 **Depends on:** Phases 0–7 complete — every dial this phase turns, and the telemetry to tune it against, was
 built there: the gate (`Dwar`, P1), the firing/priority field (`Dhyaan`, P2), triage (P3), the `Sanchalan`

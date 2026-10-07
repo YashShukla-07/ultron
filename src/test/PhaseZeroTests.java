@@ -3,7 +3,7 @@
  *
  * Research anchors: P2 "never serve a stale percept as 'now'" (00-synthesis §2); Part 10 (insula —
  * present-moment, as_of-stamped); Part 08 (memory answers what WAS, perception answers what IS);
- * Part 05 (greeting = reflex, skips enrichment). Verify-first: these ship before the answer-path wiring.
+ * BRAIN-ROADMAP §B.2 rule 3 (greeting = reflex, skips enrichment; basis P4 default-closed). Verify-first: these ship before the answer-path wiring.
  */
 public class PhaseZeroTests {
     private static void check(String name, boolean ok) { TestRunner.check(name, ok); }
@@ -90,8 +90,8 @@ public class PhaseZeroTests {
         //  see the note in Jagat and BRAIN-AUDIT.md. Its two checks lived here. Fresh.changedFrom is still tested above.)
     }
 
-    /** Deliverable 3 — widened reflex / greeting detector. P4 (default-closed) + Part 05 (a greeting is a
-     *  reflex that skips enrichment). The exact "hii"/"heya"/elongation cases that used to miss. */
+    /** Deliverable 3 — widened reflex / greeting detector. P4 (default-closed) + BRAIN-ROADMAP §B.2 rule 3 (a
+     *  greeting is a reflex that skips enrichment). The exact "hii"/"heya"/elongation cases that used to miss. */
     public static void reflex_detector() {
         // the bug case + its siblings now count as greetings (loose / elongation / typo)
         check("reflex: 'hii' is a greeting", FastRouter.isGreeting("hii"));

@@ -66,8 +66,9 @@ returned the fresh 47%, never a stale "charging".
 
 ## Deliverable 3 — widened reflex / greeting detector  ([`src/ai/FastRouter.java`](../../src/ai/FastRouter.java))
 
-**Research principle.** **P4** default-closed gating / **Part 05** "a greeting is a reflex: it skips
-the whole enrichment stack". The exact-match `GREET` list missed `hii`/`heya`/elongations, so a
+**Research principle.** **P4** default-closed gating / BRAIN-ROADMAP **§B.2 rule 3** "a greeting is a reflex: it
+skips the whole enrichment stack". *(Corrected by BRAIN-AUDIT R7, 2026-10-07: this was attributed to Part 05,
+which contains no greeting/reflex text.)* The exact-match `GREET` list missed `hii`/`heya`/elongations, so a
 greeting fell through to the enrichment path that hard-injected world-state — half of why the
 battery line survived.
 

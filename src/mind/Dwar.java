@@ -83,7 +83,7 @@ public final class Dwar {
     public static final class TurnContext {
         public final String question;
         public final boolean grounded;   // web-synthesis step: answer strictly from fetched data -> mind faculties off
-        public final boolean casual;     // greeting/chit-chat reflex: ambient enrichment is skipped (Part 05 reflex)
+        public final boolean casual;     // greeting/chit-chat reflex: ambient enrichment is skipped (§B.2 rule 3; P4)
         public final Vivek.Level level;  // triage tier
         public final Manas.Mood mood;    // how the turn feels (words + heard tone)
         public final double salience;    // how much this moment matters (Dhyaan), 0..1

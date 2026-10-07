@@ -33,8 +33,9 @@
 | **R5** | ✅ **RESOLVED** `8867aa9` | `model.tsv` persistence **debounced** onto a background daemon (one write per `VYOM_SANCHALAN_SAVE_MS` window, default 2 s; shutdown-hook flush on the live instance); `0` restores the legacy per-step write | `AuditR5SanchalanSaveTests` (9 checks, real `WorkflowEngine` + real `Sanchalan`, a tool that inspects the disk mid-plan): **1 FAIL → 0** (a written model seen at 4 of 5 steps → 0; 5 writes → 1) | Part 07 §11 L155 *"Keep a fast adapter (this session) and a slow adapter (consolidated over days)"*; §8 L118-120 · §E.1 latency invariant |
 | **R6a** Prahari | ✅ **RESOLVED** `c06dd7b` | Prahari's read-outs brought **on the Freshness Contract** (§B.1 names it, horizon ~60 s): `summary()` plain when fresh / "(as of N min ago)" when stale / "health unknown" past 10 min or before any check; `ok()` drops a decayed alarm; new `health()` returns a `Fresh` datum. Routing advice (`usable`) deliberately **not** aged out — documented why | `AuditR6PrahariFreshnessTests` (8 checks, real `Prahari` driven through the router's `observe` signal, injected clock): **4 FAIL → 0** | §B.1 horizon table L151 + "Applies to … Prahari" L170 · Part 10 §11 L125 · Part 05 §11 L174 |
 | **R6b** reafference | ✅ **RESOLVED** `083e0ca` | `Sanchalan.compare` cancels only a **predicted** self-effect; a self-caused success the model predicted would fail is **flagged** (better-than-predicted → REORIENT → gate breaker). Reversible: `VYOM_REAFF_FLAG_DEVIATIONS=0` | `AuditR6ReafferenceTests` (5 checks, real `WorkflowEngine` + `Sanchalan` + `Dwar` breaker): **3 FAIL → 0** | Part 13 §10 L103, §11 L129 · Part 07 §10 L139 · synthesis §2 L15 |
-| **R6c** direct tool calls | 📄 **DOCUMENTED (not wired — research says don't yet)**; false claims ✅ fixed | Grounding/Bodh/Gyan's direct calls stay outside Sanchalan: the context key is the tool name, so pooling them would smear errors across contexts, and the efferents are global. The two comments claiming it "wraps every tool step" corrected; the real scope pinned | `AuditR6SanchalanScopeTests` (6 checks: doc-truth + a real-`Registry` pin, plan step modeled / `Grounding.web` not): **3 FAIL → 0** | Part 07 §11 L157 *"so that the error lands on the right context and doesn't smear across all of them"* |
+| **R6c** direct tool calls | 📄 **DOCUMENTED (not wired — research says don't yet)**; false claims ✅ fixed `772d40e` | Grounding/Bodh/Gyan's direct calls stay outside Sanchalan: the context key is the tool name, so pooling them would smear errors across contexts, and the efferents are global. The two comments claiming it "wraps every tool step" corrected; the real scope pinned | `AuditR6SanchalanScopeTests` (6 checks: doc-truth + a real-`Registry` pin, plan step modeled / `Grounding.web` not): **3 FAIL → 0** | Part 07 §11 L157 *"so that the error lands on the right context and doesn't smear across all of them"* |
 | **R6d** Netra/Karna | 📄 **SCHEDULED** (Phase 12) | Perception into `Dwar` with aged percepts is Phase 12's stated deliverable — scope, not a defect of Phases 0–8 | n/a | BRAIN-ROADMAP §D Phase 12 L592-601 |
+| **R7** | ✅ **RESOLVED** | Both mis-anchors corrected **everywhere they occurred** — the greeting-reflex rule re-cited to BRAIN-ROADMAP §B.2 rule 3 (+P4) in 6 places (PHASE0-LOG, `FastRouter` ×2, `Dwar`, `PhaseZeroTests` ×2 — the audit had named only the log); "separate content from parameters" re-cited to Part 02 §10 in PHASE8-LOG | `AuditR7CitationTests` (6 checks, scans all of `src/` + every phase log; verifies the corrected anchors contain the claim): **3 FAIL → 0** | Part 02 §10 L183 *"Separate content from parameters"*; BRAIN-ROADMAP §B.2 L205 |
 
 ### R1 — the power reflex fired on substrings and could not be out-voted → ✅ RESOLVED
 
@@ -258,6 +259,23 @@ BRAIN-ROADMAP §D Phase 12 (L592-601) is exactly this: *"Wire `Netra` (vision) a
 with the Freshness Contract (aged percepts)"*, with acceptance *"perception never asserted as 'now' without its age"*.
 Not a defect of the built Phases 0–8; left to its phase.
 
+
+### R7 — two research mis-anchors → ✅ RESOLVED (in all seven places, not just the two logs)
+
+**Verified, not taken on trust:** Part 05 (`05-thalamus.md`) contains **no** "greeting" or "reflex" text at all — the
+rule "a greeting is a reflex: it skips the whole enrichment stack" is BRAIN-ROADMAP §B.2 rule 3 (L205), with P4
+(default-closed) as its research basis. Synthesis **P11** is *"Embodied value and homeostatic set-points"*; "Separate
+content from parameters" is Part 02 §10 principle 1 (L183). (Phase 5's own use of P11 — "homeostatic set-points →
+urgency" — matches the synthesis and is left as is; `Enrich`'s Part 05 citation is for the driver/modulator split,
+which Part 05 L8 does state.)
+
+**Reproduced first:** `AuditR7CitationTests` scans every `src/` file and every `PHASE*-LOG.md` (not a fixed list) —
+**3 FAIL**, and it found the greeting mis-anchor in **six** places, not the one log the audit named: `PHASE0-LOG.md:69`,
+`FastRouter.java:333` and `:431`, `Dwar.java:86`, `PhaseZeroTests.java:6` and `:93`; plus `PHASE8-LOG.md:13` for P11.
+
+**Fix:** each re-cited to the claim's real source, with a dated correction note in the two logs. The test also checks
+the corrected anchors genuinely contain the claim. **AFTER:** 6/6 green; suite **2146 → 2152 passed, 0 failed**.
+
 ---
 
 # Independent re-audit — 2026-10-07 @ `d3c38d7` (whole brain, Phases 0–8 + the fix pass)
@@ -329,7 +347,7 @@ present in this workspace, so the suite is fully green.)
 | **R4** | ~~**LOW**~~ ✅ **RESOLVED** (residual fix pass, `AuditR4DeadSeamTests`) | **Dead / unwired seams persist.** `Dhyaan.selectOne` has **0** production callers; `Jagat.delta()` (P1 emit-on-change) has **no** consumer; `Iccha`/`Dharma` are not on the selection path. All are roadmap deliverables honestly deferred in `PHASE2-LOG`, not regressions. | `Dhyaan.java:73`, `Jagat.java:191` |
 | **R5** | ~~**LOW**~~ ✅ **RESOLVED** (residual fix pass, `AuditR5SanchalanSaveTests`) | **`Sanchalan.save()` writes `model.tsv` on every tool step** (`:410`, inside `updateModel`) — hot-path disk I/O the latency invariant (§E.1) asks to avoid. Small file, atomic write, low impact; worth batching/debouncing. | `src/mind/Sanchalan.java:410,458` |
 | **R6** | ~~**LOW**~~ ✅ **RESOLVED / 📄 DOCUMENTED** (residual fix pass: R6a Prahari + R6b reafference fixed; R6c documented + false claims fixed; R6d → Phase 12) | **Known-partial coverage, by design:** `Prahari` is off-contract (no `Fresh`/`Dwar`/`Bhaav`; P9 touches it for cloud health); `Grounding`/`Bodh`/`Gyan` direct tool calls are not forward-predicted by `Sanchalan` (only the WorkflowEngine path is); reafference still cancels a *predicted-fail* self-effect where synthesis P2 asks to "flag deviations"; `Netra`/`Karna` → P12. | `src/ai/Prahari.java`; `Sanchalan` scope |
-| **R7** | **LOW** (research, disclosed) | **Two minor mis-anchors remain** in the older logs: Phase 0's "a greeting is a reflex" attributed to Part 05 (it is roadmap §B.2; P4 default-closed is the fair basis), and Phase 8's "P11" label for "separate content from parameters" (that is Part 02 §10.1). No behavioural impact. | PHASE0-LOG, PHASE8-LOG |
+| **R7** | ~~**LOW**~~ ✅ **RESOLVED** (residual fix pass, `AuditR7CitationTests`) | **Two minor mis-anchors remain** in the older logs: Phase 0's "a greeting is a reflex" attributed to Part 05 (it is roadmap §B.2; P4 default-closed is the fair basis), and Phase 8's "P11" label for "separate content from parameters" (that is Part 02 §10.1). No behavioural impact. | PHASE0-LOG, PHASE8-LOG |
 
 ## Audit-area notes (whole brain, re-verified)
 

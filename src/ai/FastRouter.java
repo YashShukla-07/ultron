@@ -330,8 +330,8 @@ public final class FastRouter {
      * Greeting STEMS for loose matching. The exact-match {@link #GREET} list missed the way people (and STT)
      * actually type an opener - "hii", "heyy", "helloo", "yooo", "heya" - so a plain greeting fell through to
      * the enrichment path and got world-state ("battery 12%") hard-injected into it. That is half of why the
-     * battery line survived. Research: P4 default-closed gating / Part 05 "a greeting is a reflex - it skips
-     * the whole enrichment stack." See {@link #isGreeting}.
+     * battery line survived. Research: P4 default-closed gating / BRAIN-ROADMAP §B.2 rule 3 "a greeting is a reflex - it
+     * skips the whole enrichment stack." See {@link #isGreeting}.
      */
     private static final String[] GREET_STEMS = {
         "hi", "hey", "hello", "yo", "sup", "hiya", "heya", "howdy", "namaste", "hola", "yoyo", "oye"
@@ -428,7 +428,7 @@ public final class FastRouter {
      * "heya"). The reflex gate: a greeting skips the whole proactive-context enrichment stack (world-state,
      * mood, focus arc, …), so it reads as a greeting and nothing else. This widening is the fix for a bare
      * "hii" missing the exact-match list and getting the battery line injected. Research: P4 (default-closed)
-     * + Part 05 (greeting = reflex). Pure + static.
+     * + BRAIN-ROADMAP §B.2 rule 3 (greeting = reflex). Pure + static.
      */
     public static boolean isGreeting(String goalRaw) {
         if (goalRaw == null) return false;
