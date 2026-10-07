@@ -100,9 +100,21 @@ public final class Vichar {
 
     /** raw meaning-similarity of two texts in 0..1, or -1 when embeddings are unavailable. */
     public static double similarity(String a, String b) {
-        float[] va = embedder.apply(a), vb = embedder.apply(b);
+        float[] va = safeEmbed(a), vb = safeEmbed(b);
         if (va == null || vb == null) return -1;
         return Embeddings.cosine(va, vb);
+    }
+
+    /**
+     * Phase 10 robustness (Part 03 §11 L169-177 — a content faculty that errors must degrade, not break the OUTPUT
+     * axis): an embedder that THROWS (not merely returns null) is contained here and treated exactly like an
+     * unavailable one, so every caller keeps its keyword fallback instead of the fault propagating into the answer
+     * path. The production embedder ({@link Embeddings#embed}) already returns null on any failure; this makes Vichar
+     * robust to ANY embedder implementation. Reversible/transparent: a well-behaved embedder is unaffected.
+     */
+    private static float[] safeEmbed(String text) {
+        try { return embedder.apply(text); }
+        catch (Throwable t) { Fault.note("vichar:embed", t); return null; }
     }
 
     // A tiny 1-entry memo for the QUERY vector: several meaning-gates in a single turn run on the SAME text
@@ -113,7 +125,7 @@ public final class Vichar {
     private static float[] embedQuery(String text) {
         String t = text;
         if (t != null && t.equals(lastText)) return lastVec;
-        float[] v = embedder.apply(text);
+        float[] v = safeEmbed(text);
         if (v != null) { lastText = t; lastVec = v; }
         return v;
     }
@@ -123,7 +135,7 @@ public final class Vichar {
         if (phrase == null || phrase.isBlank()) return null;
         float[] c = anchorCache.get(phrase);
         if (c != null) return c;
-        float[] v = embedder.apply(phrase);
+        float[] v = safeEmbed(phrase);
         if (v != null) anchorCache.put(phrase, v);
         return v;
     }
