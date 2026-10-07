@@ -1,4 +1,4 @@
-# Phase 10 — Robustness & failure-mode hardening (IN PROGRESS)
+# Phase 10 — Robustness & failure-mode hardening (COMPLETE)
 
 **Roadmap:** docs/BRAIN-ROADMAP.md §D Phase 10 (goal: the integrated brain stays correct and BOUNDED under stress —
 offline, degraded clouds, errors, resource pressure, long runs; no deadlocks, no leaks, no runaway, always graceful
@@ -90,16 +90,29 @@ every static no-arg method and would otherwise mis-invoke a lambda as a test.)
 **Suite:** 2177 passed, 0 failed (+4). **Reversible:** a non-throwing turn is unaffected; the net only engages on a
 fault that would otherwise have crashed the turn.
 
-## Still open in Phase 10 (next increments)
-- **Degraded-cloud** proof: clouds timing out / empty / rate-limited → local/skip without error (some already pinned by
-  Audit02; prove it as an explicit chaos case). This is the last remaining deliverable; once it lands the phase is
-  marked complete here.
+## Increment 10.3 — degraded cloud falls to local, never throws
 
-## Acceptance status
+**What was reviewed + pinned.** The production cloud call `CloudModel.ask` already swallows every failure (429 →
+cools down, non-200, any exception) to `""`, and `AiRouter.askClouds` then advances to the next provider and finally
+returns `""` so the caller answers LOCALLY — the degraded-cloud path is already sound. A hypothetical THROWING cloud
+(an impl that doesn't swallow) is backstopped by `guardTurn` (10.2); `CloudModel`'s **private constructors** mean a
+failing cloud cannot be injected in a test, so no bespoke throwing-cloud hardening was added where it couldn't be
+proven. **Lock-in test (`Phase10ChaosTests`, +3, deterministic + offline):** a real `AiRouter` with the cloud pinned
+`LOCAL`, and with no cloud reachable under `AUTO`, both return the empty fall-to-local signal and never throw.
+
+**Suite:** 2180 passed, 0 failed (+3).
+
+## Acceptance status — MET (phase complete)
 - **Fault in any faculty → the answer path still returns (degraded), no raw exception** — MET: `guardTurn` is the
   universal net at the turn entry (10.2), the `Dwar` gate contains throwing/absent/stale bids (10.1/10.1b), the
-  semantic layer degrades on an unavailable OR throwing embedder (10.1).
+  semantic layer degrades on an unavailable OR throwing embedder (10.1), and the cloud degrades to local (10.3).
 - **No hang** — the only blocking faculty (`Jagat` `pmset`) self-bounds at ~3 s; model tiers carry their own timeouts
   (F1 powertrain). **No leak** — the 500-turn long-run holds thread Δ = 0 (10.1).
-- **Offline degradation preserved** — the Vichar/`semanticDedup` paths fall back to keyword with zero data loss (10.1).
-- Remaining for "in full": the explicit degraded-cloud chaos case.
+- **Offline degradation preserved** — Vichar/`semanticDedup` and the cloud path fall back to keyword/local with zero
+  data loss (10.1 / 10.3).
+
+**Total:** 28 Phase-10 chaos/degradation checks, suite 2152 → 2180 / 0. One genuine fix (Vichar throwing-embedder
+containment) + one architectural guarantee (the `guardTurn` answer-path net) + two per-reflex guards; the rest
+lock-in proofs of already-sound robustness. `VyomUI.java` untouched. A gate-wide stall watchdog was prototyped and
+reverted (see 10.1). **Deferred to the Mac checklist** (live-only): a `./run.sh` turn that forces a real faculty fault
+and confirms the HUD shows the degraded reply + the fault in "what failed".

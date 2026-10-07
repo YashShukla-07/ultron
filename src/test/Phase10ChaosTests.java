@@ -134,6 +134,27 @@ public class Phase10ChaosTests {
         check("p10 turn: a fatal Error is NOT swallowed (only Exceptions degrade)", errorPropagated);
     }
 
+    // ---- 4c. Degraded cloud: when the cloud is unavailable (user pinned LOCAL, or no cloud is reachable) the router
+    //          degrades to the EMPTY "fall-to-local" signal and never throws — the caller then answers locally. The
+    //          production cloud call (CloudModel.ask) already swallows every 429/non-200/exception to "" (reviewed),
+    //          and a hypothetical THROWING cloud is backstopped by VyomEngine.guardTurn; CloudModel's private
+    //          constructors mean a failing cloud can't be injected in a test, so this pins the offline contract. ----
+    static void degradedCloud_unavailableFallsToLocalSignalNoError() throws Exception {
+        Path bf = Files.createTempDirectory("vyom-p10-cloud").resolve("brain.txt");
+        AiRouter r = new AiRouter(bf);
+        boolean threw = false; String localPin = null, noClouds = null;
+        List<String> order = List.of("groq", "openrouter", "mistral", "gemini");
+        try {
+            r.setBrain(AiRouter.Brain.LOCAL);              // cloud pinned OFF
+            localPin = r.askClouds("hello", order);
+            r.setBrain(AiRouter.Brain.AUTO);               // AUTO but zero clouds registered → nothing reachable
+            noClouds = r.askClouds("hello", order);
+        } catch (Throwable t) { threw = true; }
+        check("p10 cloud: a degraded cloud never throws from the router", !threw);
+        check("p10 cloud: LOCAL-pin → empty fall-to-local signal", localPin != null && localPin.isBlank());
+        check("p10 cloud: no reachable cloud → empty fall-to-local signal", noClouds != null && noClouds.isBlank());
+    }
+
     // ---- 5. Long run stays bounded: many turns' worth of gate + forward-model work neither throws nor leaks
     //         threads (Part 03 §11 bounded operating point; Phase 10 "long-run counts flat"). ----
     static void longRun_noThreadLeakOrFault() throws Exception {
