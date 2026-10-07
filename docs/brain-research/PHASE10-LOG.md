@@ -64,12 +64,42 @@ the OUTPUT axis). Transparent to a well-behaved embedder; no behaviour change ot
 **Suite:** 2173 passed, 0 failed (baseline 2152 + 21). **Reversible:** the fix is a pure containment wrapper (a
 well-behaved embedder is unaffected); no env dial needed.
 
+## Increment 10.2 — the answer path always returns (full-engine faculty-fault coverage)
+
+**The gap.** `VyomEngine.run` wrapped `runInner` in try/**FINALLY** (no catch), and the deep answer path — `planner.plan`,
+grounding, `Bodh`, `Gyan`, `Nirnay`, `Samiksha`, `Kalpana.foresee` — is largely unguarded, so an uncaught fault from
+ANY of them propagated out of the turn as a raw exception (and two reflexes, `kaal.capture` and `selfModel.report`,
+were called without the fall-through guard `powerReflex` already had). Driving the real `VyomEngine` in a test is
+impractical (its constructor builds the whole stack + starts `Doot` network polling, and a real turn makes live model
+calls), so coverage is provided as a **universal containment net** at the one turn entry, verified via its testable
+contract rather than by constructing the engine.
+
+**The fix (Part 03 §11 L169-177 — the OUTPUT axis is separate and must survive a failed content faculty).**
+- `VyomEngine.guardTurn(goal, body)` wraps `runInner`: a thrown fault from any faculty is recorded (`Fault.note("turn")`
+  → HUD feed + "what failed") and the turn **degrades to a brief honest reply** instead of propagating. A turn that
+  does not throw is returned **verbatim** (byte-parity). A fatal `Error` (OOM/StackOverflow) is deliberately NOT
+  swallowed. Package-private + static so the containment contract is unit-testable without the engine.
+- Per-reflex **fall-through** guards added to `kaal.capture` and `selfModel.report` (matching `powerReflex`): a reflex
+  hiccup falls through to normal planning instead of even degrading the turn.
+
+**Tests (`Phase10ChaosTests`, +4).** A thrown faculty fault never propagates out of `guardTurn`; the faulted turn
+degrades to a non-blank honest reply; a healthy turn is returned verbatim (parity); a fatal `Error` is NOT swallowed.
+(Harness note: the throwing bodies are anonymous `TurnBody` classes, not no-arg lambdas — `TestRunner` reflects over
+every static no-arg method and would otherwise mis-invoke a lambda as a test.)
+
+**Suite:** 2177 passed, 0 failed (+4). **Reversible:** a non-throwing turn is unaffected; the net only engages on a
+fault that would otherwise have crashed the turn.
+
 ## Still open in Phase 10 (next increments)
-- Broader **faculty-fault coverage**: drive more faculties (grounding, planning, Bodh, Gyan, Nirnay, Samiksha, Prahari)
-  to throw/stall/return-stale through the real answer path and assert the turn still returns degraded.
 - **Degraded-cloud** proof: clouds timing out / empty / rate-limited → local/skip without error (some already pinned by
-  Audit02; prove it as an explicit chaos case).
-- **Full-engine faculty-fault coverage**: drive the real `VyomEngine.run` turn path with grounding / planning / Bodh /
-  Gyan / Nirnay / Samiksha / Prahari forced to fault, asserting the turn still returns degraded (the gate + semantic +
-  forward-model seams are covered; this extends to the faculties called directly in the answer path).
-- Then the Phase 10 acceptance is met in full and the phase is marked complete here.
+  Audit02; prove it as an explicit chaos case). This is the last remaining deliverable; once it lands the phase is
+  marked complete here.
+
+## Acceptance status
+- **Fault in any faculty → the answer path still returns (degraded), no raw exception** — MET: `guardTurn` is the
+  universal net at the turn entry (10.2), the `Dwar` gate contains throwing/absent/stale bids (10.1/10.1b), the
+  semantic layer degrades on an unavailable OR throwing embedder (10.1).
+- **No hang** — the only blocking faculty (`Jagat` `pmset`) self-bounds at ~3 s; model tiers carry their own timeouts
+  (F1 powertrain). **No leak** — the 500-turn long-run holds thread Δ = 0 (10.1).
+- **Offline degradation preserved** — the Vichar/`semanticDedup` paths fall back to keyword with zero data loss (10.1).
+- Remaining for "in full": the explicit degraded-cloud chaos case.

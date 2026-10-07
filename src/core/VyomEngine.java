@@ -494,8 +494,36 @@ public class VyomEngine {
      *  down while an answer is being produced (it resumes when the turn ends). Nesting-safe for sub-runs. */
     public synchronized String run(String goal) {
         BackgroundGate.enterTurn();
-        try { return runInner(goal); }
+        try { return guardTurn(goal, () -> runInner(goal)); }
         finally { BackgroundGate.exitTurn(); }
+    }
+
+    /** A turn body that may fault. */
+    @FunctionalInterface interface TurnBody { String run() throws Exception; }
+
+    /**
+     * Phase 10 robustness (Part 03 §11 L169-177 — the OUTPUT axis is a SEPARATE axis from content and must survive a
+     * failed content faculty: a system can be "attending yet unable to act", and "each case needs its own detection
+     * and handling"). The answer path ALWAYS returns something honest and never propagates a raw exception to the
+     * caller: an uncaught fault from ANY faculty on the turn (planner, grounding, Bodh, Gyan, Nirnay, Samiksha, a
+     * reflex…) is recorded (so it surfaces in the HUD feed and the "what failed" view) and the turn degrades to a
+     * brief, honest reply. A turn that does not throw is returned verbatim — byte-parity for the normal path. A fatal
+     * {@link Error} (OOM/StackOverflow) is deliberately NOT swallowed. Package-private + static so the containment
+     * contract is unit-testable without constructing the whole engine.
+     */
+    static String guardTurn(String goal, TurnBody body) {
+        try {
+            return body.run();
+        } catch (Exception e) {
+            Fault.note("turn", e);
+            return degradedTurnMessage();
+        }
+    }
+
+    /** the honest degraded reply when a turn faulted (pure + constant, so it is testable and never itself throws). */
+    static String degradedTurnMessage() {
+        return "I hit an internal error working on that one, so I couldn't finish it — it's been logged "
+             + "(ask \"what failed\" to see it). Please try again or rephrase.";
     }
 
     private synchronized String runInner(String goal) {
@@ -572,7 +600,9 @@ public class VyomEngine {
         // to plan - it's an intention to hold. Capture + persist it and answer with a confirmation now; Vyom's
         // background alarm surfaces it when it comes due. Only fires on a real reminder cue + a parseable time;
         // anything else falls straight through to normal handling.
-        String reminder = core.mastak.buddhi.kaal.capture(goal);
+        String reminder = null;
+        try { reminder = core.mastak.buddhi.kaal.capture(goal); }
+        catch (Exception e) { Fault.note("kaal.capture", e); }   // Phase 10: a reminder hiccup falls through to normal handling, never breaks the turn
         if (reminder != null) { conversation.add(goal, reminder); phase("idle"); return reminder; }
 
         // PHASE 7 — the reportable self-model (BRAIN-ROADMAP §D Phase 7 acceptance #2; docs/brain-research/
@@ -584,7 +614,9 @@ public class VyomEngine {
         // waits on the planner — the answer MATCHES the trace because it is read from the same live faculties.
         Antahkarana selfModel = core.mastak.buddhi.antahkarana;
         if (selfModel != null && Antahkarana.isStateQuestion(goal)) {
-            String self = selfModel.report();
+            String self = null;
+            try { self = selfModel.report(); }
+            catch (Exception e) { Fault.note("selfmodel.report", e); }   // Phase 10: fall through to normal handling on a hiccup
             if (self != null && !self.isBlank()) { conversation.add(goal, self); phase("idle"); return self; }
         }
 

@@ -107,6 +107,33 @@ public class Phase10ChaosTests {
         } finally { Vichar.embedder = saved; Vichar.clearCacheForTest(); }
     }
 
+    // ---- 4b. The ANSWER PATH itself always returns: an uncaught fault from ANY faculty on the real turn
+    //          (planner, grounding, Bodh, Gyan, Nirnay, Samiksha, a reflex…) is contained by VyomEngine.guardTurn
+    //          so the OUTPUT axis survives — it degrades to an honest reply instead of propagating a raw exception.
+    //          Reproduced first: run() wrapped runInner in try/FINALLY (no catch), so a thrown fault propagated. ----
+    static void answerPath_guardContainsAnyFacultyFault() {
+        // NOTE: the bodies are anonymous classes, not no-arg lambdas — TestRunner reflects over every static no-arg
+        // method on a *Tests class, and a no-arg lambda would be mis-invoked by the harness as if it were a test.
+        VyomEngine.TurnBody throwsException = new VyomEngine.TurnBody() { public String run() { throw new RuntimeException("faculty exploded"); } };
+        VyomEngine.TurnBody healthy         = new VyomEngine.TurnBody() { public String run() { return "the real answer"; } };
+        VyomEngine.TurnBody throwsError     = new VyomEngine.TurnBody() { public String run() { throw new StackOverflowError("deep"); } };
+
+        boolean propagated = false; String out = null;
+        try { out = VyomEngine.guardTurn("some goal", throwsException); }
+        catch (Throwable t) { propagated = true; }
+        check("p10 turn: a thrown faculty fault never propagates out of the turn", !propagated);
+        check("p10 turn: the faulted turn degrades to a non-blank honest reply", out != null && !out.isBlank());
+
+        String ok = VyomEngine.guardTurn("x", healthy);
+        check("p10 turn: a healthy turn is returned verbatim (parity)", "the real answer".equals(ok));
+
+        // a fatal Error (OOM / StackOverflow) is deliberately NOT swallowed — only Exceptions degrade to a reply
+        boolean errorPropagated = false;
+        try { VyomEngine.guardTurn("x", throwsError); }
+        catch (Throwable t) { errorPropagated = t instanceof Error; }
+        check("p10 turn: a fatal Error is NOT swallowed (only Exceptions degrade)", errorPropagated);
+    }
+
     // ---- 5. Long run stays bounded: many turns' worth of gate + forward-model work neither throws nor leaks
     //         threads (Part 03 §11 bounded operating point; Phase 10 "long-run counts flat"). ----
     static void longRun_noThreadLeakOrFault() throws Exception {
