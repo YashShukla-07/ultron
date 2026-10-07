@@ -86,18 +86,8 @@ public class PhaseZeroTests {
         check("jagat: renderResolved OMITS an ancient battery (never a stale 'now')",
                 !ancientLine.contains("battery") && ancientLine.equals("(Right now: Tuesday evening, 8:14 PM.)"));
 
-        // change-detection (P1) through the live singleton, via the test seam. Order-robust: establish a
-        // baseline with forPrompt(), then assert the steady→no-change and changed→news transitions.
-        try {
-            Jagat.I.injectForTest(new Jagat.Snapshot(now, "9:14 PM", "Tuesday", "evening", "VS Code", "82%", true));
-            Jagat.I.forPrompt();                               // records last-reported (baseline)
-            Jagat.I.injectForTest(new Jagat.Snapshot(now, "9:14 PM", "Tuesday", "evening", "VS Code", "82%", true));
-            check("jagat: steady state reports NO change", Jagat.I.delta().isEmpty());
-            Jagat.I.injectForTest(new Jagat.Snapshot(now, "9:14 PM", "Tuesday", "evening", "VS Code", "80%", true));
-            check("jagat: a changed battery is the only news", Jagat.I.delta().equals(java.util.List.of("battery 80%")));
-        } finally {
-            Jagat.I.injectForTest(null);                       // never leak test state into other suites
-        }
+        // (The Phase-0 change-detection mechanism Jagat.delta() was removed by BRAIN-AUDIT R4 — it never had a consumer;
+        //  see the note in Jagat and BRAIN-AUDIT.md. Its two checks lived here. Fresh.changedFrom is still tested above.)
     }
 
     /** Deliverable 3 — widened reflex / greeting detector. P4 (default-closed) + Part 05 (a greeting is a

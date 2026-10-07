@@ -66,10 +66,14 @@ public class Dhyaan {
      * single highest-priority candidate, or -1 when the set is empty or every candidate is at/below zero
      * (nothing clears the default veto). Ties resolve to the first (stable), so selection is deterministic.
      *
-     * <p>This is the one primitive the selecting faculties share: {@link Dwar#admit} releases the top-ranked
-     * context and inhibits the rest (learned gating of the workspace, Part 06 §11 "the thalamus carries the
-     * gate"); {@link Iccha} releases its single ask-first offer and inhibits the others; {@link Dharma} is the
-     * NoGo veto on that release. Pure + static, so selection costs nothing and is fully unit-testable. */
+     * <p><b>Who selects through it (BRAIN-AUDIT R4 — this javadoc used to name callers that never called it).</b>
+     * {@link Antahkarana#pickTarget} releases the ONE unresolved concern the default-mode network mulls (Part 06 §4
+     * "action-selection … for movements, thoughts and goals"). {@link Dwar#admit} applies the same rule over the same
+     * field but reads it through {@link #rank} (top-N under a budget — {@code budget 1} is exactly select-one, as the
+     * power reflex's reflex-vs-deliberate bid uses it). {@code Iccha.offer} releases one ask-first offer by a fixed
+     * cascade (grounded offer → strongest habit) with {@code Dharma.conflicts} as its NoGo veto — select-one in
+     * effect, but NOT through this primitive (a field-driven re-wire was deferred in PHASE2-LOG to protect working
+     * behaviour). Pure + static, so selection costs nothing and is fully unit-testable. */
     public static int selectOne(double[] priorities) {
         if (priorities == null) return -1;
         int best = -1; double top = 0.0;   // 0 = the default veto: a candidate must be strictly > 0 to be released

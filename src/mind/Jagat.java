@@ -79,11 +79,13 @@ public final class Jagat {
     private Thread thread;
     private BooleanSupplier onlineCheck;   // reflects the router's cached online() (injected), or null
 
-    // change-detection state (P1: emit on change, not every steady-state tick). The last values actually
-    // reported into a turn; delta() compares the live reading against these.
-    private volatile String lastApp, lastBattery;
-    private volatile Boolean lastOnline;
-    private volatile boolean everReported;
+    // BRAIN-AUDIT R4 — the Phase-0 change-detection mechanism (delta() + the last-reported fields it compared
+    // against) was REMOVED: nothing ever consumed it (the "gate will consume it" plan never landed), yet every world
+    // line paid to update its bookkeeping. §B.1's "not every steady-state tick" is delivered by Phase-2 relevance
+    // gating instead — the world line reaches a turn only on demand (a situational question), never ambiently. The
+    // other half, "emit on change" UNPROMPTED (e.g. a battery that crosses into LOW surfacing on an unrelated turn —
+    // Part 10 §11 "Need-gated relevance"), is a new firing behaviour, not a cleanup, and is left for a phase with its
+    // own acceptance. The primitive survives: Fresh.changedFrom (live in Sanchalan's reafference test).
 
     private Jagat() {}
 
@@ -144,9 +146,7 @@ public final class Jagat {
         Fresh<String> bat = battery(power);
         Fresh<String> app = app();
         Fresh<Boolean> on = online();
-        String line = renderResolved(bat, app, on, LocalDateTime.now());
-        recordLast(bat, app, on);
-        return line;
+        return renderResolved(bat, app, on, LocalDateTime.now());
     }
 
     /**
@@ -181,33 +181,11 @@ public final class Jagat {
         Fresh<Boolean> on = online();
         String line = renderResolved(bat, app, on, LocalDateTime.now());
         lastGateBattery = bat;
-        recordLast(bat, app, on);
         return line;
     }
 
     /** the battery datum the gate resolved on the most recent {@link #gatedLine} (for the faculty-trace), or null. */
     public Fresh<String> lastGateBattery() { return lastGateBattery; }
-
-    /** The volatile fields that have CHANGED since the last report (P1 change-detection: report on change,
-     *  not every steady-state tick). Empty on steady state. The mechanism; the gate (Dwar, Phase 1) will
-     *  consume it to burst-emit a changed channel while a steady one stays quiet. */
-    public synchronized List<String> delta() {
-        List<String> out = new ArrayList<>();
-        Fresh<String> b = battery(false);
-        Fresh<String> a = app();
-        Fresh<Boolean> o = online();
-        if (b.present() && (!everReported || b.changedFrom(lastBattery))) out.add("battery " + b.value());
-        if (a.present() && (!everReported || a.changedFrom(lastApp)))     out.add("app " + a.value());
-        if (o.present() && (!everReported || o.changedFrom(lastOnline)))  out.add(o.value() ? "online" : "offline");
-        return out;
-    }
-
-    private synchronized void recordLast(Fresh<String> bat, Fresh<String> app, Fresh<Boolean> on) {
-        if (bat != null && bat.present()) lastBattery = bat.value();
-        if (app != null && app.present()) lastApp = app.value();
-        if (on  != null && on.present())  lastOnline = on.value();
-        everReported = true;
-    }
 
     /** Start the background sampler (idempotent). {@code onlineChk} supplies the router's cached online()
      *  (may be null - then the online field stays unknown). No-op when disabled. */
@@ -230,7 +208,7 @@ public final class Jagat {
     /** Stop the sampler cleanly (app close). Idempotent; the thread is a daemon, so this is just tidy shutdown. */
     public synchronized void stop() { stopped = true; if (thread != null) thread.interrupt(); }
 
-    /** test seam: force the cached snapshot so the Freshness Contract and change-detection can be unit-tested
+    /** test seam: force the cached snapshot so the Freshness Contract can be unit-tested
      *  without the daemon or a real {@code pmset}/{@code osascript} probe. Pass null to clear. */
     void injectForTest(Snapshot s) { this.snap = s; }
 

@@ -93,6 +93,10 @@ draw their one offer / veto from the selection path (basal-ganglia select-one-in
   primitive; their proven runtime in `VyomEngine` is left untouched — a full field-driven re-wire is not
   required by the acceptance criteria and would risk regressing working behaviour, so (per §E discipline) it is
   flagged and deferred rather than forced.
+  > **Addendum (BRAIN-AUDIT R4, 2026-10-07).** "Anchored" above meant *documented against*, not *calling*:
+  > `Dhyaan.selectOne` had no production caller, and `Iccha`/`Dharma` still select by their own cascade + veto. R4
+  > wired `selectOne` into `Antahkarana.pickTarget` (the DMN's choice of what to mull) and corrected its javadoc;
+  > `Dwar.admit` reads the same field via `Dhyaan.rank`. See [`BRAIN-AUDIT.md`](BRAIN-AUDIT.md) §R4.
 
 ---
 

@@ -28,7 +28,8 @@
 |---|---|---|---|---|
 | **R1** | ✅ **RESOLVED** `f33f5ee` | Power reflex: word-bounded, **self-bound** reading; routed **through the `Dwar` gate** as a reflex-vs-deliberate bid so it can be out-voted; freshness enforced at the gate; answer matches the question's polarity | `AuditR1PowerReflexTests` (37 checks): **17 FAIL → 0 FAIL** | Part 10 §11 L137, L123, L125 · Part 06 §4 L78-81, §11 L170, L171, L180 · Part 05 §11 L174 · §B.2 |
 | **R2** | ✅ **RESOLVED** `5f92aa9` | `README.md` status table: Parts 15–24 + synthesis linked and marked ✅ Done (structure noted for 24 + synthesis); blueprint index extended to 15–24; "continues on next" → complete. Also the ROADMAP "Sections written" table (D said "Phases 0–7", line ranges stale) | `AuditR2DossierIndexTests` (102 row-level checks, README ↔ files on disk): **33 FAIL → 0 FAIL** | n/a (doc index) — §E.1 needs a truthful index to verify anchors against |
-| **R3** | ✅ **RESOLVED** | `Dhyaan.expectedValueOfControl` javadoc rewritten to the truth: AskTool **gates** Samiksha on it via `worthSpending` + the Bhaav-read `spendThreshold()`; Nirnay only **records** it; Kalpana does **not** read it | `AuditR3EvcCommentTests`: doc-truth guard **3 FAIL → 0**; the behaviour pin (same turn skipped at rest, RUN under ACh↑) passed **both** before and after — proving the code was right and only the comment lied | n/a (comment truth) — the wiring it describes rests on Part 02 §3 L91 *"Expected uncertainty. ACh tracks how known the unreliability of current cues is"*, as cited at `spendThresholdFor` |
+| **R3** | ✅ **RESOLVED** `ca5697d` | `Dhyaan.expectedValueOfControl` javadoc rewritten to the truth: AskTool **gates** Samiksha on it via `worthSpending` + the Bhaav-read `spendThreshold()`; Nirnay only **records** it; Kalpana does **not** read it | `AuditR3EvcCommentTests`: doc-truth guard **3 FAIL → 0**; the behaviour pin (same turn skipped at rest, RUN under ACh↑) passed **both** before and after — proving the code was right and only the comment lied | n/a (comment truth) — the wiring it describes rests on Part 02 §3 L91 *"Expected uncertainty. ACh tracks how known the unreliability of current cues is"*, as cited at `spendThresholdFor` |
+| **R4** | ✅ **RESOLVED** | `Dhyaan.selectOne` **wired** into `Antahkarana.pickTarget` (the DMN's choice of what to mull — behaviour-identical) and its javadoc's three false caller claims corrected; `Jagat.delta` + its write-only bookkeeping **removed with a note** (never consumed; the rule it was for is met by relevance gating, the rest is a future firing feature) | `AuditR4DeadSeamTests` (12 checks: no dead seam in production + a DMN parity pin through the real `Chetana.I` workspace): **6 FAIL → 0**; the parity pin passed before AND after | Part 06 §4 L74 *"A general action-selection device for movements, thoughts and goals"*; §10 L156 *"Release one option and actively suppress its competitors: winner-take-all with a tonic veto"* |
 
 ### R1 — the power reflex fired on substrings and could not be out-voted → ✅ RESOLVED
 
@@ -120,6 +121,35 @@ trace but escalates on ambiguity (#10); `Kalpana`'s simulation is gated by its o
 not this score. Each claim was checked at its call site (`AskTool.java:351`, `Nirnay.java:148-154`,
 `VyomEngine.java:704-705`). **AFTER:** 6/6 green; suite **2102 → 2108 passed, 0 failed**.
 
+
+### R4 — dead seams that claimed to be live → ✅ RESOLVED (one wired, one removed)
+
+**Reproduced first:** `AuditR4DeadSeamTests` scans the production tree (`src/`, minus tests) and fails if a brain
+primitive is dead: `Dhyaan.selectOne` had **0** production callers while its javadoc said `Dwar.admit`, `Iccha` and
+`Dharma` all selected through it (none did); `Jagat.delta()` existed with **no** consumer (its javadoc: "the gate (Dwar,
+Phase 1) will consume it" — Phase 1 shipped without it) while every world line paid to update its bookkeeping. **6
+FAIL** on the unfixed code. A second, behavioural part drives the real `Chetana.I` workspace through the production
+call `Antahkarana.pickTarget(Chetana.I.recent(12), …)` and pins its choice (vetoes, winner-take-all, first on a tie,
+default veto) — it **passed before and after**, which is the parity proof for the refactor below.
+
+**Fix — `selectOne`: wired, not deleted.** The default-mode network choosing which unresolved concern to mull is a
+genuine select-one over thoughts, so `pickTarget` now builds the salience field (vetoed candidates at 0 — the default
+veto) and releases through `Dhyaan.selectOne`. Behaviour-identical for any bar > 0 (the live bar is 0.5; the existing
+`KnowledgeTests.antahkarana_innerlife` checks are unchanged and green). The javadoc now names the real caller and says
+plainly that `Dwar.admit` reads the same field via `rank` (budget 1 = select-one, as R1's reflex bid uses it) and that
+`Iccha`/`Dharma` select by their own cascade + veto, not this primitive (the PHASE2-LOG deferral stands). Anchors:
+Part 06 §4 L74 *"A general action-selection device for movements, thoughts and goals"*; §10 L156 *"Selection by
+disinhibition … Release one option and actively suppress its competitors: winner-take-all with a tonic veto"*.
+
+**Fix — `delta`: removed with a note.** Nothing ever consumed it. §B.1's "not every steady-state tick" is already met by
+Phase-2 relevance gating (the world line enters a turn only on a situational question); the other half — a change
+surfacing *unprompted* (e.g. battery crossing into LOW on an unrelated turn, Part 10 §11 L119 "Need-gated relevance")
+— would be a **new firing behaviour** with its own acceptance, not a cleanup, so it is not invented here. The
+bookkeeping (`lastBattery/lastApp/lastOnline/everReported/recordLast`) went with it; `Fresh.changedFrom` stays (live in
+`Sanchalan`'s reafference test). The two `PhaseZeroTests` delta checks were retired with it; dated addenda in
+`PHASE0-LOG.md` / `PHASE2-LOG.md` keep the history from reading as current. **AFTER:** 12/12 green; suite **2108 → 2118
+passed, 0 failed** (+12 R4, −2 retired delta checks).
+
 ---
 
 # Independent re-audit — 2026-10-07 @ `d3c38d7` (whole brain, Phases 0–8 + the fix pass)
@@ -188,7 +218,7 @@ present in this workspace, so the suite is fully green.)
 | **R1** | ~~**LOW**~~ ✅ **RESOLVED** (residual fix pass, `AuditR1PowerReflexTests`) | **The power-state reflex is substring-keyed and short-circuits the planner, so a false positive returns a confidently wrong answer.** `isPowerQuestion` matches `"on ac"` (⊂ "on acc**ount**") and `"charging"` (non-power senses), and the reflex answers *before* any planning — e.g. "put it on account" → **"No — you're on battery, at 51%."** Conversely the conceptual-exclusion `" work"` false-*negatives* "is my battery working" (falls through, harmless). This is exactly the keyword-firing §B.2 warns against, now on a new reflex seam. Low frequency, but unlike an enrichment it cannot be out-voted at the gate. Tighten to possessive/first-person power phrasings. | `Jagat.java:287-294` (`isPowerQuestion`), `:305-316` (`isPowerStateQuestion`); `VyomEngine.java:598` |
 | **R2** | ~~**LOW**~~ ✅ **RESOLVED** (residual fix pass, `AuditR2DossierIndexTests`) | **`README.md`'s dossier status table is wrong and misleading** — Parts 15–24 and `00-synthesis.md` are marked "⏳ Not written", but **all exist** and are cited as load-bearing anchors throughout this very audit. A reader auditing research-grounding (§E.1) would be told the anchor dossiers don't exist. | `docs/brain-research/README.md:49-58` |
 | **R3** | ~~**LOW**~~ ✅ **RESOLVED** (residual fix pass, `AuditR3EvcCommentTests`) | **Stale comment contradicts shipped code.** `Dhyaan`'s spend-threshold javadoc still says *"Phase 2 is a seam only … neuromodulation is NOT wired yet … Phase 5 will set the spend threshold"* — Phase 5 shipped and did wire it (`spendThresholdFor` reads `Bhaav`). | `src/mind/Dhyaan.java:~102` |
-| **R4** | **LOW** (disclosed, unscheduled) | **Dead / unwired seams persist.** `Dhyaan.selectOne` has **0** production callers; `Jagat.delta()` (P1 emit-on-change) has **no** consumer; `Iccha`/`Dharma` are not on the selection path. All are roadmap deliverables honestly deferred in `PHASE2-LOG`, not regressions. | `Dhyaan.java:73`, `Jagat.java:191` |
+| **R4** | ~~**LOW**~~ ✅ **RESOLVED** (residual fix pass, `AuditR4DeadSeamTests`) | **Dead / unwired seams persist.** `Dhyaan.selectOne` has **0** production callers; `Jagat.delta()` (P1 emit-on-change) has **no** consumer; `Iccha`/`Dharma` are not on the selection path. All are roadmap deliverables honestly deferred in `PHASE2-LOG`, not regressions. | `Dhyaan.java:73`, `Jagat.java:191` |
 | **R5** | **LOW** (disclosed) | **`Sanchalan.save()` writes `model.tsv` on every tool step** (`:410`, inside `updateModel`) — hot-path disk I/O the latency invariant (§E.1) asks to avoid. Small file, atomic write, low impact; worth batching/debouncing. | `src/mind/Sanchalan.java:410,458` |
 | **R6** | **LOW** (scope, disclosed) | **Known-partial coverage, by design:** `Prahari` is off-contract (no `Fresh`/`Dwar`/`Bhaav`; P9 touches it for cloud health); `Grounding`/`Bodh`/`Gyan` direct tool calls are not forward-predicted by `Sanchalan` (only the WorkflowEngine path is); reafference still cancels a *predicted-fail* self-effect where synthesis P2 asks to "flag deviations"; `Netra`/`Karna` → P12. | `src/ai/Prahari.java`; `Sanchalan` scope |
 | **R7** | **LOW** (research, disclosed) | **Two minor mis-anchors remain** in the older logs: Phase 0's "a greeting is a reflex" attributed to Part 05 (it is roadmap §B.2; P4 default-closed is the fair basis), and Phase 8's "P11" label for "separate content from parameters" (that is Part 02 §10.1). No behavioural impact. | PHASE0-LOG, PHASE8-LOG |

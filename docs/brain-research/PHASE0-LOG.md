@@ -133,3 +133,9 @@ roadmap's favour and flagged here: the task lists change-detection under Phase 0
 change-detection **mechanism** (`Fresh.changedFrom`, `Jagat.delta()`, tested) but does **not** yet gate
 the ambient line's emission on change (that is a firing change, owned by `Dwar`/Phase 1–2). This keeps
 Phase 0 a freshness fix with parity preserved, exactly as §E.1 requires.
+
+> **Addendum (BRAIN-AUDIT R4, 2026-10-07).** `Jagat.delta()` and its last-reported bookkeeping were later
+> **removed**: no phase ever consumed them. The "not every steady-state tick" half of change-detection is delivered by
+> Phase-2 relevance gating (the world line reaches a turn only on a situational question); unprompted emit-on-change
+> is a future firing behaviour. `Fresh.changedFrom` remains (used by `Sanchalan`'s reafference test). See
+> [`BRAIN-AUDIT.md`](BRAIN-AUDIT.md) §R4.

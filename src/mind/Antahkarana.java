@@ -393,18 +393,27 @@ public class Antahkarana {
      * The goal worth turning over: the MOST SALIENT recent focus that is still UNRESOLVED (Vyom's confidence was
      * not HIGH) and hasn't just been mulled. Pure + static so the choice is unit-testable; null when nothing in
      * the recent stream mattered enough and stayed open.
+     *
+     * <p>BRAIN-AUDIT R4 — this is a selection among thoughts, so it runs through the shared basal-ganglia selector
+     * {@link Dhyaan#selectOne} (Part 06 §4 L74 "A general action-selection device for movements, thoughts and goals";
+     * §10.1 "Release one option and actively suppress its competitors: winner-take-all with a tonic veto"). Each
+     * vetoed candidate (resolved, below the bar, just mulled) enters the field at 0 — the default veto — and the
+     * single most salient survivor is released, the first on a tie. Behaviour-identical to the old hand-rolled loop
+     * for any {@code minSalience > 0} (the live bar is {@link #MIN_SALIENCE} = 0.5).
      */
     static String pickTarget(List<Chetana.Focus> recent, Collection<String> recentlyMulled, double minSalience) {
-        if (recent == null) return null;
-        Chetana.Focus best = null;
-        for (Chetana.Focus f : recent) {
-            if (f == null || f.goal == null || f.goal.isBlank()) continue;
-            if (f.confidence == Ahamkara.Confidence.HIGH) continue;          // resolved with confidence - let it rest
-            if (f.salience < minSalience) continue;                         // didn't matter enough to keep chewing
-            if (recentlyMulled != null && recentlyMulled.contains(f.goal)) continue;   // don't loop on the same thing
-            if (best == null || f.salience > best.salience) best = f;
+        if (recent == null || recent.isEmpty()) return null;
+        double[] field = new double[recent.size()];
+        for (int i = 0; i < recent.size(); i++) {
+            Chetana.Focus f = recent.get(i);
+            boolean eligible = f != null && f.goal != null && !f.goal.isBlank()
+                && f.confidence != Ahamkara.Confidence.HIGH                              // resolved with confidence - let it rest
+                && f.salience >= minSalience                                            // mattered enough to keep chewing
+                && (recentlyMulled == null || !recentlyMulled.contains(f.goal));        // don't loop on the same thing
+            field[i] = eligible ? f.salience : 0.0;
         }
-        return best == null ? null : best.goal;
+        int win = Dhyaan.selectOne(field);
+        return win < 0 ? null : recent.get(win).goal;
     }
 
     /** grow the offline training set from the plans that truly worked - data only, never trains; no-op when the
