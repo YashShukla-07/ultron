@@ -72,6 +72,9 @@ public final class Jagat {
     private volatile Fresh<String> lastGateBattery;
 
     private volatile Snapshot snap = null;
+    /** the battery probe ({@code pmset -g batt} → "82%" / "82% (charging)" / "" on failure). A field, not a direct
+     *  call, only so an integration test can drive the real refresh-on-demand path with a deterministic reading. */
+    private volatile java.util.function.Supplier<String> probe = Jagat::battery;
     private volatile boolean started, stopped;
     private Thread thread;
     private BooleanSupplier onlineCheck;   // reflects the router's cached online() (injected), or null
@@ -109,7 +112,7 @@ public final class Jagat {
                 ? Fresh.<String>none("pmset") : Fresh.at(cached, ts, "pmset", 0.9);
         if (!enabled()) return f;
         if (force || !f.present() || f.stale(BATTERY_HZ)) {
-            String re = battery();                       // blocking pmset probe (cap 3s), "" on failure
+            String re = probe.get();                     // blocking pmset probe (cap 3s), "" on failure
             if (re != null && !re.isBlank()) return Fresh.now(re, "pmset(resampled)", 0.95);
         }
         return f;
@@ -166,7 +169,7 @@ public final class Jagat {
                 ? Fresh.<String>none("pmset") : Fresh.at(cachedBat, ts, "pmset", 0.9);
         // publish the battery percept to the gate with a blocking pmset re-sampler; the gate enforces freshness.
         Dwar.I.publish(BAT_CHANNEL, cached, () -> {
-            String re = battery();                     // blocking pmset probe (cap 3s), "" on failure
+            String re = probe.get();                   // blocking pmset probe (cap 3s), "" on failure
             return (re != null && !re.isBlank()) ? Fresh.now(re, "pmset(resampled)", 0.95)
                                                  : Fresh.<String>none("pmset(resampled)");
         });
@@ -231,12 +234,16 @@ public final class Jagat {
      *  without the daemon or a real {@code pmset}/{@code osascript} probe. Pass null to clear. */
     void injectForTest(Snapshot s) { this.snap = s; }
 
+    /** test seam: replace the {@code pmset} battery probe with a deterministic reading (pass null to restore the
+     *  real probe), so the refresh-on-demand path is exercised end-to-end without real hardware. */
+    void injectProbeForTest(java.util.function.Supplier<String> p) { this.probe = p == null ? Jagat::battery : p; }
+
     // ---- sampling ----
     private Snapshot sample() {
         LocalDateTime t = LocalDateTime.now();
         Boolean online = onlineCheck == null ? null : safeOnline();
         return new Snapshot(System.currentTimeMillis(), clock(t), dayName(t), partOfDay(t.getHour()),
-                frontmostApp(), battery(), online);
+                frontmostApp(), probe.get(), online);
     }
 
     private Snapshot timeOnly() {
@@ -276,38 +283,205 @@ public final class Jagat {
         return (charging && !discharging) ? pct + " (charging)" : pct;
     }
 
-    /** true when the question is about live POWER STATE - charging / plugged in / this machine's battery
-     *  level - which forces a fresh battery re-sample (refresh-on-demand). Deliberately requires a current-
-     *  state cue, NOT a bare "battery", so a concept question ("what is a battery made of") is untouched and
-     *  stays cacheable. Pure + static. */
-    static boolean isPowerQuestion(String q) {
-        if (q == null) return false;
-        String g = q.toLowerCase();
-        // unambiguous current-state cues
-        if (g.contains("charging") || g.contains("plugged") || g.contains("unplug")
-                || g.contains("on power") || g.contains("on ac")) return true;
-        // battery/charge as live self-state (possessive or a level/status qualifier), never the bare noun
-        return g.contains("my battery") || g.contains("my charge")
-            || g.contains("battery level") || g.contains("battery percent") || g.contains("battery status")
-            || g.contains("battery left") || g.contains("battery life") || g.contains("battery health")
-            || g.contains("low battery") || g.contains("battery low")
-            || g.contains("how much battery") || g.contains("how much charge") || g.contains("charge level");
-    }
+    // ===================== the power-state reading (BRAIN-AUDIT R1) =====================
+    //
+    // R1: the old predicates were SUBSTRING-keyed — "on ac" fired inside "on ac|count", bare "charging" inside "charging
+    // bull" / "charging station" / "over|charging" — and the reflex then hard-short-circuited the planner, so "put it on
+    // account" was answered "No — you're on battery, at 51%." That is keyword firing, which the Firing Contract (§B.2)
+    // forbids ("never on a keyword") and Part 10 §11 L137 lists as a simplification mistake ("Mode switching on a timer
+    // or by keyword instead of by salience"). The reading below is WORD-BOUNDED (whole tokens, never substrings) and
+    // requires the power variable to be BOUND TO THE SELF — this machine is the insula's own body (Part 10 §11 L123
+    // "Self/other mapping": the same state vocabulary describes others, so the REFERENT decides whose state it is) —
+    // exactly the way "battery" already required "my battery" / "battery level".
+
+    /** the interoceptive power VARIABLES Jagat can actually sense (pmset): whole tokens … */
+    private static final java.util.Set<String> POWER_CORE = java.util.Set.of(
+        "charging", "charge", "charged", "charger", "plugged", "unplugged", "unplug", "battery");
+    /** … and two-word power phrases ("on ac" is a phrase, never the prefix of "on account"). */
+    private static final java.util.Set<String> POWER_CORE_PAIRS = java.util.Set.of(
+        "on ac", "ac power", "ac adapter", "on power", "power adapter", "power source", "power cable", "on mains",
+        "on charge", "on battery", "battery power");
+    /** every token the power reading itself accounts for (the variables + their state/level qualifiers). */
+    private static final java.util.Set<String> POWER_VOCAB = java.util.Set.of(
+        "charging", "charge", "charged", "charger", "plugged", "unplugged", "unplug", "plug", "battery", "ac", "power",
+        "mains", "adapter", "source", "cable", "level", "percent", "percentage", "%", "status", "state", "left",
+        "remaining", "low", "full", "fully", "running", "connected");
+    /** referents that bind a power variable to the SELF: the speaker / Vyom (pronouns) or this machine. */
+    private static final java.util.Set<String> SELF_REF = java.util.Set.of(
+        "i", "i'm", "im", "my", "mine", "you", "you're", "youre", "your", "we", "we're", "our", "it", "it's", "its",
+        "this", "mac", "macbook", "laptop", "computer", "machine", "system", "device", "pc");
+    /** question scaffolding + fillers: neither power content nor competing content. ("for", "about", a device name,
+     *  a client, a station … are deliberately NOT here — they are content the power reading cannot explain.) */
+    private static final java.util.Set<String> SCAFFOLD = java.util.Set.of(
+        "a", "an", "the", "is", "are", "am", "was", "were", "be", "being", "been", "do", "does", "did", "have", "has",
+        "had", "got", "what", "what's", "whats", "how", "how's", "hows", "much", "right", "now", "currently", "current",
+        "still", "at", "moment", "please", "pls", "hey", "hi", "hello", "vyom", "ok", "okay", "so", "just", "tell",
+        "check", "show", "can", "could", "would", "will", "know", "quickly", "quick", "rn", "on", "in", "to", "of",
+        "or", "and", "not", "yet", "already", "actually", "really", "again", "there", "here", "me", "us", "any", "off");
+    /** a CONCEPTUAL framing wants an explanation, not a reading of this machine ("how does charging work"). */
+    private static final List<String> CONCEPTUAL = List.of(
+        "how does", "how do", "how to", "how is a", "how are", "what is a", "what's a", "whats a", "what is an",
+        "what are", "what makes", "explain", "made of", "why do", "why does", "why are", "difference between",
+        "how long does it take", "history of", "who invented", "invented", "meaning of", "define", "definition of");
+    /** greeting/filler openers skipped when finding the question's first word (its polarity). */
+    private static final java.util.Set<String> OPENERS = java.util.Set.of(
+        "hey", "hi", "hello", "vyom", "ok", "okay", "so", "quick", "question", "yo", "um", "uh", "please", "and");
+    private static final java.util.Set<String> POLAR_AUX = java.util.Set.of(
+        "am", "is", "are", "do", "does", "did", "was", "were", "has", "have");
+
+    /** which power state a question asks about: yes/no on CHARGING ("am I charging / plugged in / on AC?"), yes/no on
+     *  ON_BATTERY ("am I on battery / unplugged?"), or a LEVEL/status read ("what's my battery?"). */
+    enum PowerAsk { CHARGING, ON_BATTERY, LEVEL }
 
     /**
-     * true when the question asks for Vyom's CURRENT power STATE — the interoceptive read ("am I charging?",
-     * "what's my battery?") that the self-state reflex answers DIRECTLY from the live sensor, never the planner
-     * (Part 10 insula/interoception: self-state is read from live signals, not planned; §B.1). It is tighter than
-     * {@link #isPowerQuestion}: a CONCEPTUAL question that merely mentions charging/batteries ("how does charging
-     * work", "what is a battery made of", "why do batteries degrade") wants an EXPLANATION, so it is excluded and
-     * falls through to normal answering. Pure + static.
+     * One parsed power utterance. {@code selfPower} = a power variable is present (whole-word), BOUND to the self, and
+     * the framing is not conceptual — the reflex's precondition. {@code coverage} (0..1) = how much of the utterance's
+     * content the interoceptive reading accounts for — the reflex's relevance at the gate: 1.0 for "am I charging?",
+     * 0.5 for "what's my battery HEALTH" (an attribute pmset's reading does not carry), 0.33 for "am I charging my
+     * clients enough" (a billing sense). {@code ask}/{@code polar} pick an answer that matches the question asked.
+     */
+    record PowerRead(boolean selfPower, double coverage, PowerAsk ask, boolean polar) {
+        static final PowerRead NONE = new PowerRead(false, 0.0, PowerAsk.LEVEL, false);
+    }
+
+    /** whole-word tokens of an utterance (lowercase; curly quotes folded; "laptop's" → "laptop"). Pure. */
+    static List<String> powerTokens(String q) {
+        List<String> out = new ArrayList<>();
+        if (q == null) return out;
+        String g = q.toLowerCase(Locale.ROOT).replace('’', '\'').replace('`', '\'')
+                    .replaceAll("[^a-z0-9%' ]+", " ");
+        for (String w : g.trim().split("\\s+")) {
+            w = w.replaceAll("^'+|'+$", "");
+            if (w.endsWith("'s")) {                                   // possessive of a device / power word
+                String base = w.substring(0, w.length() - 2);
+                if (SELF_REF.contains(base) || POWER_VOCAB.contains(base)) w = base;
+            }
+            if (!w.isEmpty()) out.add(w);
+        }
+        return out;
+    }
+
+    private static boolean coreAt(List<String> t, int i) {
+        return POWER_CORE.contains(t.get(i)) || (i + 1 < t.size() && POWER_CORE_PAIRS.contains(t.get(i) + " " + t.get(i + 1)));
+    }
+
+    private static boolean neutral(String w) { return SCAFFOLD.contains(w) || SELF_REF.contains(w) || POWER_VOCAB.contains(w); }
+
+    /** Parse an utterance into a {@link PowerRead}. Pure + static, word-bounded, no model call (cheap enough for every
+     *  turn: it returns {@link PowerRead#NONE} after one token scan when no power variable is present). */
+    static PowerRead powerRead(String q) {
+        List<String> t = powerTokens(q);
+        int n = t.size();
+        boolean core = false;
+        for (int i = 0; i < n && !core; i++) core = coreAt(t, i);
+        if (!core) return PowerRead.NONE;
+
+        // coverage: the power tokens the reading explains vs the content tokens it cannot (scaffolding is neutral).
+        int explained = 0, unexplained = 0;
+        for (String w : t) {
+            if (POWER_VOCAB.contains(w)) explained++;
+            else if (!SCAFFOLD.contains(w) && !SELF_REF.contains(w)) unexplained++;
+        }
+        double coverage = explained == 0 ? 0.0 : explained / (double) (explained + unexplained);
+
+        // self-binding: a self referent followed (within 4 tokens, through only neutral words) by a power variable —
+        // "am I charging", "is my laptop plugged in", "am I on battery" — OR an utterance with NO competing content at
+        // all ("battery?", "how much battery is left"), whose only possible referent is this machine. "is my PHONE
+        // charging" does not bind (the referent is another device); "tell me about the charging bull" has no self.
+        boolean bound = unexplained == 0;
+        for (int i = 0; i < n && !bound; i++) {
+            if (!SELF_REF.contains(t.get(i))) continue;
+            for (int j = i + 1; j < n && j <= i + 4; j++) {
+                if (coreAt(t, j)) { bound = true; break; }
+                if (!neutral(t.get(j))) break;
+            }
+        }
+        boolean conceptual = Words.hasAny(" " + String.join(" ", t) + " ", CONCEPTUAL);
+
+        boolean charging = false, onBattery = false;
+        for (int i = 0; i < n; i++) {
+            String w = t.get(i), pair = i + 1 < n ? w + " " + t.get(i + 1) : "";
+            if (w.equals("charging") || w.equals("plugged") || w.equals("charger") || pair.equals("on ac")
+                    || pair.equals("ac power") || pair.equals("on power") || pair.equals("on mains")
+                    || pair.equals("on charge")) charging = true;
+            if (w.equals("unplugged") || w.equals("unplug") || pair.equals("on battery") || pair.equals("battery power"))
+                onBattery = true;
+        }
+        PowerAsk ask = charging && !onBattery ? PowerAsk.CHARGING : (onBattery && !charging ? PowerAsk.ON_BATTERY : PowerAsk.LEVEL);
+        String first = "";
+        for (String w : t) if (!OPENERS.contains(w)) { first = w; break; }
+        return new PowerRead(bound && !conceptual, coverage, ask, POLAR_AUX.contains(first));
+    }
+
+    /** true when the question is about THIS machine's live POWER STATE — charging / plugged in / on battery / its
+     *  battery level — word-bounded and bound to the self (R1). This is the broad predicate: it forces a fresh battery
+     *  re-sample for the world line, keeps the goal out of the plan cache (frozen-replay), and makes the world line
+     *  situational. A concept question ("what is a battery made of", "how does charging work"), another device ("is
+     *  my phone charging") or a non-power phrase ("put it on account") is untouched and stays cacheable. Pure. */
+    static boolean isPowerQuestion(String q) { return powerRead(q).selfPower(); }
+
+    /**
+     * true when the question is a power-STATE question the interoception reflex can answer IN FULL from its one datum
+     * — the reflex candidate's relevance clears the competing deliberate reading at the gate (coverage &gt; 0.5; see
+     * {@link #powerReflex}). Narrower than {@link #isPowerQuestion}: "what's my battery health" / "is my battery
+     * working" are about the self's power (so the world line is fresh and relevant) but ask for something a % and a
+     * charging flag cannot answer, so they go to the planner. Pure + static.
      */
     static boolean isPowerStateQuestion(String q) {
-        if (!isPowerQuestion(q)) return false;
-        String g = q.toLowerCase();
-        return !(g.contains("how does") || g.contains("how do ") || g.contains("what is a") || g.contains("what's a")
-              || g.contains("explain") || g.contains("made of") || g.contains("why do") || g.contains("why does")
-              || g.contains(" work") || g.contains("how long does it take"));
+        PowerRead r = powerRead(q);
+        return r.selfPower() && r.coverage() > 0.5;
+    }
+
+    /** the gate's decision on the most recent fired power reflex (faculty-trace), "" when it never fired. */
+    private volatile String lastReflexTrace = "";
+    /** the faculty-trace of the most recent power-reflex gate decision (observability + tests). */
+    public String lastReflexTrace() { return lastReflexTrace; }
+
+    /**
+     * The interoception reflex — the exact production decision {@code VyomEngine.runInner} makes: the direct answer to
+     * a power-state question, or {@code null} to fall through to normal handling (the planner).
+     *
+     * <p><b>Routed through the gate, so it CAN be out-voted (R1).</b> It no longer hard-short-circuits on a keyword. Its
+     * precondition is a self-bound power reading ({@link #powerRead}); then two candidates bid on {@link Dwar}'s one
+     * priority field and the gate releases ONE and inhibits the other (Part 06 §11 L170 "Default veto … release one and
+     * inhibit the rest"): the REFLEX (the cached, model-free controller) bids its {@code coverage} — how much of the
+     * utterance its single datum explains — and the DELIBERATE controller (the planner) bids the remainder, {@code 1 −
+     * coverage}. This is the dual-controller arbitration of Part 06 §4 L78-81 ("Two controllers, arbitrated by
+     * uncertainty … Control goes to whichever is likely to be more accurate at that moment"; §11 L180 "Arbitrate cached
+     * vs deliberate by reliability"). A tie goes to deliberation (the deliberate bid is ranked first, and the gate's
+     * ranking is stable): Part 06 §11 L171 "Conflict → hold. When the top two candidates are close … raise the
+     * threshold" — a confidently-wrong reflex is the costly error, a slower planner answer the cheap one.
+     *
+     * <p><b>Freshness at the gate (§B.1).</b> Only a released reflex probes the hardware (the gate's lazy relay calls
+     * {@code contribute} for the winner alone, so an out-voted reflex costs no {@code pmset}); its answer carries the
+     * battery datum's real {@code tSensed} and the battery horizon, so if the forced re-sample fails and only an old
+     * cached reading remains, the gate WITHHOLDS it ({@code stale}) instead of asserting it as now — Part 10 §11 L125
+     * "every reply about the self pulls a fresh raw reading"; Part 05 §11 L174 "drop anything outside its validity
+     * window". The decision is logged as one faculty-trace line, e.g. {@code [deliberate(S,0.00) power-reflex(A,…)]}.
+     */
+    public String powerReflex(String goal) {
+        if (!enabled()) return null;
+        PowerRead r = powerRead(goal);
+        if (!r.selfPower()) return null;              // precondition not met: silent (default-closed), no gate, no I/O
+        Vivek.Level lvl = Vivek.classify(goal);
+        Manas.Mood mood = Manas.read(goal);
+        Dwar.TurnContext tc = new Dwar.TurnContext(goal, false, false, lvl, mood, Dhyaan.salience(goal, mood, lvl));
+        List<Dwar.Enrichment> bids = List.of(
+            Dwar.enrichment("deliberate", x -> true, x -> 1.0 - r.coverage(),
+                x -> Fresh.now("plan", "planner", 1.0)),
+            Dwar.enrichment("power-reflex", x -> true, x -> r.coverage(),
+                x -> {
+                    Fresh<String> bat = battery(true);   // force a fresh pmset probe for an explicit power ask
+                    String ans = bat.present() ? powerAnswer(r, bat.value()) : null;
+                    return ans == null ? Fresh.<String>none(bat.source())
+                                       : new Fresh<>(ans, bat.tSensed(), System.currentTimeMillis(), bat.source(), bat.reliability());
+                },
+                BATTERY_HZ));
+        Dwar.Admit a = Dwar.I.admit(tc, bids, 1, Dwar.ADMIT_THRESHOLD);
+        lastReflexTrace = a.trace;
+        System.out.println("power-reflex gate: " + a.trace);
+        Dwar.Contribution reflex = a.contributions.get(1);
+        return reflex.admitted ? reflex.datum.value() : null;
     }
 
     /**
@@ -317,13 +491,27 @@ public final class Jagat {
      * {@link #parseBattery} (AC/charging/charged → "(charging)").
      */
     static String chargingAnswer(String battery) {
+        return powerAnswer(new PowerRead(true, 1.0, PowerAsk.CHARGING, true), battery);
+    }
+
+    /**
+     * The reflex's answer, matched to the question ASKED (R1): a yes/no about charging ("am I charging?") answers
+     * yes when charging; a yes/no about being on battery ("am I on battery?", "is it unplugged?") answers yes when NOT
+     * charging — the old builder answered every power ask as "am I charging?", so "is my laptop unplugged?" on battery
+     * got "No — you're on battery", contradicting itself; a level/status ask ("what's my battery?") gets a plain
+     * statement, not a non-sequitur "No —". {@code null} when there is no reading, so the caller falls through. Pure.
+     */
+    static String powerAnswer(PowerRead r, String battery) {
         if (battery == null || battery.isBlank()) return null;
         String b = battery.trim();
         boolean charging = b.toLowerCase().contains("(charging)");
         String pct = b.replaceAll("(?i)\\s*\\(charging\\)", "").trim();
-        return charging
-            ? "Yes — you're plugged in and charging" + (pct.isEmpty() ? "." : ", battery at " + pct + ".")
-            : "No — you're on battery" + (pct.isEmpty() ? "." : ", at " + pct + ".");
+        String state = charging
+            ? "you're plugged in and charging" + (pct.isEmpty() ? "." : ", battery at " + pct + ".")
+            : "you're on battery" + (pct.isEmpty() ? "." : ", at " + pct + ".");
+        if (r.polar() && r.ask() == PowerAsk.CHARGING)   return (charging ? "Yes — " : "No — ") + state;
+        if (r.polar() && r.ask() == PowerAsk.ON_BATTERY) return (charging ? "No — " : "Yes — ") + state;
+        return Character.toUpperCase(state.charAt(0)) + state.substring(1);
     }
 
     /**

@@ -14,6 +14,79 @@
 
 ---
 
+# Residual fix pass — R1–R7 (2026-10-07, on top of `d076009`)
+
+> **What this is.** The independent re-audit below left seven LOW residuals (R1–R7). This pass fixes them **one at a
+> time**, each verify-first: a deterministic **integration** driver (real faculties wired together, in the failing
+> condition) is written and run against the *unfixed* code to reproduce the issue, then the fix lands and the same
+> driver proves it gone. Each R is committed + pushed on its own. Research anchors are quoted from the dossier at the
+> cited line (§E.1). `src/ui/VyomUI.java` is not touched.
+
+## Resolution log
+
+| R | Status | Fix (one line) | Integration test (BEFORE → AFTER) | Research anchor (verified in dossier) |
+|---|---|---|---|---|
+| **R1** | ✅ **RESOLVED** | Power reflex: word-bounded, **self-bound** reading; routed **through the `Dwar` gate** as a reflex-vs-deliberate bid so it can be out-voted; freshness enforced at the gate; answer matches the question's polarity | `AuditR1PowerReflexTests` (37 checks): **17 FAIL → 0 FAIL** | Part 10 §11 L137, L123, L125 · Part 06 §4 L78-81, §11 L170, L171, L180 · Part 05 §11 L174 · §B.2 |
+
+### R1 — the power reflex fired on substrings and could not be out-voted → ✅ RESOLVED
+
+**Reproduced first** (driver against the unfixed code: the real `Jagat.I.powerReflex` seam — the exact call
+`VyomEngine.runInner` makes — plus the real `Dwar` gate fed by the real `Enrich.standard` jagat enrichment, a real
+file-backed `PlanCache`, and a deterministic battery probe in place of `pmset`). **17 failing checks**, and the driver
+found **two defects beyond the audit's description**:
+
+| Input | Unfixed behaviour | Why it's wrong |
+|---|---|---|
+| "put it on account", "tell me about the charging bull", "where is the nearest charging station", "stop overcharging my customers", "is my phone charging", "what's the battery life of the iphone 15", "what's my battery health", "am i charging my clients enough" | **"No — you're on battery, at 51%."** (+ a forced `pmset` on each: 7 probes) | substring keys (`on ac` ⊂ "on ac\|count", `charging` ⊂ "over\|charging"), no self-binding (another device / the statue / billing), an attribute the datum can't answer |
+| "is my laptop unplugged?" on battery | **"No — you're on battery"** | *new:* **polarity** — every ask was answered as "am I charging?", so the reply contradicted itself |
+| "am i charging?" when `pmset` fails and the cached reading is 5 min old | **"No — you're on battery, at 51%."** | *new:* **§B.1 violation** — `battery(true)` fell back to the stale cache and the reflex asserted it as *now* |
+| `gatedLine` / jagat enrichment / `PlanCache` on "put it on account", "the charging bull" | forced `pmset`; battery line **admitted** into the answer; concept question **blocked from cache** | the same substring predicate feeds every consumer (`isPowerQuestion` → `isLiveStateQuestion` → `isSituationalQuestion`) |
+
+**Fix** (`src/mind/Jagat.java` — `powerRead`/`isPowerQuestion`/`isPowerStateQuestion`/`powerReflex`/`powerAnswer`;
+`src/core/VyomEngine.java` call site):
+1. **Word-bounded, self-bound precondition.** Utterances are tokenised (whole words — never substrings; "on ac" is a
+   two-token phrase). A power variable fires only when **bound to the self**: a self referent (I / my / you / it /
+   this / the Mac / laptop …) followed, through only neutral words, by the variable ("am I charging", "is my laptop
+   plugged in"), or an utterance with no competing content at all ("battery?"). "is my **phone** charging" does not
+   bind; a conceptual framing ("how does charging work") is excluded. Anchors: §B.2 "never on a keyword"; Part 10 §11
+   L137 *"Mode switching on a timer or by keyword instead of by salience"* (a listed simplification mistake); Part 10
+   §11 L123 *"Self/other mapping"* — the same state vocabulary describes others, so the referent decides whose state.
+2. **Routed through the gate, so it can be out-voted.** The reflex no longer hard-short-circuits: two candidates bid
+   on `Dwar`'s one priority field and `Dwar.admit(…, budget 1, ADMIT_THRESHOLD)` releases one and inhibits the other —
+   the **reflex** bids its *coverage* (how much of the utterance its single datum explains), the **deliberate**
+   controller (the planner) bids the remainder. A tie goes to deliberation. Anchors: Part 06 §4 L78-81 *"Two
+   controllers, arbitrated by uncertainty … Control goes to whichever is likely to be more accurate at that moment"*;
+   §11 L170 *"Default veto … release one and inhibit the rest"*; §11 L171 *"Conflict → hold. When the top two candidates
+   are close … raise the threshold"*; §11 L180 *"Arbitrate cached vs deliberate by reliability"*. Observable in the
+   faculty-trace (one `power-reflex gate:` line per fired turn), e.g. `[deliberate(A,0.67,…) power-reflex(S,0.33)]`.
+3. **Freshness at the gate.** The released reflex's answer carries the battery datum's real `tSensed` and the battery
+   horizon, so a failed re-sample + stale cache is **withheld** (`power-reflex(stale,300000ms)`) and the turn falls
+   through. Only the winning bid probes the hardware (the gate's lazy relay), so an out-voted reflex costs no `pmset`.
+   Anchors: Part 10 §11 L125 *"every reply about the self pulls a fresh raw reading"*; Part 05 §11 L174 *"drop
+   anything outside its validity window"*.
+4. **Polarity-matched answer.** yes/no on charging, yes/no on being on battery, or a plain statement for a level ask.
+
+**AFTER:** `AuditR1PowerReflexTests` **37/37 green**; suite **1963 → 2000 passed, 0 failed**; the pre-existing
+`PowerReflexTests` / `PhaseZeroTests` / `Phase2Tests` power checks unchanged and green.
+
+**Live (this Mac, the real `VyomEngine.run` turn path the GUI calls, real `pmset`):**
+
+| Ask | Live result | Verdict |
+|---|---|---|
+| "what's on account" | planner answer (it read it as a mailbox request); **no `power-reflex gate` line** (precondition never fired); `jagat(S,0.00)` | ✅ no power answer |
+| "tell me about the charging bull" | a full explanation of Arturo Di Modica's Wall Street sculpture | ✅ no power answer |
+| "am I charging?" | **"No — you're on battery, at 45%."** in 14 ms; `[deliberate(S,0.00) power-reflex(A,1.00,1ms,pmset(resampled))]`; `pmset`: 45%, discharging | ✅ fresh + correct |
+
+**Honest residuals (LOW, by design).** The *broad* predicate (`isPowerQuestion` — fresh world line, never-cache) stays
+true for a self-bound non-power sense such as "am I charging my clients enough": the reflex is out-voted there, but the
+battery line is admitted as context and the goal is not plan-cached. Kept deliberately — tightening it by coverage would
+drop "why is my battery draining so fast" (a genuine self-power diagnostic, coverage 0.25) from the world line. A false
+negative of the reflex costs only latency (the planner answers with a fresh world line); a false positive costs
+correctness — the asymmetry is why ties go to deliberation. **Reversible:** one commit; the release bar is the gate's
+env-tunable `VYOM_ADMIT_THRESHOLD`.
+
+---
+
 # Independent re-audit — 2026-10-07 @ `d3c38d7` (whole brain, Phases 0–8 + the fix pass)
 
 > **Why this section exists.** The body below is the *original* whole-brain audit (written at `bda1e9e`) and the
@@ -77,7 +150,7 @@ present in this workspace, so the suite is fully green.)
 
 | # | Sev | Finding | Where |
 |---|---|---|---|
-| **R1** | **LOW** (new, post-audit `d3c38d7`) | **The power-state reflex is substring-keyed and short-circuits the planner, so a false positive returns a confidently wrong answer.** `isPowerQuestion` matches `"on ac"` (⊂ "on acc**ount**") and `"charging"` (non-power senses), and the reflex answers *before* any planning — e.g. "put it on account" → **"No — you're on battery, at 51%."** Conversely the conceptual-exclusion `" work"` false-*negatives* "is my battery working" (falls through, harmless). This is exactly the keyword-firing §B.2 warns against, now on a new reflex seam. Low frequency, but unlike an enrichment it cannot be out-voted at the gate. Tighten to possessive/first-person power phrasings. | `Jagat.java:287-294` (`isPowerQuestion`), `:305-316` (`isPowerStateQuestion`); `VyomEngine.java:598` |
+| **R1** | ~~**LOW**~~ ✅ **RESOLVED** (residual fix pass, `AuditR1PowerReflexTests`) | **The power-state reflex is substring-keyed and short-circuits the planner, so a false positive returns a confidently wrong answer.** `isPowerQuestion` matches `"on ac"` (⊂ "on acc**ount**") and `"charging"` (non-power senses), and the reflex answers *before* any planning — e.g. "put it on account" → **"No — you're on battery, at 51%."** Conversely the conceptual-exclusion `" work"` false-*negatives* "is my battery working" (falls through, harmless). This is exactly the keyword-firing §B.2 warns against, now on a new reflex seam. Low frequency, but unlike an enrichment it cannot be out-voted at the gate. Tighten to possessive/first-person power phrasings. | `Jagat.java:287-294` (`isPowerQuestion`), `:305-316` (`isPowerStateQuestion`); `VyomEngine.java:598` |
 | **R2** | **LOW** | **`README.md`'s dossier status table is wrong and misleading** — Parts 15–24 and `00-synthesis.md` are marked "⏳ Not written", but **all exist** and are cited as load-bearing anchors throughout this very audit. A reader auditing research-grounding (§E.1) would be told the anchor dossiers don't exist. | `docs/brain-research/README.md:49-58` |
 | **R3** | **LOW** | **Stale comment contradicts shipped code.** `Dhyaan`'s spend-threshold javadoc still says *"Phase 2 is a seam only … neuromodulation is NOT wired yet … Phase 5 will set the spend threshold"* — Phase 5 shipped and did wire it (`spendThresholdFor` reads `Bhaav`). | `src/mind/Dhyaan.java:~102` |
 | **R4** | **LOW** (disclosed, unscheduled) | **Dead / unwired seams persist.** `Dhyaan.selectOne` has **0** production callers; `Jagat.delta()` (P1 emit-on-change) has **no** consumer; `Iccha`/`Dharma` are not on the selection path. All are roadmap deliverables honestly deferred in `PHASE2-LOG`, not regressions. | `Dhyaan.java:73`, `Jagat.java:191` |

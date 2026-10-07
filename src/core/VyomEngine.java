@@ -593,15 +593,16 @@ public class VyomEngine {
         // proposed a `system_profiler` shell step while Jagat ALREADY held the battery fresh (the very field the
         // freshness redevelopment is built on). Answer it INSTANTLY from the live sensor, model-free, like the
         // time/date reflex (FastRouter → clock.now) and the self-state reflex above — forcing a fresh re-sample so
-        // the charging state is current. A CONCEPTUAL "how does charging work" is excluded (isPowerStateQuestion)
-        // and falls through to normal answering; no battery hardware → null answer → also falls through.
-        if (Jagat.isPowerStateQuestion(goal)) {
-            try {
-                Fresh<String> bat = Jagat.I.battery(true);   // force a fresh pmset probe for an explicit power ask
-                String power = Jagat.chargingAnswer(bat.present() ? bat.value() : null);
-                if (power != null && !power.isBlank()) { conversation.add(goal, power); phase("idle"); return power; }
-            } catch (Exception e) { Fault.note("power.reflex", e); }   // fall through to normal handling on any hiccup
-        }
+        // the charging state is current. BRAIN-AUDIT R1: it no longer short-circuits on a substring keyword — the
+        // precondition is a WORD-BOUNDED power variable bound to the SELF, and the reflex is routed through the Dwar
+        // gate where the deliberate controller can OUT-VOTE it (Part 06 dual-controller arbitration; see
+        // Jagat.powerReflex). "put it on account" / "the charging bull" / "is my phone charging" / a conceptual "how
+        // does charging work" never fire or lose at the gate, and a stale reading is withheld there → all fall through
+        // to normal answering, as does no battery hardware (null answer).
+        try {
+            String power = Jagat.I.powerReflex(goal);
+            if (power != null && !power.isBlank()) { conversation.add(goal, power); phase("idle"); return power; }
+        } catch (Exception e) { Fault.note("power.reflex", e); }   // fall through to normal handling on any hiccup
 
         // Outbound conversational messaging (the old Sampark "send/reply" interception) was removed: outbound
         // messaging now goes through the cua desktop-automation subsystem, so "send X" falls straight through to
