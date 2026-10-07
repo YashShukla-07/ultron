@@ -15,7 +15,8 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
 /**
- * Sanchalan (संचालन - "coordination") - Vyom's cerebellar forward model. It wraps every tool/action step in a
+ * Sanchalan (संचालन - "coordination") - Vyom's cerebellar forward model. It wraps every PLAN step the
+ * {@link WorkflowEngine} runs (sequential and parallel) in a
  * <b>predict → compare → correct</b> loop: before a step runs it emits a cheap, deterministic prediction
  * (expected success, expected latency, whether the step's own effect is an expected self-caused change); after
  * the step it compares actual to predicted and produces a genuine, <i>signed</i> prediction error; then it
@@ -41,6 +42,17 @@ import java.util.function.Consumer;
  * gracefully: disabled, or on any exception, it no-ops (records "no prediction") and the step runs exactly as
  * before. It introduces no autonomy: it never executes anything and every step still defers to {@link Seema}
  * (via the shared {@link Kalpana} risk read) and the Gate's confirm-once for outward actions.
+ *
+ * <p><b>Scope — deliberately not every tool call (BRAIN-AUDIT R6c).</b> Tool calls a faculty makes DIRECTLY are not
+ * forward-modeled: {@link Grounding#web}'s forced lookup, {@link Bodh}'s evidence search, and {@link Gyan}'s background
+ * gathering (web.search / web.fetch / web.image / image.look / web.goto+read). Two research-grounded reasons, not
+ * neglect: (1) the learned context is the tool NAME, and Part 07 §11 L157 asks to "represent the context of each
+ * prediction richly … so that the error lands on the right context and doesn't smear across all of them" — pooling a
+ * background, often-offline Gyan fetch into the same {@code web.search} key as a planned step would teach the plan path
+ * the wrong expectation; (2) the efferents are GLOBAL ({@link Dwar#armBreak}, NE percept invalidation, {@link Bhaav}),
+ * so idle-time failures would perturb the live mind — the transient-failure → surprise → arousal coupling BRAIN-AUDIT
+ * #4/#5 dismantled. Extending coverage needs richer context keys + foreground-only efferents first (an open item,
+ * with Phase 13's forward-modeled tool control). Pinned by {@code AuditR6SanchalanScopeTests}.
  */
 public final class Sanchalan {
 
