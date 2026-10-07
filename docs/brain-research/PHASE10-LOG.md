@@ -50,16 +50,18 @@ unfixed `Vichar` (throwing embedder → every method threw, incl. `semanticDedup
 caller keeps its keyword fallback. Research anchor: Part 03 §11 L169-177 (a content faculty that errors must not break
 the OUTPUT axis). Transparent to a well-behaved embedder; no behaviour change otherwise.
 
-**The chaos/degradation suite (`src/test/Phase10ChaosTests.java`, 18 checks).**
-- **Gate fault-tolerance (real `Dwar`):** a throwing bid → the turn still returns, the healthy context is admitted, the
+**The chaos/degradation suite (`src/test/Phase10ChaosTests.java`, 21 checks) — the fail / stall / stale triad.**
+- **Gate fault-tolerance (real `Dwar`):** a THROWING bid → the turn still returns, the healthy context is admitted, the
   faulted bid contributes nothing; an absent (empty) contribution frees its slot without a crash.
+- **Gate STALE-input (real `Dwar`, BRAIN-AUDIT #8 / §B.1):** a datum older than its freshness horizon is WITHHELD
+  (disposition `stale`, not `admitted`) — never asserted as current — while the fresh context still passes.
 - **Offline degradation (real `Vichar`, §E.1):** with the embedder unavailable, `similarity`→−1, `matches`→false,
   `classify`/`nearest`→null, and `Manthan.semanticDedup` is a no-op (no fold, no data loss) — callers keep keyword.
 - **Error containment (the fix):** with the embedder THROWING, all of the above still hold and nothing propagates.
 - **Long-run bound:** 500 turns of real gate `admit` + real `Sanchalan` predict→compare→correct complete with no
   fault and **thread Δ = 0** (one-time daemons warmed first, then counted), proving no leak over a long run.
 
-**Suite:** 2170 passed, 0 failed (baseline 2152 + 18). **Reversible:** the fix is a pure containment wrapper (a
+**Suite:** 2173 passed, 0 failed (baseline 2152 + 21). **Reversible:** the fix is a pure containment wrapper (a
 well-behaved embedder is unaffected); no env dial needed.
 
 ## Still open in Phase 10 (next increments)
@@ -67,5 +69,7 @@ well-behaved embedder is unaffected); no env dial needed.
   to throw/stall/return-stale through the real answer path and assert the turn still returns degraded.
 - **Degraded-cloud** proof: clouds timing out / empty / rate-limited → local/skip without error (some already pinned by
   Audit02; prove it as an explicit chaos case).
-- **Stale-input** handling end-to-end (freshness contract under a frozen/old percept).
+- **Full-engine faculty-fault coverage**: drive the real `VyomEngine.run` turn path with grounding / planning / Bodh /
+  Gyan / Nirnay / Samiksha / Prahari forced to fault, asserting the turn still returns degraded (the gate + semantic +
+  forward-model seams are covered; this extends to the faculties called directly in the answer path).
 - Then the Phase 10 acceptance is met in full and the phase is marked complete here.

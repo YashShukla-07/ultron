@@ -51,6 +51,20 @@ public class Phase10ChaosTests {
         check("p10 gate: the healthy context survives an absent neighbour", a != null && a.context.contains("[ctx]"));
     }
 
+    // ---- 2b. A STALE datum (past its freshness horizon) is WITHHELD at the gate, never asserted as current
+    //          (BRAIN-AUDIT #8 / §B.1 — the relay drops anything outside its validity window). The third fault mode
+    //          of the chaos triad: fail / stall / stale. ----
+    static void gate_staleDatumIsWithheldNotAsserted() {
+        long sensed10sAgo = System.currentTimeMillis() - 10_000;
+        Dwar.Enrichment staleSensor = Dwar.enrichment("stale-sensor", x -> true, x -> 1.0,
+            x -> Fresh.at("[old-reading]", sensed10sAgo, "sensor", 0.9), 1_000L);   // 1s horizon, datum is 10s old
+        Dwar.Admit a = Dwar.I.admit(ctx("hello"), List.of(good(), staleSensor), 3, Dwar.ADMIT_THRESHOLD);
+        check("p10 gate: a stale datum is WITHHELD, not asserted as current", a != null && !a.context.contains("[old-reading]"));
+        check("p10 gate: the stale contribution is marked 'stale' (not 'admitted')",
+              a != null && a.contributions.size() == 2 && "stale".equals(a.contributions.get(1).disposition));
+        check("p10 gate: fresh context is still admitted alongside a withheld stale one", a != null && a.context.contains("[ctx]"));
+    }
+
     // ---- 3. Offline degradation: with the embedder UNAVAILABLE every Vichar gate returns its safe fallback, so
     //         callers keep their keyword result and ABSTRACT's de-dup is a no-op (no data loss). (§E.1) ----
     static void semanticLayer_unavailableEmbedderFallsBackCleanly() {
