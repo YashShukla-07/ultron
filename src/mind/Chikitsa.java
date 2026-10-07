@@ -101,6 +101,47 @@ public final class Chikitsa {
         return (c != null && now - concernAt <= CONCERN_MS) ? c : null;
     }
 
-    /** test seam: clear the decay state so one test's concern does not leak into the next. */
-    public void clearForTest() { concern = null; concernAt = 0L; }
+    /** faults seen at the previous self-check, so the next spike is a WINDOW delta, not the cumulative total. */
+    private volatile long lastFaultCount = -1L;
+
+    /**
+     * The live self-check, run once per turn from the answer path. Gathers the cleanly-available health signals —
+     * {@code Dwar.modeHealth()} and the per-window spike of recorded {@link Fault}s — diagnoses, APPLIES the
+     * corrective action (ERN-like immediate reaction), and records the repair so the self-model can acknowledge it
+     * (Pe-like) until it decays. Never throws (a self-check must never itself break the turn). Returns the diagnosis
+     * for the LAP line.
+     *
+     * <p>Signals gathered where reachable from the answer path: {@code modeHealth} (acute: thrash, and stuck when a
+     * mode is frozen without activity) and the fault spike. Prahari health and the Sanchalan surprise are modelled by
+     * {@link #diagnose} but not yet gathered here (Prahari is a per-core instance, the surprise breaker has no read
+     * accessor) — a follow-up seam, noted in PHASE11-LOG.
+     */
+    public Diagnosis selfCheckLive(long now) {
+        try {
+            long faults = Fault.count();
+            int spike = lastFaultCount < 0 ? 0 : (int) Math.max(0, faults - lastFaultCount);
+            lastFaultCount = faults;
+            String modeHealth;
+            try { modeHealth = Dwar.I.modeHealth(); } catch (Throwable t) { modeHealth = "ok"; }
+            Diagnosis d = diagnose(new Signals(modeHealth, false, false, spike, false));
+            if (d.degraded) {
+                // ERN-like immediate corrective reaction (Part 11 §11 L122):
+                if (d.action == Action.RESET_MODE) {
+                    try { Dwar.I.resetMode(); } catch (Throwable ignore) {}           // break a thrash / unfreeze a stuck mode
+                } else if (d.action == Action.RAISE_CAUTION) {
+                    // post-conflict adaptation (§11 L123): feed the neuromodulation bus an error spike so NE↑/ACh↑
+                    // make the next steps more careful (Nirnay escalates, Samiksha verifies) — and it DECAYS back to
+                    // neutral on its own (§11 L129, Bhaav half-lives), so the caution relaxes, never stays stuck "on".
+                    try { Bhaav.I.set(Bhaav.Signal.error(Math.max(0.0, Math.min(1.0, d.severity)))); } catch (Throwable ignore) {}
+                }
+                // RESAMPLE's live apply (force a Prahari re-check / Jagat refresh) is a follow-up — Prahari is a
+                // per-core instance not reachable here; the repair is still acknowledged. (See PHASE11-LOG.)
+                recordRepair(d.report, now);
+            }
+            return d;
+        } catch (Throwable t) { Fault.note("chikitsa", t); return Diagnosis.healthy(); }
+    }
+
+    /** test seam: clear the decay state + fault baseline so one test's concern does not leak into the next. */
+    public void clearForTest() { concern = null; concernAt = 0L; lastFaultCount = -1L; }
 }

@@ -176,7 +176,13 @@ public class AskTool implements Tool {
         try {
             Dwar.I.arbitrate(true, false);
             Chetana.I.igniteNow();
-            Lap.mind("mode=" + Dwar.I.modeTrace() + " ign=" + Chetana.I.ignitionTrace());
+            // Phase 11 (self-diagnosis & active self-repair, Part 11/ACC): read the live health signals, and if a
+            // faculty is malfunctioning (a thrashing mode, a spike of internal faults) NOTICE it and correct it
+            // (reset the arbiter / raise caution) instead of silently degrading. Silent on a healthy turn (the answer
+            // path is unchanged); a repair rides this turn's LAP and is acknowledged honestly by the self-model.
+            Chikitsa.Diagnosis dx = Chikitsa.I.selfCheckLive(System.currentTimeMillis());
+            Lap.mind("mode=" + Dwar.I.modeTrace() + " ign=" + Chetana.I.ignitionTrace()
+                   + (dx.degraded ? " selfcheck=" + dx.action + "(" + dx.issue + ")" : ""));
         } catch (Exception ignored) { /* integration state is observability — it never changes the answer path */ }
 
         // Dwar (द्वार — the thalamic relay + gate): the ONE place context reaches a turn. The faculties that used to

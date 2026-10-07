@@ -313,7 +313,12 @@ public class Antahkarana {
             String selfSummary = ahamkara != null ? ahamkara.selfSummary() : null;
             int gaps = ahamkara != null ? ahamkara.gaps().size() : 0;
             String mull = mulled.isEmpty() ? null : mulled.peekLast();
-            return assembleReport(essence, mode, winner, selfSummary, gaps, mull);
+            String r = assembleReport(essence, mode, winner, selfSummary, gaps, mull);
+            // Phase 11: honestly acknowledge a recent self-repair (the Pe-stage report), while it is still within its
+            // decay horizon — the metacognitive monitor reporting its own state. Null (silent) once it extinguishes.
+            String concern = Chikitsa.I.activeConcern(System.currentTimeMillis());
+            if (concern != null && !concern.isBlank() && r != null && !r.isBlank()) r = r + " " + concern;
+            return r;
         } catch (Exception e) {
             return "I'm here. I can't fully read my own state right now, to be honest.";   // honest, never invented
         }

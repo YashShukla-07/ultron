@@ -56,6 +56,43 @@ public class Phase11Tests {
         check("p11 order: and it is the most-severe", d.severity >= 0.9);
     }
 
+    // ---- 11.2 live wiring: the self-check reads the REAL Dwar.I health, auto-corrects a stuck mode, records it ----
+    static void selfCheckDetectsAndResetsAStuckModeLive() {
+        Chikitsa.I.clearForTest();
+        long[] t = { 2_000_000L };
+        try {
+            Dwar.I.setClock(() -> t[0]);
+            Dwar.I.resetMode();                         // clean start: resting default (INTERNAL)
+            Dwar.I.arbitrate(true, false);              // a request arrives → engage TASK (modeSince = t0)
+            t[0] += Dwar.STUCK_MS + 1_000;              // freeze the active mode past the stuck ceiling
+            check("p11 live: a frozen active mode reads 'stuck' (reproduced)", Dwar.I.modeHealth().startsWith("stuck"));
+            Chikitsa.Diagnosis d = Chikitsa.I.selfCheckLive(t[0]);
+            check("p11 live: the self-check detects it and calls RESET_MODE", d.degraded && d.action == Chikitsa.Action.RESET_MODE);
+            check("p11 live: the mode is AUTO-CORRECTED back to 'ok'", Dwar.I.modeHealth().equals("ok"));
+            check("p11 live: the repair is acknowledged by the self-model (within horizon)", Chikitsa.I.activeConcern(t[0]) != null);
+        } finally {
+            Dwar.I.setClock(System::currentTimeMillis);
+            Dwar.I.resetMode();
+            Chikitsa.I.clearForTest();
+        }
+    }
+
+    static void selfCheckIsSilentOnAHealthyTurnLive() {
+        Chikitsa.I.clearForTest();
+        long[] t = { 3_000_000L };
+        try {
+            Dwar.I.setClock(() -> t[0]);
+            Dwar.I.resetMode();                         // INTERNAL, no switch history → healthy
+            Chikitsa.Diagnosis d = Chikitsa.I.selfCheckLive(t[0]);   // mode ok, fault baseline set (spike 0)
+            check("p11 live: a healthy turn → no diagnosis (no false alarm)", !d.degraded);
+            check("p11 live: a healthy turn records no concern", Chikitsa.I.activeConcern(t[0]) == null);
+        } finally {
+            Dwar.I.setClock(System::currentTimeMillis);
+            Dwar.I.resetMode();
+            Chikitsa.I.clearForTest();
+        }
+    }
+
     // ---- the alarm extinguishes (§11 L129): a recorded repair is reportable, then decays to silence ----
     static void concernExtinguishesAfterHorizon() {
         Chikitsa c = new Chikitsa();   // isolated instance (not the live singleton)
