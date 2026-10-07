@@ -14,6 +14,160 @@
 
 ---
 
+# Independent re-audit — 2026-10-07 @ `d3c38d7` (whole brain, Phases 0–8 + the fix pass)
+
+> **Why this section exists.** The body below is the *original* whole-brain audit (written at `bda1e9e`) and the
+> fix-pass resolution log that closed its 13 findings. This top section is a **fresh, independent re-audit at the
+> current HEAD** (`d3c38d7`) — a different reviewer re-opening the whole brain and asking: do the fixes actually
+> hold *in the code that is checked in now*, is every research anchor *really in the named dossier*, and did the
+> fix pass (or the one post-audit commit) introduce anything new? **No code was changed.** Every claim here was
+> read in the current source (`file:line`) or produced by compiling + running the real suite. I did **not** trust
+> the fix-pass log — I traced each resolved seam to a live production consumer and re-opened each dossier line.
+>
+> **Re-audited:** `feat/f1-powertrain` @ `d3c38d7` · **Date:** 2026-10-07 · **Scope:** the 9 phase commits P0–P8,
+> the 14 fix-pass commits (`40443a6`…`680d8a2`), **and the one commit the original audit never saw** — `d3c38d7`
+> `fix(brain): answer a power-state question from the live sensor, not the planner`. Phases 9–15 defined, not built.
+> Working tree carries an **uncommitted** `M src/ui/VyomUI.java` — pre-existing, unrelated to the brain, and **not**
+> committed by this audit (only this file is).
+
+## Verdict: **HEALTHY** — the fix pass holds in the code; no new HIGH/MED defect; only LOW doc-hygiene + one new LOW
+
+Independently re-verified: all thirteen prior findings (#1–#13) are **genuinely closed in the current source** —
+each previously-dead or write-only seam now has a real production consumer (traced below, not taken on faith), and
+the three substantive research corrections (NE, the two-rate learner, the ACh downscale direction) are **verbatim
+present** in the dossiers they cite. The suite compiles clean (incl. `VyomUI.java`) and is **green — 1963 / 0**, run
+in this session. The invariants hold: `VyomUI.java` untouched by all 25 brain commits, no new autonomy, `Seema` /
+confirm-once unchanged, offline paths no-op. The nastiest emergent bug the original audit found — a transient failure
+wiping the learner → the next success reading as a surprise → NE trimming depth and skipping verification while 5-HT
+was pumped on every turn — is **structurally dismantled** (all three links independently confirmed broken: #5 no
+overwrite, #4 NE retunes no tier/bar, #1 5-HT deadband → 0 at neutral).
+
+The remaining issues are all **LOW**: one *new* keyword-collision on the post-audit power-state reflex, two stale doc
+comments (one genuinely misleading), and the backlog of disclosed, scheduled-or-deferred items (dead `selectOne`,
+unwired `Jagat.delta`, `Prahari` off-contract, non-WorkflowEngine Sanchalan). None is a firing/freshness defect on the
+live answer path.
+
+## Suite result (this session, on the Mac)
+
+| Build / run | Command | Result |
+|---|---|---|
+| Compile **all** of `src/` incl. `src/ui/VyomUI.java` (JavaFX module-path + `com.apple.eawt` exports, per `run.sh`) | `javac --module-path "$FXMP" … $(find src -name '*.java')` | ✅ clean (no errors) |
+| Full suite | `java … TestRunner` | **1963 passed, 0 failed** |
+| The 14 fix-pass integration tests | `Audit01..13*Tests` + `PowerReflexTests` | all present in `src/test/` and green |
+
+(The original audit's env-only `SecurityTests→train` red does not appear here: `models/train/data/train.jsonl` is
+present in this workspace, so the suite is fully green.)
+
+## Per-phase verdict (re-confirmed at `d3c38d7`)
+
+| Phase | Commit | Verdict | Re-verification (what I actually checked in current code) |
+|---|---|---|---|
+| **0** Freshness in Jagat | `10b763f` | **PASS** | `Dwar.admit` now withholds a stale datum (`Dwar.java:284`, disp `stale`); `embedsLiveValue` catches TODAY's date + a `<N> unit` figure by a relative-time cue (`Jagat.java:375-400`); NE battery source is the aged `Jagat.I.battery(false)` (`AskTool.java:151`). `Jagat.now()` is now a `Snapshot` with **no** production consumer. |
+| **1** Dwar gate | `74ec209` | **PASS** | No `*.I.forPrompt()` ambient reach-in left in `AskTool`; the planner seat is gated (`AiPlanner.java:400`); freshness enforced in the one place every contribution passes (`Dwar.java:284`). |
+| **2** Firing discipline | `6b45d15` | **PASS** | The four ambient faculties carry **per-turn** relevance (`Enrich.java:54-135`): antahkarana lexical, sambandh/arc content-presence, prerna momentum-magnitude — a pumped salience can no longer admit them. |
+| **3** Triage hierarchy | `9f2c8a7` | **PASS** | `Nirnay.decide` reads `escalationThreshold()` (`Nirnay.java:149`) against a measured ambiguity score; the EVC/Bhaav seam has a real production reader. |
+| **4** Sanchalan | `32fdf83` | **PASS** | Genuine two-rate learner, no prior-wipe (`Sanchalan.java:397-398`); surprise arms the gate's breaker (`:299 → Dwar.armBreak`) consumed by `VyomEngine.trustedCachedPlan:907`; NE efferent is `Dwar.invalidatePercepts` (`:293`). |
+| **5** Bhaav | `c3a94dc` | **PASS** | 5-HT uses `rewardContext` with a deadband → **0 at neutral** (`Bhaav.java:184-189`); NE re-anchored to cache-invalidation; `SPEND_NE_SPAN` ships 0.0. Neutral parity real. |
+| **6** Learning hygiene + Manthan | `65fe9f5` | **PASS** | Model-free REPLAY/DOWNSCALE/MAINTAIN run **unconditionally** in `runCycle` (`Manthan.java:221-230`); only ABSTRACT/PROSPECT gate on `modelBlock`; the cycle reads the arbiter (`arbiterLeftDefault → Dwar.I.mode()`). ACh downscale direction corrected (`Vismriti.java:104-117`). |
+| **7** Integration | `b743e5f` | **PASS** | REORIENT is reachable live — `Kaal`'s real daemon fires a due reminder → `Dwar.I.arbitrate(…, true)` (`Kaal.java:266-297`); `settleModeIfIdle` keeps the mode honest under QUICK (`Antahkarana.java:97,116`). |
+| **8** Tuning | `a1fa382` | **PASS** | The new dials are read + clamped via `Env` (`SHT_REWARD_BAND`, `SPEND_NE_SPAN`, `BREAK_HORIZON_MS`); the HUNGRY-compounding claim matches the real `updateModel` (two-rate). |
+| **+** Power reflex | `d3c38d7` | **PASS (1 LOW)** | A model-free interoception reflex answers "am I charging?" from the live sensor, not the planner (`VyomEngine.java:598`), research-anchored (Part 10). Deterministic `PowerReflexTests`. Caveat: substring-keyed routing can mis-fire (finding R1). |
+
+## Findings (most-severe first) — all **LOW**; no HIGH/MED open
+
+| # | Sev | Finding | Where |
+|---|---|---|---|
+| **R1** | **LOW** (new, post-audit `d3c38d7`) | **The power-state reflex is substring-keyed and short-circuits the planner, so a false positive returns a confidently wrong answer.** `isPowerQuestion` matches `"on ac"` (⊂ "on acc**ount**") and `"charging"` (non-power senses), and the reflex answers *before* any planning — e.g. "put it on account" → **"No — you're on battery, at 51%."** Conversely the conceptual-exclusion `" work"` false-*negatives* "is my battery working" (falls through, harmless). This is exactly the keyword-firing §B.2 warns against, now on a new reflex seam. Low frequency, but unlike an enrichment it cannot be out-voted at the gate. Tighten to possessive/first-person power phrasings. | `Jagat.java:287-294` (`isPowerQuestion`), `:305-316` (`isPowerStateQuestion`); `VyomEngine.java:598` |
+| **R2** | **LOW** | **`README.md`'s dossier status table is wrong and misleading** — Parts 15–24 and `00-synthesis.md` are marked "⏳ Not written", but **all exist** and are cited as load-bearing anchors throughout this very audit. A reader auditing research-grounding (§E.1) would be told the anchor dossiers don't exist. | `docs/brain-research/README.md:49-58` |
+| **R3** | **LOW** | **Stale comment contradicts shipped code.** `Dhyaan`'s spend-threshold javadoc still says *"Phase 2 is a seam only … neuromodulation is NOT wired yet … Phase 5 will set the spend threshold"* — Phase 5 shipped and did wire it (`spendThresholdFor` reads `Bhaav`). | `src/mind/Dhyaan.java:~102` |
+| **R4** | **LOW** (disclosed, unscheduled) | **Dead / unwired seams persist.** `Dhyaan.selectOne` has **0** production callers; `Jagat.delta()` (P1 emit-on-change) has **no** consumer; `Iccha`/`Dharma` are not on the selection path. All are roadmap deliverables honestly deferred in `PHASE2-LOG`, not regressions. | `Dhyaan.java:73`, `Jagat.java:191` |
+| **R5** | **LOW** (disclosed) | **`Sanchalan.save()` writes `model.tsv` on every tool step** (`:410`, inside `updateModel`) — hot-path disk I/O the latency invariant (§E.1) asks to avoid. Small file, atomic write, low impact; worth batching/debouncing. | `src/mind/Sanchalan.java:410,458` |
+| **R6** | **LOW** (scope, disclosed) | **Known-partial coverage, by design:** `Prahari` is off-contract (no `Fresh`/`Dwar`/`Bhaav`; P9 touches it for cloud health); `Grounding`/`Bodh`/`Gyan` direct tool calls are not forward-predicted by `Sanchalan` (only the WorkflowEngine path is); reafference still cancels a *predicted-fail* self-effect where synthesis P2 asks to "flag deviations"; `Netra`/`Karna` → P12. | `src/ai/Prahari.java`; `Sanchalan` scope |
+| **R7** | **LOW** (research, disclosed) | **Two minor mis-anchors remain** in the older logs: Phase 0's "a greeting is a reflex" attributed to Part 05 (it is roadmap §B.2; P4 default-closed is the fair basis), and Phase 8's "P11" label for "separate content from parameters" (that is Part 02 §10.1). No behavioural impact. | PHASE0-LOG, PHASE8-LOG |
+
+## Audit-area notes (whole brain, re-verified)
+
+**1 — Per-phase acceptance (§D).** Every acceptance criterion the original audit marked 🟡/❌ and the fix pass
+claimed to close is now met *and test-pinned* in the current tree — I re-ran the suite (1963/0) and traced each
+criterion to its code site (the per-phase table above). The one net-new acceptance surface, the power reflex, is
+test-pinned (`PowerReflexTests`) with the R1 caveat.
+
+**2 — Research-grounding (§E.1, first invariant).** I re-opened the dossiers for the three corrections, not just the
+citations: **NE** — Part 02 §3 L85 ("high-tonic … distractible, scanning … exploration"), §10 L184 ("the world
+changed, so throw out the model"), §11 L201 ("NE is the brain's cache-invalidation signal … drop held beliefs and
+re-sample the world"), §11 L224 ("surprise → invalidate cached percepts") — **all verbatim**; **two-rate** — Part 07
+§8 L118-122 ("Two learners … a fast process that learns strongly but forgets quickly; a slow process that learns
+weakly but retains … savings") and §11 L182 (mistake #3 "One learning rate … catastrophic overwrite") — **verbatim**;
+**ACh direction** — Part 21 §2 L30 ("SWS is a low-acetylcholine … state … favours hippocampus→cortex information
+flow rather than encoding") and §7 L72 ("Low ACh/NE during SWS opens the consolidation channel") — **verbatim**, and
+the code's `factorFor`/`pullFor` run the full downscale in low-ACh. The arousal-refresh anchor (Part 03 §11 L159 "On
+any arousal transition … refresh percepts before speaking") is also verbatim. No anchor I checked failed to support
+its claim. The only residue is R7 (two LOW mis-anchors in the older logs).
+
+**3 — The two contracts (§B).** *Freshness* — enforced in one place: `Dwar.admit` withholds a datum past its
+faculty's validity window (`Dwar.java:284`); the bug field is an aged, re-samplable percept; no production consumer
+reads a bare un-aged `now()`. (Honest caveat: the recomputed-live adapters still stamp `Fresh.now`, so the trace's
+age column is only meaningful for the two genuinely-aged faculties — defensible, since they sample now.) *Firing* —
+no ungated ambient hard-inject in `AskTool`; the planner seat is gated; the gate covers MEDIUM/HARD (computed before
+the Bodh debate, `AskTool.java:197`, and the debate reasons over the gated context). The new power reflex is an
+intentional interoception shortcut (like time/date) — acceptable, with the R1 keyword caveat.
+
+**4 — The four systems (§C) + integration.** `Dwar` (gate + one-place freshness + mode arbiter), `Sanchalan`
+(two-rate predict/compare/correct + reorient via `armBreak`), `Bhaav` (NE=invalidate-percepts, 5-HT=patience with a
+deadband, ACh=learning-rate/consolidation-mode), and staged `Manthan` (five stages; model-free hygiene always runs;
+reads the arbiter) all exist, are wired to the stated afferents/efferents, and — crucially — each previously
+write-only efferent now has a live reader. The loops close: Sanchalan error → Bhaav ACh → learning rate; large error
+→ `armBreak` → `trustedCachedPlan` re-plans; a due reminder → REORIENT → Manthan yields; NE rise → `invalidatePercepts`.
+
+**5 — Faculty map (§A).** Spot-checked across the map: faculties fire on real preconditions, on fresh data, through
+the gate — not on a keyword, not stale, not blanket-injected. The two exceptions are both LOW and listed: `selectOne`
+(dead) and the power reflex's substring routing (R1).
+
+**6 — Invariants (§E).** Offline: `Bhaav` neutral when disabled, `Dwar` passes through, `Sanchalan` no-ops, Manthan
+model stages skip — all model-free. Latency: the warm `hii` path still skips triage/Bhaav/enrichment; the power
+reflex's forced `pmset` fires only on an explicit power question (one field, as §B.1 permits), not on the warm path;
+R5 (per-step `save()`) is the one small hot-path I/O. Boundaries: `Seema`/confirm-once untouched, no new autonomy
+(`Sanchalan` never executes; the reflex is read-only). Privacy: traces carry name/relevance/age/source, never
+content. **`src/ui/VyomUI.java` not committed by any of the 25 brain commits** (verified by `git show --stat` of each).
+
+**7 — Consistency & loose ends.** Dead/unwired: R4. Stale docs: R2 (misleading), R3, and the ROADMAP "Sections
+written" table still saying "Phases 0–7" pre-dating the P8–15 additions. Hot-path I/O: R5. No contradiction between
+a current PHASE log claim and the code survived into the live path — the ones the original audit found are the ones
+the fix pass closed.
+
+## What's solid (re-confirmed independently)
+
+- **The fix pass is real, not cosmetic.** Every one of the 13 resolved findings traces to a live production
+  consumer in the current tree — I verified the seams are *consumed*, not merely defined (the original audit's core
+  complaint was write-only/dead seams; those are now wired).
+- **Research-grounding is now genuine** where it was wrong: NE, the two-rate learner, and the ACh direction all
+  quote their dossiers verbatim at the cited lines. This is the §E.1 first-invariant standard, met.
+- **Freshness is enforced in one place** (`Dwar.admit`), the bug field is a re-samplable aged percept, and no
+  consumer can read a bare "now".
+- **The emergent cross-coupling is dismantled** — the three links are independently broken.
+- **Verify-first discipline held through the fix pass:** 14 new deterministic integration/unit test files
+  (`Audit01..13`, `PowerReflex`), each reproducing a failing condition through the real faculties; suite green.
+- **Boundaries + privacy intact**, `VyomUI` never touched by a brain commit, offline degrades safely.
+- **The post-audit power-reflex commit is disciplined** — model-free, research-anchored, test-pinned, falls through
+  on no-hardware — bar the LOW R1 keyword caveat.
+
+### Bottom line
+The brain is **HEALTHY** at `d3c38d7`. The original audit's 13 findings are independently confirmed closed in the
+code; the only open items are LOW (one new keyword-collision on the power reflex, two stale doc comments, and the
+disclosed deferral backlog). Suggested next tidy-ups, in order: **R1** (tighten the power-reflex routing — it returns
+a wrong answer on a false positive), **R2** (fix the misleading README status table), then **R3/R5** (stale comment,
+per-step save). None blocks; none is a firing/freshness regression on the answer path.
+
+---
+
+# Original audit (`bda1e9e`) + fix-pass record — preserved for history
+
+> Everything below is the **original** whole-brain audit (written at `bda1e9e`, 2026-10-04) and the fix-pass log
+> that resolved its 13 findings. The section above is the current, independently-re-verified truth at `d3c38d7`;
+> the detail below is kept as the provenance of findings #1–#13.
+
+---
+
 ## Verdict: **HEALTHY** — all findings #1–#13 resolved, integrated, and re-verified with real drivers
 
 > **Update — 2026-10-07 fix pass complete.** Every finding in this audit (#1–#13) is now RESOLVED, each with a
