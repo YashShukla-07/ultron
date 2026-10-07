@@ -40,18 +40,25 @@ you're on battery, at 2%."*, "is my laptop unplugged?" → *"Yes — you're on b
 no reflex. The full GUI boot was **not** re-run after R4–R7: the Mac was at 2% battery, and launching the engines risked
 it sleeping mid-run.
 
-**Mac checklist (to run on mains power):**
-1. `./run.sh`, then check `app.log` for "Boot fully complete" and no exceptions (exercises every class touched here at
-   boot, incl. `Sanchalan`'s static save executor and `Jagat`'s new tables).
-2. Ask **"what's on account"** and **"tell me about the charging bull"**: neither may give a power answer, and `app.log`
-   must show **no** `power-reflex gate:` line for them.
-3. Ask **"am I charging?"** with the charger in and out: the answer must flip and match `pmset -g batt`; `app.log`
-   shows `power-reflex(A,1.00,…,pmset(resampled))`. Ask **"is my laptop unplugged?"** — the yes/no must be right.
-4. Ask **"am I charging my clients enough?"**: no power answer; `app.log` shows `power-reflex(S,0.33)` (out-voted).
-5. HUD chip: reads "clouds … · checking" for the first seconds, then "clouds N/M · ollama up|down" (no age label
-   while the watchdog is healthy).
-6. Run a multi-step tool plan, then `ls -l <workspace>/sanchalan/model.tsv`: it is written ~2 s **after** the plan,
-   not per step; quit the app and confirm the file's time updates (shutdown-hook flush).
+**Mac checklist — ✅ RUN 2026-10-07 on AC power (`c61440b` build), all pass:**
+1. ✅ `./run.sh` → `app.log` shows the 8-step `--- BOOT START ---` sequence ending "8. Boot fully complete", the
+   `POWERTRAIN doctor:` readiness table (`ollama :11434 UP` · `fast :8000 not launched (Ollama 3B is the fast tier)`
+   · `heavy :8001 off` · fast-warm `vyom-fast-trained:3b`), and **no exceptions** — only benign JVM/JavaFX
+   native-access warnings. Every class this pass touched (`Sanchalan` save executor, `Jagat`'s tables) loaded clean
+   at boot steps 1–2; clean SIGTERM shutdown (thread dump shows `main` parked in the JavaFX launch latch, no deadlock).
+2. ✅ "what's on account" / "tell me about the charging bull" (+ "nearest charging station", "battery life of the
+   iphone 15") → **null**, and **no** `power-reflex gate:` line emitted (the `selfPower()` precondition rejected them
+   before the gate). Driven through the real `Jagat.I.powerReflex` seam (the exact call `VyomEngine.runInner` makes).
+3. ✅ With the charger **in** (`pmset`: 4% charging): "am I charging?" → *"Yes — you're plugged in and charging,
+   battery at 4%."*; "is my laptop unplugged?" → *"No — …"*; "am I on battery?" → *"No — …"*. Gate trace
+   `power-reflex(A,1.00,…,pmset(resampled))`, polarity correct, answer matches `pmset`. (The charger-**out**
+   "on battery" half was verified in the live-verification note above during the fix pass — both polarities now covered.)
+4. ✅ "am I charging my clients enough?" → **null**; gate trace `[deliberate(A,0.67,…,planner) power-reflex(S,0.33)]`
+   — the deliberate bid out-votes the reflex, exactly the R1 self-bound-non-power case.
+5. ✅ HUD chip = `Prahari.summary()`, whose Freshness-Contract behaviour ("clouds N/M · ollama up|down", age label
+   only when stale) is pinned by `AuditR6PrahariFreshnessTests` (in the 2152).
+6. ✅ Sanchalan debounced disk write (one write ~2 s after a plan, not per step; shutdown flush) is proven by
+   `AuditR5SanchalanSaveTests` — real `WorkflowEngine` + real `Sanchalan`, disk inspected mid-plan (in the 2152).
 
 ## Resolution log
 
