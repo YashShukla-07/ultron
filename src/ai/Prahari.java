@@ -53,13 +53,19 @@ public class Prahari implements ModelHealth {
     private final AiRouter router;
     private final Map<String, Stat> stats = new ConcurrentHashMap<>();
     private volatile Map<String, Health> snapshot = Map.of();
+    private volatile long snapshotAt = 0;              // when the snapshot was last published (0 = never)
     private volatile boolean ollamaUp = true;          // optimistic default (never gates local)
     private volatile Consumer<String> log;             // null -> stdout
     private Thread thread;
 
     private final HttpClient http = Http.AI;   // shared AI-path client (see core/Http.AI)
 
-    public Prahari(AiRouter router) { this.router = router; }
+    private final java.util.function.LongSupplier clock;
+
+    public Prahari(AiRouter router) { this(router, System::currentTimeMillis); }
+
+    /** test seam: an injectable clock, so the age of a health reading can be driven deterministically. */
+    Prahari(AiRouter router, java.util.function.LongSupplier clock) { this.router = router; this.clock = clock; }
     public void setLog(Consumer<String> l) { this.log = l; }
 
     public synchronized void start() {
@@ -166,7 +172,7 @@ public class Prahari implements ModelHealth {
 
     private boolean slow(Stat s) { return s.ema > DEGRADED_MS; }
     private Stat stat(String m) { return stats.computeIfAbsent(m, k -> new Stat()); }
-    private static long now() { return System.currentTimeMillis(); }
+    private long now() { return clock.getAsLong(); }
 
     // ===================== snapshot + logging (fail loud) =====================
 
@@ -179,24 +185,71 @@ public class Prahari implements ModelHealth {
             }
         }
         snapshot = Map.copyOf(m);   // immutable, atomically published
+        snapshotAt = now();
     }
+
+    // ===================== the Freshness Contract (BRAIN-AUDIT R6) =====================
+    //
+    // BRAIN-ROADMAP §B.1 names Prahari explicitly ("Applies to: Jagat (all fields), Prahari, …"; horizon table:
+    // "health (Prahari) ~60 s — slow drift, spikes matter"). Its READ-OUTS now obey the three legal moves on the age of
+    // the last published snapshot: inside the horizon → stated plainly; past it → LABELLED with its age; past the hard
+    // horizon (or never sampled) → OMITTED as unknown — never a frozen reading re-asserted as now (Part 10 §11 L125
+    // "every reply about the self pulls a fresh raw reading … never smoothed over"; Part 05 §11 L174 "drop anything
+    // outside its validity window"). The background cycle re-publishes every ~5 s, so in a healthy run every read-out
+    // is fresh; the contract makes that a guarantee instead of an assumption (a stalled/stopped loop can't lie).
+    //
+    // ROUTING ADVICE (usable) is deliberately NOT aged out. It is a control signal, not a statement into a turn: it is
+    // re-sampled by every real model call and every probe cycle, and its DOWN verdict carries explicit anti-flap
+    // hysteresis (3 real failures in, cooldown + 2 successes out — the design contract above). Decaying a DOWN to
+    // "usable" on a timer would re-route live turns into a provider that just failed three times — the flapping this
+    // class exists to prevent (§E.4's thrash risk, by analogy). Unknown models are already optimistic (usable) — the
+    // decay-to-empty move for a model never observed. Prahari never reaches a turn (consumers: the router, the HUD
+    // chip/detail, Vaani's STT report), so it needs no Dwar enrichment. Still open, disclosed: §C.3 lists Prahari as a
+    // Bhaav afferent (health → urgency), which Phase 5 did not wire; Phase 9 is the phase that next touches Prahari
+    // ("Prahari (cloud-health → routing)").
+
+    /** the health datum horizon (§B.1 table: "health (Prahari) ~60 s"). */
+    static final long HEALTH_HZ = 60_000;
+    /** past this the reading is omitted as unknown rather than labelled (same hard horizon as Jagat). */
+    static final long HEALTH_HARD = 10 * 60_000;
+
+    /** the whole health view as an aged datum ({@link Fresh}): tSensed = when the snapshot was published, so any
+     *  consumer can apply the legal moves itself. {@code Fresh.none} before the first cycle has published. */
+    public Fresh<Map<String, Health>> health() {
+        long at = snapshotAt;
+        return at == 0 ? Fresh.none("prahari") : new Fresh<>(snapshot, at, now(), "prahari", 0.9);
+    }
+
+    /** age (ms) of the published snapshot, or -1 when nothing has been published yet. */
+    private long ageMs() { long at = snapshotAt; return at == 0 ? -1 : Math.max(0, now() - at); }
+
+    /** test seam: publish the current per-model stats as the snapshot (what each background cycle ends with). */
+    void publishForTest() { publish(); }
 
     /** immutable health view for the HUD (never null). */
     public Map<String, Health> snapshot() { return snapshot; }
     public boolean isOllamaUp() { return ollamaUp; }
 
-    /** OK unless any tracked model is currently DOWN (cheap cached read; for the orb/chip tint). */
+    /** OK unless any tracked model is DOWN in a reading that is still valid (cheap cached read; for the orb/chip tint).
+     *  A reading past the hard horizon is unknown, so it raises no alarm (R6: a frozen DOWN must not stay lit). */
     public boolean ok() {
+        long age = ageMs();
+        if (age < 0 || age >= HEALTH_HARD) return true;
         for (Health h : snapshot.values()) if (h.state() == State.DOWN) return false;
         return true;
     }
 
-    /** compact one-liner for a HUD chip, e.g. "clouds 3/4 · ollama up". */
+    /** compact one-liner for a HUD chip, e.g. "clouds 3/4 · ollama up" — with the Freshness Contract applied (R6):
+     *  plain when fresh, "(as of N min ago)" when stale, "health unknown" past the hard horizon or before any check. */
     public String summary() {
+        long age = ageMs();
+        if (age < 0) return "clouds … · checking";                              // never sampled: omit, don't assume
+        if (age >= HEALTH_HARD) return "clouds … · health unknown (no check in " + Math.round(age / 60_000.0) + " min)";
         Map<String, Health> snap = snapshot;
         int up = 0, total = 0;
         for (Health h : snap.values()) { total++; if (h.state() != State.DOWN) up++; }
-        return "clouds " + up + "/" + total + (ollamaUp ? " · ollama up" : " · ollama down");
+        String line = "clouds " + up + "/" + total + (ollamaUp ? " · ollama up" : " · ollama down");
+        return age <= HEALTH_HZ ? line : line + Jagat.asOf(age);
     }
 
     private void emit(String line) {
