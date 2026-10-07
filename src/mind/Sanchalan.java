@@ -6,6 +6,12 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
 /**
@@ -166,6 +172,10 @@ public final class Sanchalan {
      *  {@link Bhaav} bus so a surprise retunes gain for the whole mind (Phase 5). */
     public Sanchalan(Prerna prerna, Playbook playbook) {
         this(prerna, playbook, Paths.get(AppDirs.workspace(), "sanchalan"), Bhaav.I);
+        // R5: the model is written on a debounce, so a clean exit must flush the last window (live instance only —
+        // a test instance's temp dir is never touched after the run).
+        try { Runtime.getRuntime().addShutdownHook(new Thread(this::flush, "vyom-sanchalan-flush")); }
+        catch (Exception ignored) {}
     }
 
     /** test seam: an explicit dir (and any efferents, which may be null) so unit tests never touch the real
@@ -407,8 +417,53 @@ public final class Sanchalan {
                 st.latSamples++;
             }
         }
-        save();
+        persistSoon();
     }
+
+    // ============================= persistence (BRAIN-AUDIT R5) =============================
+    //
+    // R5: save() used to rewrite model.tsv on EVERY tool step, synchronously on the step's thread — hot-path disk I/O
+    // the latency invariant (§E.1 "anything that would add hot-path I/O is pushed behind a precondition") forbids. The
+    // file holds only the SLOW adapter (load() resets the fast one to it): Part 07 §11 L155 "Keep a fast adapter (this
+    // session) and a slow adapter (consolidated over days)" — and the slow one moves 5% per observation (§8 L118-120
+    // "a slow process that learns weakly but retains"). Persisting it per step buys nothing at its timescale, so the
+    // write is DEBOUNCED onto a background daemon: the first change arms one write SAVE_DEBOUNCE_MS later, and every
+    // step inside that window rides the same write. A clean exit flushes (shutdown hook on the live instance); a hard
+    // crash loses at most one window of slow-adapter nudges. Reversible: VYOM_SANCHALAN_SAVE_MS=0 restores the legacy
+    // write-every-step.
+
+    /** the debounce window (ms) between the first unsaved model change and its write; 0 = legacy write-every-step. */
+    static final long SAVE_DEBOUNCE_MS = Env.l("VYOM_SANCHALAN_SAVE_MS", 2_000L);
+    private volatile long saveDebounceMs = SAVE_DEBOUNCE_MS;
+    private final AtomicBoolean dirty = new AtomicBoolean(false);
+    private final AtomicBoolean flushArmed = new AtomicBoolean(false);
+    private final AtomicLong writes = new AtomicLong(0);
+    private static final ScheduledExecutorService SAVER = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "vyom-sanchalan-save");
+        t.setDaemon(true);
+        t.setPriority(Thread.MIN_PRIORITY);
+        return t;
+    });
+
+    /** mark the model changed and arm ONE background write for the window (no I/O on the calling thread). */
+    private void persistSoon() {
+        long ms = saveDebounceMs;
+        if (ms <= 0) { save(); return; }                       // legacy: write on every step
+        dirty.set(true);
+        if (flushArmed.compareAndSet(false, true)) {
+            try { SAVER.schedule(() -> { flushArmed.set(false); flush(); }, ms, TimeUnit.MILLISECONDS); }
+            catch (RejectedExecutionException e) { flushArmed.set(false); flush(); }
+        }
+    }
+
+    /** write the model now if it changed since the last write (the debounce timer, the shutdown hook, tests). */
+    public void flush() { if (dirty.getAndSet(false)) save(); }
+
+    /** how many times this instance has written model.tsv (observability + tests). */
+    long writes() { return writes.get(); }
+
+    /** test seam: set this instance's debounce window (0 = legacy write-every-step). */
+    void setSaveDebounceForTest(long ms) { this.saveDebounceMs = ms; }
 
     /** a tool's learned success estimate (for tests / inspection), or the prior when unseen. */
     public double successRate(String tool) {
@@ -466,6 +521,7 @@ public final class Sanchalan {
                   .append('\n');
             }
             AppDirs.writeAtomic(dir.resolve("model.tsv"), sb.toString());
+            writes.incrementAndGet();
         } catch (IOException e) { System.out.println("  sanchalan save failed: " + e.getMessage()); }
     }
 

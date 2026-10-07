@@ -47,7 +47,11 @@ public class Audit05SanchalanTests {
         // SURPRISE_THRESHOLD is 0.50. So it should NOT be surprising!
         check("a05: next ordinary success is NOT surprising because the prior wasn't wiped", !e2.surprising);
 
-        // Let's reload and verify the slow adapter survives while the fast adapter forgets (reverts to slow)
+        // Let's reload and verify the slow adapter survives while the fast adapter forgets (reverts to slow).
+        // BRAIN-AUDIT R5: model.tsv is now written on a debounce, so flush at the persistence boundary first (the live
+        // app's shutdown hook does this) — without it the reload reads no file and sees the 0.80 prior, which the old
+        // ±0.05 tolerance silently accepted. The tolerance is tightened so this genuinely tests persistence.
+        s.flush();
         Sanchalan sReloaded = new Sanchalan(null, null, d);
         double reloadedRate = sReloaded.successRate("web.search");
 
@@ -55,6 +59,6 @@ public class Audit05SanchalanTests {
         // Then: 0.76 + 0.05 * (1 - 0.76) = 0.772 (after 2nd success)
         // Fast rate was 0.56 -> 0.56 + 0.3 * (1 - 0.56) = 0.692
         // Reloaded rate (fastRate) should be equal to the slowRate (~0.772), forgetting the fast deviation.
-        check("a05: slow adapter survives reload, fast adapter forgets (rate reverts to slow)", Math.abs(reloadedRate - 0.772) < 0.05);
+        check("a05: slow adapter survives reload, fast adapter forgets (rate reverts to slow)", Math.abs(reloadedRate - 0.772) < 0.001);
     }
 }

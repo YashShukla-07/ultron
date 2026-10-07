@@ -191,6 +191,7 @@ public class Phase4Tests {
         Sanchalan s = new Sanchalan(null, null, dir);
         for (int i = 0; i < 4; i++) s.observe(s.predict(step("git"), null), i + 1, true, null);
         double fast = s.successRate("git"); int n = s.samples("git");
+        s.flush();   // BRAIN-AUDIT R5: the model is written on a debounce — persist at the boundary (the app's shutdown hook)
         Sanchalan reloaded = new Sanchalan(null, null, dir);
         double savings = reloaded.successRate("git");
         // BRAIN-AUDIT #5 (Part 07 §8): the two-rate learner persists the SLOW adapter — the one that

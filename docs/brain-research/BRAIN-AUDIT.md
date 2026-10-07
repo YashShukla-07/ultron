@@ -29,7 +29,8 @@
 | **R1** | ✅ **RESOLVED** `f33f5ee` | Power reflex: word-bounded, **self-bound** reading; routed **through the `Dwar` gate** as a reflex-vs-deliberate bid so it can be out-voted; freshness enforced at the gate; answer matches the question's polarity | `AuditR1PowerReflexTests` (37 checks): **17 FAIL → 0 FAIL** | Part 10 §11 L137, L123, L125 · Part 06 §4 L78-81, §11 L170, L171, L180 · Part 05 §11 L174 · §B.2 |
 | **R2** | ✅ **RESOLVED** `5f92aa9` | `README.md` status table: Parts 15–24 + synthesis linked and marked ✅ Done (structure noted for 24 + synthesis); blueprint index extended to 15–24; "continues on next" → complete. Also the ROADMAP "Sections written" table (D said "Phases 0–7", line ranges stale) | `AuditR2DossierIndexTests` (102 row-level checks, README ↔ files on disk): **33 FAIL → 0 FAIL** | n/a (doc index) — §E.1 needs a truthful index to verify anchors against |
 | **R3** | ✅ **RESOLVED** `ca5697d` | `Dhyaan.expectedValueOfControl` javadoc rewritten to the truth: AskTool **gates** Samiksha on it via `worthSpending` + the Bhaav-read `spendThreshold()`; Nirnay only **records** it; Kalpana does **not** read it | `AuditR3EvcCommentTests`: doc-truth guard **3 FAIL → 0**; the behaviour pin (same turn skipped at rest, RUN under ACh↑) passed **both** before and after — proving the code was right and only the comment lied | n/a (comment truth) — the wiring it describes rests on Part 02 §3 L91 *"Expected uncertainty. ACh tracks how known the unreliability of current cues is"*, as cited at `spendThresholdFor` |
-| **R4** | ✅ **RESOLVED** | `Dhyaan.selectOne` **wired** into `Antahkarana.pickTarget` (the DMN's choice of what to mull — behaviour-identical) and its javadoc's three false caller claims corrected; `Jagat.delta` + its write-only bookkeeping **removed with a note** (never consumed; the rule it was for is met by relevance gating, the rest is a future firing feature) | `AuditR4DeadSeamTests` (12 checks: no dead seam in production + a DMN parity pin through the real `Chetana.I` workspace): **6 FAIL → 0**; the parity pin passed before AND after | Part 06 §4 L74 *"A general action-selection device for movements, thoughts and goals"*; §10 L156 *"Release one option and actively suppress its competitors: winner-take-all with a tonic veto"* |
+| **R4** | ✅ **RESOLVED** `43f82d6` | `Dhyaan.selectOne` **wired** into `Antahkarana.pickTarget` (the DMN's choice of what to mull — behaviour-identical) and its javadoc's three false caller claims corrected; `Jagat.delta` + its write-only bookkeeping **removed with a note** (never consumed; the rule it was for is met by relevance gating, the rest is a future firing feature) | `AuditR4DeadSeamTests` (12 checks: no dead seam in production + a DMN parity pin through the real `Chetana.I` workspace): **6 FAIL → 0**; the parity pin passed before AND after | Part 06 §4 L74 *"A general action-selection device for movements, thoughts and goals"*; §10 L156 *"Release one option and actively suppress its competitors: winner-take-all with a tonic veto"* |
+| **R5** | ✅ **RESOLVED** | `model.tsv` persistence **debounced** onto a background daemon (one write per `VYOM_SANCHALAN_SAVE_MS` window, default 2 s; shutdown-hook flush on the live instance); `0` restores the legacy per-step write | `AuditR5SanchalanSaveTests` (9 checks, real `WorkflowEngine` + real `Sanchalan`, a tool that inspects the disk mid-plan): **1 FAIL → 0** (a written model seen at 4 of 5 steps → 0; 5 writes → 1) | Part 07 §11 L155 *"Keep a fast adapter (this session) and a slow adapter (consolidated over days)"*; §8 L118-120 · §E.1 latency invariant |
 
 ### R1 — the power reflex fired on substrings and could not be out-voted → ✅ RESOLVED
 
@@ -150,6 +151,29 @@ bookkeeping (`lastBattery/lastApp/lastOnline/everReported/recordLast`) went with
 `PHASE0-LOG.md` / `PHASE2-LOG.md` keep the history from reading as current. **AFTER:** 12/12 green; suite **2108 → 2118
 passed, 0 failed** (+12 R4, −2 retired delta checks).
 
+
+### R5 — the forward model wrote its file on every tool step → ✅ RESOLVED
+
+**Reproduced first:** `AuditR5SanchalanSaveTests` runs a real 5-step plan through the real `WorkflowEngine` with the real
+`Sanchalan` attached (predict → run → observe → `updateModel`), using a scripted tool that **looks at the disk from
+inside each step**. On the unfixed code it saw a freshly-rewritten `model.tsv` at **4 of the 5 steps** — each step's
+`observe` had rewritten the file synchronously on the step's own thread (5 atomic rewrites for 5 steps).
+
+**Fix:** `updateModel` now marks the model dirty and arms **one** background write per window (`VYOM_SANCHALAN_SAVE_MS`,
+default 2000 ms, on a low-priority daemon); every step inside the window rides that write. `flush()` writes immediately
+if dirty (used by a JVM shutdown hook on the live instance, and at test persistence boundaries). **Why it is safe:** the
+file holds only the **slow** adapter (`load()` resets the fast one to it) — Part 07 §11 L155 *"Keep a fast adapter (this
+session) and a slow adapter (consolidated over days)"*, §8 L118-120 *"a slow process that learns weakly but retains"*
+(rate 0.05/observation) — so a hard crash loses at most one window of 5% nudges, while a clean exit loses nothing.
+**Reversible:** `VYOM_SANCHALAN_SAVE_MS=0` restores the write-every-step (pinned by a test).
+
+**AFTER:** 9/9 green — 0 mid-plan writes, **1** batched write for 5 steps, a no-op flush writes nothing, a reload holds
+all 5 samples and the slow adapter **exactly** (1 − 0.2·0.95⁵ = 0.8452…), the background timer persists on its own, and
+debounce 0 is the legacy behaviour. Two existing reload tests now flush at the persistence boundary first:
+`Phase4Tests.model_persists_and_reloads` (it failed without the flush — the right catch) and `Audit05` (whose ±0.05
+tolerance silently accepted the 0.80 prior as "0.772" — tightened to ±0.001 so it really tests persistence). Suite
+**2118 → 2127 passed, 0 failed**.
+
 ---
 
 # Independent re-audit — 2026-10-07 @ `d3c38d7` (whole brain, Phases 0–8 + the fix pass)
@@ -219,7 +243,7 @@ present in this workspace, so the suite is fully green.)
 | **R2** | ~~**LOW**~~ ✅ **RESOLVED** (residual fix pass, `AuditR2DossierIndexTests`) | **`README.md`'s dossier status table is wrong and misleading** — Parts 15–24 and `00-synthesis.md` are marked "⏳ Not written", but **all exist** and are cited as load-bearing anchors throughout this very audit. A reader auditing research-grounding (§E.1) would be told the anchor dossiers don't exist. | `docs/brain-research/README.md:49-58` |
 | **R3** | ~~**LOW**~~ ✅ **RESOLVED** (residual fix pass, `AuditR3EvcCommentTests`) | **Stale comment contradicts shipped code.** `Dhyaan`'s spend-threshold javadoc still says *"Phase 2 is a seam only … neuromodulation is NOT wired yet … Phase 5 will set the spend threshold"* — Phase 5 shipped and did wire it (`spendThresholdFor` reads `Bhaav`). | `src/mind/Dhyaan.java:~102` |
 | **R4** | ~~**LOW**~~ ✅ **RESOLVED** (residual fix pass, `AuditR4DeadSeamTests`) | **Dead / unwired seams persist.** `Dhyaan.selectOne` has **0** production callers; `Jagat.delta()` (P1 emit-on-change) has **no** consumer; `Iccha`/`Dharma` are not on the selection path. All are roadmap deliverables honestly deferred in `PHASE2-LOG`, not regressions. | `Dhyaan.java:73`, `Jagat.java:191` |
-| **R5** | **LOW** (disclosed) | **`Sanchalan.save()` writes `model.tsv` on every tool step** (`:410`, inside `updateModel`) — hot-path disk I/O the latency invariant (§E.1) asks to avoid. Small file, atomic write, low impact; worth batching/debouncing. | `src/mind/Sanchalan.java:410,458` |
+| **R5** | ~~**LOW**~~ ✅ **RESOLVED** (residual fix pass, `AuditR5SanchalanSaveTests`) | **`Sanchalan.save()` writes `model.tsv` on every tool step** (`:410`, inside `updateModel`) — hot-path disk I/O the latency invariant (§E.1) asks to avoid. Small file, atomic write, low impact; worth batching/debouncing. | `src/mind/Sanchalan.java:410,458` |
 | **R6** | **LOW** (scope, disclosed) | **Known-partial coverage, by design:** `Prahari` is off-contract (no `Fresh`/`Dwar`/`Bhaav`; P9 touches it for cloud health); `Grounding`/`Bodh`/`Gyan` direct tool calls are not forward-predicted by `Sanchalan` (only the WorkflowEngine path is); reafference still cancels a *predicted-fail* self-effect where synthesis P2 asks to "flag deviations"; `Netra`/`Karna` → P12. | `src/ai/Prahari.java`; `Sanchalan` scope |
 | **R7** | **LOW** (research, disclosed) | **Two minor mis-anchors remain** in the older logs: Phase 0's "a greeting is a reflex" attributed to Part 05 (it is roadmap §B.2; P4 default-closed is the fair basis), and Phase 8's "P11" label for "separate content from parameters" (that is Part 02 §10.1). No behavioural impact. | PHASE0-LOG, PHASE8-LOG |
 
