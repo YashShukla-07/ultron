@@ -58,6 +58,18 @@ public class Karna {
     /** the tone heard in the last spoken utterance, if recent; NEUTRAL for text turns or once it's gone stale. */
     public static Tone recent() { return (System.currentTimeMillis() - lastAt < FRESH_MS) ? lastTone : Tone.NEUTRAL; }
 
+    // ---- Phase 12 (perception into the gate): the RAW last-heard tone + its capture time, published as an AGED
+    //      percept through Dwar. The GATE (not Karna's own FRESH_MS) ages it, so hearing obeys the one Freshness
+    //      Contract like every other channel — a tone older than the gate's horizon is withheld, never asserted as now.
+    /** the raw last-heard tone (un-gated; the Dwar gate ages it). NEUTRAL when nothing has been heard. */
+    public static Tone lastHeardTone() { return lastTone; }
+    /** the capture time (tSensed) of the last-heard tone, 0 when nothing has been heard. */
+    public static long lastHeardAt()   { return lastAt; }
+    /** test seam: inject a heard tone stamped at a chosen capture time, to exercise the gate's freshness. */
+    public static void heardAtForTest(Tone t, long at) { if (t != null) { lastTone = t; lastAt = at; } }
+    /** test seam: clear the last-heard percept so one test does not leak into the next. */
+    public static void clearForTest() { lastTone = Tone.NEUTRAL; lastAt = 0L; }
+
     /**
      * Read tone straight from 16 kHz / 16-bit signed little-endian mono PCM: loudness (RMS energy), how much it
      * moves (energy variability), how much is silence (pauses), and a rough syllable rate (voiced onsets/sec).

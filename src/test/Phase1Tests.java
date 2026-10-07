@@ -114,7 +114,7 @@ public class Phase1Tests {
         // battery "" -> cached absent -> no pmset shell-out; the Jagat line is still non-blank (time only)
         Jagat.I.injectForTest(new Jagat.Snapshot(now, "3:21 PM", "Saturday", "afternoon", "", "", null));
         List<Dwar.Enrichment> ens = Enrich.standard(null, null, null, null, null, null);
-        check("enrich: the standard set is the ten context faculties", ens.size() == 10);
+        check("enrich: the standard set is eleven context faculties (ten + Phase 12 Karna hearing)", ens.size() == 11);
 
         // NORMAL turn: Jagat fires (ambient, non-casual), its line enters the turn
         Dwar.TurnContext normal = new Dwar.TurnContext(

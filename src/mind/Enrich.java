@@ -33,6 +33,9 @@ final class Enrich {
     /** BRAIN-AUDIT #8 — the validity window for idle foresight: past this, the gate withholds a prepared thought as
      *  stale (the world has moved on since it was formed). Env-configurable + reversible; default 6 h. §B.1/Part 05. */
     private static final long FORESIGHT_HZ = Env.l("VYOM_FORESIGHT_HZ", 6L * 60 * 60 * 1000);
+    /** Phase 12: a heard-tone percept older than this is withheld at the gate (a tone colours only the turn that
+     *  closely follows it — matching Karna's own FRESH_MS intent, now enforced by the gate). Env-tunable. */
+    private static final long KARNA_HZ = Env.l("VYOM_KARNA_HZ", 15_000L);
 
     /**
      * Build the standard ordered enrichment list for a turn, wired to the turn's faculties (any may be null -
@@ -100,6 +103,23 @@ final class Enrich {
                 String src   = (bat != null && bat.present()) ? bat.source()  : "jagat";
                 return new Fresh<>(world + "\n", tSensed, System.currentTimeMillis(), src, 0.9);
             }));
+
+        // 4b. Karna (कर्ण — hearing / prosody): Phase 12 perception into the gate. A non-neutral tone HEARD in the
+        //     user's last utterance is a real EXTEROCEPTIVE percept — published with its CAPTURE time so the gate ages
+        //     it on the ONE Freshness Contract: a tone heard within KARNA_HZ is admitted (carrying its age, never
+        //     asserted as "now"), an older one is WITHHELD at the gate (disposition "stale"). Silent on a text turn
+        //     (NEUTRAL). A salient tone (STRESSED/EXCITED) scores higher relevance. Brain basis: auditory cortex /
+        //     the "what" (recognition) stream, Part 13; salience-weighted so Part 19's reorient can act on it.
+        es.add(Dwar.enrichment("karna",
+            t -> !t.casual && Karna.lastHeardTone() != Karna.Tone.NEUTRAL && Karna.lastHeardAt() > 0,
+            t -> karnaRelevance(Karna.lastHeardTone()),
+            t -> {
+                Karna.Tone tone = Karna.lastHeardTone();
+                long at = Karna.lastHeardAt();
+                if (tone == Karna.Tone.NEUTRAL || at <= 0) return Fresh.<String>none("karna");
+                return new Fresh<>("(Heard tone: " + tone.name().toLowerCase() + ")\n", at, System.currentTimeMillis(), "karna", 0.85);
+            },
+            KARNA_HZ));
 
         // 5. Antara (theory of mind): pitch depth to what Yash knows. PRECONDITION (Phase 2 acceptance #1):
         //    fires ONLY once a knowledge profile exists — no profile → silent, not empty-injecting (Part 15,
@@ -172,6 +192,11 @@ final class Enrich {
     }
 
     /** wrap a fragment string as an aged contribution, or the no-reading datum when blank (so the gate omits it). */
+    /** a salient heard tone (STRESSED/EXCITED) is more relevant to the turn than a steady one (CALM/TIRED). */
+    private static double karnaRelevance(Karna.Tone t) {
+        return (t == Karna.Tone.STRESSED || t == Karna.Tone.EXCITED) ? 0.85 : 0.55;
+    }
+
     private static Fresh<String> frag(String s, String src) {
         return (s == null || s.isBlank()) ? Fresh.<String>none(src) : Fresh.now(s, src, 0.9);
     }
