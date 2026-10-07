@@ -95,6 +95,9 @@ public final class Sanchalan {
     static final double RPE_NOISE_FLOOR = 0.02;
     /** base salience a surprise adds to Dhyaan's field before the magnitude term. */
     static final double REORIENT_BASE = 0.30;
+    /** BRAIN-AUDIT R6: a self-caused effect that DEVIATES from the prediction is flagged, not cancelled (env
+     *  {@code VYOM_REAFF_FLAG_DEVIATIONS}, default on; 0 restores the legacy cancel-every-self-caused-success). */
+    static final boolean FLAG_SELF_DEVIATIONS = Env.i("VYOM_REAFF_FLAG_DEVIATIONS", 1) != 0;
 
     /** the Dwar channel a large prediction error publishes to - the efferent to the gate (§C.2; Part 05/15). */
     public static final String SURPRISE_CHANNEL = "sanchalan:surprise";
@@ -260,7 +263,13 @@ public final class Sanchalan {
         if (late) mag = clamp01(mag + 0.15);                  // being late is itself a (smaller) error signal
         // reafference: a self-caused action that succeeded produced exactly the change it was meant to - its
         // own effect is predicted, so it is NOT a surprising external event (tickling yourself, Part 07 §11).
-        boolean reaff = p.selfCaused && ok;
+        // BRAIN-AUDIT R6: cancel only a PREDICTED self-effect. The old rule (selfCaused && ok) also cancelled a
+        // self-caused success the model had predicted would FAIL — and since a predicted self-effect is never
+        // surprising anyway, the cancellation only ever changed the outcome in exactly that DEVIATING case. The
+        // research says the opposite: Part 13 §10 L103 "Subtract the predicted consequences of your own actions, and
+        // flag deviations"; §11 L129 "Self-caused changes are suppressed unless they deviate from expectation";
+        // synthesis §2 L15 "cancel self-effects but flag deviations from them". Reversible: VYOM_REAFF_FLAG_DEVIATIONS=0.
+        boolean reaff = p.selfCaused && ok && (!FLAG_SELF_DEVIATIONS || mag < SURPRISE_THRESHOLD);
         boolean surprising = !reaff && mag >= SURPRISE_THRESHOLD;
         double reorient = surprising ? surpriseSalience(mag) : 0.0;
         String note = surprising ? (ok ? "better-than-predicted" : "predicted-success→got-failure")

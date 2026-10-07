@@ -31,7 +31,8 @@
 | **R3** | ✅ **RESOLVED** `ca5697d` | `Dhyaan.expectedValueOfControl` javadoc rewritten to the truth: AskTool **gates** Samiksha on it via `worthSpending` + the Bhaav-read `spendThreshold()`; Nirnay only **records** it; Kalpana does **not** read it | `AuditR3EvcCommentTests`: doc-truth guard **3 FAIL → 0**; the behaviour pin (same turn skipped at rest, RUN under ACh↑) passed **both** before and after — proving the code was right and only the comment lied | n/a (comment truth) — the wiring it describes rests on Part 02 §3 L91 *"Expected uncertainty. ACh tracks how known the unreliability of current cues is"*, as cited at `spendThresholdFor` |
 | **R4** | ✅ **RESOLVED** `43f82d6` | `Dhyaan.selectOne` **wired** into `Antahkarana.pickTarget` (the DMN's choice of what to mull — behaviour-identical) and its javadoc's three false caller claims corrected; `Jagat.delta` + its write-only bookkeeping **removed with a note** (never consumed; the rule it was for is met by relevance gating, the rest is a future firing feature) | `AuditR4DeadSeamTests` (12 checks: no dead seam in production + a DMN parity pin through the real `Chetana.I` workspace): **6 FAIL → 0**; the parity pin passed before AND after | Part 06 §4 L74 *"A general action-selection device for movements, thoughts and goals"*; §10 L156 *"Release one option and actively suppress its competitors: winner-take-all with a tonic veto"* |
 | **R5** | ✅ **RESOLVED** `8867aa9` | `model.tsv` persistence **debounced** onto a background daemon (one write per `VYOM_SANCHALAN_SAVE_MS` window, default 2 s; shutdown-hook flush on the live instance); `0` restores the legacy per-step write | `AuditR5SanchalanSaveTests` (9 checks, real `WorkflowEngine` + real `Sanchalan`, a tool that inspects the disk mid-plan): **1 FAIL → 0** (a written model seen at 4 of 5 steps → 0; 5 writes → 1) | Part 07 §11 L155 *"Keep a fast adapter (this session) and a slow adapter (consolidated over days)"*; §8 L118-120 · §E.1 latency invariant |
-| **R6a** Prahari | ✅ **RESOLVED** | Prahari's read-outs brought **on the Freshness Contract** (§B.1 names it, horizon ~60 s): `summary()` plain when fresh / "(as of N min ago)" when stale / "health unknown" past 10 min or before any check; `ok()` drops a decayed alarm; new `health()` returns a `Fresh` datum. Routing advice (`usable`) deliberately **not** aged out — documented why | `AuditR6PrahariFreshnessTests` (8 checks, real `Prahari` driven through the router's `observe` signal, injected clock): **4 FAIL → 0** | §B.1 horizon table L151 + "Applies to … Prahari" L170 · Part 10 §11 L125 · Part 05 §11 L174 |
+| **R6a** Prahari | ✅ **RESOLVED** `c06dd7b` | Prahari's read-outs brought **on the Freshness Contract** (§B.1 names it, horizon ~60 s): `summary()` plain when fresh / "(as of N min ago)" when stale / "health unknown" past 10 min or before any check; `ok()` drops a decayed alarm; new `health()` returns a `Fresh` datum. Routing advice (`usable`) deliberately **not** aged out — documented why | `AuditR6PrahariFreshnessTests` (8 checks, real `Prahari` driven through the router's `observe` signal, injected clock): **4 FAIL → 0** | §B.1 horizon table L151 + "Applies to … Prahari" L170 · Part 10 §11 L125 · Part 05 §11 L174 |
+| **R6b** reafference | ✅ **RESOLVED** | `Sanchalan.compare` cancels only a **predicted** self-effect; a self-caused success the model predicted would fail is **flagged** (better-than-predicted → REORIENT → gate breaker). Reversible: `VYOM_REAFF_FLAG_DEVIATIONS=0` | `AuditR6ReafferenceTests` (5 checks, real `WorkflowEngine` + `Sanchalan` + `Dwar` breaker): **3 FAIL → 0** | Part 13 §10 L103, §11 L129 · Part 07 §10 L139 · synthesis §2 L15 |
 
 ### R1 — the power reflex fired on substrings and could not be out-voted → ✅ RESOLVED
 
@@ -206,6 +207,28 @@ guarantee. Anchors: §B.1 (above); Part 10 §11 L125 *"every reply about the sel
 exists to prevent. An unknown model is already optimistic (the decay-to-empty move). Pinned by a test. **Still open,
 disclosed:** §C.3 lists Prahari as a `Bhaav` afferent (health → urgency), which Phase 5 never wired; Phase 9 is the
 next phase that touches Prahari. **AFTER:** 8/8 green; suite **2127 → 2135 passed, 0 failed**.
+
+
+#### R6b — reafference cancelled exactly the self-effects it should have flagged → ✅ RESOLVED
+
+**The defect, precisely.** `compare()` set `reaff = selfCaused && ok` and `surprising = !reaff && mag ≥ 0.5`. A
+*predicted* self-caused success has a small error and is never surprising anyway — so the cancellation only ever changed
+the outcome in the **deviating** case (a self-caused success the model expected to fail), which is precisely what the
+research says to flag: Part 13 §10 L103 *"Subtract the predicted consequences of your own actions, and flag
+deviations"*; §11 L129 *"Self-caused changes are suppressed unless they deviate from expectation"*; Part 07 §10 L139
+*"Subtract what you predicted from your own actions"*; synthesis §2 L15 *"cancel self-effects but flag deviations from
+them"*.
+
+**Reproduced first** (`AuditR6ReafferenceTests`: the real `WorkflowEngine` runs a self-causing `app.open` with the real
+`Sanchalan` attached; it fails 8× until the model expects failure — `pred=0.01` — then succeeds). Unfixed trace:
+**`pred=0.01 … got=OK err=0.99 … REAFFERENT(self-caused→cancelled)`** — the largest possible prediction error silently
+cancelled; no REORIENT, the `Dwar` circuit-breaker not armed. **3 FAIL.**
+
+**Fix:** cancel only when the self-effect matched the prediction (`mag < SURPRISE_THRESHOLD`); a deviating one is
+flagged like any other better-than-predicted surprise. **AFTER:** the same step logs `REORIENT salience=1.00
+(better-than-predicted)` and arms the gate's breaker; a predicted self-effect (the 0.80 prior) is still cancelled —
+`Phase4Tests.reafference_cancellation` unchanged and green. 5/5; suite **2135 → 2140 passed, 0 failed**. Reversible
+via `VYOM_REAFF_FLAG_DEVIATIONS=0`.
 
 ---
 
