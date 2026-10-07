@@ -110,6 +110,14 @@ public class Audit02ManthanTests {
         Manthan m = manthan(r, pb, kb, sm, pc, b, clk, cycles);
         Vivek.Effort saved = Vivek.effort();
         Vivek.setEffort(effort);
+        // DETERMINISM: ABSTRACT's refine runs the OPTIONAL semantic de-duper (Manthan.semanticDedup → Vichar), which is
+        // a no-op only when embeddings are unavailable. This scenario's fixture is six NEAR-PARAPHRASE facts, so when a
+        // real embedder is reachable (Ollama + nomic-embed up) they fold onto one concept, the raw pool falls below
+        // KNOW_MIN_REFINE, and later cycles trace "nothing-to-churn" — making the test's result depend on whether the
+        // embed model happens to be running. Pin a DISTINCT (orthogonal) vector per fact so the accelerator can never
+        // fold the fixture, regardless of Ollama state; this removes the environmental dependency without changing any
+        // assertion (the raw pool persists exactly as the test assumes). Restored in the finally.
+        java.util.function.Function<String, float[]> savedEmbedder = pinDistinctEmbedder();
         String lastTrace = "";
         boolean legacyGateClosed = true;
         try {
@@ -122,7 +130,7 @@ public class Audit02ManthanTests {
                 m.tick();                                          // the daemon loop body
                 if (!m.lastCycleTrace().isEmpty()) lastTrace = String.join(" | ", m.lastCycleTrace());
             }
-        } finally { Vivek.setEffort(saved); }
+        } finally { Vivek.setEffort(saved); Vichar.embedder = savedEmbedder; }
         int score = winScore(pc, "recurring task");
         int rows = pb.skillCount();
         String tag = "a02 [" + cond + "] ";
@@ -221,6 +229,7 @@ public class Audit02ManthanTests {
     //    Unfixed: high ACh gave factor 0.83 / pull 0.27 (deeper) — inverted vs Part 21 L30/L72, Part 02 L163/L208.
     // ---------------------------------------------------------------------------------------------------------
     public static void a02_ach_encode_mode_lightens_downscale_consolidate_mode_full() throws Exception {
+        java.util.function.Function<String, float[]> savedEmbedder = pinDistinctEmbedder();
         try {
             Path d = Files.createTempDirectory("vyom-a02-ach");
             Clk clk = new Clk();
@@ -254,7 +263,7 @@ public class Audit02ManthanTests {
             check("a02 ach: raised ACh → a gentler pull (" + p1 + " < 0.20, ≥ 0.05)", p1 < 0.20 && p1 >= 0.05);
             check("a02 ach: resting ACh (consolidation mode) → the full base pass (0.90 / 0.20)",
                   Math.abs(f2 - 0.90) < 0.005 && Math.abs(p2 - 0.20) < 0.005);
-        } finally { restoreGlobals(); }
+        } finally { Vichar.embedder = savedEmbedder; restoreGlobals(); }
     }
 
     // ---------------------------------------------------------------------------------------------------------
@@ -301,6 +310,7 @@ public class Audit02ManthanTests {
     // ---------------------------------------------------------------------------------------------------------
     public static void a02_abstract_yields_between_model_calls() throws Exception {
         Vivek.Effort saved = Vivek.effort();
+        java.util.function.Function<String, float[]> savedEmbedder = pinDistinctEmbedder();
         try {
             Path d = Files.createTempDirectory("vyom-a02-yield");
             Clk clk = new Clk();
@@ -324,7 +334,7 @@ public class Audit02ManthanTests {
             check("a02 yield: ABSTRACT stops at the next model call once the user is back (1 call, unfixed made 2)",
                   calls[0] == 1);
             check("a02 yield: the cycle aborts before DOWNSCALE", tr.contains("ABORT after abstract") && !tr.contains("downscale:"));
-        } finally { Vivek.setEffort(saved); restoreGlobals(); }
+        } finally { Vivek.setEffort(saved); Vichar.embedder = savedEmbedder; restoreGlobals(); }
     }
 
     // ---------------------------------------------------------------------------------------------------------
@@ -333,6 +343,7 @@ public class Audit02ManthanTests {
     // ---------------------------------------------------------------------------------------------------------
     public static void a02_knowledge_trim_only_after_abstract() throws Exception {
         Vivek.Effort saved = Vivek.effort();
+        java.util.function.Function<String, float[]> savedEmbedder = pinDistinctEmbedder();
         try {
             for (boolean online : new boolean[]{ false, true }) {
                 Path d = Files.createTempDirectory("vyom-a02-kcap");
@@ -350,10 +361,25 @@ public class Audit02ManthanTests {
                                   n <= Knowledge.SOFT_CAP_PER_FIELD);
                 else        check("a02 kcap: offline, no un-abstracted raw knowledge is trimmed (gist before trim)", n == 450);
             }
-        } finally { Vivek.setEffort(saved); restoreGlobals(); }
+        } finally { Vivek.setEffort(saved); Vichar.embedder = savedEmbedder; restoreGlobals(); }
     }
 
     // ---- helpers (parameterised or private so TestRunner's 0-arg reflection never runs them as tests) ----
+    /** DETERMINISM: ABSTRACT's refine runs the OPTIONAL semantic de-duper (Manthan.semanticDedup → Vichar), a no-op
+     *  only when embeddings are unavailable. These scenarios use near-paraphrase fact fixtures, so a reachable embed
+     *  model (Ollama + nomic-embed up) folds them onto one concept — exhausting the raw pool and making ABSTRACT
+     *  trace/behaviour depend on whether that model happens to be running, and making each cycle a slow real embed.
+     *  Pin a DISTINCT (orthogonal) vector per text so the accelerator can never fold a fixture and never calls Ollama,
+     *  regardless of its state; no assertion changes (the raw pool persists exactly as each test assumes). Returns the
+     *  previous embedder for the caller to restore in its finally. */
+    private static java.util.function.Function<String, float[]> pinDistinctEmbedder() {
+        java.util.function.Function<String, float[]> prev = Vichar.embedder;
+        java.util.Map<String, float[]> vecs = new java.util.concurrent.ConcurrentHashMap<>();
+        int[] axis = {0};
+        Vichar.embedder = txt -> vecs.computeIfAbsent(txt, k -> { float[] v = new float[1024]; v[axis[0]++ % 1024] = 1f; return v; });
+        return prev;
+    }
+
     private static void restoreGlobals(Object... unused) {
         try { Dwar.I.setClock(System::currentTimeMillis); } catch (Exception ignored) {}
         try { Dwar.I.resetMode(); } catch (Exception ignored) {}
