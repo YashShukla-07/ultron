@@ -93,16 +93,23 @@ public class Dhyaan {
     // ============================= EVC seam (P13) — Phase 5 plugs in here =============================
 
     /**
-     * Expected Value of Control (P13 "spend control where it pays"; BRAIN-ROADMAP §B.2) — the clean hook the
-     * expensive checks ({@link Nirnay} re-triage, {@link Samiksha} verification, {@link Kalpana} simulation)
-     * will gate on in Phase 5: run when confidence is low, stakes are high, or the action is irreversible;
-     * skip on trivial turns. The two inputs are {@code stakes} (how much this moment matters — Dhyaan's
-     * salience) and {@code confidence} (how sure Vyom is — Ahamkara), both 0..1.
+     * Expected Value of Control (P13 "spend control where it pays"; BRAIN-ROADMAP §B.2): spend an expensive check
+     * when stakes are high or confidence is low; skip it on a trivial turn. The two inputs are {@code stakes} (how
+     * much this moment matters — Dhyaan's salience) and {@code confidence} (how sure Vyom is — Ahamkara), both 0..1.
      *
-     * <p><b>Phase 2 is a seam only (scope item 4): neuromodulation is NOT wired yet.</b> This returns a value
-     * in 0..1, but the live answer path does not yet consult it — Phase 5 ({@code Bhaav}) will set the spend
-     * threshold from NE/ACh and route {@code Samiksha}/{@code Nirnay} through it. Kept here, pure + static and
-     * tested, so the hook exists and is honest about doing nothing live yet. */
+     * <p><b>Live consumers (born a Phase-2 seam; wired in Phase 5 — BRAIN-AUDIT R3 corrected a stale note here
+     * that still called it an unconsulted seam).</b>
+     * <ul>
+     *   <li>{@code AskTool} <b>gates the {@link Samiksha} cross-check</b> on it: {@link #worthSpending}{@code (stakes,
+     *       conf, }{@link #spendThreshold()}{@code )}, and that bar is read from the live {@link Bhaav} bus — ACh lowers
+     *       it so Vyom checks more under novelty; NE does not move it at the shipped span 0 ({@link #SPEND_NE_SPAN},
+     *       BRAIN-AUDIT #4); at the resting levels it is exactly {@link #SPEND_THRESHOLD}.</li>
+     *   <li>{@link Nirnay} <b>records</b> it in the triage trace ({@code evc=} on the LAP line) but escalates on its
+     *       ambiguity score vs its own Bhaav-tuned {@code escalationThreshold()} (BRAIN-AUDIT #10), not on this value.</li>
+     *   <li>{@link Kalpana}'s simulation does <b>not</b> read it: it is gated by its own irreversibility check (a
+     *       GRAVE step in a multi-step plan) — the "irreversible action" leg of P13.</li>
+     * </ul>
+     * Pure + static and unit-tested; the live wiring is pinned by {@code Phase5Tests} and {@code AuditR3EvcCommentTests}. */
     public static double expectedValueOfControl(double stakes, double confidence) {
         double s = stakes     < 0 ? 0 : (stakes     > 1 ? 1 : stakes);
         double c = confidence < 0 ? 0 : (confidence > 1 ? 1 : confidence);

@@ -27,7 +27,8 @@
 | R | Status | Fix (one line) | Integration test (BEFORE → AFTER) | Research anchor (verified in dossier) |
 |---|---|---|---|---|
 | **R1** | ✅ **RESOLVED** `f33f5ee` | Power reflex: word-bounded, **self-bound** reading; routed **through the `Dwar` gate** as a reflex-vs-deliberate bid so it can be out-voted; freshness enforced at the gate; answer matches the question's polarity | `AuditR1PowerReflexTests` (37 checks): **17 FAIL → 0 FAIL** | Part 10 §11 L137, L123, L125 · Part 06 §4 L78-81, §11 L170, L171, L180 · Part 05 §11 L174 · §B.2 |
-| **R2** | ✅ **RESOLVED** | `README.md` status table: Parts 15–24 + synthesis linked and marked ✅ Done (structure noted for 24 + synthesis); blueprint index extended to 15–24; "continues on next" → complete. Also the ROADMAP "Sections written" table (D said "Phases 0–7", line ranges stale) | `AuditR2DossierIndexTests` (102 row-level checks, README ↔ files on disk): **33 FAIL → 0 FAIL** | n/a (doc index) — §E.1 needs a truthful index to verify anchors against |
+| **R2** | ✅ **RESOLVED** `5f92aa9` | `README.md` status table: Parts 15–24 + synthesis linked and marked ✅ Done (structure noted for 24 + synthesis); blueprint index extended to 15–24; "continues on next" → complete. Also the ROADMAP "Sections written" table (D said "Phases 0–7", line ranges stale) | `AuditR2DossierIndexTests` (102 row-level checks, README ↔ files on disk): **33 FAIL → 0 FAIL** | n/a (doc index) — §E.1 needs a truthful index to verify anchors against |
+| **R3** | ✅ **RESOLVED** | `Dhyaan.expectedValueOfControl` javadoc rewritten to the truth: AskTool **gates** Samiksha on it via `worthSpending` + the Bhaav-read `spendThreshold()`; Nirnay only **records** it; Kalpana does **not** read it | `AuditR3EvcCommentTests`: doc-truth guard **3 FAIL → 0**; the behaviour pin (same turn skipped at rest, RUN under ACh↑) passed **both** before and after — proving the code was right and only the comment lied | n/a (comment truth) — the wiring it describes rests on Part 02 §3 L91 *"Expected uncertainty. ACh tracks how known the unreliability of current cues is"*, as cited at `spendThresholdFor` |
 
 ### R1 — the power reflex fired on substrings and could not be out-voted → ✅ RESOLVED
 
@@ -103,6 +104,22 @@ priority order) — the table now says so instead of implying the region templat
 same stale-index defect in `BRAIN-ROADMAP.md` "Sections written" (§D described as "Phases 0–7"; §E given as lines
 511–592, actually 641–716) is corrected. **AFTER:** 102/102 green; suite **2000 → 2102 passed, 0 failed**.
 
+
+### R3 — a comment said the EVC gate was inert; it is live → ✅ RESOLVED
+
+**Reproduced first:** `AuditR3EvcCommentTests` drives the real global `Bhaav.I` bus and the live gate's own
+composition (stakes = `Dhyaan.salience` of a real question; decision = `Dhyaan.worthSpending(stakes, conf,
+Dhyaan.spendThreshold())`, exactly as `AskTool:351` calls it). On the unfixed code the **behaviour** checks PASS — the
+spend bar falls 0.0500 → 0.0330 under ACh↑ and the same turn flips skipped → RUN — while the **doc-truth** checks FAIL
+(3): the javadoc still said *"neuromodulation is NOT wired yet … the live answer path does not yet consult it"*. So
+the code was right and the comment contradicted it.
+
+**Fix:** the javadoc now lists the real consumers — AskTool **gates** the Samiksha cross-check on it (Bhaav-tuned bar:
+ACh lowers it, NE does not at the shipped span 0, resting = `SPEND_THRESHOLD`); `Nirnay` **records** it in the triage
+trace but escalates on ambiguity (#10); `Kalpana`'s simulation is gated by its own irreversibility check (a GRAVE step),
+not this score. Each claim was checked at its call site (`AskTool.java:351`, `Nirnay.java:148-154`,
+`VyomEngine.java:704-705`). **AFTER:** 6/6 green; suite **2102 → 2108 passed, 0 failed**.
+
 ---
 
 # Independent re-audit — 2026-10-07 @ `d3c38d7` (whole brain, Phases 0–8 + the fix pass)
@@ -170,7 +187,7 @@ present in this workspace, so the suite is fully green.)
 |---|---|---|---|
 | **R1** | ~~**LOW**~~ ✅ **RESOLVED** (residual fix pass, `AuditR1PowerReflexTests`) | **The power-state reflex is substring-keyed and short-circuits the planner, so a false positive returns a confidently wrong answer.** `isPowerQuestion` matches `"on ac"` (⊂ "on acc**ount**") and `"charging"` (non-power senses), and the reflex answers *before* any planning — e.g. "put it on account" → **"No — you're on battery, at 51%."** Conversely the conceptual-exclusion `" work"` false-*negatives* "is my battery working" (falls through, harmless). This is exactly the keyword-firing §B.2 warns against, now on a new reflex seam. Low frequency, but unlike an enrichment it cannot be out-voted at the gate. Tighten to possessive/first-person power phrasings. | `Jagat.java:287-294` (`isPowerQuestion`), `:305-316` (`isPowerStateQuestion`); `VyomEngine.java:598` |
 | **R2** | ~~**LOW**~~ ✅ **RESOLVED** (residual fix pass, `AuditR2DossierIndexTests`) | **`README.md`'s dossier status table is wrong and misleading** — Parts 15–24 and `00-synthesis.md` are marked "⏳ Not written", but **all exist** and are cited as load-bearing anchors throughout this very audit. A reader auditing research-grounding (§E.1) would be told the anchor dossiers don't exist. | `docs/brain-research/README.md:49-58` |
-| **R3** | **LOW** | **Stale comment contradicts shipped code.** `Dhyaan`'s spend-threshold javadoc still says *"Phase 2 is a seam only … neuromodulation is NOT wired yet … Phase 5 will set the spend threshold"* — Phase 5 shipped and did wire it (`spendThresholdFor` reads `Bhaav`). | `src/mind/Dhyaan.java:~102` |
+| **R3** | ~~**LOW**~~ ✅ **RESOLVED** (residual fix pass, `AuditR3EvcCommentTests`) | **Stale comment contradicts shipped code.** `Dhyaan`'s spend-threshold javadoc still says *"Phase 2 is a seam only … neuromodulation is NOT wired yet … Phase 5 will set the spend threshold"* — Phase 5 shipped and did wire it (`spendThresholdFor` reads `Bhaav`). | `src/mind/Dhyaan.java:~102` |
 | **R4** | **LOW** (disclosed, unscheduled) | **Dead / unwired seams persist.** `Dhyaan.selectOne` has **0** production callers; `Jagat.delta()` (P1 emit-on-change) has **no** consumer; `Iccha`/`Dharma` are not on the selection path. All are roadmap deliverables honestly deferred in `PHASE2-LOG`, not regressions. | `Dhyaan.java:73`, `Jagat.java:191` |
 | **R5** | **LOW** (disclosed) | **`Sanchalan.save()` writes `model.tsv` on every tool step** (`:410`, inside `updateModel`) — hot-path disk I/O the latency invariant (§E.1) asks to avoid. Small file, atomic write, low impact; worth batching/debouncing. | `src/mind/Sanchalan.java:410,458` |
 | **R6** | **LOW** (scope, disclosed) | **Known-partial coverage, by design:** `Prahari` is off-contract (no `Fresh`/`Dwar`/`Bhaav`; P9 touches it for cloud health); `Grounding`/`Bodh`/`Gyan` direct tool calls are not forward-predicted by `Sanchalan` (only the WorkflowEngine path is); reafference still cancels a *predicted-fail* self-effect where synthesis P2 asks to "flag deviations"; `Netra`/`Karna` → P12. | `src/ai/Prahari.java`; `Sanchalan` scope |
