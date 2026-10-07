@@ -588,6 +588,21 @@ public class VyomEngine {
             if (self != null && !self.isBlank()) { conversation.add(goal, self); phase("idle"); return self; }
         }
 
+        // INTEROCEPTION reflex (Part 10 insula; §B.1 Freshness Contract). A POWER-STATE question — "am I charging?",
+        // "what's my battery?" — is a live read of Vyom's OWN machine, not a task to plan. Left to the planner it
+        // proposed a `system_profiler` shell step while Jagat ALREADY held the battery fresh (the very field the
+        // freshness redevelopment is built on). Answer it INSTANTLY from the live sensor, model-free, like the
+        // time/date reflex (FastRouter → clock.now) and the self-state reflex above — forcing a fresh re-sample so
+        // the charging state is current. A CONCEPTUAL "how does charging work" is excluded (isPowerStateQuestion)
+        // and falls through to normal answering; no battery hardware → null answer → also falls through.
+        if (Jagat.isPowerStateQuestion(goal)) {
+            try {
+                Fresh<String> bat = Jagat.I.battery(true);   // force a fresh pmset probe for an explicit power ask
+                String power = Jagat.chargingAnswer(bat.present() ? bat.value() : null);
+                if (power != null && !power.isBlank()) { conversation.add(goal, power); phase("idle"); return power; }
+            } catch (Exception e) { Fault.note("power.reflex", e); }   // fall through to normal handling on any hiccup
+        }
+
         // Outbound conversational messaging (the old Sampark "send/reply" interception) was removed: outbound
         // messaging now goes through the cua desktop-automation subsystem, so "send X" falls straight through to
         // normal planning. Sampark's reply-context is still populated by the Doot inbound listener.

@@ -295,6 +295,38 @@ public final class Jagat {
     }
 
     /**
+     * true when the question asks for Vyom's CURRENT power STATE — the interoceptive read ("am I charging?",
+     * "what's my battery?") that the self-state reflex answers DIRECTLY from the live sensor, never the planner
+     * (Part 10 insula/interoception: self-state is read from live signals, not planned; §B.1). It is tighter than
+     * {@link #isPowerQuestion}: a CONCEPTUAL question that merely mentions charging/batteries ("how does charging
+     * work", "what is a battery made of", "why do batteries degrade") wants an EXPLANATION, so it is excluded and
+     * falls through to normal answering. Pure + static.
+     */
+    static boolean isPowerStateQuestion(String q) {
+        if (!isPowerQuestion(q)) return false;
+        String g = q.toLowerCase();
+        return !(g.contains("how does") || g.contains("how do ") || g.contains("what is a") || g.contains("what's a")
+              || g.contains("explain") || g.contains("made of") || g.contains("why do") || g.contains("why does")
+              || g.contains(" work") || g.contains("how long does it take"));
+    }
+
+    /**
+     * A direct, honest one-line answer to a power-state question, built from a battery reading ("47%" or
+     * "47% (charging)"), or {@code null} when there is no reading (no battery hardware / probe failed) so the
+     * caller falls through to normal handling. Pure + static. The reading's charging flag comes from
+     * {@link #parseBattery} (AC/charging/charged → "(charging)").
+     */
+    static String chargingAnswer(String battery) {
+        if (battery == null || battery.isBlank()) return null;
+        String b = battery.trim();
+        boolean charging = b.toLowerCase().contains("(charging)");
+        String pct = b.replaceAll("(?i)\\s*\\(charging\\)", "").trim();
+        return charging
+            ? "Yes — you're plugged in and charging" + (pct.isEmpty() ? "." : ", battery at " + pct + ".")
+            : "No — you're on battery" + (pct.isEmpty() ? "." : ", at " + pct + ".");
+    }
+
+    /**
      * true when the question asks for LIVE self/world state - "what IS", answerable only by perception now:
      * battery/power, connectivity, the clock/date, the current app/situation. Research anchor: Part 08
      * "memory answers <i>what WAS</i>; only perception answers <i>what IS</i>" - so a reflex/plan cache must
