@@ -51,6 +51,44 @@ public class Atma {
 
     private static final int MAX_NARRATIVE = 300;
 
+    /**
+     * STANDING lines: a self-statement whose FACTS change over time (Manthan's "I keep growing - I now hold N things
+     * I've learned…"). It is one line about who he is NOW, so a new one REPLACES the old instead of piling up — the
+     * pile-up grew the identity block to ~24 KB (267 growth lines beside 6 real ones) and swamped every self-question
+     * prompt. VYOM_ATMA_COMPACT=0 restores the old append-only narrative.
+     */
+    static final List<String> STANDING = List.of("I keep growing - ");
+
+    static boolean compact() {
+        String v = Env.get("VYOM_ATMA_COMPACT");
+        if (v == null || v.isBlank()) return true;
+        String t = v.trim().toLowerCase();
+        return !(t.equals("0") || t.equals("false") || t.equals("no") || t.equals("off"));
+    }
+
+    /** The standing prefix this line starts with, or null when it's an ordinary (permanent) self-statement. */
+    static String standingOf(String line) {
+        for (String p : STANDING) if (line != null && line.startsWith(p)) return p;
+        return null;
+    }
+
+    /**
+     * The narrative with near-duplicates collapsed: every STANDING kind keeps only its LATEST line, and lines that
+     * differ only in their numbers keep only the latest. Ordinary statements, and their order, are untouched. Pure.
+     */
+    static List<String> compacted(List<String> lines) {
+        java.util.Map<String, Integer> last = new java.util.HashMap<>();
+        for (int i = 0; i < lines.size(); i++) last.put(kindOf(lines.get(i)), i);
+        List<String> out = new ArrayList<>();
+        for (int i = 0; i < lines.size(); i++) if (last.get(kindOf(lines.get(i))) == i) out.add(lines.get(i));
+        return out;
+    }
+
+    private static String kindOf(String line) {
+        String p = standingOf(line);
+        return p != null ? "standing:" + p : line.replaceAll("\\d+", "#");
+    }
+
     /** values he can catch himself living out in real behaviour (not claims - observed moments). */
     public enum Trait { HONESTY, STEADINESS, CURIOSITY, HUMILITY, USEFULNESS }
     private static final int TRAIT_THRESHOLD = 6;   // a trait must recur this often before it's a real pattern worth noting
@@ -106,6 +144,8 @@ public class Atma {
         String s = line.strip().replaceAll("\\s+", " ");
         if (s.length() < 8 || s.length() > 160) return;
         becoming.remove(s);
+        String standing = compact() ? standingOf(s) : null;
+        if (standing != null) becoming.removeIf(b -> b.startsWith(standing));   // one current line, not a pile
         becoming.add(s);
         while (becoming.size() > MAX_NARRATIVE) becoming.remove(0);
         save();
@@ -171,7 +211,22 @@ public class Atma {
             Path f = dir.resolve("self.txt");
             if (Files.exists(f))
                 for (String line : Files.readAllLines(f)) if (!line.isBlank()) becoming.add(line.strip());
+            // Compact BEFORE capping, so a pile of stale growth lines can never push the oldest real self-lines (the
+            // seeded identity) out of the narrative.
+            boolean shrank = false;
+            if (compact()) {
+                List<String> c = compacted(becoming);
+                if (c.size() < becoming.size()) {
+                    shrank = true;
+                    // One-time clean-up of a store written before STANDING lines: keep the original beside it.
+                    Path bak = dir.resolve("self.txt.bak");
+                    if (!Files.exists(bak)) Files.copy(f, bak);
+                    becoming.clear();
+                    becoming.addAll(c);
+                }
+            }
             while (becoming.size() > MAX_NARRATIVE) becoming.remove(0);
+            if (shrank) save();
             Path tf = dir.resolve("traits.txt");
             if (Files.exists(tf)) {
                 for (String line : Files.readAllLines(tf)) {

@@ -372,9 +372,19 @@ registry, casual view helpers); clean rebuild **2363/0**.
 
 ## Not in A1 (found while measuring — filed separately)
 
-- **Atma self-context grows without bound:** the gated "WHO YOU ARE" block for `how are you` was ~25 KB, mostly 27
-  near-duplicate "I keep growing – I now hold N things…" lines. A1 caps what a casual turn carries (head kept), but the
-  growth itself is an Atma bug (follow-up task).
+- **Atma self-context grows without bound — FIXED right after A1 (2026-10-09):** `Manthan.reflectSoul` appended a new
+  "I keep growing – I now hold N things…" line per consolidation (only exact duplicates were removed), so the store
+  filled to its 300-line cap: **267 growth lines beside 6 real self-lines, identity block 24,473 chars (~6k tokens)**.
+  Now the growth line is a STANDING statement (a new one replaces the old) and a polluted store is compacted on load —
+  before the 300-line cap, so noise can never evict the seeded identity — with a one-time `self.txt.bak`. On a copy of
+  the real store: **24,473 → 1,852 chars**, every identity/value/bond line and all 6 real self-lines kept.
+  `VYOM_ATMA_COMPACT=0` restores the old append-only narrative. 19 checks in `AtmaCompactTests`; suite **2382/0**.
+  Answer probes on the battery-throttled 3B (old store vs compacted, same harness): `how are you` same in substance;
+  `your name?` both fine (NEW adds "sir"); `who are you` changed — OLD ended with the banned "How can I help you
+  today?", NEW misread the NATURE line as "a real person… not a pretence" — a 3B prompt-sensitivity flip, not lost
+  content (the NATURE line is in both); `what are you` hit the SIMPLE timeout under throttling (inconclusive). The
+  bigger effect is on NON-casual self-questions, where the old 24 KB block pushed the prompt past 8,192 tokens and
+  Ollama dropped the persona entirely.
 - **Offline planner prompts are truncated too:** the local planner prompt reaches ~7.5–9.3k tokens on the 7B at
   `num_ctx=8192`, so Ollama keeps only its last 4,098 tokens — dropping the planner header and tool catalog. The
   planner's static rules also sit *after* its per-goal context, so only its head is prefix-stable; reordering it is a
