@@ -44,11 +44,31 @@ public class Powertrain {
     // so it never pins the 3B's RAM once the cloud is doing all the answering. Bumped by Ai.noteFastUse -> here.
     private static volatile long lastFastUseAt = 0;
 
+    // Lean-online: whether the CLOUD is the primary brain right now (online + not pinned LOCAL). Set by VyomCore
+    // (which owns the router). The boot pre-warm consults it so we pre-warm the local fast tier ONLY when it is the
+    // primary brain (offline/local), and stay lazy when the cloud is answering (online) — saving ~3.8 GB.
+    private static volatile java.util.function.BooleanSupplier cloudPrimaryProbe;
+    /** VyomCore wires this to {@code () -> router.online() && router.cloudEnabled()}. */
+    public static void setCloudPrimaryProbe(java.util.function.BooleanSupplier p) { cloudPrimaryProbe = p; }
+
     public Powertrain(OllamaManager ollama) { this.ollama = ollama; }
 
     /** Mark real use of the Ollama fast tier, so its keep-warm stays active while you're using it (and only then). */
     public static void noteFastUse() { lastFastUseAt = System.currentTimeMillis(); }
     private static long msSinceFastUse() { return System.currentTimeMillis() - lastFastUseAt; }
+
+    /** Pre-warm the local fast tier at boot ONLY when it's the primary brain — NO quality effect, only WHEN it loads.
+     *  {@code VYOM_PREWARM_FAST} forces it on (1) or off (0); unset ⇒ mode-aware: eager when offline/local-primary (an
+     *  instant first local answer), lazy when the cloud is primary (online) so we never pin ~3.8 GB for an unused
+     *  fallback. In AUTO this tracks the live state: online at boot ⇒ lazy, offline ⇒ eager. */
+    private static boolean shouldPrewarmFast() {
+        String pw = Env.get("VYOM_PREWARM_FAST");
+        if (pw != null && !pw.isBlank()) return !pw.trim().equals("0");
+        java.util.function.BooleanSupplier probe = cloudPrimaryProbe;
+        boolean cloudPrimary = false;
+        try { cloudPrimary = probe != null && probe.getAsBoolean(); } catch (Throwable ignore) {}
+        return !cloudPrimary;   // eager when NOT cloud-primary (offline/local); lazy when online
+    }
 
     // ------------------------------------------------------------------ boot
 
@@ -171,8 +191,8 @@ public class Powertrain {
             // GPU for ~10 min every launch (measured) even online. Instead warm LAZILY: keep it warm only while it is
             // ACTUALLY being used (Ai.noteFastUse, set on a real local turn), so an online session that never falls
             // back never loads it, and the first offline turn loads it naturally (then the warmer keeps it hot).
-            // VYOM_PREWARM_FAST=1 restores the old eager boot pre-warm for a box that wants an instant first local "hii".
-            if (Env.i("VYOM_PREWARM_FAST", 0) != 0) {
+            // Mode-aware (see shouldPrewarmFast): eager when offline/local-primary, lazy when the cloud is primary.
+            if (shouldPrewarmFast()) {
                 lastFastUseAt = System.currentTimeMillis();   // treat launch as fresh activity for the first window
                 warmOllama(model);
             }
