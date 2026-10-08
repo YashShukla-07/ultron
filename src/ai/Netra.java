@@ -76,8 +76,26 @@ public final class Netra {
         ex.shutdownNow();   // stop the losing calls
 
         recordResult(res == null ? null : res[2]);
+        if (res != null) remember(res[1]);   // Phase 12: retain the visual percept (the recognition "what") with its capture time
         return res == null ? null : new Result(res[0], res[1]);
     }
+
+    // ---- Phase 12 (perception into the gate): the last visual percept — the ventral "what" / recognition stream
+    //      (Part 13) — published through Dwar on the ONE Freshness Contract. The dorsal "where/how" (action-guidance)
+    //      stream is where live coordinates would ride; the current Q&A vision produces recognition only, so that
+    //      stream stays a documented follow-up. The GATE ages this percept (NETRA_HZ): a recent frame is admitted
+    //      carrying its capture age, an older one is withheld and re-captured, never asserted as "now".
+    private static volatile String lastSeen;
+    private static volatile long   lastSeenAt;
+    private static void remember(String answer) { if (answer != null && !answer.isBlank()) { lastSeen = answer; lastSeenAt = System.currentTimeMillis(); } }
+    /** the last thing Vyom saw (recognition "what"), or null if nothing has been seen. */
+    public static String lastSeen()   { return lastSeen; }
+    /** the capture time (tSensed) of the last visual percept, 0 if nothing has been seen. */
+    public static long   lastSeenAt() { return lastSeenAt; }
+    /** test seam: inject a visual percept stamped at a chosen capture time, to exercise the gate's freshness. */
+    public static void   sawForTest(String answer, long at) { lastSeen = answer; lastSeenAt = at; }
+    /** test seam: clear the last visual percept so one test does not leak into the next. */
+    public static void   clearForTest() { lastSeen = null; lastSeenAt = 0L; }
 
     /**
      * Is this a genuine image description, not a flaky free model's junk? The race accepts the first

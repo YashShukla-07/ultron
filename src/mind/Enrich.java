@@ -36,6 +36,8 @@ final class Enrich {
     /** Phase 12: a heard-tone percept older than this is withheld at the gate (a tone colours only the turn that
      *  closely follows it — matching Karna's own FRESH_MS intent, now enforced by the gate). Env-tunable. */
     private static final long KARNA_HZ = Env.l("VYOM_KARNA_HZ", 15_000L);
+    /** Phase 12: a visual percept older than this is withheld at the gate and re-captured (a frame goes stale). */
+    private static final long NETRA_HZ = Env.l("VYOM_NETRA_HZ", 60_000L);
 
     /**
      * Build the standard ordered enrichment list for a turn, wired to the turn's faculties (any may be null -
@@ -121,6 +123,25 @@ final class Enrich {
             },
             KARNA_HZ));
 
+        // 4c. Netra (नेत्र — vision): Phase 12. The last visual percept (recognition "what", Part 13 ventral stream)
+        //     published through Dwar with its CAPTURE time so the gate ages it (NETRA_HZ). QUESTION-AWARE relevance
+        //     (Part 15 §11 "relevance gates salience", like Antahkarana/Antara): 0.80 only when THIS turn refers to
+        //     vision/the screen, a sub-threshold FLOOR (0.05 → priority = s×r < the 0.08 admit line at ANY salience)
+        //     otherwise — so a recent screenshot never leaks into an unrelated turn. A frame older than NETRA_HZ is
+        //     WITHHELD at the gate (stale) and re-captured, never asserted as "now".
+        es.add(Dwar.enrichment("netra",
+            t -> !t.casual && Netra.lastSeen() != null && Netra.lastSeenAt() > 0,
+            t -> refersToVision(t.question) ? 0.80 : 0.05,
+            t -> {
+                String seen = Netra.lastSeen();
+                long at = Netra.lastSeenAt();
+                if (seen == null || seen.isBlank() || at <= 0) return Fresh.<String>none("netra");
+                String oneLine = seen.replaceAll("\\s+", " ").strip();
+                if (oneLine.length() > 160) oneLine = oneLine.substring(0, 160) + "…";
+                return new Fresh<>("(Saw: " + oneLine + ")\n", at, System.currentTimeMillis(), "netra", 0.85);
+            },
+            NETRA_HZ));
+
         // 5. Antara (theory of mind): pitch depth to what Yash knows. PRECONDITION (Phase 2 acceptance #1):
         //    fires ONLY once a knowledge profile exists — no profile → silent, not empty-injecting (Part 15,
         //    the dedicated user-model). Relevance moderate (0.50) when it fires.
@@ -195,6 +216,16 @@ final class Enrich {
     /** a salient heard tone (STRESSED/EXCITED) is more relevant to the turn than a steady one (CALM/TIRED). */
     private static double karnaRelevance(Karna.Tone t) {
         return (t == Karna.Tone.STRESSED || t == Karna.Tone.EXCITED) ? 0.85 : 0.55;
+    }
+
+    /** does this turn actually refer to vision / the screen / what was just seen? (gates the Netra percept). */
+    private static boolean refersToVision(String q) {
+        if (q == null || q.isBlank()) return false;
+        String s = " " + q.toLowerCase() + " ";
+        return s.contains(" see ") || s.contains(" seen ") || s.contains(" saw ") || s.contains(" screen")
+            || s.contains(" image") || s.contains(" picture") || s.contains(" photo") || s.contains(" look")
+            || s.contains(" visible") || s.contains(" display") || s.contains(" screenshot") || s.contains(" on-screen")
+            || s.contains("what's on") || s.contains("whats on") || s.contains(" shown ");
     }
 
     private static Fresh<String> frag(String s, String src) {

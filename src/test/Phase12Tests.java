@@ -70,4 +70,50 @@ public class Phase12Tests {
         check("p12 hear: a salient tone (EXCITED) outranks a steady one (CALM) in relevance", salient > steady);
         Karna.clearForTest();
     }
+
+    // ---- a fresh visual percept is admitted on a VISUAL turn, carrying its capture age ----
+    static void sawFrame_freshPerceptAdmittedOnAVisualTurn() {
+        Netra.clearForTest();
+        long now = System.currentTimeMillis();
+        Netra.sawForTest("a login form with a red error banner", now);
+        Dwar.Admit a = admit("what did you see on my screen?");
+        Dwar.Contribution n = of(a, "netra");
+        check("p12 see: a fresh visual percept fires + is admitted on a visual turn", n != null && n.fired && n.admitted);
+        check("p12 see: it reaches the turn as a recognition percept", a.context.contains("Saw: a login form"));
+        check("p12 see: the percept carries its real CAPTURE time (tSensed), not 'now'",
+              n != null && n.datum != null && n.datum.tSensed() == now);
+        Netra.clearForTest();
+    }
+
+    // ---- a fresh frame is SUPPRESSED on an unrelated turn (relevance gates salience — no leakage) ----
+    static void sawFrame_suppressedOnNonVisualTurn() {
+        Netra.clearForTest();
+        Netra.sawForTest("a login form with a red error banner", System.currentTimeMillis());
+        Dwar.Admit a = admit("what is the capital of France");
+        Dwar.Contribution n = of(a, "netra");
+        check("p12 see: a fresh frame is SUPPRESSED on an unrelated turn (fired, below the admit line)",
+              n != null && n.fired && !n.admitted && "suppressed".equals(n.disposition));
+        check("p12 see: so a screenshot never leaks into an unrelated turn", !a.context.contains("Saw:"));
+        Netra.clearForTest();
+    }
+
+    // ---- a stale frame is WITHHELD/re-captured at the gate, even on a visual turn ----
+    static void sawFrame_staleFrameWithheldAtGate() {
+        Netra.clearForTest();
+        long old = System.currentTimeMillis() - 120_000;     // 2 min ago — past NETRA_HZ (60s)
+        Netra.sawForTest("a login form with a red error banner", old);
+        Dwar.Admit a = admit("what do you see on screen now?");
+        Dwar.Contribution n = of(a, "netra");
+        check("p12 see: a stale frame is WITHHELD at the gate (disposition 'stale')", n != null && "stale".equals(n.disposition) && !n.admitted);
+        check("p12 see: a stale frame never reaches the turn as current", !a.context.contains("Saw:"));
+        Netra.clearForTest();
+    }
+
+    // ---- nothing seen → the vision channel is silent ----
+    static void sawFrame_noPerceptIsSilent() {
+        Netra.clearForTest();
+        Dwar.Admit a = admit("what do you see on screen?");
+        Dwar.Contribution n = of(a, "netra");
+        check("p12 see: nothing seen → the vision channel does not fire (silent)", n != null && !n.fired && "silent".equals(n.disposition));
+    }
 }
