@@ -116,4 +116,28 @@ public class Phase12Tests {
         Dwar.Contribution n = of(a, "netra");
         check("p12 see: nothing seen → the vision channel does not fire (silent)", n != null && !n.fired && "silent".equals(n.disposition));
     }
+
+    // ---- a salient perceptual event is a visible REORIENT in the trace (Part 19 salience-driven reorienting) ----
+    static void salientHeardTone_reorientsTheArbiter() {
+        Karna.clearForTest();
+        try {
+            Dwar.I.resetMode();                                  // idle resting default (INTERNAL)
+            Karna.heard(Karna.Tone.STRESSED);                    // the voice layer reports a salient tone
+            check("p12 reorient: a salient heard tone reorients the arbiter", Dwar.I.mode() == Dhyaan.Mode.REORIENT);
+            check("p12 reorient: the reorient is visible in the mode trace", Dwar.I.modeTrace().contains("reorient"));
+
+            Dwar.I.resetMode(); Karna.clearForTest();
+            Karna.heard(Karna.Tone.CALM);                        // a steady tone is not a salient event
+            check("p12 reorient: a steady tone does NOT reorient (stays resting)", Dwar.I.mode() != Dhyaan.Mode.REORIENT);
+
+            // EDGE-triggered: a sustained salient tone fires the reorient ONCE, not a thrash
+            Dwar.I.resetMode(); Karna.clearForTest();
+            Karna.heard(Karna.Tone.EXCITED);
+            long afterFirst = Dwar.I.switchCount();
+            Karna.heard(Karna.Tone.EXCITED);                     // still salient — no new switch
+            Karna.heard(Karna.Tone.EXCITED);
+            check("p12 reorient: a sustained salient tone reorients once (edge-triggered, no thrash)",
+                  Dwar.I.switchCount() == afterFirst);
+        } finally { Dwar.I.resetMode(); Karna.clearForTest(); }
+    }
 }

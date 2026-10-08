@@ -53,7 +53,20 @@ public class Karna {
     private static volatile long  lastAt  = 0L;
 
     /** the voice layer reports the tone it just heard (from {@link #readPcm}). */
-    public static void heard(Tone t) { if (t != null) { lastTone = t; lastAt = System.currentTimeMillis(); } }
+    public static void heard(Tone t) {
+        if (t == null) return;
+        Tone prev = lastTone;
+        lastTone = t;
+        lastAt = System.currentTimeMillis();
+        // Phase 12 (salience-driven reorienting, Part 19 §10 "a transient switch that reassigns control on salient
+        // change"): the ONSET of a salient tone — a sharp change in HOW the user sounds (stress/excitement) — is a
+        // salient EXTERNAL event that reorients the arbiter (an instant, transient yield, visible in the mode trace),
+        // the way a sudden sight or sound grabs attention. EDGE-triggered (only on the transition INTO salience) so a
+        // sustained stressed voice fires once, not a thrash; a steady tone never reorients.
+        boolean salient = (t == Tone.STRESSED || t == Tone.EXCITED);
+        boolean wasSalient = (prev == Tone.STRESSED || prev == Tone.EXCITED);
+        if (salient && !wasSalient) { try { Dwar.I.arbitrate(false, true); } catch (Throwable ignore) {} }
+    }
 
     /** the tone heard in the last spoken utterance, if recent; NEUTRAL for text turns or once it's gone stale. */
     public static Tone recent() { return (System.currentTimeMillis() - lastAt < FRESH_MS) ? lastTone : Tone.NEUTRAL; }
