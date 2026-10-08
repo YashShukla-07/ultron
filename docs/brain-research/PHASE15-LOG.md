@@ -40,23 +40,33 @@ Plus the whole-brain audit (13 findings fixed) + the R1–R7 residual pass (verd
   (grown from 1284 at the start of the brain work), ~8 s, on this Mac, 2026-10-08. Includes `VyomUI.java` in the compile.
 - Deterministic + environment-independent (the Audit02 embedder flake was fixed in `ef95c38`).
 
-## The SHIP gate — ⏳ remaining (live, on AC; parts user-driven)
+## The SHIP gate — partially run live (on AC); rest remaining (GUI/user-driven + package)
 Run on mains power with the app booted (`./run.sh`). This consolidates every deferred live check:
 
-1. **Boot** — `app.log` shows the 8-step boot + `POWERTRAIN doctor:` table, no exceptions (already verified once, `98182c7`).
-2. **Interoception reflex (P0/R1)** — "am I charging?" flips correctly with the charger; "what's on account" / "the
-   charging bull" get NO power answer; "am I charging my clients enough?" is out-voted (`power-reflex(S,…)`).
-3. **Self-model (P7)** — "what are you doing / how sure are you?" → an honest state report from real faculties.
-4. **Robustness (P10)** — force a faculty fault → an honest degraded reply, and the fault shows under "what failed".
-5. **Self-repair (P11)** — drive a thrash → the HUD self-report names the repair; `app.log` shows the `selfcheck=` LAP token.
-6. **Perception (P12)** — speak a stressed utterance → `app.log` shows `MODE …→reorient` + the heard-tone percept.
-7. **Action mastery (P13)** — run a desktop action (cua daemon up) → `app.log` shows the `SANCHALAN …` predicted-vs-actual line.
-8. **Personalization (P14)** — over sessions, `downscale: … usermodel-pruned=N`; the established set tracks real recent interests.
-9. **Faculty-trace audit** — across a representative turn set, read the per-turn `LAP … trace=[…]` and confirm each
-   faculty fires on its precondition (admitted / suppressed / stale / silent) — the "steering wheel", observable.
-10. **Package** — `./package.sh` builds `Vyom.app`; launch it and confirm a warm `hii` is fast + in his voice.
+1. ✅ **Boot** (run live 2026-10-08, 21% AC) — `app.log` shows the 8-step boot + `POWERTRAIN doctor:` table
+   (`ollama UP`), **no exceptions**; a nice freshness detail: `prahari: ollama down` settled to `ollama UP` once the
+   health probe ran.
+2. ✅ **Interoception reflex (P0/R1)** (run live against real `pmset`, 21% charging) — "what's on account" / "the
+   charging bull" / "nearest charging station" → **no** power answer (precondition rejected, no gate line); "am I
+   charging?" / "is my laptop unplugged?" / "am I on battery?" → correct live answer "plugged in and charging, battery
+   at 21%" (`power-reflex(A,1.00,…,pmset(resampled))`); "am I charging my clients enough?" → **out-voted**
+   (`[deliberate(A,0.67,…,planner) power-reflex(S,0.33)]`) → no power answer.
+3. ✅ **Self-model (P7)** (run live) — `isStateQuestion` gates correctly ("what are you doing?" yes, "capital of
+   France?" no); `report()` → *"Nothing's in front of me right now — I'm idle, just ticking over in the background.
+   Overall self: sure 388 · hedged 35 · unsure 12."* — honest, model-free, read from REAL state (idle Dwar mode, no
+   Chetana winner, the real persisted Ahamkara calibration), **no fabrication, no user-model leak** (self/other wall).
+4. ⏳ **Robustness (P10)** — force a faculty fault → an honest degraded reply, and the fault shows under "what failed".
+5. ⏳ **Self-repair (P11)** — drive a thrash → the HUD self-report names the repair; `app.log` shows the `selfcheck=` LAP token. *(user-driven)*
+6. ⏳ **Perception (P12)** — speak a stressed utterance → `app.log` shows `MODE …→reorient` + the heard-tone percept. *(user-driven, mic)*
+7. ⏳ **Action mastery (P13)** — run a desktop action (cua daemon up) → `app.log` shows the `SANCHALAN …` predicted-vs-actual line. *(user-driven, cua)*
+8. ⏳ **Personalization (P14)** — over sessions, `downscale: … usermodel-pruned=N`; the established set tracks real recent interests.
+9. ⏳ **Faculty-trace audit** — across a representative turn set, read the per-turn `LAP … trace=[…]` and confirm each
+   faculty fires on its precondition (admitted / suppressed / stale / silent) — the "steering wheel", observable. *(GUI turns)*
+10. ⏳ **Package** — `./package.sh` builds `Vyom.app`; launch it and confirm a warm `hii` is fast + in his voice. *(heavy build)*
 
-When this battery is green and `Vyom.app` is packaged, the roadmap is marked COMPLETE.
+**Run live 2026-10-08 (21% AC): steps 1–3 ✅.** Steps 4–10 remain — they need GUI typing / the mic / the cua daemon /
+the packaging build, so they are user-driven on AC and cannot be run headless. When this battery is green and
+`Vyom.app` is packaged, the roadmap is marked COMPLETE.
 
 ## Status
 Phases 0–14 are **code-complete and clean-green (2253/0)**. Phase 15's audit + reconciliation is done here; the live
