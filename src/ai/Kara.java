@@ -71,6 +71,31 @@ public final class Kara {
     /** Stop the driver daemon if Vyom started it (called on app close, like the other organs' stop()). */
     public void stop() { try { CuaDriver.shutdown(); } catch (Exception ignored) {} }
 
+    /**
+     * Phase 13 (action mastery): run ONE cua desktop action through the cerebellar FORWARD MODEL — predict its
+     * outcome, execute it, then compare actual-vs-predicted and correct (the action RPE raises/lowers this verb's
+     * skill confidence in Playbook, and a LARGE surprise arms the reorient breaker). This is the hands getting the
+     * mind's forward model: {@code Sanchalan.observe} logs predicted-vs-actual + the signed error for every outward
+     * action, exactly as it does for a plan tool-step. The Seema / DesktopSafety gate + confirm-once are UNCHANGED —
+     * they run in the CALLER, before this; this wraps the EXECUTION only and never alters the result. Degrades to a
+     * plain {@link CuaDriver#call} when the model is unwired (tests / before boot). No new autonomy.
+     */
+    public static String perform(String verb, String argsJson, int timeoutSec) {
+        Sanchalan sx = Sanchalan.I;
+        Sanchalan.Prediction pred = null;
+        try { if (sx != null && verb != null && !verb.isBlank()) pred = sx.predict(new Step(verb, java.util.Map.of()), null); }
+        catch (Throwable ignore) {}
+        String res = CuaDriver.call(verb, argsJson, timeoutSec);
+        try {
+            if (sx != null && pred != null) {
+                boolean ok = res != null && !CuaDriver.notPermitted(res)
+                        && !res.regionMatches(true, 0, "exit ", 0, 5) && !res.toLowerCase().contains("timed out");
+                sx.observe(pred, 0, ok, ok ? null : res);   // compare + correct → skill confidence + (on a surprise) reorient
+            }
+        } catch (Throwable ignore) {}
+        return res;
+    }
+
     private void maybeRefresh() {
         long now = System.currentTimeMillis();
         if (refreshing || now - lastRefresh < TTL_MS) return;

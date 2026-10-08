@@ -337,7 +337,9 @@ public class VyomCore {
         // Part 20), Playbook (skill confidence, driven by low error — Part 06) and Dwar (a large error → a
         // salient reorient — Part 05/15). Hands it the engine's real Prerna + Playbook so the error lands in
         // learning; degrades to a no-op offline/erroring, adds no autonomy (every step still defers to Seema).
-        engine.setSanchalan(new Sanchalan(buddhi.prerna, playbook));
+        Sanchalan sanchalan = new Sanchalan(buddhi.prerna, playbook);
+        engine.setSanchalan(sanchalan);
+        Sanchalan.I = sanchalan;   // Phase 13: expose THE forward model to the Kara/cua action path (outside WorkflowEngine)
         registry.register(new CheckpointTool(checkpoints));
 
         planner   = new AiPlanner(registry, memory, lessons, playbook, router, conversation);

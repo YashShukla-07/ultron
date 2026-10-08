@@ -56,6 +56,14 @@ import java.util.function.Consumer;
  */
 public final class Sanchalan {
 
+    /**
+     * Phase 13 (action mastery): a process-wide handle to THE forward model. Plan tool-steps already run through
+     * {@code WorkflowEngine}'s instance; the Kara/cua DESKTOP-ACTION path runs OUTSIDE the WorkflowEngine, so it
+     * reaches the same cerebellar model here to predict→compare→correct its outward actions. Set once at wiring
+     * (VyomCore); null until then and in tests, where the action path degrades to a plain call (no regression).
+     */
+    public static volatile Sanchalan I;
+
     // ---- the learned forward model (per-context expectation). "Expansion recoding" (Part 07 §11) wants a rich
     //      context so the error lands on the right place; the atomic skill context is the tool name - the unit
     //      Playbook and the basal ganglia both chunk. Cheap running stats, persisted. ----

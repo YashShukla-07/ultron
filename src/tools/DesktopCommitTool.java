@@ -48,7 +48,9 @@ public class DesktopCommitTool implements Tool {
 
         // The Gate already obtained the user's explicit confirmation before this ran (risk = DANGEROUS).
         if (!CuaDriver.available()) return ToolResult.ok(CuaDriver.INSTALL_HINT);
-        String res = CuaDriver.call(action, params.isBlank() ? "{}" : params, 30);
+        // Phase 13: the confirmed outward action also runs through the forward model (predict → compare → correct).
+        // Confirm-once + the payment/Seema boundary above are unchanged — this wraps execution only.
+        String res = Kara.perform(action, params.isBlank() ? "{}" : params, 30);
         if (res == null || CuaDriver.notPermitted(res)) return ToolResult.ok(CuaDriver.GRANT_HINT);
         return ToolResult.ok(DesktopActTool.compact(res, 2500));
     }

@@ -53,7 +53,9 @@ public class DesktopActTool implements Tool {
                 + "so it's confirmed first — I won't do it on the un-nagged path.");
 
         if (!CuaDriver.available()) return ToolResult.ok(CuaDriver.INSTALL_HINT);
-        String res = CuaDriver.call(action, params.isBlank() ? "{}" : params, 30);
+        // Phase 13: run the action through the cerebellar forward model (predict → compare → correct → skill
+        // confidence / reorient-on-surprise). The safety gates above are unchanged; this wraps execution only.
+        String res = Kara.perform(action, params.isBlank() ? "{}" : params, 30);
         if (res == null || CuaDriver.notPermitted(res)) return ToolResult.ok(CuaDriver.GRANT_HINT);
         return ToolResult.ok(compact(res, 2500));
     }
