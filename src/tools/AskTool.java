@@ -128,6 +128,7 @@ public class AskTool implements Tool {
         // fail-safe offline.
         boolean forceFresh = false;
         if (!grounded && !casual && Vivek.effort() != Vivek.Effort.QUICK) {
+            long tTriage = TurnLap.mark();   // A0: the triage stage (Nirnay's model re-check)
             boolean kwFresh = Grounding.needsFresh(question.toString());
             Nirnay.Escalation esc = Nirnay.decide(question.toString(), gist, kwFresh,
                     Dhyaan.salience(question.toString(), turnMood, gist));
@@ -135,6 +136,7 @@ public class AskTool implements Tool {
             level = nr.level();
             forceFresh = nr.fresh();
             Lap.triage(Nirnay.traceLine(gist, level, esc));
+            TurnLap.add("triage", tTriage);
         }
 
         // PHASE 5 — NEUROMODULATION (BRAIN-ROADMAP §D Phase 5; Part 02 §3 / §C.3). Fold this turn's SOURCE
@@ -197,12 +199,14 @@ public class AskTool implements Tool {
         // the SAME gated faculty context (episodic memory, identity, causal lead-up, situational Jagat, …) and emits
         // the SAME faculty-trace as a SIMPLE turn. Previously the debate returned before Dwar.admit, so every
         // non-SIMPLE answer was blind to that context and left no trace (the gate covered SIMPLE turns only).
+        long tGate = TurnLap.mark();   // A0: the gate stage (Dwar.admit + the faculty contributions it calls)
         Dwar.TurnContext tc = new Dwar.TurnContext(
                 question.toString(), grounded, casual, level, turnMood,
                 Chetana.I.now() != null ? Chetana.I.now().salience : 0.0);
         Dwar.Admit admit = Dwar.I.admit(
                 tc, Enrich.standard(timeline, smriti, antara, antahkarana, prerna, atma),
                 Dwar.ADMIT_BUDGET, Dwar.ADMIT_THRESHOLD);
+        TurnLap.add("gate", tGate);
         // Faculty-trace (§B.2): per turn, for each faculty {fired?, relevance, datum age, source, admitted/
         // suppressed}. Handed to the per-turn Lap so it rides THIS turn's LAP line — the instrument Phase 2+ are
         // judged by. Set before ai.ask / the debate (the Lap is created inside ask); a thread-local seam keeps it nil.
@@ -213,11 +217,13 @@ public class AskTool implements Tool {
             // prepended to the conversation flow it receives (the same context the single-model path gets below),
             // so episodic/identity/causal/situational context reaches the deepest answers, not just the shallow ones.
             String debateFlow = admit.context.isBlank() ? flow : admit.context + flow;
+            long tDebate = TurnLap.mark();   // A0: the debate stage (Bodh, incl. the local fallback debate)
             String verdict = (level == Vivek.Level.HARD)
                     ? bodh.paramBodh(question.toString(), debateFlow)
                     : bodh.uuchBodh(question.toString(), debateFlow);
             if ((verdict == null || verdict.isBlank()) && !SpeakStream.cancelled())
                 verdict = bodh.localBodh(question.toString(), debateFlow);   // OFFLINE (or cloud failed): debate across LOCAL models
+            TurnLap.add("debate", tDebate);
             if (verdict != null && !verdict.isBlank() && !SpeakStream.cancelled()) {
                 var sink = SpeakStream.current();
                 if (sink != null) sink.accept(verdict.strip());
@@ -239,6 +245,7 @@ public class AskTool implements Tool {
         // Evidence gathered for a non-grounded answer - refined knowledge (Gyan/Manthan) + live web when the
         // question needs it - kept as locals so Ahamkara can tell whether a confident answer actually had any
         // backing (evidence-aware calibration: confident-but-unbacked is not the same as confident-and-grounded).
+        long tGround = TurnLap.mark();   // A0: the ground stage (refined knowledge + live web)
         String kFacts  = (!grounded && knowledge != null) ? knowledge.forPrompt(question.toString(), 6) : "";
         String webData = (!grounded && !casual) ? Grounding.web(registry, question.toString(), forceFresh) : "";
         boolean backed = !kFacts.isBlank() || !webData.isBlank();
@@ -248,6 +255,7 @@ public class AskTool implements Tool {
         // (parity) when support is rich/absent or the web already backs the answer.
         String kDegrade = (!grounded && webData.isBlank() && knowledge != null)
                         ? knowledge.degradeDirective(question.toString()) : "";
+        TurnLap.add("ground", tGround);
 
         String today = java.time.LocalDate.now().toString();   // e.g. 2026-08-31
         String task = grounded
@@ -302,7 +310,9 @@ public class AskTool implements Tool {
         task = depthRubric(depth) + task;
 
         String prompt = Personality.voice(question.toString(), task);
+        long tAnswer = TurnLap.mark();   // A0: the answer stage (the one streamed model call)
         String answer = ai.ask(prompt, question.toString(), SpeakStream.current());
+        TurnLap.add("answer", tAnswer);
 
         if (SpeakStream.cancelled()) {
             if (answer == null || answer.isBlank()) return ToolResult.fail("stopped");
@@ -317,7 +327,9 @@ public class AskTool implements Tool {
         if (!grounded && !casual && bodh != null && level == Vivek.Level.SIMPLE
                 && SpeakStream.current() == null && !SpeakStream.cancelled()
                 && Ahamkara.assess(answer) == Ahamkara.Confidence.LOW) {
+            long tDebate = TurnLap.mark();
             String reconsidered = bodh.uuchBodh(question.toString(), flow);
+            TurnLap.add("debate", tDebate);
             if (reconsidered != null && !reconsidered.isBlank()) answer = reconsidered;
         }
 
@@ -361,6 +373,7 @@ public class AskTool implements Tool {
                     + " evc=" + fmt2(evc) + (confidentCheckable ? ">=" : "<") + "thr=" + fmt2(thr)
                     + " stakes=" + fmt2(stakes) + " conf=" + fmt2(conf) + " ach=" + fmt2(Bhaav.I.ach()));
         }
+        long tVerify = TurnLap.mark();   // A0: the verify stage (Samiksha, incl. its forced web lookup)
         if (confidentCheckable && !backed && registry != null) {
             String web = Grounding.web(registry, question.toString(), true);   // FORCE a lookup even w/o a fresh cue
             if (web != null && !web.isBlank()) {
@@ -386,11 +399,13 @@ public class AskTool implements Tool {
         // wrong here (the data is fresher than any model's memory), so a second model reads the SAME data and, on a
         // mismatch, returns an answer that is both faithful and complete. Ground truth is in hand -> the safest
         // verification there is. On DISAGREE we swap in the corrected answer (never nag), only for a substantial one.
-        if (grounded && samiksha != null && !SpeakStream.cancelled() && answer.strip().length() >= 40) {
+        boolean groundedCheck = grounded && samiksha != null && !SpeakStream.cancelled() && answer.strip().length() >= 40;
+        if (groundedCheck) {
             Samiksha.Check chk = samiksha.faithful(question.toString(), answer);
             if (chk.verdict == Samiksha.Verdict.DISAGREE && !chk.correction.isBlank())
                 answer = chk.correction;
         }
+        if (confidentCheckable || groundedCheck) TurnLap.add("verify", tVerify);   // only when a check actually ran
 
         // Ahamkara watches Vyom's own answer: grade the confidence, and if he hedged/was unsure, file this
         // question as a gap for Gyan to research - so he learns exactly where he was weak. Skipped for a

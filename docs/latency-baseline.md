@@ -1,0 +1,109 @@
+# Vyom — Latency Baseline (SPEED-AND-MULTIMODAL-ROADMAP A0)
+
+> **A0 is instrumentation only.** This doc records (1) the per-turn stage instrument added in A0, (2) a measured
+> baseline on a representative task set, and (3) the named top hotspots each later Track-A phase will attack. No
+> behaviour was changed — the instrument is pure observability (null/exception-safe, always-on like `LAP`, silence
+> with `VYOM_TURNLAP=0`). Re-run the harness (below) to refresh these numbers; the measure-first bar for A1–A7 is
+> "beat the number in this file".
+
+## The instrument
+
+Two companion stdout lines per turn, both emitted to `app.log` (captured by `run.sh`):
+
+- **`LAP …`** — the pre-existing *per-`Ai.ask`* trace ([`src/ai/Lap.java`](../src/ai/Lap.java)): `ftt`/`done` for ONE model
+  call, plus the faculty/triage/bhaav/mind thread-local tokens. A turn makes several asks (planner, debate, answer,
+  Samiksha judge…), so `LAP` alone can't say where a slow *turn* went.
+- **`TURN …`** — the new *per-turn* stage profile ([`src/ai/TurnLap.java`](../src/ai/TurnLap.java)), the A0 deliverable.
+  One line per turn, bracketing the whole run:
+
+```
+TURN total=108210ms ttft=- first=- route=fast plan=0ms/1 steps=108156ms/1 synth=0ms/1 triage=5ms/1 gate=264ms/1 ground=27ms/1 answer=107836ms/1
+```
+
+`total` = turn wall-clock. `ttft` = first streamed model token on the turn (`Ai.ask`'s `onPartial` seam). `first` =
+first answer text that reached the user's streaming sink (`SpeakStream`) — the **first-visible-output**; `-` when no
+sink is attached (CLI/headless), where the reply only lands at `total`. `route` = how the plan was chosen
+(`reflex`/`-` · `attach` · `fast` · `cache` · `planned` · `hier`). Each stage is `ms/count`.
+
+**Stages nest — read them as a tree, not a sum** (why the instrument is a separate per-turn accumulator, not more
+fields on the per-ask `Lap`, is documented at the top of `TurnLap.java`):
+
+```
+turn ── plan        choosePlan / planner.plan   (cheap on attach/fast/cache; the planner LLM otherwise)
+     ── decompose   planner.decompose            (hierarchical path only)
+     ── steps        tool execution (seed plan + parallel waves)
+     │    └─ (an `ask` step expands into the AskTool sub-stages below)
+     ── replan       planner.nextAction           (the agentic follow-up loop)
+     └── synth        synthesizeAnswer / hierarchical wrap-up
+
+ask  ── triage      Nirnay model re-check
+     ── gate         Dwar.admit + the faculty contributions it calls
+     ── debate       Bodh (uuch/param/local)
+     ── ground       knowledge.forPrompt + Grounding.web
+     ── answer       ai.ask — the one streamed model call
+     └── verify       Samiksha (incl. its forced web lookup)
+```
+
+Because an `ask` runs *inside* a `steps` block, `answer`/`triage`/`gate`/… overlap `steps`; on a parallel wave the
+ask sub-stages can even exceed the `steps` wall-clock. Compare siblings, not parent-vs-child.
+
+### Harness (re-run to refresh)
+
+Build per `run.sh` (classpath **must** include `lib/jcef/*`; javafx module/export flags as in `run.sh`), then drive
+`VyomEngine.run(goal)` headlessly over a goal set and read the `TURN`/`LAP` lines. A minimal driver constructs
+`VyomEngine`, optionally pins `setBrain(AiRouter.Brain.LOCAL)` for a clean offline profile, and runs each goal. The
+A0 unit contract (format, nesting, first-visible seam, fault-safety) is pinned in
+[`src/test/SpeedA0Tests.java`](../src/test/SpeedA0Tests.java).
+
+## Measured baseline
+
+**Environment (this capture, 2026-10-08).** Honest caveats, because they shape every number below:
+- **Offline only.** No cloud API keys present in the capture environment, so `Brain.LOCAL` was pinned — the online
+  path (the product's primary brain) is **not** exercised here. Its hotspots are structural and documented below;
+  the live on-AC/online capture is user-driven (roadmap A7/B4).
+- **Fast tier `:8000` DOWN.** The MLX 4-bit fast tier (`models/train/fused-4bit`) was not running, so SIMPLE/NORMAL
+  fell back to **Ollama** (warm 3B, cold-then-warm 7B). Per the engine-spine note, a warm `:8000` answers `hii` at
+  **167 ms ftt / 416 ms done** — the ~10 s below is the *fallback* cost, not the fast path.
+- **On battery, discharging (87%).** Not AC; no throttle override.
+- Headless CLI driver → no streaming sink attached, so `ttft`/`first` show `-` (the seam is unit-proven in
+  `SpeedA0Tests`); a GUI turn populates both.
+
+| Goal | route | total | answer | other stages | path | notes |
+|------|-------|-------:|-------:|---|---|---|
+| `time` | fast | **42 ms** | — | plan 0 · steps 5 · synth 0 | reflex (clock) | model-free built-in; no `ask` at all |
+| `what is my battery` | `-` | **579 ms** | — | — | reflex (Jagat power) | interoception reflex; returns before `choosePlan`, so no stages |
+| `hii` | fast | **10,200 ms** | **10,158 ms** | gate 2 · ground 18 · triage/synth 0 | ollama `vyom-fast-trained:3b` | casual path; **answer = 99.6% of the turn**. Would be ~0.4 s on a warm `:8000`. |
+| `what is the capital of France` | fast→escalated | **108,211 ms** | **107,836 ms** | gate 264 · ground 27 · triage 5 · synth 0 | ollama `qwen2.5:7b` (fallbacks=1) | **COLD 7B load** dominates; `answer = 99.7%`. Faculty/gate/triage/ground together < 300 ms. |
+| `explain what photosynthesis is` | fast | **> 150 s (did not finish)** | (in `answer`) | — | ollama `qwen2.5:7b` (warm) | long explanatory generation on the offline 7B exceeds a 150 s cap — offline generation throughput is the wall. |
+
+## Top hotspots (named)
+
+**The offline profile is unambiguous: the model `answer` stage is ~99% of every non-reflex turn; all of Vyom's
+own machinery — triage, the Dwar gate + faculty contributions, grounding, synth — is collectively < 300 ms.** So
+offline, latency *is* local inference latency. Two concrete offline hotspots:
+
+1. **Fast tier down → 10 s greetings.** With `:8000` absent, SIMPLE/casual turns fall back to the warm Ollama 3B
+   (~10 s) instead of the ~0.4 s MLX path. **Keeping `:8000` warm is the single biggest offline win** (owned by the
+   Powertrain supervisor; the pre-warm is already mode-aware per the recent commits).
+2. **Cold model loads + offline generation throughput.** A NORMAL ask that cold-loads the 7B paid ~108 s, almost all
+   of it load + generate; a long explanatory answer on the warm 7B still blew past 150 s. Heavy offline tiers are a
+   quality fallback, not an interactive path.
+
+**Online (the product's primary path) — structural hotspots, to be captured live on AC (A7).** Not measurable in
+this keyless/battery environment, but the decomposition is already known (roadmap §"What's already known",
+confirmed by the stage seams this instrument now times): a non-trivial online turn is **2–4+ sequential frontier
+round-trips** —
+- **`plan`** = `CloudPicker.planOrder()` puts **`claude-opus` first, sequentially** (a deliberate quality choice) →
+   the first big serial cost on every planned turn. *(A1 prompt-caching the prefix; A2 tiered planner.)*
+- **`debate`** = MEDIUM/HARD route to **Bodh** multi-model deliberation (proposer→critic→chair), several model
+   calls. *(A1 caching; the EVC gate already bounds when it runs.)*
+- **`verify`** = **Samiksha** cross-examination, EVC-gated, but on a confident-unbacked answer it forces a web
+   lookup + a judge call. *(Already gated; A1 caching helps the judge prompt.)*
+- **`answer`** itself already races + streams (`askCloudsRaceStream`), so TTFT there is close to provider
+   first-token — the serial `plan`/`debate`/`verify` around it, not `answer`, are the online wall.
+
+**What this baseline hands the next phases.** A1 (prompt caching / prefix-stable prompts) targets the repeated
+`plan`/`answer`/`debate` prefixes — measure `ttft` on a repeated-context online turn before/after. A2 (tiered
+planner) targets `plan` on SIMPLE/NORMAL. A3 (parallel tools) targets `steps` on multi-tool turns. A5 (remembered
+plans) drives `plan`→≈0 on a repeat (`route=cache`). Each phase's accept is a `TURN`-line delta against the numbers
+above, at no quality cost.

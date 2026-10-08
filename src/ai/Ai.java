@@ -80,7 +80,7 @@ public class Ai {
         // so the first streamed token is timed automatically no matter which brain answers.
         final Route route = Route.of(goalHint, router);
         final Lap lap = new Lap(route.complexity);
-        if (onPartial != null) { final var op = onPartial; onPartial = t -> { lap.firstToken(); op.accept(t); }; }
+        if (onPartial != null) { final var op = onPartial; onPartial = t -> { lap.firstToken(); TurnLap.firstToken(); op.accept(t); }; }
         boolean answered = false;
         try {
         // ONLINE: stream in GOAL-AWARE priority order (CloudPicker.order) so the model that answers is the

@@ -98,4 +98,24 @@ Sources: [morphllm — inference optimization 2026](https://www.morphllm.com/llm
 ---
 
 ## Phase log (append one paragraph per phase as it lands)
-_(empty — fill in as A0…A7, B0…B4 complete)_
+
+**A0 — Instrument + baseline (2026-10-08, DONE).** Added a per-TURN stage profile — `src/ai/TurnLap.java`, a
+companion to the per-ask `Lap` (the design note explains why a separate accumulator, not more `Lap` fields: a turn
+makes many asks across worker threads, and `run()` is single-turn, so a process-wide active-turn with nested
+begin/end is the honest seam). It emits one `TURN total=… ttft=… first=… route=… <stage=ms/count>` line, timing the
+nesting stage tree: turn-level `plan`/`decompose`/`steps`/`replan`/`synth`, and the AskTool ask sub-stages
+`triage`/`gate`/`debate`/`ground`/`answer`/`verify`. TTFT rides `Ai.ask`'s existing `onPartial` seam; first-visible
+rides a one-line wrap of the `SpeakStream` sink (`src/ui/VyomUI.java` untouched — the wrap is in `SpeakStream.set`).
+Pure observability: every entry point is null/exception-safe and a no-op outside a turn, always-on, `VYOM_TURNLAP=0`
+silences the line. Verify-first: 28 deterministic checks in `src/test/SpeedA0Tests.java` (format/order, nesting →
+one line at the outermost end, route first-wins, negative-clock clamp, fault-safety via `guardTurn`, first-visible
+through the real sink wrapper); clean rebuild **2281/0** (2253 baseline + 28). Baseline captured headless into
+`docs/latency-baseline.md`. **Measured offline (keyless + `:8000` down + battery, so `Brain.LOCAL`): the model
+`answer` stage is ~99% of every non-reflex turn** (`hii` 10.2 s / answer 10.16 s on the Ollama-3B fallback; `capital
+of France` 108 s dominated by a COLD 7B load), while Vyom's own machinery — triage 5 ms, Dwar gate + faculties
+264 ms, ground 27 ms, synth 0 — is collectively < 300 ms; reflexes (`time` 42 ms, battery 579 ms) skip the model
+entirely. So offline the named hotspots are (1) the fast `:8000` tier being down forcing ~10 s greetings vs a warm
+~0.4 s, and (2) cold model loads + offline generation throughput. **Online — not measurable in this keyless/battery
+env, to capture live on AC (A7)** — the structural hotspots are the sequential frontier round-trips the stage seams
+now time: `plan` (Opus-first, sequential), `debate` (Bodh), `verify` (Samiksha's forced lookup+judge), around an
+`answer` that already races+streams. The instrument is the measure-first bar every later Track-A phase beats.

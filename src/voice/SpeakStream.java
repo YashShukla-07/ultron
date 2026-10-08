@@ -28,7 +28,11 @@ public final class SpeakStream {
         return EPOCH.incrementAndGet();
     }
 
-    public static void set(Consumer<String> onAccumulated) { DELTA.set(onAccumulated); }
+    /** The sink is wrapped so the first answer text reaching the user is timed as the turn's first-visible-output
+     *  (A0, {@link TurnLap#firstVisible} — idempotent, never throws, a no-op outside a turn). */
+    public static void set(Consumer<String> onAccumulated) {
+        DELTA.set(onAccumulated == null ? null : acc -> { TurnLap.firstVisible(); onAccumulated.accept(acc); });
+    }
     public static void clear() { DELTA.set(null); }
     public static Consumer<String> current() { return DELTA.get(); }
 

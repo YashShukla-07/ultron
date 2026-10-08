@@ -494,8 +494,9 @@ public class VyomEngine {
      *  down while an answer is being produced (it resumes when the turn ends). Nesting-safe for sub-runs. */
     public synchronized String run(String goal) {
         BackgroundGate.enterTurn();
+        TurnLap.begin();   // A0: per-turn stage profile (one TURN line at the outermost end; nested runs fold in)
         try { return guardTurn(goal, () -> runInner(goal)); }
-        finally { BackgroundGate.exitTurn(); }
+        finally { TurnLap.end(); BackgroundGate.exitTurn(); }
     }
 
     /** A turn body that may fault. */
@@ -776,7 +777,9 @@ public class VyomEngine {
             boolean blank = fastOut.isBlank();
             boolean weak  = !blank && looksInsufficient(fastOut);
             if (blank || weak) {
+                long tPlan = TurnLap.mark();
                 List<Step> full = planner.plan(goal);
+                TurnLap.add("plan", tPlan);
                 boolean usesTools = full != null && !(full.size() == 1 && full.get(0).tool().equals("ask"));
                 if (full != null && !full.isEmpty() && (blank || usesTools)) {
                     status(blank ? "that quick route came back empty — working it properly…"
@@ -814,7 +817,7 @@ public class VyomEngine {
         String lastOutput = (markerOutput != null)
                 ? markerOutput
                 : ((done && !ctx.trace().isEmpty() && ctx.trace().stream().allMatch(RunContext.Executed::ok))
-                        ? synthesizeAnswer(goal, ctx, rawLastOutput) : rawLastOutput);
+                        ? synthAnswerTimed(goal, ctx, rawLastOutput) : rawLastOutput);
 
         if (stopped) {
             phase("idle");
@@ -915,16 +918,24 @@ public class VyomEngine {
     /** Select the plan for a goal, exactly as the top-level turn does: attachment → direct tool → fast path →
      *  remembered plan → the LLM planner. Emits the same progress line. Never returns null (plan may be empty). */
     private Planned choosePlan(String goal) {
+        long tPlan = TurnLap.mark();   // A0: the plan stage (cheap on attach/fast/cache, the planner LLM otherwise)
+        try { return choosePlanInner(goal); }
+        finally { TurnLap.add("plan", tPlan); }
+    }
+
+    private Planned choosePlanInner(String goal) {
         List<Step> att = attachmentPlan(goal);
-        if (att != null) { status("reading attachment (" + att.get(0).tool() + ")"); return new Planned(att, true, false); }
+        if (att != null) { TurnLap.route("attach"); status("reading attachment (" + att.get(0).tool() + ")"); return new Planned(att, true, false); }
         // NOTE: exact tool syntax ("fs.read path=…") is NOT auto-run here — a tool command must be prefixed with
         // "/" and goes through runToolCommand (output opens in its own window). Plain text is natural language.
         List<Step> fast = FastRouter.fastPlan(goal);
         if (fast != null && registry.get(fast.get(0).tool()) != null) {
+            TurnLap.route("fast");
             status("fast path (" + fast.get(0).tool() + ") - no planning needed"); return new Planned(fast, true, false);
         }
         List<Step> cached = trustedCachedPlan(planCache.get(goal), Dwar.I);
-        if (cached != null) { status("(using remembered plan)"); return new Planned(cached, false, true); }
+        if (cached != null) { TurnLap.route("cache"); status("(using remembered plan)"); return new Planned(cached, false, true); }
+        TurnLap.route("planned");
         return new Planned(planner.plan(goal), false, false);   // fresh LLM plan (may be empty)
     }
 
@@ -952,8 +963,11 @@ public class VyomEngine {
      * null when the objective isn't actually decomposable (< 2 sub-goals) so the caller runs the flat path.
      */
     private String runHierarchical(String goal) {
+        long tDec = TurnLap.mark();
         java.util.List<String> subs = planner.decompose(goal);
+        TurnLap.add("decompose", tDec);
         if (subs == null || subs.size() < 2) return null;   // single task -> let the normal path handle it
+        TurnLap.route("hier");
         status("breaking this into " + subs.size() + " parts");
         StringBuilder digest = new StringBuilder();
         int done = 0;
@@ -969,7 +983,9 @@ public class VyomEngine {
             if (ok) { done++; digest.append("- ").append(sub).append(":\n").append(clip(out, 12000)).append("\n\n"); }
             else     { digest.append("- ").append(sub).append(": (couldn't complete)\n"); }
         }
-        return synthesize(goal, digest.toString(), done, subs.size());
+        long tSyn = TurnLap.mark();
+        try { return synthesize(goal, digest.toString(), done, subs.size()); }
+        finally { TurnLap.add("synth", tSyn); }
     }
 
     /** Plan and run ONE sub-goal through the normal engine path; returns its final output ("" if none). Uses its
@@ -1049,7 +1065,9 @@ public class VyomEngine {
                     int pi = par.get(k); group.add(plan.get(pi)); idx[k] = pi + 1; announce(plan.get(pi).tool());
                 }
                 status("running " + group.size() + " independent read-only steps in parallel");
+                long tSteps = TurnLap.mark();
                 WorkflowEngine.StepStatus s = engine.runParallelGroup(group, ctx, journal, idx);
+                TurnLap.add("steps", tSteps);
                 for (int k = 0; k < par.size(); k++) {
                     boolean ok = ctx.results().containsKey(idx[k]);
                     announceEnd(group.get(k).tool(), ok ? WorkflowEngine.StepStatus.OK : WorkflowEngine.StepStatus.FAILED);
@@ -1076,7 +1094,9 @@ public class VyomEngine {
                     continue;
                 }
                 announce(step.tool());               // live, in-voice progress on the HUD + transcript
+                long tSteps = TurnLap.mark();
                 WorkflowEngine.StepStatus s = engine.runStep(step, ctx, journal, n);
+                TurnLap.add("steps", tSteps);
                 announceEnd(step.tool(), s);
                 if (s == WorkflowEngine.StepStatus.STOPPED || s == WorkflowEngine.StepStatus.BUDGET) return false;
                 if (s == WorkflowEngine.StepStatus.DECLINED) return false;   // the user said no - respect it
@@ -1100,12 +1120,16 @@ public class VyomEngine {
         while (!ctx.budget().exhausted()) {
             if (SpeakStream.cancelled()) return false;
             status("deciding the next step…");
+            long tReplan = TurnLap.mark();
             Step next = planner.nextAction(goal, ctx);
+            TurnLap.add("replan", tReplan);
             if (next == null) break;                 // model judged the goal fully achieved (DONE)
             if (isRepeat(next, ctx)) break;          // no-progress guard: don't rerun the same step
             announce(next.tool());
             int n = ctx.nextIndex();
+            long tSteps = TurnLap.mark();
             WorkflowEngine.StepStatus s = engine.runStep(next, ctx, journal, n);
+            TurnLap.add("steps", tSteps);
             announceEnd(next.tool(), s);
             if (s == WorkflowEngine.StepStatus.STOPPED || s == WorkflowEngine.StepStatus.BUDGET) return false;
             if (s == WorkflowEngine.StepStatus.DECLINED) return false;
@@ -1260,6 +1284,13 @@ public class VyomEngine {
     private static final java.util.regex.Pattern UI_MARKER = java.util.regex.Pattern.compile(
             "VYOM_(WEB|YT_PLAY|YT_BROWSER|YT_PICK|VIEW|PLAY|CONSOLE|LINKREPORT)\\b");
     private static boolean containsUiMarker(String s){ return s != null && UI_MARKER.matcher(s).find(); }
+
+    /** synthesizeAnswer, timed as the A0 `synth` stage. */
+    private String synthAnswerTimed(String goal, RunContext ctx, String rawLastOutput) {
+        long tSyn = TurnLap.mark();
+        try { return synthesizeAnswer(goal, ctx, rawLastOutput); }
+        finally { TurnLap.add("synth", tSyn); }
+    }
 
     private String synthesizeAnswer(String goal, RunContext ctx, String rawLastOutput) {
         if (!core.router.online() || core.router.clouds().isEmpty()) return rawLastOutput;
