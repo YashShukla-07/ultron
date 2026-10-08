@@ -60,6 +60,7 @@ public class Manthan {
     private static final int REPLAY_N = 24;              // how many Dhyaan-tagged episodes a REPLAY stage revisits
     private Smriti smriti;                                // Stage 1 REPLAY source (episodic timeline)
     private PlanCache planCache;                          // Stage 3 DOWNSCALE target (paired with reinforce)
+    private Antara antara;                                // Phase 14: the user-model, consolidated (grown + pruned) here
     private Antahkarana antahkarana;                      // Stage 5 PROSPECT (rehearse the last hard thing)
     private Prerna prerna;                                // RPE / drive (reserved for prioritised replay)
     private final List<String> lastTrace = Collections.synchronizedList(new ArrayList<>());
@@ -110,6 +111,10 @@ public class Manthan {
      * ({@link PlanCache}), and the inner life it PROSPECTS with ({@link Antahkarana}). All optional and null-safe:
      * any that is null simply makes that stage a no-op, so an unwired Manthan runs exactly as it did before.
      */
+    /** Phase 14: the durable user-model consolidation grows (via {@link Antara#note} in waking) and PRUNES (the
+     *  SHY downscale in the sleep cycle below). Optional + null-safe. */
+    public void setAntara(Antara a) { this.antara = a; }
+
     public void setConsolidationOrgans(Smriti smriti, PlanCache planCache, Antahkarana antahkarana, Prerna prerna) {
         this.smriti = smriti;
         this.planCache = planCache;
@@ -315,18 +320,21 @@ public class Manthan {
         // homeostasis. So the PlanCache/Playbook renormalisation runs only when a user turn (touch) happened since
         // the last one; the Knowledge soft-cap trim is a cap (idempotent) and is unaffected.
         boolean woke = cycleStartActivity != lastDownscaleActivity;
-        int pc = 0, pb = 0, kf = 0;
+        int pc = 0, pb = 0, kf = 0, am = 0;
         if (woke) {
             lastDownscaleActivity = cycleStartActivity;
             if (planCache != null) try { pc = planCache.downscale(factor); } catch (Exception e) { Fault.note("manthan:downscale:plancache", e); }
             if (playbook  != null) try { pb = playbook.downscale(pull); }   catch (Exception e) { Fault.note("manthan:downscale:playbook", e); }
+            // Phase 14: consolidate the user-model too — the SHY downscale that keeps it CURRENT (recurring interests
+            // spared, abandoned ones faded + pruned), so personalization sharpens over weeks instead of accreting.
+            if (antara    != null) try { am = antara.downscale(factor); }   catch (Exception e) { Fault.note("manthan:downscale:antara", e); }
         }
         if (knowledge != null && abstracted)
             for (String f : Knowledge.FIELDS)
                 try { kf += knowledge.downscale(f, Knowledge.SOFT_CAP_PER_FIELD, Knowledge.KEEP_FRACTION); }
                 catch (Exception e) { Fault.note("manthan:downscale:knowledge", e); }
         trace("downscale: " + (woke ? "ach=" + fmt(ach) + " factor=" + fmt(factor) + " pull=" + fmt(pull)
-                                    + " plancache-pruned=" + pc + " playbook-pruned=" + pb
+                                    + " plancache-pruned=" + pc + " playbook-pruned=" + pb + " usermodel-pruned=" + am
                                   : "renormalise=skipped(no waking since the last pass)")
             + (knowledge != null && !abstracted ? " knowledge-trim=deferred(no-abstract)" : " knowledge-trimmed=" + kf));
     }

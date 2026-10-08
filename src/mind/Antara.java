@@ -84,6 +84,31 @@ public class Antara {
         return out;
     }
 
+    /**
+     * Phase 14 (long-horizon personalization): SHY consolidation of the user-model. One idle pass gently, PROPORTIONALLY
+     * decays the profile so it tracks Yash's CURRENT interests instead of accumulating all-time — the strongest
+     * (most-engaged, recurring) topics are SPARED, and a topic that has decayed away is pruned. An interest Yash keeps
+     * returning to is re-noted in waking and stays established; one he has abandoned fades below {@link #FAMILIAR_MIN}
+     * and out, so the model stays bounded AND accurate over weeks. Returns the number of topics pruned. Brain basis:
+     * Part 21/22 SHY — "selective strengthen + global downscale that spares the strongest … multiplicative rescale
+     * preserves content"; Part 08 complementary learning systems (fast episodic captured, slowly consolidated).
+     * {@code factor >= 1} is a no-op. Atomic + persisted, like {@link #note}.
+     */
+    public synchronized int downscale(double factor) {
+        if (topics.isEmpty() || factor >= 1.0) return 0;
+        int max = 0; for (int c : topics.values()) max = Math.max(max, c);
+        int pruned = 0;
+        for (java.util.Iterator<Map.Entry<String, Integer>> it = topics.entrySet().iterator(); it.hasNext(); ) {
+            Map.Entry<String, Integer> e = it.next();
+            if (Vismriti.strong(e.getValue(), max, Vismriti.SPARE_FRACTION)) continue;   // SHY spares the strongest
+            int next = (int) Math.floor(Vismriti.scale(e.getValue(), factor));
+            if (next <= 0) { it.remove(); pruned++; }                                    // decayed away → prune
+            else e.setValue(next);
+        }
+        save();
+        return pruned;
+    }
+
     private void evictLowest() {
         String lowest = null; int min = Integer.MAX_VALUE;
         for (Map.Entry<String, Integer> e : topics.entrySet())

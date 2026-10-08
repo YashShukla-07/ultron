@@ -358,6 +358,7 @@ public class VyomCore {
         // it REPLAYS, the PlanCache it DOWNSCALES (the paired weakening for reinforce), and the inner life it
         // PROSPECTS with. Wired before the daemon starts; all null-safe, so this never changes offline behaviour.
         buddhi.manthan.setConsolidationOrgans(buddhi.smriti, planCache, buddhi.antahkarana, buddhi.prerna);
+        buddhi.manthan.setAntara(buddhi.antara);   // Phase 14: consolidation grows + prunes the durable user-model
 
         // Start the mind's background daemons (Gyan gathering + Manthan refining). Safe when offline (no-op)
         // and never block a turn; started here like the Prahari guardian.
