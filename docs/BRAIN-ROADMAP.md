@@ -1,5 +1,13 @@
 # Vyom Brain Redevelopment — Master Roadmap
 
+> **STATUS (2026-10-08).** Phases **0–14 are built and code-complete** — the whole-brain audit's 13 findings fixed,
+> the R1–R7 residual pass HEALTHY, and a clean from-scratch rebuild is **2253 passed / 0 failed**. Each phase shipped
+> §E.1-grounded (traceable to a dossier claim), verify-first, reversible, with `VyomUI.java` untouched; per-phase
+> detail in [`brain-research/PHASE0-LOG.md`](brain-research/) … `PHASE15-LOG.md` and the audit in
+> [`brain-research/BRAIN-AUDIT.md`](brain-research/BRAIN-AUDIT.md). **Phase 15** (final audit & ship) is the only one
+> open: its code/suite/docs half is done; the remaining gate is the **live Mac validation battery + `./package.sh`**
+> (needs the app booted on AC; parts are user-driven) — see [`brain-research/PHASE15-LOG.md`](brain-research/PHASE15-LOG.md).
+
 > **What this is.** The build plan for rebuilding Vyom's mind so each faculty works *the way the
 > human brain actually does that job* — right function, firing at the right time, on **live** data,
 > wired to the right neighbours. It is driven from two sources together: the 24-part human-brain
