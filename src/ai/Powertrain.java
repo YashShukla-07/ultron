@@ -166,8 +166,16 @@ public class Powertrain {
             sleep(4000);
             String model = fastOllamaModel();
             if (model == null) return;                  // no fast model installed -> nothing to warm
-            lastFastUseAt = System.currentTimeMillis(); // treat launch as fresh activity for the first window
-            warmOllama(model);
+            // LEAN-ONLINE (the RAM fix): do NOT eagerly pre-warm the local fast tier at boot. When the cloud is the
+            // primary brain it answers everything and this 3B is only a FALLBACK — pre-warming pinned ~3.8 GB on the
+            // GPU for ~10 min every launch (measured) even online. Instead warm LAZILY: keep it warm only while it is
+            // ACTUALLY being used (Ai.noteFastUse, set on a real local turn), so an online session that never falls
+            // back never loads it, and the first offline turn loads it naturally (then the warmer keeps it hot).
+            // VYOM_PREWARM_FAST=1 restores the old eager boot pre-warm for a box that wants an instant first local "hii".
+            if (Env.i("VYOM_PREWARM_FAST", 0) != 0) {
+                lastFastUseAt = System.currentTimeMillis();   // treat launch as fresh activity for the first window
+                warmOllama(model);
+            }
             long interval = 180_000, idle = 600_000;    // same defaults as Colibri's warmer
             while (running) {
                 sleep(interval);
