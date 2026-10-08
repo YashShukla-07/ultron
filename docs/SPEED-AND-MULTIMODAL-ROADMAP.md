@@ -42,6 +42,24 @@ Sources: [morphllm — inference optimization 2026](https://www.morphllm.com/llm
 - Extend `Lap` with per-stage timings (triage, plan, ground, debate, tool-steps, verify, answer) + **TTFT / first-visible-output**; capture a baseline profile on a representative online+offline task set into `docs/latency-baseline.md`. Name the top hotspots (expected: plan=Opus, debate, sequential verify).
 - **Accept:** LAP shows a per-stage ms + TTFT breakdown; baseline doc complete; instrumentation-only, suite green.
 
+### A0.1 — Model-load / RAM accounting + the online profile (measure-first, cont.)
+- A0's capture was OFFLINE-ONLY (no cloud keys, `:8000` down, battery, `Brain.LOCAL`), so the ONLINE profile — the
+  real target — was unmeasured, and a trivial ask that "cost 108 s" wasn't split into cold-model-load vs generation,
+  nor attributed to a faculty. A0.1 closes both as pure observability (no fix — fast-tier-warm / lean-online-v2 is a
+  later phase).
+- **Part 1 (instrument):** at every local (Ollama) call site (`Ai.callOllama*`, `AiRouter.callOllama*`) read the
+  response's `load_duration` / `eval_duration` / `eval_count` and record per call: model, initiating faculty
+  (answer / planner / triage / bodh / gyan), cloud-primary state at call time, cold-load ms vs generation ms,
+  keep_alive. Fold a compact `models=` segment into the `TURN` line. Null/exception-safe, `VYOM_TURNLAP`-gated,
+  byte-parity, `VyomUI.java` untouched.
+- **Part 2 (capture):** baseline in three clearly-labelled conditions into `docs/latency-baseline.md` — (A) ONLINE
+  cloud-primary (load `keys.env`; if keys genuinely absent, a crisp user-driven live-AC checklist, not a fake),
+  (B) OFFLINE with the fast tier UP (the correct offline base), (C) the BROKEN BASE (fast tier down) kept labelled.
+- **Accept:** `models=` segment on the `TURN` line with the load/gen split + faculty + cloud-primary tag; deterministic
+  accounting tests (stubbed Ollama response → correct split/tags, no-op outside a turn, fault-safe); three-condition
+  baseline doc naming the online dominant cost + the model-load/RAM findings; suite green; any online-only captures
+  listed as user-driven on AC.
+
 ### A1 — Prompt caching + prefix-stable prompts (the #1 lever)
 - Make the big reused prompts (planning, answer, tool-definitions, persona) **prefix-stable**: stable system/tools/persona FIRST, volatile user-turn + gated context LAST. Enable provider **prompt caching** (Anthropic `cache_control` / OpenAI automatic cache) on those prefixes via the cloud path. Zero quality cost (identical output, cached prefix).
 - **Accept:** on a repeated-context turn, measured TTFT drops materially (A0 harness; target 50%+ on the cached prefix); answers byte-identical; reversible (`VYOM_PROMPT_CACHE`); suite green.
@@ -119,3 +137,23 @@ entirely. So offline the named hotspots are (1) the fast `:8000` tier being down
 env, to capture live on AC (A7)** — the structural hotspots are the sequential frontier round-trips the stage seams
 now time: `plan` (Opus-first, sequential), `debate` (Bodh), `verify` (Samiksha's forced lookup+judge), around an
 `answer` that already races+streams. The instrument is the measure-first bar every later Track-A phase beats.
+
+**A0.1 — Model-load / RAM accounting + three-condition baseline (2026-10-08, DONE).** Extended `TurnLap` with a
+per-local-call `models=` segment (faculty / cloudPrimary / cold-load ms / generation ms / tokens / keep_alive),
+read from Ollama's `load_duration`/`eval_duration`/`eval_count` at all four local call sites (`Ai.callOllama` +
+stream = the answer path; `AiRouter.callOllama` + stream = the router's local fallback, with faculty tagged via a
+thread-local set by AiPlanner/Nirnay/Bodh.localBodh/Gyan). Pure observability (null/exception-safe, `VYOM_TURNLAP`,
+byte-parity, `VyomUI.java` untouched); 30 deterministic `a01 …` checks in `SpeedA0Tests`; clean rebuild **2311/0**.
+Captured three labelled conditions in `docs/latency-baseline.md`. **Model-load / RAM findings (corrects A0's
+framing):** the 7B cold-load (`load_duration`) is only **~5 s** and warm **~0.2 s**; the real wall is **generation
+throughput — 5.1 tok/s warm** on this M3/16GB (battery) — so A0's "108 s" = ~5 s load + ~500 tokens @ 5 tok/s ≈
+100 s of *generation*, **not** a 108 s load spike. The RAM spike is real (7B ≈ 5.1 GB resident, 3B ≈ 2.4 GB) but the
+latency is generation-bound; routing a trivial ask to the heavy tier (because `:8000` is down) is the broken part.
+**Which faculty loads what:** offline, the `answer` faculty cold-loads the heavy 7B on the first non-SIMPLE ask of a
+session; planner/triage/bodh/gyan ride the router local path. **Newly surfaced:** even the warm SIMPLE local turn
+has ~7 s of non-generation overhead (`hii` answer=10.3 s vs Ollama load+gen=3.0 s) — candidate: the `:8000` probe
+path when the fast tier is down — flagged to isolate in a later phase. A repeated stable fact is served by the
+**Pratibha reflex in 425 ms with no model call**. **Online dominant cost (not measurable here — no cloud keys on
+this machine, on battery):** the sequential frontier round-trips the seams now time — `plan` (Opus-first) → `debate`
+(Bodh) → `verify` (Samiksha), around an already-racing/streaming `answer`. **Still needs the user live on AC:** the
+whole condition-(A) online capture (real keys + AC + fast tier up) — a step-by-step checklist is in the baseline doc.

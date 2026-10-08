@@ -133,6 +133,102 @@ public class SpeedA0Tests {
         check("a0 sink: set(null) still clears the sink", SpeakStream.current() == null);
     }
 
+    // ===== A0.1 — model-load / RAM accounting =====
+
+    // ---- the ModelCall renderer: cold-load vs generation split, faculty, cloud-primary, tokens, keepAlive ----
+    static void modelCallRendersLoadGenSplit() {
+        // ns in, ms out: a COLD 7B load (104.2s) + generation (3.6s) — the A0 108s mystery, now split.
+        TurnLap.ModelCall mc = new TurnLap.ModelCall("qwen2.5:7b", "answer", false,
+                104_200L, 3_600L, 412, "5m");
+        String r = mc.render();
+        check("a01 render: names the model", r.startsWith("qwen2.5:7b["));
+        check("a01 render: faculty tag", r.contains("faculty=answer"));
+        check("a01 render: cloud-primary tag", r.contains("cloudPrimary=false"));
+        check("a01 render: cold-load ms", r.contains("load=104200ms"));
+        check("a01 render: generation ms (split from load)", r.contains("gen=3600ms"));
+        check("a01 render: token count", r.contains("tok=412"));
+        check("a01 render: keep_alive", r.contains("keepAlive=5m"));
+        check("a01 render: whitespace-free (one TURN-line token)", !r.contains(" "));
+    }
+
+    static void modelCallRendersAbsentMetricsAsQuestionMark() {
+        TurnLap.ModelCall mc = new TurnLap.ModelCall("x:3b", "triage", true, -1, -1, -1, "-");
+        String r = mc.render();
+        check("a01 render: absent load → ?", r.contains("load=?"));
+        check("a01 render: absent gen → ?", r.contains("gen=?"));
+        check("a01 render: absent tok → ?", r.contains("tok=?"));
+        check("a01 render: null keepAlive → '-'", r.contains("keepAlive=-"));
+    }
+
+    // ---- Ai.ollamaLong parses a STUBBED Ollama response → correct load/gen split ----
+    static void ollamaLongParsesStubbedResponse() {
+        String stub = "{\"model\":\"qwen2.5:7b\",\"response\":\"Paris.\",\"done\":true,"
+                    + "\"load_duration\":104200000000,\"eval_duration\":3600000000,\"eval_count\":412}";
+        com.google.gson.JsonObject jo = com.google.gson.JsonParser.parseString(stub).getAsJsonObject();
+        check("a01 parse: load_duration (ns)", Ai.ollamaLong(jo, "load_duration") == 104_200_000_000L);
+        check("a01 parse: eval_duration (ns)", Ai.ollamaLong(jo, "eval_duration") == 3_600_000_000L);
+        check("a01 parse: eval_count", Ai.ollamaLong(jo, "eval_count") == 412L);
+        check("a01 parse: absent field → -1", Ai.ollamaLong(jo, "prompt_eval_duration") == -1L);
+        check("a01 parse: null object → -1 (never throws)", Ai.ollamaLong(null, "load_duration") == -1L);
+        // and the full stubbed-response → recorded turn flow (ns→ms split lands on the line)
+        drain();
+        TurnLap.begin();
+        TurnLap.model("qwen2.5:7b", "answer", false,
+                Ai.ollamaLong(jo, "load_duration"), Ai.ollamaLong(jo, "eval_duration"),
+                Ai.ollamaLong(jo, "eval_count"), "5m");
+        TurnLap.end();
+        String l = TurnLap.last();
+        check("a01 flow: stubbed response → models= segment on the TURN line", l.contains(" models=qwen2.5:7b["));
+        check("a01 flow: ns→ms load split", l.contains("load=104200ms"));
+        check("a01 flow: ns→ms gen split", l.contains("gen=3600ms"));
+    }
+
+    // ---- faculty thread-local: default, set, restore ----
+    static void facultyTagSetAndRestore() {
+        TurnLap.faculty(null);                       // clear any residue from a prior test on this thread
+        // (can't force-clear, but a fresh set is deterministic)
+        String prev = TurnLap.faculty("planner");
+        check("a01 faculty: set takes effect", TurnLap.facultyNow().equals("planner"));
+        TurnLap.faculty("triage");
+        check("a01 faculty: overwrite takes effect", TurnLap.facultyNow().equals("triage"));
+        check("a01 faculty: null is a no-op (keeps current)", (TurnLap.faculty(null) != null) && TurnLap.facultyNow().equals("triage"));
+    }
+
+    static void modelRecordsFacultyAndCloudPrimaryTags() {
+        drain();
+        TurnLap.begin();
+        TurnLap.model("qwen2.5:7b", "planner", true, 0L, 500_000_000L, 20, "0s");
+        TurnLap.model("vyom-fast-trained:3b", "answer", false, 0L, 200_000_000L, 8, "5m");
+        TurnLap.end();
+        String l = TurnLap.last();
+        check("a01 multi: two model entries joined by ';'", l.contains("];") && l.contains(" models="));
+        check("a01 multi: planner+cloudPrimary=true recorded", l.contains("qwen2.5:7b[faculty=planner,cloudPrimary=true"));
+        check("a01 multi: answer+cloudPrimary=false recorded", l.contains("vyom-fast-trained:3b[faculty=answer,cloudPrimary=false"));
+        check("a01 multi: warm model load=0ms", l.contains("load=0ms"));
+    }
+
+    // ---- fault-safety: no-op outside a turn, never throws ----
+    static void modelAccountingSafeOutsideATurn() {
+        drain();
+        String before = TurnLap.last();
+        boolean threw = false;
+        try {
+            TurnLap.model("x:7b", "answer", false, 100L, 200L, 10, "5m");   // no active turn
+            TurnLap.model(null, null, false, -1, -1, -1, null);
+            TurnLap.facultyNow();
+        } catch (Throwable e) { threw = true; }
+        check("a01 safe: model() outside a turn never throws", !threw);
+        check("a01 safe: model() outside a turn emits nothing", TurnLap.last() == before);
+    }
+
+    static void turnWithNoModelCallHasNoModelsSegment() {
+        drain();
+        TurnLap.begin();
+        TurnLap.add("plan", TurnLap.mark());   // a cloud/reflex turn: stages but no local model call
+        TurnLap.end();
+        check("a01 empty: a turn with no local model call omits models=", !TurnLap.last().contains(" models="));
+    }
+
     /** close any turn a previous (failed) test may have left open, so each test starts clean. */
     private static void drain() { for (int i = 0; i < 16 && TurnLap.active(); i++) TurnLap.end(); }
 }

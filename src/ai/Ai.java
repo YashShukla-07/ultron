@@ -287,7 +287,12 @@ public class Ai {
                 System.out.println("  ollama error " + response.statusCode() + " (" + model + ")");
                 return "";
             }
-            return stripThink(com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject().get("response").getAsString());
+            com.google.gson.JsonObject jo = com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject();
+            // A0.1: this is the ANSWER path's local brain — record the cold-load vs generation split + keep_alive.
+            TurnLap.model(model, "answer", cloudPrimary(), ollamaLong(jo, "load_duration"),
+                    ollamaLong(jo, "eval_duration"), ollamaLong(jo, "eval_count"),
+                    FastRouter.keepAlive(model, cloudPrimary()));
+            return stripThink(jo.get("response").getAsString());
 
         } catch (Exception e) {
             FastRouter.record(model, (System.nanoTime() - t0) / 1_000_000, false);
@@ -332,6 +337,7 @@ public class Ai {
                     http.send(request, HttpResponse.BodyHandlers.ofLines());
             boolean ok = response.statusCode() == 200;
             StringBuilder acc = new StringBuilder();
+            long loadNs = -1, evalNs = -1, evalCount = -1;   // A0.1: carried by the final (done) NDJSON line
             if (ok) {
                 long gen = SpeakStream.epoch();
                 try (java.util.stream.Stream<String> lines = response.body()) {
@@ -343,10 +349,21 @@ public class Ai {
                             acc.append(piece);
                             onPartial.accept(stripThink(acc.toString()));   // hide the <think> block as it streams
                         }
+                        if (line.contains("\"done\":true")) {   // the metrics line closes the stream
+                            try {
+                                com.google.gson.JsonObject d = com.google.gson.JsonParser.parseString(line).getAsJsonObject();
+                                loadNs = ollamaLong(d, "load_duration"); evalNs = ollamaLong(d, "eval_duration");
+                                evalCount = ollamaLong(d, "eval_count");
+                            } catch (Exception ignored) {}
+                        }
                     }
                 }
             }
             FastRouter.record(model, (System.nanoTime() - t0) / 1_000_000, ok && acc.length() > 0);
+            // A0.1: the ANSWER path's streamed local brain — same cold-load/gen split as the blocking path.
+            if (ok && acc.length() > 0)
+                TurnLap.model(model, "answer", cloudPrimary(), loadNs, evalNs, evalCount,
+                        FastRouter.keepAlive(model, cloudPrimary()));
             return stripThink(acc.toString());
         } catch (Exception e) {
             FastRouter.record(model, (System.nanoTime() - t0) / 1_000_000, false);
@@ -382,6 +399,13 @@ public class Ai {
 
     /** Extract a string field value from a JSON object. Handles escaped characters including \\uXXXX.
      *  Falls back gracefully: returns "" when the field is absent or not a string. */
+    /** A0.1: read a numeric field (ns counts like load_duration/eval_duration, or eval_count) from an Ollama
+     *  response object; -1 when absent or non-numeric. Never throws. */
+    static long ollamaLong(com.google.gson.JsonObject jo, String name) {
+        try { return (jo != null && jo.has(name) && jo.get(name).isJsonPrimitive()) ? jo.get(name).getAsLong() : -1; }
+        catch (Exception e) { return -1; }
+    }
+
     static String field(String json, String name) {
         if (json == null || name == null) return "";
         String key = "\"" + name + "\"";

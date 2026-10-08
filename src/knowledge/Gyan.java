@@ -266,6 +266,7 @@ public class Gyan {
 
     /** local Ollama distil - best-effort, fast-fails to "" if Ollama isn't running (so we just move on). */
     private String tryLocalDistill(String prompt) {
+        TurnLap.faculty("gyan");   // A0.1
         List<String> locals = router.models();
         String model = !locals.isEmpty() ? locals.get(0) : DEFAULT_LOCAL;
         try { return router.askModel(model, prompt); } catch (Exception e) { return ""; }

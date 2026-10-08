@@ -217,6 +217,8 @@ public class Bodh {
      */
     public String localBodh(String question, String flow) {
         if (router == null || question == null || question.isBlank() || !router.localEnabled()) return null;
+        TurnLap.faculty("bodh");   // A0.1: tag the local debate's model calls
+
         if (SpeakStream.cancelled()) return null;
         String grounding = (knowledge != null ? knowledge.forPrompt(question, 6) : "");   // local RAG only; no web offline
         String ctx = flow == null ? "" : flow;

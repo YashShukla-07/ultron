@@ -44,6 +44,28 @@ public final class TurnLap {
         "triage", "gate", "debate", "ground", "answer", "verify"
     };
 
+    /**
+     * One local (Ollama) model call's load/RAM accounting (A0.1). Immutable value; a turn keeps the list in call
+     * order so the TURN line can show WHICH faculty loaded WHICH model, and split the cold-load cost
+     * (load_duration) from the generation cost (eval_duration). {@code loadMs < 0} / {@code genMs < 0} mean "the
+     * response didn't report it" (shown as {@code ?}); a warm model reports load≈0.
+     */
+    static final class ModelCall {
+        final String model, faculty, keepAlive; final boolean cloudPrimary; final long loadMs, genMs; final int evalCount;
+        ModelCall(String model, String faculty, boolean cloudPrimary, long loadMs, long genMs, int evalCount, String keepAlive) {
+            this.model = s(model); this.faculty = s(faculty); this.cloudPrimary = cloudPrimary;
+            this.loadMs = loadMs; this.genMs = genMs; this.evalCount = evalCount; this.keepAlive = s(keepAlive);
+        }
+        private static String s(String v) { return v == null ? "-" : v; }
+        /** one bracketed, whitespace-free entry: {@code model[faculty=…,cloudPrimary=…,load=…ms,gen=…ms,tok=…,keepAlive=…]}. */
+        String render() {
+            return model + "[faculty=" + faculty + ",cloudPrimary=" + cloudPrimary
+                 + ",load=" + dur(loadMs) + ",gen=" + dur(genMs) + ",tok=" + (evalCount < 0 ? "?" : evalCount)
+                 + ",keepAlive=" + keepAlive + "]";
+        }
+        private static String dur(long msv) { return msv < 0 ? "?" : msv + "ms"; }
+    }
+
     /** One turn's accumulators. Package-private so the test can drive the formatter directly. */
     static final class Turn {
         final long t0;
@@ -52,6 +74,7 @@ public final class TurnLap {
         final AtomicLong firstVisibleNs = new AtomicLong(-1);
         final AtomicReference<String> route = new AtomicReference<>("-");
         final Map<String, long[]> stages = new ConcurrentHashMap<>();   // name -> {ns, count}
+        final java.util.List<ModelCall> models = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
         Turn(long t0) { this.t0 = t0; }
 
         void add(String stage, long ns) {
@@ -69,6 +92,13 @@ public final class TurnLap {
             for (String s : ORDER) { long[] a = stages.get(s); if (a != null) { seen.add(s); stage(sb, s, a); } }
             for (Map.Entry<String, long[]> e : new java.util.TreeMap<>(stages).entrySet())
                 if (!seen.contains(e.getKey())) stage(sb, e.getKey(), e.getValue());
+            // A0.1: the per-call model-load/RAM segment (local Ollama calls only; empty on a cloud/reflex turn).
+            synchronized (models) {
+                if (!models.isEmpty()) {
+                    sb.append(" models=");
+                    for (int i = 0; i < models.size(); i++) { if (i > 0) sb.append(';'); sb.append(models.get(i).render()); }
+                }
+            }
             return sb.toString();
         }
 
@@ -138,6 +168,42 @@ public final class TurnLap {
     public static void firstVisible() {
         try { Turn t = ACTIVE.get(); if (t != null) t.firstVisibleNs.compareAndSet(-1, System.nanoTime()); }
         catch (Exception ignored) {}
+    }
+
+    // A0.1 — faculty attribution. The local (Ollama) call sites in AiRouter don't know WHO asked (planner, Nirnay
+    // triage, Bodh-local, Gyan). The caller sets this thread-local right before its router call; because the call is
+    // synchronous on the same thread, the tag reaches AiRouter.callOllama*. The Ai.ask answer path tags "answer"
+    // directly and ignores this, so a stale planner tag can never mislabel the answer record. Best-effort: a local
+    // router call from a caller that didn't set a tag shows the last tag set on this thread (or "?").
+    private static final ThreadLocal<String> FACULTY = new ThreadLocal<>();
+
+    /** Set this thread's faculty tag for the next local model call; returns the previous tag (for restore). */
+    public static String faculty(String f) {
+        try { String prev = FACULTY.get(); if (f != null) FACULTY.set(f); return prev == null ? "?" : prev; }
+        catch (Exception e) { return "?"; }
+    }
+
+    /** The faculty tag in force on this thread ("?" if none set). */
+    public static String facultyNow() {
+        try { String f = FACULTY.get(); return f == null ? "?" : f; } catch (Exception e) { return "?"; }
+    }
+
+    /**
+     * Record one local (Ollama) model call on the active turn (A0.1): the model, the initiating faculty, whether
+     * the cloud was the primary brain at call time, the cold-load ms (Ollama {@code load_duration}) vs the
+     * generation ms ({@code eval_duration}), the token count ({@code eval_count}) and the {@code keep_alive} chosen.
+     * {@code loadNs}/{@code genNs} are nanoseconds as Ollama reports them; pass {@code < 0} when the field is
+     * absent. No-op outside a turn; never throws.
+     */
+    public static void model(String model, String faculty, boolean cloudPrimary, long loadNs, long genNs,
+                             long evalCount, String keepAlive) {
+        try {
+            Turn t = ACTIVE.get();
+            if (t != null)
+                t.models.add(new ModelCall(model, faculty, cloudPrimary,
+                        loadNs < 0 ? -1 : loadNs / 1_000_000, genNs < 0 ? -1 : genNs / 1_000_000,
+                        evalCount < 0 ? -1 : (int) Math.min(Integer.MAX_VALUE, evalCount), keepAlive));
+        } catch (Exception ignored) {}
     }
 
     /** The last emitted TURN line (null before the first turn ends). */

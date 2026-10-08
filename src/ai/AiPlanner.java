@@ -73,7 +73,7 @@ public class AiPlanner {
     }
 
     public List<Step> plan(String goal) {
-
+        TurnLap.faculty("planner");   // A0.1: tag any local-model fallback this planner call makes
         lastPlanUsedCloud = false;
         syncVocab();   // recognise any tool registered since construction (e.g. a runtime self-tool)
         String catalog = catalog();
@@ -194,6 +194,7 @@ public class AiPlanner {
      * back to the flat single-plan path. A no-op offline (returns empty). The parsing is pure + unit-tested.
      */
     public List<String> decompose(String goal) {
+        TurnLap.faculty("planner");   // A0.1
         if (goal == null || goal.isBlank()) return List.of();
         if (!router.online() || !router.cloudEnabled() || router.clouds().isEmpty()) return List.of();
         if (SpeakStream.cancelled()) return List.of();
@@ -281,6 +282,7 @@ public class AiPlanner {
      * next, instead of running a frozen plan. Not yet wired into the default path - the loop will call it.
      */
     public Step nextAction(String goal, RunContext ctx) {
+        TurnLap.faculty("planner");   // A0.1
         if (SpeakStream.cancelled()) return null;
         syncVocab();
         boolean online = router.online() && router.cloudEnabled() && !router.clouds().isEmpty();

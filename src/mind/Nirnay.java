@@ -89,8 +89,10 @@ public final class Nirnay {
                 // of the three tiny classifiers instead of the head-of-line one. The verdict semantics are
                 // unchanged - it is still one classification line, still parsed as an UPGRADE-ONLY read, still cached.
                 reply = router.askCloudsRace(prompt(goal), FAST_ORDER);
-            else if (router.localEnabled())
+            else if (router.localEnabled()) {
+                TurnLap.faculty("triage");   // A0.1
                 reply = router.askModel(FAST_LOCAL, prompt(goal));
+            }
             else
                 return base;
             Read r = parse(reply, base.level(), base.fresh());

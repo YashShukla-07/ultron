@@ -107,3 +107,92 @@ round-trips** —
 planner) targets `plan` on SIMPLE/NORMAL. A3 (parallel tools) targets `steps` on multi-tool turns. A5 (remembered
 plans) drives `plan`→≈0 on a repeat (`route=cache`). Each phase's accept is a `TURN`-line delta against the numbers
 above, at no quality cost.
+
+---
+
+# A0.1 — model-load / RAM accounting + the three-condition baseline (2026-10-08)
+
+> A0's capture above was offline-only and left two gaps: the **online** profile (the real target) was unmeasured,
+> and a trivial ask "cost 108 s" without saying how much was cold model-load vs generation, or which faculty loaded
+> it. A0.1 adds per-call model accounting and re-captures the baseline in three clearly-labelled conditions. Still
+> pure observability — no behaviour change.
+
+## The model-load segment (new)
+
+Every **local (Ollama) model call** now appends one entry to a `models=` segment on the `TURN` line, read straight
+from Ollama's `load_duration` / `eval_duration` / `eval_count`:
+
+```
+models=qwen2.5:7b[faculty=answer,cloudPrimary=false,load=5020ms,gen=23707ms,tok=120,keepAlive=5m]
+```
+
+- **faculty** — who initiated it: `answer` (the answer path's local brain, `Ai.callOllama*`) or, on the cloud
+  router's local fallback (`AiRouter.callOllama*`), `planner` / `triage` / `bodh` / `gyan` (set via a thread-local
+  by each caller; `?` if unattributed).
+- **cloudPrimary** — was the cloud the primary brain at call time (`cloudPrimary()` / `online()&&cloudEnabled()`)?
+  `true` here means a local model ran *despite* cloud being primary — i.e. a cloud miss fell back to local.
+- **load / gen** — cold model-load ms vs generation ms, finally split. A warm model shows `load≈0`; `?` = the field
+  was absent. (Cloud calls are not in this segment; a reflex/Pratibha turn makes no model call, so `models=` is
+  omitted entirely.)
+
+Null/exception-safe, no-op outside a turn, gated by `VYOM_TURNLAP`, byte-parity on the answer path, `VyomUI.java`
+untouched. Accounting contract pinned by the `a01 …` checks in `SpeedA0Tests` (clean rebuild **2311/0**).
+
+## Three conditions
+
+### (B) OFFLINE, fast tier up — the CORRECT offline base *(measured, this box)*
+
+Fast-tier proxy warmed (`vyom-fast-trained:3b`, `:8000` MLX engine still down so the warm Ollama 3B carries SIMPLE):
+
+| Goal | total | answer | `models=` | note |
+|------|------:|-------:|---|---|
+| `hii` (SIMPLE) | **10,394 ms** | 10,287 ms | `vyom-fast-trained:3b[faculty=answer,cloudPrimary=false,load=1971ms,gen=1045ms,tok=8,keepAlive=5m]` | **model compute was only ~3.0 s (load+gen); the turn took 10.4 s** |
+| `what is the capital of France` (repeat) | **425 ms** | — | *(none)* | **Pratibha reflex** — a settled stable fact served from memory, zero model call |
+
+**New finding — the SIMPLE local path has ~7 s of non-generation overhead.** `hii`'s `answer` stage was 10.3 s but
+Ollama reported only 1.97 s load + 1.05 s gen. The LAP confirms one call (`path=ollama:vyom-fast-trained:3b
+done=10282ms fallbacks=0`), so the unattributed ~7 s is engine/Ollama overhead *outside the model's own compute* —
+candidate causes: the `:8000` fast-tier probe path taken when `:8000` is down, `prompt_eval` not in the load/gen
+split, Ollama queue/HTTP first-byte. **Isolating it is a later-phase task** (A0.1 only surfaces it). The Pratibha
+row is the genuinely-fast offline case: a repeated stable fact needs no model at all.
+
+### (C) BROKEN BASE, fast tier down — A0's capture, now explained
+
+A0's `capital of France` was **108,211 ms** (`answer=107,836ms`, LAP `qwen2.5:7b fallbacks=1`). A0.1's raw
+ground-truth measurements on the same 7B explain it:
+
+| measurement | value | so… |
+|---|---|---|
+| 7B **cold-load** (`load_duration`) | **~5.0 s** | the cold load is **modest**, not the 108 s |
+| 7B **warm load** | ~0.2 s | |
+| 7B **generation throughput** (warm) | **5.1 tok/s** | a ~500-token NORMAL answer ≈ **100 s** |
+| 7B resident RAM | **5.1 GB** (3B ≈ 2.4 GB) | the RAM spike is real; the latency is not load |
+
+**So A0's 108 s = ~5 s cold-load + ~500 tokens @ 5.1 tok/s ≈ 100 s of generation.** The earlier framing ("a 108 s
+cold-load RAM spike") is **half right**: loading the model is a real ~5 GB RAM spike, but the *latency* is
+**generation-bound**, not load-bound. On battery here, any substantial offline NORMAL/COMPLEX engine answer runs
+>150 s and was repeatedly cut off by the capture watchdog — which is itself the headline: **offline, generation
+throughput on the heavy tier (5 tok/s) is the wall**, and routing a trivial ask to it (because `:8000` is down) is
+the broken part the next phase fixes.
+
+### (A) ONLINE, cloud-primary — the real target *(NOT measurable in this environment)*
+
+**No cloud API keys are present anywhere on this machine** (no repo-root `keys.env`, none at `~/vyom-workspace/keys.env`
+or `~/.vyom/keys.env`, none in the environment), and the box is on battery — so condition (A) cannot be captured
+here without fabricating it, which this doc will not do. What is known (A0 structural analysis, now confirmed by the
+stage seams the instrument times): an online non-trivial turn is **2–4+ sequential frontier round-trips** —
+`plan` (`CloudPicker.planOrder()`, **`claude-opus` first, sequential**) → `debate` (Bodh, MEDIUM/HARD) →
+`verify` (Samiksha, EVC-gated, forces a web lookup + judge on confident-unbacked) — wrapped around an `answer` that
+already races + streams (`askCloudsRaceStream`, so its own TTFT ≈ provider first-token). **The sequential
+`plan`/`debate`/`verify` round-trips, not `answer`, are the online dominant cost.**
+
+**User-driven live-AC capture checklist (condition A).** Run on the Mac, on AC, with the instrument now in place:
+1. Put real cloud keys in `keys.env` (repo root) or `~/vyom-workspace/keys.env`; confirm internet is reachable.
+2. Start the app on AC (so no battery throttle) and, for the correct fast base, bring the `:8000` fast tier up
+   (Powertrain auto-launch, or a warm `vyom-fast-trained:3b`).
+3. In `app.log`, read the `TURN` lines (and `LAP`) for the representative set: a greeting (`hii`), a simple fact,
+   a NORMAL explanatory ask, and one deliberately HARD ask (to exercise `debate`). `VYOM_TURNLAP` unset.
+4. Record, per turn: `total`, `ttft`, `first`, `route`, the per-stage ms, and the `models=` segment (empty when the
+   cloud answers). Name the dominant stage per turn — expected `plan` (Opus) and `debate` on the HARD ask.
+5. Paste those `TURN` lines back under this section as "A0.1 (A) — online, measured live on AC" so A1/A2's
+   before/after has a real online number to beat.

@@ -434,7 +434,12 @@ public class AiRouter {
                     .build();
             HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
             if (res.statusCode() != 200) return "";
-            return stripThink(com.google.gson.JsonParser.parseString(res.body()).getAsJsonObject().get("response").getAsString());
+            com.google.gson.JsonObject jo = com.google.gson.JsonParser.parseString(res.body()).getAsJsonObject();
+            // A0.1: the cloud-router's LOCAL fallback — the faculty (planner/triage/bodh/gyan) rides a thread-local.
+            TurnLap.model(model, TurnLap.facultyNow(), online() && cloudEnabled(),
+                    Ai.ollamaLong(jo, "load_duration"), Ai.ollamaLong(jo, "eval_duration"),
+                    Ai.ollamaLong(jo, "eval_count"), FastRouter.keepAlive(model, online() && cloudEnabled()));
+            return stripThink(jo.get("response").getAsString());
         } catch (Exception e) {
             return "";
         }
@@ -481,10 +486,11 @@ public class AiRouter {
             try (java.io.BufferedReader reader = new java.io.BufferedReader(
                     new java.io.InputStreamReader(res.body(), java.nio.charset.StandardCharsets.UTF_8))) {
                 String line;
+                long loadNs = -1, evalNs = -1, evalCount = -1;   // A0.1: carried by the final (done) line
                 while ((line = reader.readLine()) != null) {
                     if (Abort.stopped()) break;
                     if (line.trim().isEmpty()) continue;
-                    
+
                     com.google.gson.JsonObject json = com.google.gson.JsonParser.parseString(line).getAsJsonObject();
                     if (json.has("response")) {
                         String token = json.get("response").getAsString();
@@ -493,8 +499,16 @@ public class AiRouter {
                             try { onToken.accept(stripThink(full.toString())); } catch (Exception ignored) {}
                         }
                     }
-                    if (json.has("done") && json.get("done").getAsBoolean()) break;
+                    if (json.has("done") && json.get("done").getAsBoolean()) {
+                        loadNs = Ai.ollamaLong(json, "load_duration"); evalNs = Ai.ollamaLong(json, "eval_duration");
+                        evalCount = Ai.ollamaLong(json, "eval_count");
+                        break;
+                    }
                 }
+                // A0.1: the cloud-router's streamed LOCAL fallback (faculty via the thread-local).
+                if (full.length() > 0)
+                    TurnLap.model(model, TurnLap.facultyNow(), online() && cloudEnabled(), loadNs, evalNs, evalCount,
+                            FastRouter.keepAlive(model, online() && cloudEnabled()));
             }
             return stripThink(full.toString());
         } catch (Exception e) {
