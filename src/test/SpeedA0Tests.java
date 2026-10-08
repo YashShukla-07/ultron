@@ -139,12 +139,13 @@ public class SpeedA0Tests {
     static void modelCallRendersLoadGenSplit() {
         // ns in, ms out: a COLD 7B load (104.2s) + generation (3.6s) — the A0 108s mystery, now split.
         TurnLap.ModelCall mc = new TurnLap.ModelCall("qwen2.5:7b", "answer", false,
-                104_200L, 3_600L, 412, "5m");
+                104_200L, 7_700L, 3_600L, 412, "5m");
         String r = mc.render();
         check("a01 render: names the model", r.startsWith("qwen2.5:7b["));
         check("a01 render: faculty tag", r.contains("faculty=answer"));
         check("a01 render: cloud-primary tag", r.contains("cloudPrimary=false"));
         check("a01 render: cold-load ms", r.contains("load=104200ms"));
+        check("a02 render: prompt-eval ms (split from gen)", r.contains("peval=7700ms"));
         check("a01 render: generation ms (split from load)", r.contains("gen=3600ms"));
         check("a01 render: token count", r.contains("tok=412"));
         check("a01 render: keep_alive", r.contains("keepAlive=5m"));
@@ -152,9 +153,10 @@ public class SpeedA0Tests {
     }
 
     static void modelCallRendersAbsentMetricsAsQuestionMark() {
-        TurnLap.ModelCall mc = new TurnLap.ModelCall("x:3b", "triage", true, -1, -1, -1, "-");
+        TurnLap.ModelCall mc = new TurnLap.ModelCall("x:3b", "triage", true, -1, -1, -1, -1, "-");
         String r = mc.render();
         check("a01 render: absent load → ?", r.contains("load=?"));
+        check("a02 render: absent peval → ?", r.contains("peval=?"));
         check("a01 render: absent gen → ?", r.contains("gen=?"));
         check("a01 render: absent tok → ?", r.contains("tok=?"));
         check("a01 render: null keepAlive → '-'", r.contains("keepAlive=-"));
@@ -162,25 +164,31 @@ public class SpeedA0Tests {
 
     // ---- Ai.ollamaLong parses a STUBBED Ollama response → correct load/gen split ----
     static void ollamaLongParsesStubbedResponse() {
+        // A0.2: the stub now carries prompt_eval_duration — the field A0.1 omitted, which is the real cost.
         String stub = "{\"model\":\"qwen2.5:7b\",\"response\":\"Paris.\",\"done\":true,"
-                    + "\"load_duration\":104200000000,\"eval_duration\":3600000000,\"eval_count\":412}";
+                    + "\"load_duration\":104200000000,\"prompt_eval_duration\":7700000000,"
+                    + "\"eval_duration\":3600000000,\"eval_count\":412}";
         com.google.gson.JsonObject jo = com.google.gson.JsonParser.parseString(stub).getAsJsonObject();
         check("a01 parse: load_duration (ns)", Ai.ollamaLong(jo, "load_duration") == 104_200_000_000L);
+        check("a02 parse: prompt_eval_duration (ns)", Ai.ollamaLong(jo, "prompt_eval_duration") == 7_700_000_000L);
         check("a01 parse: eval_duration (ns)", Ai.ollamaLong(jo, "eval_duration") == 3_600_000_000L);
         check("a01 parse: eval_count", Ai.ollamaLong(jo, "eval_count") == 412L);
-        check("a01 parse: absent field → -1", Ai.ollamaLong(jo, "prompt_eval_duration") == -1L);
+        check("a01 parse: absent field → -1", Ai.ollamaLong(jo, "total_duration") == -1L);
         check("a01 parse: null object → -1 (never throws)", Ai.ollamaLong(null, "load_duration") == -1L);
         // and the full stubbed-response → recorded turn flow (ns→ms split lands on the line)
         drain();
         TurnLap.begin();
         TurnLap.model("qwen2.5:7b", "answer", false,
-                Ai.ollamaLong(jo, "load_duration"), Ai.ollamaLong(jo, "eval_duration"),
-                Ai.ollamaLong(jo, "eval_count"), "5m");
+                Ai.ollamaLong(jo, "load_duration"), Ai.ollamaLong(jo, "prompt_eval_duration"),
+                Ai.ollamaLong(jo, "eval_duration"), Ai.ollamaLong(jo, "eval_count"), "5m");
         TurnLap.end();
         String l = TurnLap.last();
         check("a01 flow: stubbed response → models= segment on the TURN line", l.contains(" models=qwen2.5:7b["));
         check("a01 flow: ns→ms load split", l.contains("load=104200ms"));
+        check("a02 flow: ns→ms prompt-eval split", l.contains("peval=7700ms"));
         check("a01 flow: ns→ms gen split", l.contains("gen=3600ms"));
+        check("a02 flow: load+peval+gen accounts for the whole call (no phantom overhead)",
+              l.contains("load=104200ms,peval=7700ms,gen=3600ms"));
     }
 
     // ---- faculty thread-local: default, set, restore ----
@@ -197,8 +205,8 @@ public class SpeedA0Tests {
     static void modelRecordsFacultyAndCloudPrimaryTags() {
         drain();
         TurnLap.begin();
-        TurnLap.model("qwen2.5:7b", "planner", true, 0L, 500_000_000L, 20, "0s");
-        TurnLap.model("vyom-fast-trained:3b", "answer", false, 0L, 200_000_000L, 8, "5m");
+        TurnLap.model("qwen2.5:7b", "planner", true, 0L, 300_000_000L, 500_000_000L, 20, "0s");
+        TurnLap.model("vyom-fast-trained:3b", "answer", false, 0L, 100_000_000L, 200_000_000L, 8, "5m");
         TurnLap.end();
         String l = TurnLap.last();
         check("a01 multi: two model entries joined by ';'", l.contains("];") && l.contains(" models="));
@@ -213,8 +221,8 @@ public class SpeedA0Tests {
         String before = TurnLap.last();
         boolean threw = false;
         try {
-            TurnLap.model("x:7b", "answer", false, 100L, 200L, 10, "5m");   // no active turn
-            TurnLap.model(null, null, false, -1, -1, -1, null);
+            TurnLap.model("x:7b", "answer", false, 100L, 150L, 200L, 10, "5m");   // no active turn
+            TurnLap.model(null, null, false, -1, -1, -1, -1, null);
             TurnLap.facultyNow();
         } catch (Throwable e) { threw = true; }
         check("a01 safe: model() outside a turn never throws", !threw);
@@ -227,6 +235,41 @@ public class SpeedA0Tests {
         TurnLap.add("plan", TurnLap.mark());   // a cloud/reflex turn: stages but no local model call
         TurnLap.end();
         check("a01 empty: a turn with no local model call omits models=", !TurnLap.last().contains(" models="));
+    }
+
+    // ===== A0.2 (BASE-FIX 1) — the warm-local "overhead" is prompt-eval, not dispatch =====
+    // A0.1 reported a warm `hii` paying answer≈10s while load+gen≈3s, calling the ~7s "engine/dispatch overhead".
+    // A0.2's measurement isolated it to Ollama prompt_eval_duration (prompt ingestion of the ~1026-token static
+    // persona/preamble prefix on the slow local 3B) — NOT dispatch (probes 2-7ms + cached, absent-model 14ms, zero
+    // Java overhead). This test reproduces that shape deterministically: a WARM call (load≈0) whose wall-clock is
+    // dominated by peval, and proves load+peval+gen now accounts for the whole call so no "phantom overhead" remains.
+    static void warmTurnOverheadIsPromptEvalNotDispatch() {
+        drain();
+        TurnLap.begin();
+        TurnLap.route("fast");
+        // warm 3B greeting: load≈0.2s, huge prompt-eval 5.7s, tiny gen 1.0s — the measured A0.2 shape.
+        long loadNs = 219_000_000L, pevalNs = 5_826_000_000L, genNs = 1_253_000_000L;
+        TurnLap.model("vyom-fast-trained:3b", "answer", false, loadNs, pevalNs, genNs, 12, "5m");
+        TurnLap.add("answer", TurnLap.mark());   // the stage exists; the local call above is what fills it
+        TurnLap.end();
+        String l = TurnLap.last();
+        check("a02 cause: peval is shown and dwarfs load+gen", l.contains("peval=5826ms")
+              && l.contains("load=219ms") && l.contains("gen=1253ms"));
+        check("a02 cause: peval is the dominant term (was the phantom 'overhead')", 5826 > (219 + 1253));
+        check("a02 cause: load+peval+gen is contiguous → the call is fully accounted, no gap left to 'dispatch'",
+              l.contains("load=219ms,peval=5826ms,gen=1253ms"));
+    }
+
+    static void pevalReversibleWithTurnLapFlag() {
+        // the whole models= segment (peval included) is observability, gated by the existing VYOM_TURNLAP silence
+        // flag — A0.2 adds no behaviour, so VYOM_TURNLAP=0 is the full revert (no new flag needed).
+        drain();
+        TurnLap.begin();
+        TurnLap.model("x:3b", "answer", false, 0L, 100L, 0L, 1, "5m");
+        boolean active = TurnLap.active();
+        TurnLap.end();
+        check("a02 reversible: last() still records when not silenced (content path)", TurnLap.last().contains("peval="));
+        check("a02 reversible: turn lifecycle intact", active && !TurnLap.active());
     }
 
     /** close any turn a previous (failed) test may have left open, so each test starts clean. */

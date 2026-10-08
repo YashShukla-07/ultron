@@ -51,17 +51,20 @@ public final class TurnLap {
      * response didn't report it" (shown as {@code ?}); a warm model reports load≈0.
      */
     static final class ModelCall {
-        final String model, faculty, keepAlive; final boolean cloudPrimary; final long loadMs, genMs; final int evalCount;
-        ModelCall(String model, String faculty, boolean cloudPrimary, long loadMs, long genMs, int evalCount, String keepAlive) {
+        final String model, faculty, keepAlive; final boolean cloudPrimary; final long loadMs, pevalMs, genMs; final int evalCount;
+        ModelCall(String model, String faculty, boolean cloudPrimary, long loadMs, long pevalMs, long genMs, int evalCount, String keepAlive) {
             this.model = s(model); this.faculty = s(faculty); this.cloudPrimary = cloudPrimary;
-            this.loadMs = loadMs; this.genMs = genMs; this.evalCount = evalCount; this.keepAlive = s(keepAlive);
+            this.loadMs = loadMs; this.pevalMs = pevalMs; this.genMs = genMs; this.evalCount = evalCount; this.keepAlive = s(keepAlive);
         }
         private static String s(String v) { return v == null ? "-" : v; }
-        /** one bracketed, whitespace-free entry: {@code model[faculty=…,cloudPrimary=…,load=…ms,gen=…ms,tok=…,keepAlive=…]}. */
+        /** one bracketed, whitespace-free entry. {@code peval} = prompt-ingestion ms (Ollama prompt_eval_duration):
+         *  A0.2 showed this — not dispatch — is what makes a warm local turn's wall-clock exceed load+gen, so it is
+         *  shown explicitly and {@code load+peval+gen} accounts for the whole local call.
+         *  {@code model[faculty=…,cloudPrimary=…,load=…ms,peval=…ms,gen=…ms,tok=…,keepAlive=…]}. */
         String render() {
             return model + "[faculty=" + faculty + ",cloudPrimary=" + cloudPrimary
-                 + ",load=" + dur(loadMs) + ",gen=" + dur(genMs) + ",tok=" + (evalCount < 0 ? "?" : evalCount)
-                 + ",keepAlive=" + keepAlive + "]";
+                 + ",load=" + dur(loadMs) + ",peval=" + dur(pevalMs) + ",gen=" + dur(genMs)
+                 + ",tok=" + (evalCount < 0 ? "?" : evalCount) + ",keepAlive=" + keepAlive + "]";
         }
         private static String dur(long msv) { return msv < 0 ? "?" : msv + "ms"; }
     }
@@ -190,18 +193,20 @@ public final class TurnLap {
 
     /**
      * Record one local (Ollama) model call on the active turn (A0.1): the model, the initiating faculty, whether
-     * the cloud was the primary brain at call time, the cold-load ms (Ollama {@code load_duration}) vs the
+     * the cloud was the primary brain at call time, the cold-load ms (Ollama {@code load_duration}), the
+     * prompt-ingestion ms ({@code prompt_eval_duration} — A0.2: the real cost that dwarfs a warm local turn), the
      * generation ms ({@code eval_duration}), the token count ({@code eval_count}) and the {@code keep_alive} chosen.
-     * {@code loadNs}/{@code genNs} are nanoseconds as Ollama reports them; pass {@code < 0} when the field is
-     * absent. No-op outside a turn; never throws.
+     * {@code loadNs}/{@code pevalNs}/{@code genNs} are nanoseconds as Ollama reports them; pass {@code < 0} when the
+     * field is absent. No-op outside a turn; never throws.
      */
-    public static void model(String model, String faculty, boolean cloudPrimary, long loadNs, long genNs,
-                             long evalCount, String keepAlive) {
+    public static void model(String model, String faculty, boolean cloudPrimary, long loadNs, long pevalNs,
+                             long genNs, long evalCount, String keepAlive) {
         try {
             Turn t = ACTIVE.get();
             if (t != null)
                 t.models.add(new ModelCall(model, faculty, cloudPrimary,
-                        loadNs < 0 ? -1 : loadNs / 1_000_000, genNs < 0 ? -1 : genNs / 1_000_000,
+                        loadNs < 0 ? -1 : loadNs / 1_000_000, pevalNs < 0 ? -1 : pevalNs / 1_000_000,
+                        genNs < 0 ? -1 : genNs / 1_000_000,
                         evalCount < 0 ? -1 : (int) Math.min(Integer.MAX_VALUE, evalCount), keepAlive));
         } catch (Exception ignored) {}
     }

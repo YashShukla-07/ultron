@@ -290,8 +290,8 @@ public class Ai {
             com.google.gson.JsonObject jo = com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject();
             // A0.1: this is the ANSWER path's local brain — record the cold-load vs generation split + keep_alive.
             TurnLap.model(model, "answer", cloudPrimary(), ollamaLong(jo, "load_duration"),
-                    ollamaLong(jo, "eval_duration"), ollamaLong(jo, "eval_count"),
-                    FastRouter.keepAlive(model, cloudPrimary()));
+                    ollamaLong(jo, "prompt_eval_duration"), ollamaLong(jo, "eval_duration"),
+                    ollamaLong(jo, "eval_count"), FastRouter.keepAlive(model, cloudPrimary()));
             return stripThink(jo.get("response").getAsString());
 
         } catch (Exception e) {
@@ -337,7 +337,7 @@ public class Ai {
                     http.send(request, HttpResponse.BodyHandlers.ofLines());
             boolean ok = response.statusCode() == 200;
             StringBuilder acc = new StringBuilder();
-            long loadNs = -1, evalNs = -1, evalCount = -1;   // A0.1: carried by the final (done) NDJSON line
+            long loadNs = -1, pevalNs = -1, evalNs = -1, evalCount = -1;   // A0.1/A0.2: carried by the final (done) NDJSON line
             if (ok) {
                 long gen = SpeakStream.epoch();
                 try (java.util.stream.Stream<String> lines = response.body()) {
@@ -352,8 +352,8 @@ public class Ai {
                         if (line.contains("\"done\":true")) {   // the metrics line closes the stream
                             try {
                                 com.google.gson.JsonObject d = com.google.gson.JsonParser.parseString(line).getAsJsonObject();
-                                loadNs = ollamaLong(d, "load_duration"); evalNs = ollamaLong(d, "eval_duration");
-                                evalCount = ollamaLong(d, "eval_count");
+                                loadNs = ollamaLong(d, "load_duration"); pevalNs = ollamaLong(d, "prompt_eval_duration");
+                                evalNs = ollamaLong(d, "eval_duration"); evalCount = ollamaLong(d, "eval_count");
                             } catch (Exception ignored) {}
                         }
                     }
@@ -362,7 +362,7 @@ public class Ai {
             FastRouter.record(model, (System.nanoTime() - t0) / 1_000_000, ok && acc.length() > 0);
             // A0.1: the ANSWER path's streamed local brain — same cold-load/gen split as the blocking path.
             if (ok && acc.length() > 0)
-                TurnLap.model(model, "answer", cloudPrimary(), loadNs, evalNs, evalCount,
+                TurnLap.model(model, "answer", cloudPrimary(), loadNs, pevalNs, evalNs, evalCount,
                         FastRouter.keepAlive(model, cloudPrimary()));
             return stripThink(acc.toString());
         } catch (Exception e) {

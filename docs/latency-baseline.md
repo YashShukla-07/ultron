@@ -196,3 +196,54 @@ already races + streams (`askCloudsRaceStream`, so its own TTFT ≈ provider fir
    cloud answers). Name the dominant stage per turn — expected `plan` (Opus) and `debate` on the HARD ask.
 5. Paste those `TURN` lines back under this section as "A0.1 (A) — online, measured live on AC" so A1/A2's
    before/after has a real online number to beat.
+
+---
+
+# A0.2 — BASE-FIX 1: the warm-local "~7 s overhead" was prompt-eval, not dispatch (2026-10-08)
+
+> A0.1 flagged a warm `hii` paying `answer`≈10.3 s while the `models=` segment showed only ~3.0 s (load+gen), and
+> called the ~7 s gap "engine/dispatch overhead." A0.2 measured it precisely and the premise was wrong: **there is
+> no dispatch waste — the gap is Ollama's `prompt_eval_duration`** (prompt ingestion), which the A0.1 segment didn't
+> display. The fix is to show it; after that, `load+peval+gen` accounts for the whole local call. Still pure
+> observability (no behaviour change; `VYOM_TURNLAP=0` reverts).
+
+## Measured attribution (warm `vyom-fast-trained:3b`, this box, on battery)
+
+Temporary fine-grained brackets inside `Ai.ask` isolated where the warm-`hii` wall-clock went:
+
+| segment | ms | note |
+|---|---:|---|
+| `routerBlock` (hedge + askCloudsRaceStream + askBest) | **0 ms** | returns instantly under the `brain==LOCAL` guard |
+| `colibri.up()` (:8000 probe) | **2–7 ms** | `:8000` refuses in 0.000 s (closed port) and is cached 5 s |
+| absent model in the fallback loop | **14 ms** | Ollama 404s immediately — no timeout |
+| Java `http.send` wall | **≈ Ollama `total_duration`** | zero Java-side overhead around the call |
+| **Ollama `prompt_eval_duration`** | **4842–6149 ms** | **the real cost** — ingesting a **1026-token** prompt at ~180 tok/s on the throttled 3B |
+| Ollama `load_duration` (warm) | 0.2 s | cold ~1.6 s |
+| Ollama `eval_duration` (generation) | ~1.0 s | 10 output tokens |
+
+The fallback loop was never even reached (`fallbacks=0` — the first model answered). So **every dispatch suspect A0.1
+named is <15 ms**; the ~7 s is prompt-ingestion of the **static persona + agent-tools preamble + depth rubric**
+(~1026 tokens) that every answer-path turn sends, re-evaluated on each call (Ollama did not reuse the prefix KV cache
+across the two identical `hii` calls — `peval` stayed ~5.7 s both times).
+
+## Before / after (warm `hii`, the `TURN` line)
+
+- **Before (A0.1 segment):** `… answer=10287ms models=vyom-fast-trained:3b[…,load=218ms,gen=893ms,…]`
+  → ~9 s "unexplained", mislabelled dispatch overhead.
+- **After (A0.2 segment):** `… answer=6813ms models=vyom-fast-trained:3b[…,load=221ms,peval=5531ms,gen=1003ms,…]`
+  → `load+peval+gen = 6755 ms ≈ answer 6813 ms`. **Fully accounted; the phantom "overhead" is gone** — it was
+  prompt-eval all along. (The wall-clock didn't drop because A0.2 *attributes* the cost; it doesn't reduce it.)
+
+## What A0.2 fixes, and what it deliberately does NOT
+
+- **Fixed:** the instrument now shows `peval`, so a warm local turn is self-accounting and "dispatch overhead" can
+  never be mis-called again. Verified by `a02 …` checks in `SpeedA0Tests` (stubbed response → `load+peval+gen`
+  contiguous; peval dominant; reversible under `VYOM_TURNLAP`).
+- **Confirmed absent:** there is **no removable dispatch waste** on the warm local path (probes cached + 2–7 ms,
+  absent-model 14 ms, zero Java overhead) — so no "fast-fail / skip-absent-model" change was warranted; forcing one
+  would be change-for-change's-sake.
+- **Deliberately NOT done here (quality surface — out of this phase's byte-identical constraint):** the real latency
+  lever is cutting `peval` — either trimming the 1026-token prompt for the casual path, or **prefix prompt-caching
+  of the static persona/preamble** (a stable prefix → identical answer, so genuinely zero-quality). Both change the
+  prompt handling and must be A/B'd. **This is now A1's #1 target, backed by hard data:** `peval ≈ 5.5 s` on the 3B
+  for a 1026-token static prefix that is identical every turn and is not being cache-reused today.

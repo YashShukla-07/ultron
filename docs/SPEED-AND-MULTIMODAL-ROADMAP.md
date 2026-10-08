@@ -60,6 +60,22 @@ Sources: [morphllm — inference optimization 2026](https://www.morphllm.com/llm
   baseline doc naming the online dominant cost + the model-load/RAM findings; suite green; any online-only captures
   listed as user-driven on AC.
 
+### A0.2 — BASE-FIX 1: eliminate the warm-local "~7 s overhead" (measure-first)
+- A0.1 flagged a warm `hii` paying `answer`≈10 s while `models=` showed ~3 s (load+gen) — a ~7 s gap it called
+  "engine/dispatch overhead." A0.2's first job is to ATTRIBUTE it precisely, then collapse any real dispatch waste
+  with ZERO quality surface (winning model + exact answer byte-identical).
+- **Finding (measured):** the gap is **not** dispatch — it is Ollama `prompt_eval_duration` (ingesting the ~1026-token
+  static persona/preamble prefix at ~180 tok/s on the throttled 3B). Every dispatch suspect is <15 ms (`:8000` probe
+  2–7 ms + cached; `askClouds*` instant under LOCAL; absent-model 14 ms; zero Java overhead; the fallback loop isn't
+  even reached). So there is no removable dispatch waste.
+- **Fix:** add `prompt_eval_duration` (`peval`) to the `models=` segment so `load+peval+gen` accounts for the whole
+  local call — the phantom "overhead" was an instrument gap. Pure observability; reversible via `VYOM_TURNLAP`;
+  `VyomUI.java` untouched. The actual peval reduction (trim the casual prompt / prefix-cache the static prefix) is a
+  quality surface → deferred to A1 (now with hard data).
+- **Accept:** `peval` on the `TURN` line; deterministic tests (stubbed Ollama response → `load+peval+gen` contiguous,
+  peval dominant, fault-safe, reversible); before/after warm-`hii` lines in the baseline doc; suite green; answers
+  byte-identical (no answer-path change).
+
 ### A1 — Prompt caching + prefix-stable prompts (the #1 lever)
 - Make the big reused prompts (planning, answer, tool-definitions, persona) **prefix-stable**: stable system/tools/persona FIRST, volatile user-turn + gated context LAST. Enable provider **prompt caching** (Anthropic `cache_control` / OpenAI automatic cache) on those prefixes via the cloud path. Zero quality cost (identical output, cached prefix).
 - **Accept:** on a repeated-context turn, measured TTFT drops materially (A0 harness; target 50%+ on the cached prefix); answers byte-identical; reversible (`VYOM_PROMPT_CACHE`); suite green.
@@ -157,3 +173,19 @@ path when the fast tier is down — flagged to isolate in a later phase. A repea
 this machine, on battery):** the sequential frontier round-trips the seams now time — `plan` (Opus-first) → `debate`
 (Bodh) → `verify` (Samiksha), around an already-racing/streaming `answer`. **Still needs the user live on AC:** the
 whole condition-(A) online capture (real keys + AC + fast tier up) — a step-by-step checklist is in the baseline doc.
+
+**A0.2 — BASE-FIX 1 (2026-10-08, DONE).** Measure-first disproved A0.1's premise: the warm-local "~7 s dispatch
+overhead" is **not dispatch at all — it is Ollama `prompt_eval_duration`.** Fine-grained brackets inside `Ai.ask`
+showed every dispatch suspect is negligible — `:8000` probe 2–7 ms (closed port refuses in 0.000 s, cached 5 s),
+`askCloudsRaceStream`/`askBest` return instantly under the `brain==LOCAL` guard, an absent model in the fallback
+loop 404s in 14 ms, and `http.send` wall ≈ Ollama `total_duration` (zero Java overhead); the fallback loop wasn't
+even reached (`fallbacks=0`). The real cost is **prompt ingestion of the ~1026-token static persona/preamble/rubric
+prefix at ~180 tok/s on the battery-throttled 3B = ~5.5 s**, which A0.1's `models=` segment simply didn't display.
+Fix = add `prompt_eval_duration` (`peval`) to the segment so a warm turn is self-accounting: **before** `answer=10287ms
+models=[…load=218ms,gen=893ms…]` (~9 s "unexplained"); **after** `answer=6813ms models=[…load=221ms,peval=5531ms,gen=1003ms…]`
+→ `load+peval+gen=6755ms ≈ answer` (phantom overhead gone). No answer-path change — byte-identical answers, reversible
+via `VYOM_TURNLAP`, `VyomUI.java` untouched; 10 new `a02` checks; clean rebuild **2321/0**. **No removable dispatch
+waste exists**, so none was removed (forcing a fast-fail/skip change would be change-for-change's-sake). The genuine
+latency lever — cutting `peval` by trimming the casual prompt or **prefix-caching the static prefix** (stable prefix →
+identical answer = zero-quality) — is a prompt-handling change and is handed to **A1 with hard data** (peval ≈ 5.5 s
+on a 1026-token prefix that is identical every turn and not cache-reused today).
