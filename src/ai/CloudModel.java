@@ -268,17 +268,7 @@ public class CloudModel {
             JsonObject body = new JsonObject();
             String reqUrl = url;
             if (anthropic) {
-                // Anthropic Messages API: max_tokens REQUIRED, NO temperature (rejected on Opus 5),
-                // effort=low keeps the planner snappy/cheap while still reasoning at frontier level.
-                body.addProperty("model", model);
-                body.addProperty("max_tokens", 4096);
-                JsonObject oc = new JsonObject(); oc.addProperty("effort", "low");
-                body.add("output_config", oc);
-                JsonObject msg = new JsonObject();
-                msg.addProperty("role", "user");
-                msg.addProperty("content", prompt);
-                JsonArray messages = new JsonArray(); messages.add(msg);
-                body.add("messages", messages);
+                body = anthropicBody(model, prompt);
             } else if (gemini) {
                 JsonObject part = new JsonObject(); part.addProperty("text", prompt);
                 JsonArray parts = new JsonArray(); parts.add(part);
@@ -343,6 +333,29 @@ public class CloudModel {
         }
         }
         return "";
+    }
+
+    /**
+     * The Anthropic Messages request body. max_tokens is REQUIRED, NO temperature (rejected on Opus 5), effort=low
+     * keeps the planner snappy/cheap while still reasoning at frontier level. A1: when the prompt starts with a
+     * registered stable block (persona+preamble, planner header+tool catalog), the user content is two text blocks
+     * with cache_control on the stable one — the same bytes, cached across turns ({@link PromptCache}). Otherwise,
+     * or under VYOM_PROMPT_CACHE=0, the content is the plain string exactly as before.
+     */
+    static JsonObject anthropicBody(String model, String prompt) {
+        JsonObject body = new JsonObject();
+        body.addProperty("model", model);
+        body.addProperty("max_tokens", 4096);
+        JsonObject oc = new JsonObject(); oc.addProperty("effort", "low");
+        body.add("output_config", oc);
+        JsonObject msg = new JsonObject();
+        msg.addProperty("role", "user");
+        JsonArray cached = PromptCache.anthropicContent(prompt);
+        if (cached != null) msg.add("content", cached);
+        else msg.addProperty("content", prompt);
+        JsonArray messages = new JsonArray(); messages.add(msg);
+        body.add("messages", messages);
+        return body;
     }
 
     public boolean supportsOpenAiStream() { return !gemini && !anthropic; }
@@ -534,6 +547,8 @@ public class CloudModel {
     private String extractAnthropic(String json) {
         try {
             JsonObject root = JsonParser.parseString(json).getAsJsonObject();
+            String cache = cacheUsage(root);   // A1: prove the cached prefix is being READ (the live AC capture reads this)
+            if (!cache.isEmpty()) System.out.println("CACHE " + name + " " + cache);
             JsonArray content = root.getAsJsonArray("content");
             if (content == null || content.isEmpty()) return "";
             StringBuilder sb = new StringBuilder();
@@ -545,6 +560,20 @@ public class CloudModel {
             }
             return sb.toString();
         } catch (Exception e) { return ""; }
+    }
+
+    /** A1: "read=N write=M in=K" from an Anthropic response's usage (cache_read_input_tokens /
+     *  cache_creation_input_tokens / input_tokens), or "" when the response carries no cache fields. Never throws. */
+    static String cacheUsage(JsonObject root) {
+        try {
+            JsonObject u = root.getAsJsonObject("usage");
+            if (u == null || !(u.has("cache_read_input_tokens") || u.has("cache_creation_input_tokens"))) return "";
+            return "read=" + num(u, "cache_read_input_tokens") + " write=" + num(u, "cache_creation_input_tokens")
+                 + " in=" + num(u, "input_tokens");
+        } catch (Exception e) { return ""; }
+    }
+    private static long num(JsonObject o, String k) {
+        try { return o.has(k) && !o.get(k).isJsonNull() ? o.get(k).getAsLong() : 0; } catch (Exception e) { return 0; }
     }
 
     /** Pull the assistant text out of an OpenAI-shape response, robustly (handles missing/null fields). */

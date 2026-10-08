@@ -189,3 +189,32 @@ waste exists**, so none was removed (forcing a fast-fail/skip change would be ch
 latency lever — cutting `peval` by trimming the casual prompt or **prefix-caching the static prefix** (stable prefix →
 identical answer = zero-quality) — is a prompt-handling change and is handed to **A1 with hard data** (peval ≈ 5.5 s
 on a 1026-token prefix that is identical every turn and not cache-reused today).
+
+**A1 — Prompt caching + prefix-stable prompts (2026-10-09, DONE — offline measured; online seam built, live TTFT at
+the AC capture).** Measure-first overturned A0.2's premise. Ollama 0.32.5 (now `llama-server`, one slot, prompt cache
+on) already reuses a matching prefix — identical prompt peval 9,739 → 52 ms — but the casual answer prompt never had
+one: it is ~4,962 tokens, the SIMPLE tier sent `num_ctx=2048`, and Ollama keeps only a too-long prompt's **last
+`num_ctx/2` tokens**. So the "1026-token static prefix" was really the tail of the conversation flow; the persona,
+mood, date and agent preamble were **silently dropped on every casual turn**, the kept window shifted each turn
+(zero KV reuse: peval 5.4 → 5.6 → 5.6 s on back-to-back turns), and the 2048-vs-8192 mismatch with the Powertrain warm
+ping/AiRouter **reloaded the runner** (~1.6 s, cache wiped). **Built (behind `VYOM_PROMPT_CACHE`, default ON;
+`=0` restores the old order, window, warm ping and request shape — prompts proven byte-identical to the pre-A1 build on
+10 fixture goals):** a new `src/ai/PromptCache.java` registry; the answer prompt is now `CORE + preamble` (one
+byte-identical block, only the date varies) FIRST and the volatile tail (mood, depth rubric, gated context, evidence,
+conversation, question) LAST (`Personality.voiceStable`, `AskTool`); one 8192 local window for every tier (fits, no
+reloads); a bounded casual tail (last 12 exchanges, head of the gated context ≤2,400 chars); the Powertrain warm ping
+pre-fills the stable block at the same `num_ctx`; online, the Anthropic request carries `cache_control: ephemeral` on
+that block (and on the planner's already-leading header + tool catalog — planner prompt unchanged), OpenAI-compatible/
+Gemini providers get automatic prefix caching from the stable prefix, and Anthropic responses log `CACHE read/write`.
+**Offline win (real engine + Powertrain, warm 3B, battery):** 2nd/3rd-turn peval **5.4–5.6 s → 1.2–1.7 s (−70%)**,
+casual answer **8.2/7.1/7.1 s → 3.0/3.2/3.9 s**, while the model now actually reads the 2,091-token persona+preamble.
+**Quality:** cache reuse never changes an answer (cold vs warm byte-identical on 5/5 fixture prompts; Anthropic blocks
+concatenate to the exact prompt); the reorder + bounded window were A/B'd old-vs-new on a labelled casual set (3 wins —
+Hinglish mirrored, no invented "Good morning", correct identity — 4 ties, 2 near-ties, 0 losses) plus 2 NORMAL items
+on the 7B (equal) → default ON. The A/B caught and fixed a regression in the first cut (a 6-exchange window made `hii`
+after "never mind" read as "Goodnight, sir" — isolated to the window, not the reorder). 42 `a1 …` checks in
+`src/test/SpeedA1Tests.java`; clean rebuild **2363/0**. **Deferred to the AC capture:** live online TTFT/`CACHE read` (no Anthropic key; on
+battery — and, correcting A0.1, other providers' keys *are* in `runtime/vyom-workspace/keys.env`; no live cloud calls
+were made). **Filed, not fixed here:** Atma's self-context grows without bound (25 KB of repeated "I keep growing…"
+lines); offline planner prompts (~7.5–9.3k tokens) are truncated by the same Ollama rule, and the planner's static
+rules sit after its per-goal context (reordering is a plan A/B for A2). Numbers + tables: `docs/latency-baseline.md` § A1.

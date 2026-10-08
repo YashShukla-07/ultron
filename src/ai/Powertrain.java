@@ -241,15 +241,21 @@ public class Powertrain {
         try {
             com.google.gson.JsonObject body = new com.google.gson.JsonObject();
             body.addProperty("model", model);
-            body.addProperty("prompt", "hi");
+            // A1: with prompt caching on, the ping PRE-FILLS the answer prompt's stable persona+preamble block at the
+            // SAME num_ctx the answer path uses — so it never reloads the runner (which wipes the KV cache) and the
+            // first real turn ingests only its short volatile tail. A re-ping on a warm cache costs ~50 ms (prefix
+            // hit). VYOM_PROMPT_CACHE=0: the old bare "hi" at the Modelfile's default window.
+            boolean cache = PromptCache.enabled();
+            body.addProperty("prompt", cache ? AskTool.stablePrefix(false) : "hi");
             body.addProperty("stream", false);
             body.addProperty("keep_alive", FastRouter.keepAlive(model, false));   // offline window: stay warm 5m
             com.google.gson.JsonObject opts = new com.google.gson.JsonObject();
             opts.addProperty("num_predict", 1);
+            if (cache) { opts.addProperty("temperature", 0); opts.addProperty("num_ctx", FastRouter.numCtx("hi")); }
             body.add("options", opts);
             HttpRequest r = HttpRequest.newBuilder()
                     .uri(URI.create(OllamaManager.base() + "/api/generate"))
-                    .timeout(Duration.ofSeconds(60))    // a cold first load of the model can take tens of seconds
+                    .timeout(Duration.ofSeconds(120))   // a cold load + the ~2k-token prefix pre-fill on battery
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(new com.google.gson.Gson().toJson(body)))
                     .build();

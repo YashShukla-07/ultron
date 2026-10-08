@@ -940,6 +940,13 @@ public final class FastRouter {
     public static int numCtx(String goal) {
         String env = Env.get("VYOM_OLLAMA_CTX");
         if (env != null && !env.isBlank()) try { return Integer.parseInt(env.trim()); } catch (Exception ignored) {}
+        // A1: one window for every tier. 2048 looked cheap for a greeting, but the casual answer prompt is ~2.5-5k
+        // tokens, so Ollama silently TRUNCATED it to its last ~1k tokens (dropping the persona) and — since the kept
+        // window starts somewhere new each turn — nothing was ever reusable from the KV cache. It also differed from
+        // the 8192 the Modelfile, the Powertrain warm ping and AiRouter use, so the runner RELOADED (~1.6 s, cache
+        // wiped) whenever those interleaved. 8192 everywhere = one resident runner whose cached prefix survives.
+        // VYOM_PROMPT_CACHE=0 restores the old 2048 SIMPLE window.
+        if (PromptCache.enabled()) return 8192;
         return complexity(goal) == Complexity.SIMPLE ? 2048 : 8192;
     }
 

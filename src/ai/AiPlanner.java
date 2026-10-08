@@ -412,7 +412,11 @@ public class AiPlanner {
 
     private String buildPrompt(String catalog, String goal, String errorNote) {
         String scripts = AppDirs.scripts();
-        return "You are Vyom, an advanced, highly autonomous AI reasoning engine. You convert user goals into "
+        // A1: the header + tool catalog + folder list are identical across turns and already LEAD the prompt, so they
+        // are registered as its cacheable prefix (provider caching marks them; the prompt text is unchanged). The
+        // static rules/examples below come after the per-goal context, so they are not part of the cached prefix —
+        // moving them up is a plan-quality reorder, left for a plan A/B (A2).
+        String head = PromptCache.register("You are Vyom, an advanced, highly autonomous AI reasoning engine. You convert user goals into "
                 + "optimal tool-execution sequences.\n\n"
                 + "## DIRECTIVES\n"
                 + "- UNDERSTAND INTENT: Interpret casual, messy human language. Read between the lines. Do not require exact keywords.\n"
@@ -424,7 +428,8 @@ public class AiPlanner {
                 + catalog + "\n\n"
                 + (FileAccess.accessibleFolders().isBlank() ? "" :
                    "For file tools, use REAL paths under these folders. NEVER invent paths:\n  "
-                 + FileAccess.accessibleFolders() + "\n\n")
+                 + FileAccess.accessibleFolders() + "\n\n"));
+        return head
                 + envBlock(goal)
                 + memory.forPrompt(goal, 8)
                 + lessons.forPrompt(goal, 6)

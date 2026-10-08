@@ -247,3 +247,135 @@ across the two identical `hii` calls — `peval` stayed ~5.7 s both times).
   of the static persona/preamble** (a stable prefix → identical answer, so genuinely zero-quality). Both change the
   prompt handling and must be A/B'd. **This is now A1's #1 target, backed by hard data:** `peval ≈ 5.5 s` on the 3B
   for a 1026-token static prefix that is identical every turn and is not being cache-reused today.
+
+---
+
+# A1 — prompt caching + prefix-stable prompts (2026-10-09)
+
+> A0.2 handed A1 "peval ≈ 5.5 s ingesting a 1026-token static persona/preamble prefix that is identical every turn
+> and not cache-reused." Measure-first showed the premise was **half wrong**, and the real cause is worse — so A1's
+> offline fix is about making the prompt *fit and stay stable*, not just flipping on a cache.
+
+## Measure-first (unchanged code, warm 3B, battery, logging proxy in front of Ollama)
+
+1. **Ollama 0.32.5 already reuses the prefix KV** (it now runs `llama-server`, one slot, prompt cache on). Direct
+   probe with a 1733-token prompt: cold peval **9,739 ms** → identical re-send **52 ms** → same prefix + new question
+   **255 ms**. So reuse is available for free — *if* the prefix survives.
+2. **It never survived, for two reasons:**
+   - **Truncation.** The casual answer prompt is **~4,962 tokens** (CORE ~1.65k + preamble ~0.45k + a 40-turn flow),
+     but the SIMPLE tier sent `num_ctx=2048`. When a prompt exceeds `num_ctx`, Ollama keeps the first 4 tokens and
+     the **last `num_ctx/2`** (`truncating input prompt limit=1026 prompt=4962 keep=4 new=1026`). So the "1026-token
+     static prefix" was really the **last 1,022 tokens of the conversation flow + the question** — the persona, the
+     mood, the date and the agent preamble were **silently dropped on every casual turn**, and because the kept window
+     starts somewhere new each turn, nothing was ever reusable (`cached n_tokens = 4`).
+   - **Runner reloads.** The SIMPLE window (2048) differed from the 8192 that the Modelfile, the Powertrain warm ping
+     and `AiRouter` send, so any interleaving **reloaded the runner** (`load≈1.6 s`) and wiped the cache.
+3. BEFORE, the real engine (headless `VyomEngine` LOCAL-pinned + the GUI's Powertrain warmer), back-to-back:
+
+| turn | answer | load | peval | prompt tokens actually ingested |
+|---|---:|---:|---:|---|
+| `hii` | 8,152 ms | 1,623 ms (reload after warm ping) | 5,428 ms | 1,026 of 4,962 (truncated) |
+| `hello` | 7,132 ms | 218 | 5,570 | 1,026 of 5,053 |
+| `thanks bro` | 7,063 ms | 218 | 5,614 | 1,026 of 5,081 |
+
+   → **the 2nd/3rd turn's peval does NOT collapse** (5.4 → 5.6 → 5.6 s): the cache is never hit.
+
+## What A1 changed (`VYOM_PROMPT_CACHE`, default ON)
+
+- **Prefix-stable answer prompt** (`AskTool` → `Personality.voiceStable`): `CORE + preamble` (byte-identical, only the
+  date varies daily) **first**, then the volatile tail: `RIGHT NOW: mood`, depth rubric, gated context, evidence,
+  conversation, question. Same sections; only the mood/rubric/gated-context move behind the preamble. The stable
+  block is registered with `PromptCache` so every transport knows where the cacheable prefix ends.
+- **One local window** (`FastRouter.numCtx` → 8192 for every tier): the prompt fits (no truncation) and the runner is
+  never reloaded by a warm ping or a router call.
+- **Bounded casual tail**: a casual turn carries the last 12 exchanges (`VYOM_CASUAL_FLOW_TURNS`) and the head of its
+  gated context (`VYOM_CASUAL_CONTEXT_CHARS`, 2400) — needed because a 25 KB self-context once pushed a "how are you"
+  past the window (see the Atma note below).
+- **Prefix pre-fill**: the Powertrain warm ping now sends the stable block (same `num_ctx`) instead of `"hi"`, so the
+  first real turn ingests only its tail; a re-ping on a warm cache costs ~50 ms.
+- **Online seam**: the Anthropic request splits the user content into `[stable block + cache_control: ephemeral] +
+  [tail]` (same bytes); the planner's already-leading header + tool catalog is registered too (prompt unchanged).
+  OpenAI-compatible providers and Gemini cache a stable prefix automatically, so prefix-stability is their whole
+  change. Anthropic responses now log `CACHE <model> read=… write=… in=…`.
+
+## Offline before / after (same harness, same box, battery)
+
+AFTER, cold model → Powertrain pre-fill (2,091 tokens, 10.9 s, in the background at boot) → the same turns:
+
+| turn | BEFORE answer | **AFTER answer** | BEFORE peval | **AFTER peval** | AFTER tokens (cached + new) |
+|---|---:|---:|---:|---:|---|
+| `hii` | 8,152 ms | **3,044 ms** | 5,428 ms | **1,239 ms** | 2,294 (2,091 cached + ~200 new) |
+| `hello` | 7,132 ms | **3,182 ms** | 5,570 ms | **1,675 ms** | 2,404 |
+| `thanks bro` | 7,063 ms | **3,861 ms** | 5,614 ms | **1,715 ms** | 2,456 |
+| `how are you` | — | 9,209 ms | — | 5,909 ms | 3,124 (≈1k-token Atma context) |
+
+**The 2nd-turn peval now collapses: 5.4–5.6 s → 1.2–1.7 s (−70%), answer wall-clock −45…−63%** — while the model
+now actually reads the 2,091-token persona+preamble it was being sent (and the replies say "sir" again). The residual
+peval is the per-turn volatile tail (~200–400 tokens at ~180 tok/s on battery). `how are you` is the honest outlier:
+its tail carries ~1k tokens of gated Atma self-context — see below.
+
+## Quality proofs
+
+- **Flag OFF = byte-identical to pre-A1.** The pre-A1 commit and the new build with `VYOM_PROMPT_CACHE=0` assemble
+  **byte-identical prompts on all 10 fixture goals** (casual, Hinglish, Devanagari, identity, NORMAL), and the window /
+  warm ping / Anthropic shape revert to the old values (unit-pinned in `SpeedA1Tests`).
+- **Cache reuse never changes an answer.** The same prompt answered cold (model unloaded, full ingest) and warm
+  (prefix hit) gives **byte-identical output on 5/5 fixture prompts** (greeting, thanks, Hinglish, Devanagari,
+  identity; cold peval 11.7–12.5 s → warm 43–54 ms), plus the direct probe. The Anthropic blocks concatenate back to
+  the exact prompt (unit-pinned).
+- **NORMAL tier (7B, 2 items, answers capped at 100 tokens to fit the battery budget):** `capital of France` →
+  "Paris, sir." on both; `why is the sky blue` → correct on both (NEW slightly more complete). Equal. (Their wall-clock
+  was dominated by a cold 7B in a fresh process on battery and is not reported as a latency result.)
+- **Costs, stated:** the 3B's KV cache at 8192 is ~288 MB vs ~72 MB at 2048 (+~216 MB while resident — the size the
+  warm ping and router already loaded it at); the boot pre-fill ingests ~2.1k tokens once (~11 s on battery, in the
+  background); a casual turn typed during that pre-fill waits for it.
+- **The reorder + bounded casual window were A/B'd** (old build vs new, 3B, labelled casual set over a fixed 8-turn
+  conversation, judged against the persona's own rules — mirror his language, never invent the time/a task, address
+  him as sir, no assistant-script lines):
+
+| goal | OLD (pre-A1) | NEW | verdict |
+|---|---|---|---|
+| hii | Hello, sir. What are we doing? | Hello, sir. What are we doing? | = |
+| thanks bro | Anytime, sir. | Anytime, sir. Have a moment. | ≈ (odd tail) |
+| how are you | Sir, I'm functioning well. Thanks for asking. What are we doing next? | Sir, I am just a program. But I appreciate your concern. If you have any questions … go ahead. | ≈ (follows the "honest you're a program" mood; scripted tail) |
+| kya chal raha hai | It's still doing well, sir. … | **Sab theek hai, sir. Aap batao?** | NEW (mirrors Hinglish; OLD broke the language rule) |
+| कैसे हो | हाँ सर, सब ठीक है. क्या आप कुछ चाहते हैं? | (identical) | = |
+| who are you | Vyom is a program you built in this version. I'm a simple script… | **Vyom, a program you built in Java, running on your Mac.** … | NEW (correct identity) |
+| good night | Goodnight, sir. Rest well … | (identical) | = |
+| hey whats up | **Good morning**, sir. What are we doing? | Sir, what are we doing? | NEW (OLD invented the time of day) |
+| haha nice one | Ha ha, glad you think so! What else can I help with today, sir? | Haha, glad you think so! … | = |
+
+  **Verdict: equal-or-better (3 wins, 4 ties, 2 near-ties, 0 losses) → default ON.** The A/B also caught a real
+  regression in the first cut: a **6**-exchange casual window made `hii` after a "never mind" read as a sign-off
+  ("Goodnight, sir") — reproduced deterministically and isolated to the window, *not* the reorder (old order + 6 turns
+  said the same; old order + full flow did not) — so the window is 12 (≈ what the model saw pre-A1).
+
+Verify-first contract: 42 `a1 …` checks in [`src/test/SpeedA1Tests.java`](../src/test/SpeedA1Tests.java) (prefix
+stability across turns/moods, flag-off old order, one window, Anthropic request shape, cache-usage parsing, bounded
+registry, casual view helpers); clean rebuild **2363/0**.
+
+## Online — seam built + unit-proven; live TTFT deferred to the AC capture
+
+- **What's built:** Anthropic `cache_control: ephemeral` on the stable block of every answer prompt and on the
+  planner's header + tool catalog (`CloudModel.anthropicBody`, unit-pinned: two text blocks, the first marked, the pair
+  concatenating to the exact prompt; flag off → the old plain string). Both blocks clear the Opus 5 / Sonnet 5
+  minimum cacheable prefix (512 / 1024 tokens; answer block ≈ 2.1k tokens). OpenAI-compatible providers (Groq,
+  Mistral, OpenRouter, NVIDIA, HF, Cloudflare) and Gemini cache a stable prefix automatically — prefix-stability of the
+  answer prompt is their whole change.
+- **Not measured here:** there is no `ANTHROPIC_API_KEY`, and the box is on battery. **Correction to A0.1:** keys for
+  the other providers *do* exist on this machine, in `runtime/vyom-workspace/keys.env` (the third path `Env` reads;
+  A0.1 only checked `~/vyom-workspace` and `~/.vyom`) — A1 deliberately made no live cloud calls (per the phase brief).
+- **AC capture (user-driven):** on AC with an Anthropic key, run a planned online goal twice within 5 minutes and read
+  `app.log`: the second `CACHE claude-opus read=…` should show `read≈`(planner head tokens) and the `TURN` line's
+  `plan`/`ttft` should drop vs the first; repeat with two different questions to see the answer block read. For the
+  automatic-cache providers, compare `ttft` of a 1st vs 2nd online answer turn.
+
+## Not in A1 (found while measuring — filed separately)
+
+- **Atma self-context grows without bound:** the gated "WHO YOU ARE" block for `how are you` was ~25 KB, mostly 27
+  near-duplicate "I keep growing – I now hold N things…" lines. A1 caps what a casual turn carries (head kept), but the
+  growth itself is an Atma bug (follow-up task).
+- **Offline planner prompts are truncated too:** the local planner prompt reaches ~7.5–9.3k tokens on the 7B at
+  `num_ctx=8192`, so Ollama keeps only its last 4,098 tokens — dropping the planner header and tool catalog. The
+  planner's static rules also sit *after* its per-goal context, so only its head is prefix-stable; reordering it is a
+  plan-quality change for a plan A/B (A2), not done here.

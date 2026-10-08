@@ -221,6 +221,23 @@ public class Conversation {
     }
 
     /**
+     * A1: the same rendering as {@link #flowContext()} but only the last {@code n} exchanges and no condensed older
+     * summary — for a CASUAL answer (a greeting/thanks needs the recent thread, not the whole session), so the
+     * answer prompt's volatile tail stays small and the stable persona prefix in front of it is never truncated.
+     */
+    public synchronized String recentFlow(int n) {
+        if (turns.isEmpty() || n <= 0) return "";
+        java.util.List<Turn> recent = new java.util.ArrayList<>(turns);
+        StringBuilder sb = new StringBuilder(
+            "\n\nRecent conversation so far (oldest first) - use it to keep continuity and to "
+          + "understand references like 'it', 'that', 'the last one'. Answer the NEW question; "
+          + "do not restate this history:\n");
+        for (Turn t : recent.subList(Math.max(0, recent.size() - n), recent.size()))
+            sb.append("User: ").append(t.user()).append("\nVyom: ").append(t.outcome()).append("\n");
+        return sb.toString();
+    }
+
+    /**
      * CONTEXT the planner gets for THIS goal. Vyom used to send NOTHING unless a keyword heuristic judged the
      * goal "contextual" - so it often planned blind and answered a follow-up generically. Now it ALWAYS carries
      * the recent thread (like a mind that never forgets what you were just saying): the FULL {@code maxTurns}

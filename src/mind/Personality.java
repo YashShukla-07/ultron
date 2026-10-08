@@ -145,11 +145,34 @@ public class Personality {
     /** test seam: the same assembly against an explicit (e.g. clocked) Bhaav, so the multi-turn integration test
      *  exercises the REAL prompt path (BRAIN-AUDIT #1). */
     static String voice(String goal, String task, Bhaav bhaav) {
+        return CORE + "\n\nRIGHT NOW: " + mood(goal, bhaav) + "\n\n" + task;
+    }
+
+    /** This turn's delivery line: the goal's mood plus Bhaav's tone. */
+    private static String mood(String goal, Bhaav bhaav) {
         // PHASE 5: Bhaav colours DELIVERY (crisp when NE-aroused) — never truth; 5-HT adds no tone (Part 02 §11
         // mistake #2). Empty at the resting level, so a neutral/disabled Bhaav appends nothing (§E.4 parity).
         String tone = "";
         try { if (bhaav != null) tone = bhaav.toneDirective(); } catch (Exception ignored) {}
-        String mood = moodFor(goal) + (tone.isBlank() ? "" : " " + tone);
-        return CORE + "\n\nRIGHT NOW: " + mood + "\n\n" + task;
+        return moodFor(goal) + (tone.isBlank() ? "" : " " + tone);
+    }
+
+    /** A1: the STABLE block of an answer prompt — the persona CORE then the task's stable preamble. Identical on
+     *  every turn that uses the same preamble (it carries only the date), so a provider/KV cache can reuse it. */
+    public static String stableBlock(String stablePreamble) { return CORE + "\n\n" + stablePreamble; }
+
+    /**
+     * A1 (SPEED-AND-MULTIMODAL-ROADMAP): the prefix-stable assembly. The STABLE block ({@link #stableBlock}) comes
+     * FIRST and is registered with {@link PromptCache}; everything that varies per turn comes AFTER it — this turn's
+     * mood ("RIGHT NOW"), then {@code volatileTask} (depth rubric, gated context, evidence, conversation, the
+     * question). Same sections as {@link #voice}; only the mood moves behind the stable preamble.
+     */
+    public static String voiceStable(String goal, String stablePreamble, String volatileTask) {
+        return voiceStable(goal, stablePreamble, volatileTask, Bhaav.I);
+    }
+
+    static String voiceStable(String goal, String stablePreamble, String volatileTask, Bhaav bhaav) {
+        return PromptCache.register(stableBlock(stablePreamble))
+             + "\n\nRIGHT NOW: " + mood(goal, bhaav) + "\n\n" + volatileTask;
     }
 }

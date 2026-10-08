@@ -258,58 +258,45 @@ public class AskTool implements Tool {
         TurnLap.add("ground", tGround);
 
         String today = java.time.LocalDate.now().toString();   // e.g. 2026-08-31
-        String task = grounded
-            ? "Today's date is " + today + ". Treat this as the present moment - do NOT rely on any date "
-              + "you remember from training. The request below includes DATA just fetched live from the web "
-              + "for the user. That data is MORE CURRENT than your own training, so treat it as the source of "
-              + "truth: answer using ONLY the facts in it, and do NOT override or 'correct' it with your prior "
-              + "knowledge. For a 'current/latest/now/who is' question, the entry the data marks as 'present', "
-              + "'incumbent', or carrying the MOST RECENT date IS the answer - even if it differs from what you "
-              + "recall. Write a direct, concise answer in your own words - NEVER paste, list, or repeat the "
-              + "search results, page titles, or URLs back to the user; they are your source, not your reply. "
-              + "State the answer as plain fact - do NOT refer to 'the data', 'the table provided', 'the "
-              + "results', or 'the page' in your reply; the user never saw those. "
-              + "If the data is only a list of links or website names WITHOUT the actual answer, or doesn't "
-              + "contain what was asked, say plainly that you couldn't find it and offer to look again - never "
-              + "guess, never fall back to a remembered value, and never dump the raw results. "
-              + "If this request is a short follow-up, read it in light of the recent conversation and answer the "
-              + "SPECIFIC thing it refers to (after discussing ISRO, 'mars mission' means ISRO's Mars mission), "
-              + "not a generic survey."
-              + flow + "\n\n" + question
-            : "Today's date is " + today + " - treat this as the present moment; do NOT assume an earlier year "
-              + "from your training. If the honest answer depends on something that CHANGES over time (a current "
-              + "office-holder, a price, a version, standings, 'the latest X') and no fresh data is provided below, "
-              + "answer with what you know but plainly flag that it may be out of date and offer to look it up - "
-              + "never assert a possibly-stale fact as if it were definitely current.\n"
-              + "First understand precisely what the user really wants - the intent behind the words, not just "
-              + "the literal phrasing. If it is a short or vague follow-up, resolve it against the recent "
-              + "conversation and answer the SPECIFIC thing it refers to - e.g. after discussing ISRO, 'about "
-              + "mars mission' means ISRO's Mars mission (Mangalyaan), NOT a generic list of every country's Mars "
-              + "missions. A generic answer to a specific follow-up is a failure. Then give a direct, complete, well-organised answer in your own voice: "
-              + "lead with the answer, add the key supporting detail, cut filler, and be honest about anything "
-              + "you are unsure of. Draw on the gathered knowledge below when it helps. "
-              + "You are an AGENT with REAL tools on this Mac: you can read, edit, find and list files and "
-              + "directories, run shell commands, search and open the web, and see images and the screen. So "
-              + "NEVER claim you cannot access his files, folders, screen, or the internet - that is false. If "
-              + "fulfilling this needs a tool and no tool result is shown here, don't refuse or say you lack "
-              + "access: say you'll do it, and ask only for the specific file or target if it's genuinely unclear."
-              + kFacts        // refined knowledge (Gyan/Manthan), gathered above
-              + webData       // + live web when the question needs it, gathered above
-              + kDegrade      // specific→general degradation directive when support is thin (Phase 6)
-              + flow
-              + "\n\nQuestion: " + question;
-
-        // The admitted gated context (computed once above, before the debate — BRAIN-AUDIT #7) prefixes the task for
-        // the single-model answer path, exactly as it is prepended to the debate's flow above. One gate per turn.
-        task = admit.context + task;
-
         // Depth calibration: make the answer match (or exceed) the question's level. Uses the TRUE question
         // level even when grounded (grounding forces `level` to SIMPLE to skip the debate, but a grounded factual
         // question can still be a deep one that deserves a complete answer).
         Vivek.Level depth = grounded ? Vivek.effective(question.toString()) : level;
-        task = depthRubric(depth) + task;
-
-        String prompt = Personality.voice(question.toString(), task);
+        String prompt;
+        if (PromptCache.enabled()) {
+            // A1 — PREFIX-STABLE (SPEED-AND-MULTIMODAL-ROADMAP A1): the persona CORE + this path's preamble form ONE
+            // byte-identical block at the FRONT (only the date varies, daily), registered for provider caching and
+            // reused from Ollama's KV cache; everything that varies per turn — the mood, the depth rubric, the gated
+            // faculty context, the evidence, the conversation, the question — follows it. Same sections as before;
+            // only their order changes (the reorder was A/B'd: docs/latency-baseline.md § A1). A casual turn carries
+            // just the last few exchanges (casualFlowTurns), so its volatile tail stays small enough that the whole
+            // prompt FITS the local window — the pre-A1 casual prompt (~5k tokens) was silently truncated by Ollama
+            // to its last ~1k tokens, dropping the persona and making every turn's prefix different.
+            // ...and its gated context is capped to casualContextChars, keeping the HEAD (Dwar orders admitted
+            // fragments by priority) — a 25 KB self-context once pushed a "how are you" past the window, where Ollama
+            // keeps only the prompt's TAIL and the turn timed out.
+            String turnFlow = (casual && conversation != null) ? conversation.recentFlow(casualFlowTurns()) : flow;
+            String turnContext = casual ? headOf(admit.context, casualContextChars()) : admit.context;
+            String tail = depthRubric(depth) + turnContext
+                    + (grounded ? turnFlow + "\n\n" + question
+                                : kFacts + webData + kDegrade + turnFlow + "\n\nQuestion: " + question);
+            prompt = Personality.voiceStable(question.toString(), grounded ? groundedPreamble(today) : answerPreamble(today), tail);
+        } else {
+            // Pre-A1 order (VYOM_PROMPT_CACHE=0): CORE, mood, depth rubric, gated context, preamble, evidence, flow.
+            String task = grounded
+                ? groundedPreamble(today) + flow + "\n\n" + question
+                : answerPreamble(today)
+                  + kFacts        // refined knowledge (Gyan/Manthan), gathered above
+                  + webData       // + live web when the question needs it, gathered above
+                  + kDegrade      // specific→general degradation directive when support is thin (Phase 6)
+                  + flow
+                  + "\n\nQuestion: " + question;
+            // The admitted gated context (computed once above, before the debate — BRAIN-AUDIT #7) prefixes the task
+            // for the single-model answer path, exactly as it is prepended to the debate's flow above. One gate per turn.
+            task = admit.context + task;
+            task = depthRubric(depth) + task;
+            prompt = Personality.voice(question.toString(), task);
+        }
         long tAnswer = TurnLap.mark();   // A0: the answer stage (the one streamed model call)
         String answer = ai.ask(prompt, question.toString(), SpeakStream.current());
         TurnLap.add("answer", tAnswer);
@@ -476,6 +463,69 @@ public class AskTool implements Tool {
         Ahamkara.Confidence c = Ahamkara.assess(answer);
         if (c == Ahamkara.Confidence.LOW) atma.observe(Atma.Trait.HONESTY);
         else if (c == Ahamkara.Confidence.HIGH && Manas.overrides(Manas.read(question))) atma.observe(Atma.Trait.STEADINESS);
+    }
+
+    /** The grounded (web-synthesis) answer preamble — stable per day. Part of the cacheable prefix (A1). */
+    static String groundedPreamble(String today) {
+        return "Today's date is " + today + ". Treat this as the present moment - do NOT rely on any date "
+             + "you remember from training. The request below includes DATA just fetched live from the web "
+             + "for the user. That data is MORE CURRENT than your own training, so treat it as the source of "
+             + "truth: answer using ONLY the facts in it, and do NOT override or 'correct' it with your prior "
+             + "knowledge. For a 'current/latest/now/who is' question, the entry the data marks as 'present', "
+             + "'incumbent', or carrying the MOST RECENT date IS the answer - even if it differs from what you "
+             + "recall. Write a direct, concise answer in your own words - NEVER paste, list, or repeat the "
+             + "search results, page titles, or URLs back to the user; they are your source, not your reply. "
+             + "State the answer as plain fact - do NOT refer to 'the data', 'the table provided', 'the "
+             + "results', or 'the page' in your reply; the user never saw those. "
+             + "If the data is only a list of links or website names WITHOUT the actual answer, or doesn't "
+             + "contain what was asked, say plainly that you couldn't find it and offer to look again - never "
+             + "guess, never fall back to a remembered value, and never dump the raw results. "
+             + "If this request is a short follow-up, read it in light of the recent conversation and answer the "
+             + "SPECIFIC thing it refers to (after discussing ISRO, 'mars mission' means ISRO's Mars mission), "
+             + "not a generic survey.";
+    }
+
+    /** The general answer preamble — stable per day. Part of the cacheable prefix (A1). */
+    static String answerPreamble(String today) {
+        return "Today's date is " + today + " - treat this as the present moment; do NOT assume an earlier year "
+             + "from your training. If the honest answer depends on something that CHANGES over time (a current "
+             + "office-holder, a price, a version, standings, 'the latest X') and no fresh data is provided below, "
+             + "answer with what you know but plainly flag that it may be out of date and offer to look it up - "
+             + "never assert a possibly-stale fact as if it were definitely current.\n"
+             + "First understand precisely what the user really wants - the intent behind the words, not just "
+             + "the literal phrasing. If it is a short or vague follow-up, resolve it against the recent "
+             + "conversation and answer the SPECIFIC thing it refers to - e.g. after discussing ISRO, 'about "
+             + "mars mission' means ISRO's Mars mission (Mangalyaan), NOT a generic list of every country's Mars "
+             + "missions. A generic answer to a specific follow-up is a failure. Then give a direct, complete, well-organised answer in your own voice: "
+             + "lead with the answer, add the key supporting detail, cut filler, and be honest about anything "
+             + "you are unsure of. Draw on the gathered knowledge below when it helps. "
+             + "You are an AGENT with REAL tools on this Mac: you can read, edit, find and list files and "
+             + "directories, run shell commands, search and open the web, and see images and the screen. So "
+             + "NEVER claim you cannot access his files, folders, screen, or the internet - that is false. If "
+             + "fulfilling this needs a tool and no tool result is shown here, don't refuse or say you lack "
+             + "access: say you'll do it, and ask only for the specific file or target if it's genuinely unclear.";
+    }
+
+    /** A1: how many recent exchanges a CASUAL turn carries (VYOM_CASUAL_FLOW_TURNS, default 12). Roughly what the
+     *  model actually saw pre-A1 (the ~1k-token tail Ollama kept); the A/B showed a 6-exchange window was too short
+     *  — a "hii" after a "never mind" read as a sign-off ("Goodnight, sir") — while 12 answers it correctly. */
+    static int casualFlowTurns() { return Math.max(0, Env.i("VYOM_CASUAL_FLOW_TURNS", 12)); }
+
+    /** A1: max chars of gated faculty context a CASUAL turn carries (VYOM_CASUAL_CONTEXT_CHARS, default 2400 ≈ 550
+     *  tokens) — enough for the top-priority fragments (identity, values) without bloating a greeting's tail. */
+    static int casualContextChars() { return Math.max(0, Env.i("VYOM_CASUAL_CONTEXT_CHARS", 2400)); }
+
+    /** The first {@code max} chars of {@code s}, cut back to the last line break so no fragment line is split. */
+    static String headOf(String s, int max) {
+        if (s == null || s.length() <= max) return s == null ? "" : s;
+        int cut = s.lastIndexOf('\n', max);
+        return s.substring(0, cut > 0 ? cut + 1 : max);
+    }
+
+    /** A1 seam (tests, the Powertrain prefix pre-fill): the stable block today's (grounded or general) answer prompt starts with. */
+    static String stablePrefix(boolean grounded) {
+        String today = java.time.LocalDate.now().toString();
+        return Personality.stableBlock(grounded ? groundedPreamble(today) : answerPreamble(today));
     }
 
     /**
