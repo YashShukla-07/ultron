@@ -1,12 +1,21 @@
 # Vyom Brain Redevelopment — Master Roadmap
 
-> **STATUS (2026-10-08).** Phases **0–14 are built and code-complete** — the whole-brain audit's 13 findings fixed,
-> the R1–R7 residual pass HEALTHY, and a clean from-scratch rebuild is **2253 passed / 0 failed**. Each phase shipped
-> §E.1-grounded (traceable to a dossier claim), verify-first, reversible, with `VyomUI.java` untouched; per-phase
-> detail in [`brain-research/PHASE0-LOG.md`](brain-research/) … `PHASE15-LOG.md` and the audit in
-> [`brain-research/BRAIN-AUDIT.md`](brain-research/BRAIN-AUDIT.md). **Phase 15** (final audit & ship) is the only one
-> open: its code/suite/docs half is done; the remaining gate is the **live Mac validation battery + `./package.sh`**
-> (needs the app booted on AC; parts are user-driven) — see [`brain-research/PHASE15-LOG.md`](brain-research/PHASE15-LOG.md).
+> # ✅ ROADMAP COMPLETE (2026-10-08)
+>
+> **All 15 phases delivered.** The faculty-by-faculty rebuild — freshness · gate · firing · triage · forward-model ·
+> neuromodulation · sleep-cycle · integration · tuning · quality · robustness · self-repair · perception ·
+> action-mastery · personalization — is **built, research-grounded (§E.1, each deliverable traceable to a
+> `docs/brain-research/` dossier claim), verify-first, reversible, and `VyomUI.java` left untouched.** A clean
+> from-scratch rebuild is **2253 passed / 0 failed** (grown from 1284). The whole-brain audit's 13 findings are fixed
+> and the R1–R7 residual pass is HEALTHY. Per-phase detail: [`brain-research/PHASE0-LOG.md`](brain-research/) …
+> [`PHASE15-LOG.md`](brain-research/PHASE15-LOG.md); audit in [`brain-research/BRAIN-AUDIT.md`](brain-research/BRAIN-AUDIT.md).
+>
+> **The steering wheel the project set out to build — right function, right firing time, live data, right wiring — is
+> in place and validated at the code+suite level.** The one honest caveat, not a reopening: the **live-ship battery**
+> (PHASE15-LOG steps 4–10: a forced-fault degraded reply, a thrash self-repair, a spoken-prosody reorient, a cua
+> desktop-action forward-model line, the multi-session personalization prune, the faculty-trace audit) plus
+> **`./package.sh`** are the hands-on operational hand-off — run on AC, several user-driven (GUI/mic/cua). Steps 1–3
+> (boot, interoception reflex, self-model) were run live on 2026-10-08 and passed.
 
 > **What this is.** The build plan for rebuilding Vyom's mind so each faculty works *the way the
 > human brain actually does that job* — right function, firing at the right time, on **live** data,

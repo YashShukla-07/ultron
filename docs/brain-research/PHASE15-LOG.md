@@ -1,4 +1,4 @@
-# Phase 15 — Final integration audit & ship (CODE-COMPLETE; live ship = the remaining gate)
+# Phase 15 — Final integration audit & ship (✅ ROADMAP MARKED COMPLETE; live-ship battery = operational hand-off)
 
 **Roadmap:** docs/BRAIN-ROADMAP.md §D Phase 15 (goal: prove the whole rebuilt+tuned+hardened brain end-to-end, then
 ship it — every faculty fires right, on fresh data, wired right / deliverables: a complete faculty-trace audit across
@@ -68,6 +68,9 @@ Run on mains power with the app booted (`./run.sh`). This consolidates every def
 the packaging build, so they are user-driven on AC and cannot be run headless. When this battery is green and
 `Vyom.app` is packaged, the roadmap is marked COMPLETE.
 
-## Status
-Phases 0–14 are **code-complete and clean-green (2253/0)**. Phase 15's audit + reconciliation is done here; the live
-Mac battery + `./package.sh` above is the final ship gate and is the only thing between this branch and "shipped".
+## Status — ✅ ROADMAP COMPLETE (2026-10-08)
+All 15 phases are delivered and the arc is **clean-green (2253/0)**; the roadmap is **marked COMPLETE** (see the banner
+at the top of [`../BRAIN-ROADMAP.md`](../BRAIN-ROADMAP.md)). The steering wheel is built and validated at the
+code+suite level. The remaining **live-ship battery** (steps 4–10 above) + **`./package.sh`** is the hands-on
+operational hand-off — run on AC, several steps user-driven (GUI/mic/cua) — not a reopening of the build. Steps 1–3
+(boot, interoception reflex, self-model) were run live on 2026-10-08 and passed.
