@@ -218,3 +218,25 @@ battery — and, correcting A0.1, other providers' keys *are* in `runtime/vyom-w
 were made). **Filed, not fixed here:** Atma's self-context grows without bound (25 KB of repeated "I keep growing…"
 lines); offline planner prompts (~7.5–9.3k tokens) are truncated by the same Ollama rule, and the planner's static
 rules sit after its per-goal context (reordering is a plan A/B for A2). Numbers + tables: `docs/latency-baseline.md` § A1.
+
+**A1.1 — ONLINE baseline + online=cloud rule + A1 online verdict (2026-10-09, DONE — measurement only).** Captured
+condition (A) live: headless `VyomEngine` pinned `Brain.ONLINE` in a **cloned workspace** (real `brain.txt` never left
+`LOCAL`), local RAM read from a private Ollama (:11435) only the capture used, streaming sink attached, two fresh runs
+of a 10-goal set (`VYOM_PROMPT_CACHE` on/off). **Per-stage:** `hii` 1.07 s (TTFT 1.0 s, groq streamed); NORMAL
+3–21 s; COMPLEX 38–76 s; web-news TOOL 15–19 s. **Named online hotspots:** (1) the planner walks a dead chain
+sequentially — groq **413** on every planner prompt (8–16k tokens vs an 8k-TPM cap), or-qwen/or-deepseek 404,
+hf-* 402 — before or-super answers, and the first plan is often rejected so it plans twice → `plan` 25–30 s on
+COMPLEX; (2) **Bodh: 0 verdicts in 12 debated turns** (panels 404/402/429) — 1–5 s, once 20 s, of pure waste;
+(3) Gemini wins 13/20 answer races but isn't streamed → `ttft = total` (6–25 s) vs 0.75–1 s when groq wins;
+(4) `CloudPicker.IMAGE_WORDS` `draw` ⊂ "drawbacks" in the evidence-laden ask hint routes text answers to the vision
+bucket (reproduced); Samiksha's judges were all 429 (verify ~0.4 s = no cross-check). **Rule:** idle-online local RAM
+= **0 MB**; no generative local model in either full run, but **four violations**: V1 `nomic-embed-text` 370 MB
+resident from the first non-casual turn (Embeddings/Vichar/Memory recall, fired); V2 AiPlanner's local-action branch
+loads **qwen2.5:7b 4.98 GB** online (`find my file named budget` → plan 93.9 s, turn 111.6 s, fired); V3 Gyan's
+cloud-exhausted distil fallback loads qwen2.5:7b 5.12 GB under ONLINE (reproduced); V4 AiPlanner's online 7B
+fallback (static) — none check `localEnabled()`. **A1 online:** no keyed provider reports prefix-cache hits (groq
+gives no `cached_tokens`; gemini 0/2.1k on 12 calls) and groq's 2k-token prefill is ~100 ms, so **no TTFT gain
+online** (ON≈OFF within noise); live quality A/B ON vs OFF: correctness equal, ON mirrors English 8/10 vs OFF 4/10,
+**ON better 5 / tie 5 / worse 0 → keep default ON**. Anthropic `cache_control` still unmeasured (no key). Docs-only;
+suite **2363/0** on the measured build, **2382/0** at HEAD. Details + hand-offs (A2 planner pruning, Bodh quorum
+skip, Gemini streaming, whole-word routing, `localEnabled()` guards): `docs/latency-baseline.md` § A1.1.

@@ -389,3 +389,153 @@ registry, casual view helpers); clean rebuild **2363/0**.
   `num_ctx=8192`, so Ollama keeps only its last 4,098 tokens — dropping the planner header and tool catalog. The
   planner's static rules also sit *after* its per-goal context, so only its head is prefix-stable; reordering it is a
   plan-quality change for a plan A/B (A2), not done here.
+
+---
+
+# A1.1 — Condition A: ONLINE baseline + the online=cloud rule + A1 online verdict (2026-10-09)
+
+> Measurement only. The single "change" was pinning the brain ONLINE for the capture — done in a **cloned
+> workspace** (`VYOM_WORKSPACE` → an APFS clone of `runtime/vyom-workspace`), so the real `brain.txt` stayed
+> `LOCAL` throughout and the capture's turns never wrote into the real memory stores. Local-model RAM was read from a
+> **private Ollama on :11435** (`VYOM_OLLAMA_URL`) that only the capture process talked to, so `ollama ps` there is
+> exactly what the online engine loaded (a parallel session was using the shared :11434 at the time).
+
+**Setup.** Build = clean `git archive` of `96c8cba` (A1) — suite **2363/0** on that build; the Atma fix `e873e04`
+landed mid-capture (it only bounds self-context) and the current HEAD is **2382/0**. Headless `VyomEngine.run` driver,
+`Brain.ONLINE` (cloud only, `localEnabled()=false`), Powertrain started like `VyomUI` does, a streaming sink attached
+(so `ttft`/`first` are real), `stdout` line-timestamped. Keys from `runtime/vyom-workspace/keys.env` (GROQ, GEMINI,
+MISTRAL, OPENROUTER, NVIDIA, CF, HF — **no Anthropic**, so `claude-opus`/`claude-sonnet` are skipped and groq leads
+planning). Laptop on **battery (13 % → 9 %)** — irrelevant to cloud latency, but noted. Two full runs of the same
+10-goal set, each on its own fresh clone: **ON** = `VYOM_PROMPT_CACHE=1` (shipped default) and **OFF** = `=0`.
+
+## Per-stage breakdown (the `TURN` lines)
+
+| # | goal (class) | run | total | ttft = first | route | plan | triage | debate | ground | answer | verify | answered by |
+|---|---|---|---:|---:|---|---:|---:|---:|---:|---:|---:|---|
+| 1 | `hii` (SIMPLE) | ON | **1,068** | 1,016 | fast | 0 | – | – | 17 | 996 | – | groq (streamed) |
+| | | OFF | 1,428 | 1,347 | fast | 0 | – | – | 19 | 1,343 | – | groq |
+| 2 | why is the sky blue (NORMAL→MEDIUM) | ON | 10,565 | 10,547 | fast | 0 | 311 | 1,573 | 25 | 7,727 | – | gemini-3.5-lite (whole) |
+| | | OFF | 4,854 | 4,837 | fast | 0 | 614 | 1,461 | 33 | 2,064 | – | gemini-3.5-lite |
+| 3 | TCP vs UDP (→HARD) | ON | 20,415 | 20,391 | fast | 0 | 2,201 | 4,034 | 36 | 14,068 | – | gemini-3.5-lite (whole) |
+| | | OFF | 10,249 | 10,241 | fast | 0 | 2,037 | 5,184 | 41 | 2,926 | – | gemini-3.5-lite |
+| 4 | how does a vaccine train… | ON | 2,872 | 1,950 | fast | 0 | 0 | 1,109 | 35 | 1,660 | – | groq (streamed) |
+| | | OFF | 3,976 | 3,969 | fast | 0 | 0 | 1,291 | 43 | 2,589 | – | gemini-3.5-lite |
+| 5 | what causes inflation | ON | 15,868 | 15,851 | planned | 2,849 | 0 | 67 | 13 | 12,872 | – | gemini-3.8 (whole) |
+| | | OFF | 8,268 | 7,167 | planned | 4,388 | 0 | 1,830 | 15 | 1,986 | – | groq |
+| 6 | who wrote 1984… | ON | 8,861 | 8,843 | planned | 2,786 | 0 | – | 44 | 5,953 | – | gemini-3.5 (whole) |
+| | | OFF | 29,466 | 29,451 | planned | 4,017 | 0 | – | 38 | 25,346 | – | gemini-3.5 (whole) |
+| 7 | reverse a list in python (CODE) | ON | 9,133 | 6,913 | fast | 0 | 2,516 | 1,283 | 19 | 5,243 | – | or-dots |
+| | | OFF | 9,986 | 6,928 | fast | 0 | 609 | 1,715 | 13 | 7,579 | – | or-dots |
+| 8 | **analyze in depth** nuclear vs solar (COMPLEX) | ON | **76,275** | 72,205 | planned | **29,569** | 448 | **20,145** | 936 | 6,490 | – | groq |
+| | | OFF | 60,387 | 59,867 | planned | **25,182** | – | – | 0 | 20,540 | 509 | gemini (vision bucket!) |
+| 9 | microservices vs monolith (COMPLEX) | ON | 38,314 | 37,963 | planned | 12,822 | – | – | 0 | 16,539 | 333 | gemini-3.5-lite |
+| | | OFF | 38,629 | 38,255 | planned | 25,560 | – | – | 0 | 2,450 | 356 | gemini-3.5-lite |
+| 10 | search the web: latest Starship news (TOOL) | ON | 15,467 | 15,456 | planned | 8,266 | 0 | – | 2,449 | 2,222 | – | gemini-3.5-lite |
+| | | OFF | 19,402 | 19,390 | planned | 10,909 | 0 | 1,222 | 3,618 | 1,409 | – | gemini-3.5-lite |
+
+(ms; `steps`/`synth`/`gate` omitted — `gate` ≤ 304 ms, `synth` 0 everywhere. Every `TURN` line had **no `models=`
+segment**: no generative local model ran in either full run.)
+
+Run-to-run spread is large (e.g. #2 10.6 s vs 4.9 s, #6 8.9 s vs 29.5 s) and is explained by **which provider wins
+the race and which ones are 429/503 at that moment**, not by the flag — see the controlled probe below.
+
+## The named online hotspots (with numbers)
+
+1. **The planner walks a dead provider chain, sequentially, and often plans twice.** `CloudPicker.planOrder()` online
+   = `groq → or-qwen → hf-glm53 → or-deepseek → hf-deepseek-r1 → or-super …`. Live: **groq HTTP 413** (the planner
+   prompt is 8–16k tokens; this groq org's `on_demand` TPM cap is 8,000, so groq can *never* take a full planner
+   prompt), **or-qwen / or-deepseek 404** (no longer free), **hf-glm53 / hf-deepseek-r1 402** (no credits) — then
+   `or-super` answers. Timestamped (OFF #8): dead chain **2.9 s** on the first call (~0.9 s once cooled), then
+   `or-super` **7.4 s**, plan rejected → the whole chain again + `or-super` **14.1 s**; the replan (`nextAction`) pays
+   the chain again (+1 s) + `or-super` 4.4 s. ⇒ **`plan` = 25–30 s on COMPLEX, 8–11 s on the TOOL goal, 2.8–4.4 s
+   on NORMAL.** The roadmap's premise "groq (sub-second) leads planning" does not hold for the planner: groq 413s on
+   every planner prompt here.
+2. **Bodh debate is pure overhead online: 0 verdicts in 12 debated turns.** Its proposer/critic panels are mostly
+   dead keys (`or-deepseek`/`or-minimax27` 404, `hf-glm53`/`hf-deepseek-r1` 402, `gemini-3.1-pro`/`mistral-medium`/
+   `or-gemma-flash` 429). It spends **1.1–5.2 s per MEDIUM/HARD turn (20.1 s on ON #8)** and returns null, so the
+   single-model answer runs anyway. Sum: ON **28.2 s** of debate across 6 turns, OFF **12.7 s** across 6 — all wasted.
+   (No `path=debate:*` LAP in either run.)
+3. **Gemini wins the answer race but is not streamed → `ttft = total`.** `askCloudsRaceStream` streams OpenAI-
+   compatible providers, but Gemini answers whole (`c.ask`), so when a Gemini model wins (13 of 20 answers) the user
+   sees **nothing until the answer is complete** — 6–25 s on NORMAL turns. When groq wins, TTFT is **0.75–1.0 s**
+   (`hii` 1,016 ms; vaccine LAP ftt 746 ms). This, not the prompt prefix, is the online first-visible gap.
+4. **Keyword routing misfire: text answers routed to the vision bucket.** The `ask` step's goal-hint carries the
+   fetched web text; `CloudPicker.IMAGE_WORDS` contains `draw`, which substring-matches **"draw­backs"** →
+   `[gemini, gemma4, or-ling-vl, nv-llama-vision, …]` (reproduced deterministically: "…advantages and drawbacks" →
+   vision order; same sentence without it → the default `[groq, gemini-3.8, …]`). OFF #8: gemini 503 after **7.7 s**,
+   then a fallback race → `answer` 20.5 s.
+5. **Nirnay triage** adds 0.3–2.5 s on ambiguous NORMAL turns (escalating 3 of the 6 NORMAL asks to MEDIUM/HARD →
+   which then feed the dead debate of #2).
+6. **Samiksha verify is cheap because it is effectively off:** 333–509 ms — all its judges (`gemini-3.1-pro`,
+   `magistral`, `mistral-medium`) were 429 at the time, so no cross-check happened. A quality gap, not a latency one.
+
+So the online wall on a non-trivial turn is the chain **dead-provider planner (×2) → dead debate → non-streamed
+Gemini answer**, exactly the expected `plan`/`debate` shape, plus two causes the structural analysis didn't predict
+(groq 413 on planner prompts, Gemini non-streaming). Greetings are fine (~1 s, streamed).
+
+## The standing rule: online = cloud only, no local model in RAM
+
+**Idle online:** private Ollama empty for the whole idle window (30 s + 15 s), `:8000` down (Powertrain lean-online
+stayed lazy), capture JVM ≈ 260 MB. **Idle-online local-model RAM = 0 MB.**
+
+**During the two 10-goal runs:** zero `/api/generate` calls, zero `models=` entries → **no generative local model**.
+But:
+
+| # | faculty / path | local model | RAM | how found | status |
+|---|---|---|---:|---|---|
+| V1 | **Embeddings** (`nomic-embed-text`, used by Vichar's semantic layer + Memory/SemanticIndex recall) | nomic-embed-text 137M F16 | **370 MB** | `ollama ps` on :11435 — loaded on the **first non-casual turn** (#2) and kept resident (keep-alive 5 m, refreshed every turn); 29 embed calls/run, cold 306 ms, warm ~30 ms | **FIRED — rule violation** (small, but a local model in RAM while cloud-primary) |
+| V2 | **AiPlanner local-action branch** (`isLocalAction`: "find my", "open ", "read ", "list my" …) | qwen2.5:7b | **4.98 GB** | live turn `find my file named budget` under ONLINE: `models=qwen2.5:7b[faculty=planner,cloudPrimary=true,load=2787ms,peval=63500ms,gen=13449ms]` ×2; **plan 93.9 s, turn 111.6 s** — and the reply was only "Ek second sir, main … dhoondhta hoon" (no result) | **FIRED — rule violation** (no `localEnabled()` check on that branch) |
+| V3 | **Gyan** cloud-exhausted distil fallback (`Gyan.distill → tryLocalDistill`) | qwen2.5:7b | **5.12 GB** | deterministic repro: router `Brain.ONLINE` (`localEnabled=false`), no cloud answers → `distill` returned from the local 7B in 3.1 s | **reproduced — rule violation** (no `localEnabled()` / cloud-primary guard); didn't fire in the runs only because some distil cloud answered |
+| V4 | **AiPlanner online fallback** (`order = [__CLOUDS__, qwen2.5:7b]`) | qwen2.5:7b | ~5 GB | static read: if every `planOrder()` cloud fails, the 7B plans — no `localEnabled()` check | latent (not fired: or-super always answered) |
+
+Guarded correctly (checked): `Route.localAllowed` (answer path + the SIMPLE local hedge), `Bodh.localBodh`,
+`Nirnay`, `Samiksha`. Note for AUTO (the product default, not tested here): the SIMPLE hedge runs the local `:8000`
+engine first *by design* when it is up — under AUTO a local model in RAM online is intended, under ONLINE it is not.
+
+## A1 online verdict
+
+**(a) TTFT on a repeated-context turn — no measurable gain, because no keyed provider caches here.** Controlled probe
+(`Personality.voiceStable` vs the pre-A1 `Personality.voice` on the real 2.1k-token CORE+answer-preamble, 6 questions,
+interleaved ON/OFF, one provider at a time):
+
+| provider | cached tokens reported | ON (median) | OFF (median) | note |
+|---|---|---:|---:|---|
+| groq `gpt-oss-120b` (streamed) | **field absent** (no `prompt_tokens_details`) | TTFT ~650 ms | ~670 ms | prefill of 2.06k tokens is already **~100 ms** (`prompt_time`) — nothing left for a cache to save |
+| gemini `3.5-flash-lite` (whole) | **0 / 2,118–2,127** on all 12 calls | 2.04 s | 2.25 s | no implicit-cache hits on this key/size; spread is queueing (one OFF call 13.0 s) |
+
+Also structural: both layouts start with the same persona CORE (~1.65k tokens); A1 only adds the ~0.45k-token
+preamble to the cacheable prefix, so even a caching provider would gain little online. The prefix-stability matters
+for **Anthropic `cache_control`** (unmeasurable — no key) and for **local KV reuse** (A1's proven −70 % peval).
+
+**(b) NORMAL/COMPLEX quality A/B (live, ON vs OFF, 9 labelled non-greeting asks + `hii`; judged on correctness and the
+persona's "mirror his language" rule — every question was in English):**
+
+- Correctness: equal — every answered item was factually right in both (Rayleigh scattering, TCP/UDP handshake/
+  reliability, antigen→B/T-cell memory, demand-pull/cost-push, Orwell/1949/Big Brother, `reverse()`/`[::-1]`/
+  `reversed()`, nuclear vs solar LCOE/capacity factor, monolith for 5 people).
+- Language rule: **ON 8/10 English, OFF 4/10** — OFF answered `hii`, sky-blue, TCP/UDP, vaccine and microservices in
+  Hinglish; ON slipped on TCP/UDP and the Starship summary.
+- Task completion: OFF #10 failed ("fetched content mein … koi latest news available nahi hai"); ON summarised the
+  news. (Probably web-search variance, not the flag.)
+- Per item: **ON better 5** (#1, #2, #4, #9, #10), **tie 5** (#3, #5, #6, #7, #8), **ON worse 0**.
+- Caveat: one sample per condition, and the winning provider differed on #1/#4/#5/#8 — but the same-provider pairs
+  (#2, #9 on gemini-3.5-lite) show the same direction (ON English, OFF Hinglish).
+
+⇒ **Equal-or-better with the cache ON → keep `VYOM_PROMPT_CACHE` default ON for NORMAL/COMPLEX too.** There is no
+online TTFT win to claim from it on these providers; its online value is Anthropic-only until a key exists.
+
+## Handed to the next phases (not fixed here — measurement only)
+
+- **A2 (planner):** drop/skip planners that can't take the prompt — groq's 8k-TPM cap 413s every planner prompt;
+  `or-qwen`/`or-deepseek` are 404 and `hf-*` are 402 (prune from `planOrder()` or make `ModelHealth` demote
+  hard 4xx immediately); find why the first `or-super` plan is rejected (the 2nd full call doubles `plan`).
+- **Bodh:** repopulate its panels with live models, or skip the debate when the panel's health is below quorum —
+  today it is 1–20 s of guaranteed waste per MEDIUM/HARD turn.
+- **A4 (streaming):** stream Gemini (`streamGenerateContent`) so a Gemini win shows tokens early — the online
+  first-visible gap is 6–25 s today purely from this.
+- **Routing:** `IMAGE_WORDS`/`CloudPicker.order` should match whole words on the user's goal, not substrings of the
+  evidence-laden step text (`draw` ⊂ "drawbacks").
+- **Rule fixes:** guard V2/V3/V4 with `router.localEnabled()` (V2 also makes a local-action goal take ~112 s online);
+  decide whether the embedder (V1, 370 MB) is exempt or moves to a cloud embedding when cloud-primary.
+- **Keys:** the bench has rotted — 5 planner slots and most Bodh/Samiksha slots return 404/402/429. An Anthropic key
+  (or any paid tier) is the single biggest online quality+latency lever available.
