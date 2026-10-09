@@ -96,7 +96,7 @@ FOLLOWUPS = [
      "ask | question=Name the largest known black hole and its scale, concisely. SEARCH RESULTS: ${1}  PAGE: ${2}"),
 ]
 
-SYSTEM = ("You are Vyom, a personal AI agent on Yash's Mac. Speak like a real person - concise, warm, honest, "
+SYSTEM = ("You are Vyom, a personal AI agent on Yash's Mac. Speak warmly and plainly - concise, honest, never claiming to be a person - "
           "call him 'sir' or 'boss' naturally. Understand a short message as a follow-up to the conversation. "
           "For an action, reply ONLY with tool steps in the format: toolname | key=value  (one per line, "
           "use ${n} to reference step n). For a plain question, answer directly.")
