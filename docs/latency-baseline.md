@@ -666,3 +666,42 @@ FULL was only fast because every truncated prompt is the same rules tail + a dif
 in the server log) but must ingest its per-goal tail (1–3k tokens) at ~60 tok/s on this 7B. So offline: **+~17 s per
 plan for correct plans** (26/30 vs 18/30, 0 vs 6 malformed). Online the trade is the other way: Groq goes from
 impossible to ~1 s.
+
+---
+
+# A1.4 — Online routing correctness: no local 7B while online (V2–V4) + the "draw" misroute (2026-10-09)
+
+> `VYOM_ONLINE_ROUTING` (default ON; `=0` restores the old routing exactly). Code: `src/ai/OnlineRouting.java`,
+> `AiPlanner.plan` (model order), `Gyan.tryLocalDistill`, `CloudPicker.visionGoal`. 27 checks in
+> `OnlineRoutingTests` — **16 of them fail on the old routing** (verify-first), the rest pin "offline unchanged".
+
+## What changed
+
+| # | before | after |
+|---|---|---|
+| V2 | planner local-action branch ("find my…", "open…", "read…") planned on the **local 7B first, even online** | cloud primary → the **cloud planning chain first**; the 7B only as a fallback where local is allowed |
+| V4 | online planner fell back to the 7B when every planning cloud failed | that fallback only when `router.localEnabled()` (the Bodh/Nirnay/Samiksha/answer pattern); ONLINE pin → none, the planner ends on its conversational `ask` (cloud) |
+| V3 | Gyan (background research) distilled on the 7B when every cloud failed, online | **defers** while the cloud is the brain (empty result → its pacing backs off); only a LOCAL pin may distil locally |
+| draw | image words matched as substrings ("draw" ⊂ "drawbacks") → text questions raced the vision models | whole-word match (plus plurals) **and** the goal must carry an actual image (image path/URL, attached image, `data:image/`) |
+
+Offline / LOCAL-pinned behaviour is unchanged (pinned by tests). Under **AUTO** (the default) the change also stops
+the local-first planning online; the 7B stays only as AUTO's last-resort fallback, as everywhere else in AUTO.
+V1 (`nomic-embed-text`, 370 MB, memory/semantic recall) is small and legitimate — left as is.
+
+## Live "find my file named budget" — online (private Ollama :11435, cloned workspace)
+
+| run | brain | total | plan | local model loaded |
+|---|---|---:|---:|---|
+| BEFORE (`VYOM_ONLINE_ROUTING=0`) | ONLINE | **102.8 s** | **91.3 s** | `qwen2.5:7b` 5.12 GB (`faculty=planner,cloudPrimary=true,peval=85.7 s`) |
+| AFTER | ONLINE | **8.4 s** | **1.2 s** (clouds) | none (only V1 `nomic-embed-text` 0.37 GB) |
+| BEFORE (`=0`) | AUTO | 115.8 s | 103.0 s | `qwen2.5:7b` |
+| AFTER | AUTO | 31.4 s* | 0 ms (plan cache) | none |
+
+Same result both ways (the same file list). \*The AUTO-after run hit a PlanCache entry from the previous run and spent
+30.3 s in `replan` — see below.
+
+## Found while measuring (not changed here)
+
+The agentic **replan** prompt (`AiPlanner.nextAction`) and `recoverStep` still send the FULL tool catalog (~35k chars),
+so Groq still 413s on them ("prompts >= 34,952 chars skipped") and replans fall through to slower providers (5–30 s).
+The lean prompt (§A1.3) covers `buildPrompt` only — extending it to `nextAction`/`recoverStep` is the next lever.

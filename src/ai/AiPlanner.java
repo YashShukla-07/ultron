@@ -89,23 +89,13 @@ public class AiPlanner {
         // it runs only after the text planner fails to produce any valid plan, where a single tool_call can only
         // help and can't touch the compound-goal path it deliberately doesn't own.
 
-        List<String> order = new ArrayList<>();
-        if (localAction) {
-            order.add("qwen2.5:7b");
-            order.add("qwen2.5:7b");
-        } else if (online) {
-            order.add("__CLOUDS__");
-            order.add("qwen2.5:7b");   // local fallback if every cloud fails (the 3B base is gone)
-        } else if (FastRouter.complexity(goal) == FastRouter.Complexity.COMPLEX) {
-            // OFFLINE + heavy goal: this is exactly what the heavy brain exists for. Lead with the
-            // dedicated planner (vyom-think:30b, Qwen3-30B-A3B MoE), then 7B if it isn't built. It's
-            // bigger AND faster than the old 14b on this Mac (MoE: ~3B active per token).
-            order.add("vyom-think:30b");
-            order.add("qwen2.5:7b");
-        } else {
-            order.add("qwen2.5:7b");   // offline, ordinary goal: 7B is enough, don't load 9GB.
-            order.add("qwen2.5:7b");
-        }
+        // Model order (OnlineRouting.plannerOrder). ONLINE (cloud primary): the cloud planning chain — for a local
+        // action too ("find my…", "open…"), which used to load the ~5 GB local 7B even online (V2) — then the local 7B
+        // only where local models are allowed (V4). OFFLINE / LOCAL pin, unchanged: a local action or ordinary goal
+        // plans on the 7B; a COMPLEX goal leads with the dedicated heavy planner (vyom-think:30b, Qwen3-30B-A3B MoE —
+        // bigger AND faster than the old 14b here), then the 7B. VYOM_ONLINE_ROUTING=0 restores the old order.
+        List<String> order = new ArrayList<>(OnlineRouting.plannerOrder(online, localAction, router.localEnabled(),
+                FastRouter.complexity(goal) == FastRouter.Complexity.COMPLEX));
 
         for (int m = 0; m < order.size(); m++) {
             String model = order.get(m);

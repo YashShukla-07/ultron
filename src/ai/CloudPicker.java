@@ -38,6 +38,10 @@ public class CloudPicker {
 
     private static final List<String> IMAGE_WORDS = List.of(
         "image", "picture", "draw", "generate image", "create image", "photo of");
+    /** The whole-word form (VYOM_ONLINE_ROUTING): the same cues plus their plurals and "photo(s)". */
+    private static final List<String> IMAGE_WORDS_WHOLE = List.of(
+        "image", "images", "picture", "pictures", "photo", "photos", "draw", "drawing", "screenshot",
+        "generate image", "create image", "photo of");
 
     // conversational / personality moments deserve the richest voice
     private static final List<String> CHAT_WORDS = List.of(
@@ -65,6 +69,16 @@ public class CloudPicker {
                        "mistral", "or-ultra", "gemini-3.8", "groq-qwen36", "or-lightning", "gemini-pro", "mistral-small");
     }
 
+    /**
+     * Should this goal race the vision models? Only when an image word appears as a WHOLE word ("draw", not
+     * "drawbacks"/"withdraw"/"drawn") AND the goal actually carries an image — this path sends text, so a vision
+     * model only helps when there is a picture to talk about. VYOM_ONLINE_ROUTING=0: the old substring match.
+     */
+    static boolean visionGoal(String g) {
+        if (!OnlineRouting.enabled()) return IMAGE_WORDS.stream().anyMatch(g::contains);
+        return Words.hasAny(g, IMAGE_WORDS_WHOLE) && OnlineRouting.hasImage(g);
+    }
+
     public static List<String> order(String goal) {
         String g = goal.toLowerCase().strip();
         // Fast-answer RACE: the top 3 (RACE_LIMIT) keyed models fire in parallel, fastest valid reply
@@ -72,7 +86,7 @@ public class CloudPicker {
         // (or-coder for code, or-deepseek/or-super for reasoning) so quality still steers the race.
 
         // vision / image -> multimodal experts (Gemini + Gemma see images/video; Llama-Vision + Inkling too)
-        if (IMAGE_WORDS.stream().anyMatch(g::contains))
+        if (visionGoal(g))
             return List.of("gemini", "gemma4", "or-ling-vl", "nv-llama-3.2-11b-vision", "or-inkling",
                            "or-minimax27", "gemma4-flash", "gemini-3.5");   // or-ling-vl: a FREE vision model
 

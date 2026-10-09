@@ -253,3 +253,14 @@ sequences; **Groq LEAN 30/30 correct, HTTP 200 on all 30 (was 413), median 1.1 s
 today's truncated FULL 18/30 (6 malformed → 0). Stated cost: offline plan model-time median 2.2 s → 19.5 s (the old
 speed was a cache hit on the truncated, blind tail). 25 `PlannerLeanTests` checks; suite 2440/0.
 
+**A1.4 — Online routing correctness (2026-10-09, DONE).** The standing rule (online = cloud only) was broken in three
+places A1.1 measured: the planner's local-action branch planned on the local 7B even online (V2: "find my file named
+budget" 102.8 s, plan 91.3 s, 5.12 GB loaded), its online fallback loaded the 7B when every planning cloud failed (V4),
+and Gyan distilled on the 7B when every cloud failed (V3). New `src/ai/OnlineRouting.java` (behind
+`VYOM_ONLINE_ROUTING`, default ON; `=0` restores the old routing): online, the planner uses the cloud chain first for
+local actions too, keeps the 7B fallback only where `localEnabled()` (the Bodh/Nirnay/Samiksha pattern), and Gyan defers
+instead of loading local; offline / LOCAL pin unchanged. CloudPicker's image words now match whole words and need an
+actual image, so "drawbacks"/"withdraw"/"drawn" no longer race the vision models. Live: the same "find my file" turn
+**8.4 s, plan 1.2 s in the cloud, no 7B loaded**, same result. 27 `OnlineRoutingTests` checks (16 fail on the old
+routing); suite 2467/0. Follow-up found: `nextAction`/`recoverStep` still send the full catalog (Groq 413 on replans).
+

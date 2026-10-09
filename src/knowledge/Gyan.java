@@ -266,6 +266,9 @@ public class Gyan {
 
     /** local Ollama distil - best-effort, fast-fails to "" if Ollama isn't running (so we just move on). */
     private String tryLocalDistill(String prompt) {
+        // Online = cloud only: background research never loads a local model while the cloud is the brain — it defers
+        // (the empty result backs off its pacing) and retries when a cloud is free (§A1.1 V3). Pinned LOCAL: unchanged.
+        if (!OnlineRouting.backgroundMayUseLocal(router.cloudEnabled(), router.localEnabled())) return "";
         TurnLap.faculty("gyan");   // A0.1
         List<String> locals = router.models();
         String model = !locals.isEmpty() ? locals.get(0) : DEFAULT_LOCAL;
