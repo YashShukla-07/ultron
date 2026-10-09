@@ -79,6 +79,7 @@ public class Bodh {
      */
     public String uuchBodh(String question, String flow) {
         if (!cloudUsable()) return null;   // debate needs cloud brains; LOCAL pin / offline -> caller answers locally
+        if (panelDead()) return null;      // FAST-FAIL: whole debate panel down/429/402 -> skip, single model answers
         String[] g = begin(question, flow);
         if (g == null) return null;
         String grounding = g[0], ctx = g[1];
@@ -99,6 +100,7 @@ public class Bodh {
      */
     public String paramBodh(String question, String flow) {
         if (!cloudUsable()) return null;   // debate needs cloud brains; LOCAL pin / offline -> caller answers locally
+        if (panelDead()) return null;      // FAST-FAIL: whole debate panel down/429/402 -> skip, single model answers
         String[] g = begin(question, flow);
         if (g == null) return null;
         String grounding = g[0], ctx = g[1];
@@ -243,6 +245,18 @@ public class Bodh {
      *  we're offline. When false the caller answers locally instead. */
     private boolean cloudUsable() {
         return router != null && router.cloudEnabled() && !router.clouds().isEmpty() && router.online();
+    }
+
+    /**
+     * ONLINE FAST-FAIL (docs/latency-baseline.md §A1.1 #2): the whole debate panel is unavailable — no proposer
+     * can draft (both proposer lineups down/429/402) AND the chair can't finalise — so the debate could only walk
+     * dead providers for 1–20 s and return null. When that's the case, skip it and let the single-model answer
+     * (which runs anyway) stand. Quality-neutral: both tiers REQUIRE a first proposal (uuchBodh's single proposer,
+     * paramBodh's proposer A) and return null the moment it's blank — so if no proposer can be seated the debate
+     * cannot contribute anything, whatever the chair's state. A no-op (never skips) when fast-fail is off —
+     * {@link AiRouter#anyAvailable} returns true there. */
+    private boolean panelDead() {
+        return !router.anyAvailable(PROPOSE_ORDER);
     }
 
     /** shared setup: guard the no-op conditions and build the grounding. Returns {grounding, ctx} or null. */

@@ -27,6 +27,28 @@ public class CloudModel {
     private volatile long cooldownUntil = 0;
     private static final long DEFAULT_COOLDOWN_MS = 15_000;   // when the provider gives no Retry-After
     private static final long MAX_COOLDOWN_MS     = 60_000;   // never bench a model longer than this
+
+    // ONLINE FAST-FAIL (docs/latency-baseline.md §A1.1 hotspot #1): a HARD provider failure that WON'T fix itself
+    // on the next turn — the model id is gone (404) or the key is out of credits (402/401) — is benched for a long,
+    // bounded window so the planner/race stops re-walking a dead endpoint every turn. This mirrors the 429 cooldown
+    // (available() already gates on cooldownUntil); the only difference is the window length and the trigger. A 413
+    // (payload too big) is NOT a dead model — a SMALLER prompt may still fit — so it is remembered as a size ceiling
+    // for THIS model only, never a bench. Reversible: VYOM_ONLINE_FASTFAIL=0/false/no/off restores the old behaviour
+    // (every status != 200 just returns "" with no bench, exactly as before). Default ON.
+    private static final long HARD_DOWN_MS = Env.l("VYOM_ONLINE_HARDDOWN_MS", 600_000);   // 10 min, bounded
+    /** smallest prompt length (chars) this model has 413'd on; prompts >= this are skipped as known-too-big. */
+    private volatile int tooBigChars = Integer.MAX_VALUE;
+
+    /** ONLINE FAST-FAIL master switch. Default ON; VYOM_ONLINE_FASTFAIL in {0,false,no,off} restores old behaviour. */
+    static boolean fastFail() {
+        String v = Env.get("VYOM_ONLINE_FASTFAIL");
+        if (v == null || v.isBlank()) return true;
+        String s = v.trim().toLowerCase();
+        return !(s.equals("0") || s.equals("false") || s.equals("no") || s.equals("off"));
+    }
+
+    /** A hard, won't-self-heal failure (model gone / out of credits): 404, 402, 401. Benched long, not forever. */
+    private static boolean hardDown(int status) { return status == 404 || status == 402 || status == 401; }
     // Idle-gap cap for a streaming response. The request .timeout() only bounds time-to-headers; once we're
     // reading the SSE body a server that stalls the connection open would block readLine() forever (the answer
     // freezes mid-sentence, un-cancellable). If no data arrives for this long, close the stream and return what
@@ -256,8 +278,26 @@ public class CloudModel {
     /** Remaining cooldown in ms (0 = ready). For the HUD / diagnostics. */
     public long cooldownRemainingMs() { return Math.max(0, cooldownUntil - System.currentTimeMillis()); }
 
+    /** FAST-FAIL: would a prompt of this length be sent, or is it at/over this model's known 413 size ceiling? */
+    public boolean fitsPrompt(int promptLen) { return !fastFail() || promptLen < tooBigChars; }
+
+    /** test seam: the current 413 size ceiling (chars). {@code Integer.MAX_VALUE} = none recorded. */
+    int tooBigChars() { return tooBigChars; }
+
+    /** test seam: drive a non-200 status through the fast-fail bookkeeping without a live call. */
+    void noteHardStatusForTest(int status, String prompt) { noteHardStatus(status, prompt); }
+
     public String ask(String prompt) {
         if (!hasKey()) return "";
+        // FAST-FAIL: this model already 413'd on a prompt this size or smaller — a retry of the same oversized
+        // prompt can only 413 again, so skip the round-trip. (A smaller prompt still gets through: the ceiling is
+        // per-size, never a bench.) Only the OpenAI-style body carries the whole prompt we measured; gemini/anthropic
+        // bodies wrap it, so the ceiling is advisory — still safe, it only ever SKIPS a known-too-big call.
+        if (fastFail() && prompt != null && prompt.length() >= tooBigChars) {
+            System.out.println("  [" + name + "] skip: prompt " + prompt.length()
+                + " chars >= known 413 ceiling " + tooBigChars);
+            return "";
+        }
         int n = keys().size();
         int tries = Math.min(n, MAX_TRIES_PER_CALL);
         // Try the current key; on 429 rotate to the next key and retry immediately - but at most `tries` times
@@ -322,6 +362,7 @@ public class CloudModel {
             if (res.statusCode() != 200) {
                 System.out.println("  [" + name + "] HTTP " + res.statusCode()   // surface, don't swallow
                     + " - " + res.body().replaceAll("\\s+", " ").strip());
+                noteHardStatus(res.statusCode(), prompt);   // FAST-FAIL: bench a dead model / record a size ceiling
                 return "";
             }
             return anthropic ? extractAnthropic(res.body())
@@ -363,6 +404,7 @@ public class CloudModel {
     /** SSE chat.completions stream. {@code onPartial} gets the accumulated assistant text. */
     public String askStream(String prompt, java.util.function.Consumer<String> onPartial) {
         if (!hasKey() || !supportsOpenAiStream()) return "";
+        if (fastFail() && prompt != null && prompt.length() >= tooBigChars) return "";   // known-too-big: skip
         int n = keys().size();
         int tries = Math.min(n, MAX_TRIES_PER_CALL);
         for (int attempt = 0; attempt < tries; attempt++) {
@@ -391,7 +433,7 @@ public class CloudModel {
                 if (tries >= n) cooldownUntil = System.currentTimeMillis() + DEFAULT_COOLDOWN_MS;  // all keys tried -> bench
                 return "";
             }
-            if (res.statusCode() != 200) return "";
+            if (res.statusCode() != 200) { noteHardStatus(res.statusCode(), prompt); return ""; }
             StringBuilder acc = new StringBuilder();
             final long gen = SpeakStream.epoch();
             final java.io.InputStream bodyStream = res.body();
@@ -446,6 +488,7 @@ public class CloudModel {
     public String askWithTools(String prompt, String toolsJson) {
         if (!hasKey() || gemini || anthropic) return "";
         if (toolsJson == null || toolsJson.isBlank() || toolsJson.equals("[]")) return "";
+        if (fastFail() && prompt != null && prompt.length() >= tooBigChars) return "";   // known-too-big: skip
         int n = keys().size();
         int tries = Math.min(n, MAX_TRIES_PER_CALL);
         for (int attempt = 0; attempt < tries; attempt++) {
@@ -474,7 +517,7 @@ public class CloudModel {
                     if (tries >= n) cooldownUntil = System.currentTimeMillis() + retryAfterMs(res);
                     return "";
                 }
-                if (res.statusCode() != 200) return "";
+                if (res.statusCode() != 200) { noteHardStatus(res.statusCode(), prompt); return ""; }
                 return res.body();
             } catch (Exception e) {
                 return "";
@@ -492,6 +535,27 @@ public class CloudModel {
             if (delta == null || !delta.has("content") || delta.get("content").isJsonNull()) return "";
             return delta.get("content").getAsString();
         } catch (Exception e) { return ""; }
+    }
+
+    /**
+     * FAST-FAIL bookkeeping for a non-200, non-429 response (§A1.1 #1). A HARD status (404/402/401) benches the
+     * model for a long bounded window so the next turn skips it instead of re-walking it; a 413 records a per-model
+     * size ceiling so only an equally-large prompt is skipped (a smaller one may still fit). A no-op when fast-fail
+     * is off or the status is something transient (5xx/timeout handled by the normal "" return + Prahari's 3-strike).
+     */
+    private void noteHardStatus(int status, String prompt) {
+        if (!fastFail()) return;
+        if (hardDown(status)) {
+            cooldownUntil = Math.max(cooldownUntil, System.currentTimeMillis() + HARD_DOWN_MS);
+            System.out.println("  [" + name + "] HTTP " + status + " (model gone / no credits) - benched "
+                + (HARD_DOWN_MS / 1000) + "s");
+        } else if (status == 413 && prompt != null) {
+            int at = prompt.length();
+            if (at < tooBigChars) {
+                tooBigChars = at;
+                System.out.println("  [" + name + "] HTTP 413 - prompts >= " + at + " chars skipped for this model");
+            }
+        }
     }
 
     /** How long to bench a 429'd model: the Retry-After header if present, else the provider's

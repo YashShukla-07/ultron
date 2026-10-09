@@ -387,6 +387,31 @@ public class AiRouter {
         return "";
     }
 
+    /**
+     * ONLINE FAST-FAIL (docs/latency-baseline.md §A1.1 #2/#6): is ANY model in this panel actually callable right
+     * now — keyed AND not in a rate-limit/hard-down cooldown ({@link CloudModel#available()})? Used by Bodh and
+     * Samiksha to SKIP a stage whose whole panel is dead (404/402/429), instead of spending 1–20 s producing
+     * nothing.
+     *
+     * PROVABLY QUALITY-NEUTRAL: this is exactly the predicate the stage's own call path uses to decide what to try
+     * — {@code askClouds} skips a model only on {@code !c.available()} (it does NOT consult Prahari), and
+     * {@code askCloudsRace}'s health filter FALLS BACK to the un-filtered set, so a Prahari-DOWN-but-available model
+     * is still tried. So the skip fires iff the call would have found nothing to try and returned null anyway —
+     * never a model that could have answered. (A {@code hasKey}-but-stale-id model that would 404 is handled by
+     * §A1.1 #1 benching it, which flips {@code available()} to false.) Deliberately does NOT read Prahari's advisory
+     * DOWN: that would be STRICTER than the consumer and could skip a callable model. Optimistic (true) when
+     * fast-fail is off, so the old behaviour stands.
+     */
+    public boolean anyAvailable(List<String> names) {
+        if (!CloudModel.fastFail()) return true;            // reversible: off -> never skip (old behaviour)
+        if (names == null || names.isEmpty()) return false;
+        if (brain == Brain.LOCAL) return false;             // LOCAL pin: no cloud panel at all
+        for (String want : names)
+            for (CloudModel c : clouds)
+                if (c.name.equals(want) && c.available()) return true;
+        return false;
+    }
+
     /** resolve ordered names to keyed models (<= RACE_LIMIT); when useHealth, skip models Prahari marks DOWN. */
     private List<CloudModel> resolveCands(List<String> order, boolean useHealth) {
         ModelHealth h = health;

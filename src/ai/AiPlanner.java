@@ -120,8 +120,20 @@ public class AiPlanner {
                 String prompt = buildPrompt(catalog, goal, errorNote);
                 // Planning uses the SHARPEST model in priority order (sequential, not a fastest-wins
                 // race) so intent is understood well - a weak-but-fast planner is what forced keywords.
+                //
+                // ONLINE FAST-FAIL (docs/latency-baseline.md §A1.1 #1): the fix re-ask (attempt 2, after a
+                // VALIDATION-rejection) must NOT re-walk the whole provider chain — that is the "plan rejected ->
+                // the whole chain again" cost the baseline measured (doubling `plan`). The first pass already found
+                // the one live planner; the fix just asks THAT model to correct its own plan. (CloudModel benching
+                // from §A1.1 #1 also keeps dead providers out of the re-walk; this makes the cap explicit and
+                // order-stable.) Reversible: fast-fail off -> the full chain, exactly as before.
+                List<String> cloudOrder = CloudPicker.planOrder();
+                if (isCloud && attempt > 1 && CloudModel.fastFail()) {
+                    String winner = router.lastCloudWinner();
+                    if (winner != null && !winner.isBlank()) cloudOrder = List.of(winner);
+                }
                 String reply = isCloud
-                        ? router.askClouds(prompt, CloudPicker.planOrder())
+                        ? router.askClouds(prompt, cloudOrder)
                         : router.askModel(model, prompt);
 
                 if (reply == null || reply.isBlank()) break;

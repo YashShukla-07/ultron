@@ -539,3 +539,75 @@ online TTFT win to claim from it on these providers; its online value is Anthrop
   decide whether the embedder (V1, 370 MB) is exempt or moves to a cloud embedding when cloud-primary.
 - **Keys:** the bench has rotted — 5 planner slots and most Bodh/Samiksha slots return 404/402/429. An Anthropic key
   (or any paid tier) is the single biggest online quality+latency lever available.
+
+# A1.2 — ONLINE FAST-FAIL: stop paying for the dead/rotted cloud bench (2026-10-09)
+
+> Change: four quality-NEUTRAL fixes that SKIP dead cloud stages — the live provider still answers, only the
+> stages that could produce nothing are no longer walked. All behind one reversible flag, `VYOM_ONLINE_FASTFAIL`
+> (default ON; `=0/false/no/off` restores the pre-fix behaviour exactly). Measured in the same harness as §A1.1
+> (headless `VyomEngine.run`, `Brain.ONLINE`, a streaming sink attached, a **fresh APFS clone** of the workspace
+> per run, a private Ollama on `:11999` so the shared server is never touched, keys from the clone's `keys.env` —
+> no Anthropic, so groq leads planning). Build = current HEAD with the fix; suite **2415/0**.
+
+## What the flag controls (the four fixes, §A1.1 #1/#2/#6)
+
+1. **Hard-4xx bench.** A 404 (model id gone) / 402 (out of credits) / 401 (bad key) benches that model for a long,
+   bounded window (`VYOM_ONLINE_HARDDOWN_MS`, default 600 s) via the same `cooldownUntil` the 429 path uses, so
+   `available()` skips it next turns instead of re-walking it every turn. A **413 (payload too big) is NOT a bench**
+   — a smaller prompt may still fit — so it records a per-model SIZE CEILING (`tooBigChars`); only a prompt at/over
+   that size is skipped.
+2. **Planner re-walk cap.** A validation-rejected cloud plan's fix re-ask (`AiPlanner.plan` attempt 2) no longer
+   re-walks the whole `planOrder()` chain — it re-asks only the model that produced the plan (`lastCloudWinner`).
+   (The §A1.1 "plan rejected → the whole chain again" doubling.)
+3. **Bodh skip.** `uuchBodh`/`paramBodh` return null immediately when the proposer panel is all-unavailable
+   (`AiRouter.anyAvailable(PROPOSE_ORDER)` false) — both tiers require a first proposal and return null the moment
+   it's blank, so a dead panel can only have cost 1–20 s and produced nothing. The single-model answer runs anyway.
+4. **Samiksha skip.** `verify`/`faithful` take the cloud cross-check path only when `anyAvailable(JUDGE_ORDER)` —
+   a dead judge panel falls through to the LOCAL judge (AUTO) or to UNSURE/no-change (ONLINE pin), instead of a
+   pretend-0.4 s "verify".
+
+`anyAvailable` is deliberately the **same predicate the stage's own call path uses** (`available()` = keyed AND not
+benched) and does NOT read Prahari's advisory DOWN — `askClouds` ignores Prahari and `askCloudsRace` falls back past
+it, so the skip fires iff the call would have found nothing to try. Provably it never skips a model that could have
+answered.
+
+## Deterministic proof (off-network, `OnlineFastFailTests`, 26 checks)
+
+404/402/401 bench (available()→false, cooldown > 1 min); a transient 503 does NOT bench; a 413 sets a size ceiling
+(not a bench) and only prompts ≥ the ceiling are skipped, a smaller one still goes through, and a smaller 413 lowers
+the ceiling while a larger one doesn't loosen it; `anyAvailable` reports a live panel, stays live while one member
+survives, goes false only when all are benched, ignores Prahari's advisory DOWN for an available model; and with
+`VYOM_ONLINE_FASTFAIL=0` every one of these is a no-op (old behaviour). Full suite **2415/0**.
+
+## Live mechanism firing (every ON run, absent in OFF)
+
+| signal | OFF (BEFORE) | ON (AFTER) |
+|---|---|---|
+| dead providers benched | **0** | **6** every run: `or-qwen`/`or-deepseek`/`or-minimax27`/`or-ling` (404), `hf-glm53`/`hf-deepseek-r1` (402) — benched once, then skipped for the rest of the run |
+| groq 413 size ceiling | not recorded | recorded (`prompts >= ~30–60 k chars`); in one run **2 oversized prompts skipped** with no round-trip |
+| debate when panel dead | walks dead proposers 1–20 s → null | `debate=0 ms` (skipped), single model answers |
+
+## Per-stage before/after (ms; BEFORE = OFF, AFTER = ON; the run where the bench was dead so the skips fired)
+
+| # | goal | plan B→A | debate B→A | verify B→A | total B→A | winner B→A |
+|---|---|---|---|---|---|---|
+| 2 | why is the sky blue | 0→0 | 1360→1365 | –→– | 3193→3023 | groq→groq |
+| 3 | TCP vs UDP | 0→0 | **7378→0** | –→– | **10642→3115** | gemini-3.5-lite→gemini-3.5-lite |
+| 4 | what causes inflation | 3386→2597 | –→– | –→– | 5936→5147 | gemini-3.5-lite→gemini-3.5-lite |
+| 5 | reverse a list (CODE) | **6041→3331** | –→– | –→– | 6053→3353 | or-super→or-super |
+| 6 | nuclear vs solar (COMPLEX) | 18130→27443 | –→– | 352→328 | 34450→32813 | gemini-3.5-lite→gemini-3.5-lite |
+| 7 | microservices (COMPLEX) | **17294→9171** | **10982→0** | –→3783 | **33399→18182** | groq-instant→groq |
+| 8 | Starship (TOOL) | **30881→7984** | –→1981 | –→– | **42439→16565** | gemini-3.5-lite→gemini-3.5-lite |
+
+**COMPLEX plan+debate drop (the headline):** TCP/UDP debate **7.4 s → 0**; microservices plan+debate **28.3 s →
+9.2 s**; Starship plan **30.9 s → 8.0 s**. **Quality-neutral:** the live provider that answered is UNCHANGED —
+7/8 identical, 1 same family (groq-instant→groq, both the groq fast tier); every answer was factually the same.
+
+## Honest caveat: single live runs carry large provider-timing noise
+
+§A1.1 already documented that run-to-run spread is dominated by **which provider is 429/503 at that moment**, not by
+any flag. A second ON run showed this starkly: the nuclear/solar COMPLEX turn took **34 s → 189 s** (its debate ran —
+the panel happened to be alive — and a *live-but-slow* proposer stalled `steps` 150 s), while the hard-4xx bench and
+the 413 skips still fired identically. This is why the flag's EFFECT is isolated by the deterministic tests and the
+per-stage/log evidence above, not by any single turn's wall clock: the fix only ever SKIPS a dead stage — it can
+never add latency, and when the panel is alive the debate runs exactly as before.

@@ -49,7 +49,10 @@ public class Samiksha {
         String prompt = judgePrompt(question, answer);
         try {
             String second;
-            if (router.online() && router.cloudEnabled() && !router.clouds().isEmpty())
+            // FAST-FAIL (§A1.1 #6): only take the cloud cross-check path when at least one judge is actually
+            // reachable — if the whole JUDGE_ORDER panel is down/429/402, don't pretend-verify in 0.4 s. A dead
+            // cloud panel then falls through to the LOCAL judge (AUTO) or to UNSURE/no-change (ONLINE pin).
+            if (router.online() && router.cloudEnabled() && !router.clouds().isEmpty() && router.anyAvailable(JUDGE_ORDER))
                 // RACE the judge families (parallel) instead of asking them one-by-one. This check runs AFTER the
                 // answer already streamed, so a slow head-of-line judge is pure tail latency the user waits through
                 // before the turn finishes. Any of JUDGE_ORDER's top families is a valid different-family cross-check,
@@ -79,7 +82,7 @@ public class Samiksha {
         String prompt = faithfulPrompt(dataQuestion, answer);
         try {
             String second;
-            if (router.online() && router.cloudEnabled() && !router.clouds().isEmpty())
+            if (router.online() && router.cloudEnabled() && !router.clouds().isEmpty() && router.anyAvailable(JUDGE_ORDER))
                 second = router.askCloudsRace(prompt, JUDGE_ORDER);   // race the judges (parallel) - see verify()
             else if (router.localEnabled())
                 second = router.askModel(JUDGE_LOCAL, prompt);
