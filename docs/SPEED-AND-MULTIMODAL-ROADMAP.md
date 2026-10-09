@@ -240,3 +240,16 @@ online** (ON≈OFF within noise); live quality A/B ON vs OFF: correctness equal,
 **ON better 5 / tie 5 / worse 0 → keep default ON**. Anthropic `cache_control` still unmeasured (no key). Docs-only;
 suite **2363/0** on the measured build, **2382/0** at HEAD. Details + hand-offs (A2 planner pruning, Bodh quorum
 skip, Gemini streaming, whole-word routing, `localEnabled()` guards): `docs/latency-baseline.md` § A1.1.
+
+**A1.3 — Lean planner prompt (2026-10-09, DONE).** Measure-first: the planner prompt was 13.6–15.2k tokens — past the
+offline 8,192 window (Ollama kept only its last 4,098 tokens, so the 7B planned blind to its header and tool catalog)
+and past Groq's 8,000 TPM (413 on every plan, so the Groq seat never planned online). New `src/ai/PlannerPrompt.java`
+(behind `VYOM_PLANNER_LEAN`, default ON; `=0` byte-identical to before): a stable cacheable block first — header,
+every tool as a one-liner, every general rule, the examples — then the per-goal tail: full detail only for the tools
+and tool-specific rules the goal points at (rarity-weighted word overlap), a bounded context (notes ≤1.2k chars,
+conversation ≤2k keeping the newest turns), the goal. No `num_ctx` change, zero RAM cost. Average tokens 14.8k → 6.0k.
+Plan A/B on 30 labelled goals: same model (NVIDIA Nemotron-120B) FULL 30/30 vs LEAN 29/30 with 26/30 identical tool
+sequences; **Groq LEAN 30/30 correct, HTTP 200 on all 30 (was 413), median 1.1 s/plan**; offline 7B LEAN 26/30 vs
+today's truncated FULL 18/30 (6 malformed → 0). Stated cost: offline plan model-time median 2.2 s → 19.5 s (the old
+speed was a cache hit on the truncated, blind tail). 25 `PlannerLeanTests` checks; suite 2440/0.
+

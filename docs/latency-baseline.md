@@ -611,3 +611,58 @@ the panel happened to be alive — and a *live-but-slow* proposer stalled `steps
 the 413 skips still fired identically. This is why the flag's EFFECT is isolated by the deterministic tests and the
 per-stage/log evidence above, not by any single turn's wall clock: the fix only ever SKIPS a dead stage — it can
 never add latency, and when the panel is alive the debate runs exactly as before.
+
+---
+
+# A1.3 — LEAN planner prompt: fits the offline window AND Groq's 8k TPM (2026-10-09)
+
+> `VYOM_PLANNER_LEAN` (default ON; `=0` restores the full prompt — proven byte-identical to the pre-change build on
+> 5 goals). Code: `src/ai/PlannerPrompt.java` + `AiPlanner.buildPrompt`; 25 checks in `PlannerLeanTests`.
+
+## Measure-first (real `AiPlanner.buildPrompt`, this workspace)
+
+The full planner prompt was **53–59k chars = 13,596–15,188 tokens** (qwen2.5 tokenizer): tool catalog 29.7k chars
+(112 tools, avg 261 chars/line — 55%), Rules 14.4k (28 general + 32 tool-specific "To X, use Y" lines), per-goal
+context 3–9k, examples 1.5k, and a `registeredGuidance` block that repeated every catalog hint (3.8k).
+- **Offline:** > 8,192 → Ollama keeps only the last 4,098 tokens, so the 7B planned without its header, directives
+  or tool catalog.
+- **Online:** Groq `openai/gpt-oss-120b` → **HTTP 413 "Limit 8000, Requested 14,045"** (and 15,454) — the Groq seat
+  never planned; the chain fell through to slower providers.
+
+## What the lean prompt is
+
+STABLE block first (identical every goal; registered as the cacheable prefix): header + directives, **every tool as
+a one-liner** (name, args, first clause ≤56 chars), every general rule, the chaining examples. Then the per-goal
+tail: full description + WHEN hint for the tools the goal points at (rarity-weighted word overlap: rules for a tool
+the goal names, rules matching the goal text, top-6 scored tools, plus ask/web.search/web.fetch; ≤4 tool rules),
+then the context — date always, recalled notes ≤1,200 chars, conversation ≤2,000 chars keeping its header and the
+newest turns — then the goal. The duplicate hint block is dropped (hints stay on the detailed lines). No `num_ctx`
+change → **zero RAM cost** (respects the online=cloud / no-offline-bloat rule).
+
+**Size:** 30-goal set average **56.6k → 22k chars**; real tokens **14,823 → 6,024** (NVIDIA count, mean of 30).
+
+## Plan A/B (30 labelled goals; "correct" = the plan uses an accepted tool for the goal's key action)
+
+| arm | model | correct | malformed / invented tool lines | notes |
+|---|---|---:|---:|---|
+| FULL | NVIDIA nemotron-3-super-120b (same model both arms) | 30/30 | 0 | 14.8k tokens |
+| LEAN | NVIDIA nemotron-3-super-120b | 29/30 | 0 | 6.0k tokens; **26/30 tool sequences identical to FULL** |
+| FULL | Groq gpt-oss-120b | — | — | **413 on every prompt** (can't run) |
+| LEAN | Groq gpt-oss-120b | **30/30** | 0 | **HTTP 200 30/30**, median 5.6k tokens (max 7.2k), **median 1.1 s/plan** |
+| FULL (truncated to 4,098) | offline qwen2.5:7b (today's offline planner) | 18/30 | 6 | prose instead of plans, `clip: op=paste`, 2 timeouts |
+| LEAN | offline qwen2.5:7b | **26/30** | **0** | 3 transport timeouts at the 240 s probe cap |
+
+Same-model differences (NVIDIA, 4/30): WhatsApp — both drive `ui` (FULL adds a `desktop.see`; scored as LEAN's one
+"miss", effectively a tie); resume — LEAN does one spotlight instead of four searches; `code | op=find` — LEAN added a
+wrong `path=`; USD→INR — both `fx.rate` (different arithmetic step). An earlier lean cut regressed "remind me…"
+(`schedule` instead of `reminders`) and bitcoin (`web.search` instead of `crypto.price`); the selector was fixed
+(prefix-aware word matching, rules for a tool the goal names) and both now match FULL exactly.
+
+## The cost, stated: offline plan latency goes UP
+
+Ollama's own timings (no queueing), 6 goals: FULL median **2.2 s** model-time, LEAN median **19.5 s** (max 50 s).
+FULL was only fast because every truncated prompt is the same rules tail + a different goal line (a cache hit on
+4,097 tokens) — it planned blind. LEAN reuses its 4.1k-token stable block from the KV cache (`cached n_tokens = 4179`
+in the server log) but must ingest its per-goal tail (1–3k tokens) at ~60 tok/s on this 7B. So offline: **+~17 s per
+plan for correct plans** (26/30 vs 18/30, 0 vs 6 malformed). Online the trade is the other way: Groq goes from
+impossible to ~1 s.
