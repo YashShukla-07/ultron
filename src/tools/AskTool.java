@@ -67,6 +67,7 @@ public class AskTool implements Tool {
         if (pratibha != null && !SpeakStream.cancelled()) {
             String reflex = pratibha.recall(question.toString());
             if (reflex != null && !reflex.isBlank()) {
+                reflex = Atma.honest(question.toString(), reflex);   // FIX C: a settled reflex can never claim to be human
                 var sink = SpeakStream.current();
                 if (sink != null) sink.accept(reflex);
                 return ToolResult.ok(reflex);
@@ -238,7 +239,8 @@ public class AskTool implements Tool {
                 Lap debateLap = new Lap(FastRouter.complexity(question.toString()));
                 debateLap.won("debate:" + (level == Vivek.Level.HARD ? "param" : "uuch"), "-");
                 debateLap.emit(true);
-                return ToolResult.ok(withUncertainty(question.toString(), verdict.strip(), grounded));
+                return ToolResult.ok(Atma.honest(question.toString(),
+                        withUncertainty(question.toString(), verdict.strip(), grounded)));
             }
         }
 
@@ -303,7 +305,7 @@ public class AskTool implements Tool {
 
         if (SpeakStream.cancelled()) {
             if (answer == null || answer.isBlank()) return ToolResult.fail("stopped");
-            return ToolResult.ok(answer.strip());
+            return ToolResult.ok(Atma.honest(question.toString(), answer.strip()));
         }
         if (answer == null || answer.isBlank()) return ToolResult.fail("no answer");
 
@@ -414,6 +416,9 @@ public class AskTool implements Tool {
         Chetana.I.reachedConfidence(Ahamkara.assess(answer));   // close the loop into the shared workspace
         String finalAnswer = withUncertainty(question.toString(), answer.strip(), grounded, backed);
         if (grounded) finalAnswer = withSources(finalAnswer, question.toString());   // Praman: cite the web sources
+        // FIX C — identity guard: the authoritative returned text can never claim to be a real person on a SELF
+        // question, whatever the model emitted. A no-op on every other turn and on a normal identity answer.
+        finalAnswer = Atma.honest(question.toString(), finalAnswer);
         return ToolResult.ok(finalAnswer);
     }
 

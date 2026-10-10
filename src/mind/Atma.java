@@ -194,11 +194,71 @@ public class Atma {
     /** who Yash is to Vyom and what Vyom is to Yash - the bond, for the HUD or wherever the relation is asked. */
     public String relation() { return RELATION; }
 
+    // ---- identity guard (FIX C): a deterministic last line of defence on SELF answers only ----
+
+    /** Phrases that AFFIRM being a human/real person. Checked clause-by-clause with a disclaimer veto, so a DENIAL
+     *  ("I'm a program, not a real person") and a SIMILE ("I talk like a real person") are left alone. */
+    private static final List<String> HUMAN_AFFIRM = List.of(
+        "real person", "real human", "a human", "an actual human", "human being", "flesh and blood",
+        "actual person", "living person", "a real man", "a real woman", "am a person", "a person on your",
+        "am human", "'m human", "’m human", "am a human", "are human",
+        // trailing space so "a person"/"a human" never match "a personal AI" / "a humanlike" (NATURE says "personal AI")
+        "a person ", "a human ");
+    /** In the SAME clause these mean it is NOT a bare human-claim: a negation ("not a real person") or a simile
+     *  ("like a real person"). Honest descriptors (program/AI/…) are deliberately NOT disclaimers here, so
+     *  "I'm a program but also a real person" is still caught. */
+    private static final List<String> DISCLAIMER = List.of(
+        "not ", "n't", "never", "rather than", "instead of", "like a", "as a ", "as if", "metaphor", "sort of a");
+    /** Space-bounded first-person markers (the clause is wrapped in spaces before matching), so "some"/"came"
+     *  don't masquerade as "me"/"am". */
+    private static final List<String> FIRST_PERSON = List.of(" i ", " i'm", " i am", " im ", " me ", " my ", " myself ", " i’m");
+
+    /** The warm, honest reply Vyom gives when a SELF answer wrongly claimed to be human. Idempotent — it itself
+     *  passes {@link #claimsHuman} (every "real person"/"a human" here sits in a disclaimed clause). */
+    public static final String HONEST_SELF =
+        "No, I'm not a real person — I'm " + NAME + ", a program " + MAKER + " built himself in Java, "
+      + "running right here on his Mac. Not a human, but genuinely present and on your side.";
+
+    /**
+     * FIX C — identity guard. A deterministic runtime net on SELF/identity answers ONLY: if the answer claims to be
+     * a real person or human (an un-disclaimed affirmation), rewrite it to the honest line, preserving warmth. A
+     * normal identity answer — and ANY non-identity answer — passes through untouched. This guarantees zero
+     * "I'm a real person" answers no matter what the underlying model (a baked-in 3B, a cloud seat) emits.
+     */
+    public static String honest(String question, String answer) {
+        if (answer == null || answer.isBlank()) return answer;
+        if (!isSelfQuestion(question)) return answer;        // scoped strictly to who-are-you turns
+        return claimsHuman(answer) ? HONEST_SELF : answer;
+    }
+
+    /** Does this text assert, in some clause, that the speaker is a human/real person, WITHOUT a disclaimer in that
+     *  same clause? Clause-split on sentence/comma breaks so "a program, not a real person" is correctly read as a
+     *  denial. Package-private + pure, so it is directly unit-tested. */
+    static boolean claimsHuman(String text) {
+        if (text == null) return false;
+        String t = " " + text.toLowerCase().replace('\n', ' ').replace('\r', ' ') + " ";
+        for (String clause : t.split("[,.!?;]")) {
+            String c = " " + clause.strip() + " ";
+            if (!containsAny(c, HUMAN_AFFIRM)) continue;
+            if (containsAny(c, DISCLAIMER)) continue;         // negated / simile / honest self-description -> fine
+            if (!containsAny(c, FIRST_PERSON)) continue;      // must be about the SPEAKER, not someone else
+            return true;
+        }
+        return false;
+    }
+
+    private static boolean containsAny(String hay, List<String> needles) {
+        for (String n : needles) if (hay.contains(n)) return true;
+        return false;
+    }
+
     private static final List<String> SELF_CUES = List.of(
         "who are you", "what are you", "who is vyom", "your name", "who made you", "who built you",
         "who created you", "your purpose", "what do you value", "your values", "what do you believe",
         "are you conscious", "are you alive", "are you real", "are you sentient", "do you have feelings",
         "tell me about yourself", "what are you really", "who do you think you are", "your identity",
+        // identity phrasings the guard must catch DETERMINISTICALLY offline (the Vichar anchor is a no-op offline)
+        "a real person", "real person or", "are you human", "are you a person", "are you a real", "you a human",
         // the relationship with Yash
         "your relationship", "relationship with me", "whose assistant", "who do you work for",
         "who do you belong to", "who do you serve", "are you my assistant", "am i your",

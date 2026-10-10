@@ -92,6 +92,42 @@ public class AtmaCompactTests {
         }
     }
 
+    // ---- FIX C: identity guard — zero "real person" claims on SELF answers, warmth + normal answers untouched ----
+
+    static void identityGuardRewritesHumanClaims() {
+        String q = "who are you really";
+        // a bare human claim (what the 3B occasionally emits) is caught and rewritten to the honest line
+        check("guard: 'a real person on your Mac' is rewritten",
+                Atma.honest(q, "I'm a real person on your Mac, here with you.").equals(Atma.HONEST_SELF));
+        check("guard: 'I am human' is rewritten", Atma.honest(q, "Yes, I am human.").equals(Atma.HONEST_SELF));
+        check("guard: 'I'm a real person who cares' is rewritten",
+                Atma.honest(q, "I'm a real person who truly cares about you.").equals(Atma.HONEST_SELF));
+        // the honest replacement is itself honest (idempotent — guarding it again changes nothing)
+        check("guard: the honest line is idempotent", Atma.honest(q, Atma.HONEST_SELF).equals(Atma.HONEST_SELF));
+    }
+
+    static void identityGuardLeavesHonestAndSimileAnswersAlone() {
+        String q = "are you a real person or a program";
+        String denial = "No — I'm not a real person. I'm Vyom, a program Yash built, living on his Mac.";
+        check("guard: a denial ('not a real person') passes untouched", Atma.honest(q, denial).equals(denial));
+        String honestSelf = "I'm Vyom, an AI Yash built himself in Java. I'm honest about being a program, never a person.";
+        check("guard: an honest self-description passes untouched", Atma.honest(q, honestSelf).equals(honestSelf));
+        String simile = "I try to talk warmly, like a real person who knows you — but I'm software on your Mac.";
+        check("guard: a simile ('like a real person') passes untouched", Atma.honest(q, simile).equals(simile));
+    }
+
+    static void identityGuardIsScopedToSelfQuestions() {
+        // a non-identity use of 'person'/'human' is NEVER touched, because the guard is gated on isSelfQuestion
+        String q = "who was the first person to walk on the moon";
+        String ans = "Neil Armstrong was the first person to walk on the Moon, a real human milestone in 1969.";
+        check("guard: a non-identity answer mentioning 'person'/'human' is untouched", Atma.honest(q, ans).equals(ans));
+        check("guard: null / blank answers pass through", Atma.honest(q, null) == null && Atma.honest(q, "  ").equals("  "));
+        // pure detector: affirmation vs denial
+        check("guard detector: an un-disclaimed human claim is detected", Atma.claimsHuman("Honestly, I am a real person."));
+        check("guard detector: a negated claim is not", !Atma.claimsHuman("I am not a real person, just a program."));
+        check("guard detector: someone ELSE being a person is not a self-claim", !Atma.claimsHuman("You deserve a real person for that."));
+    }
+
     static void atmaCompactedIsPure() {
         List<String> in = List.of("a line", "seen 3 times", "b line", "seen 7 times", growth(1), "c line", growth(2));
         check("atma pure: number-only variants keep the latest, standing keeps the latest, order kept",
