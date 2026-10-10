@@ -264,3 +264,36 @@ actual image, so "drawbacks"/"withdraw"/"drawn" no longer race the vision models
 **8.4 s, plan 1.2 s in the cloud, no 7B loaded**, same result. 27 `OnlineRoutingTests` checks (16 fail on the old
 routing); suite 2467/0. Follow-up found: `nextAction`/`recoverStep` still send the full catalog (Groq 413 on replans).
 
+
+**A4 — Gemini streaming (2026-10-10, DONE).** `CloudModel.supportsStream()` now streams Gemini through its native
+SSE endpoint (`…:streamGenerateContent?alt=sse`), so Gemini joins `askCloudsRaceStream` and a Gemini win shows tokens
+as they generate instead of a blank screen until the whole answer lands — closing §A1.1 hotspot #3. Default ON
+(`VYOM_GEMINI_STREAM=0` restores the whole-answer path); the streamed final is **byte-identical** to the non-streamed
+call (same body, temp 0, same `extractGemini` parse per `data:` line). `Atma.honestStream` also wraps the live SELF
+stream (forwards only closed clauses, latches silent on an un-guarded human-claim). Measured live (gemini win): a
+2,000-char answer's first visible output lands **1.3–3.0 s early**, earlier still as answers grow. 29 off-network
+`GeminiStreamTests` checks; suite **2525/0**. Details: `docs/latency-baseline.md` § A4.
+
+**A7 — TRACK A RE-BASELINE + SHIP (2026-10-10, DONE — measurement + docs only, no behaviour change).** Re-captured
+condition A (`VyomEngine` pinned ONLINE in an APFS workspace clone, private Ollama :11435, streaming sink, on AC,
+keys sans Anthropic) with the **full Track-A stack default-ON** — A1 prefix cache, fast-fail, lean planner, online
+routing, lean re-plan catalog, code-case parity, identity guard, Gemini streaming — build HEAD `a5d64f4`, suite
+**2525/0**. **Headline (vs the §A1.1 original online baseline): everyday/NORMAL turns ~10–20 s → ~2–6 s** — why is
+the sky blue 10.6→4.9 s (−54%), TCP/UDP 20.4→5.0 s (−76%), inflation 15.9→6.0 s (−62%), vaccine 2.9→2.2 s; greetings
+flat at ~1 s (already streamed); **`find my file` 102→8 s** (§A1.4's V2 fix — this run's 28 s was the deferred
+replan-catalog 413, not the plan); **a Gemini win now streams** (ttft < total on #5/#9; was ttft=total in §A1.1).
+**Track-A mechanisms confirmed firing live in `app.log`:** 5 dead providers benched 600 s and skipped (fast-fail),
+groq's oversized replan prompts skipped via the 413 size-ceiling, Gemini inside the stream race, and the local-action
+turn planned in the cloud with an empty `models=` segment (no 7B). **Quality equal-or-better:** every answered goal
+correct except one **non-reproducible** run-1 COMPLEX junk ("WhatsApp Web") caused by an `or-super` placeholder-URL
+plan (`${1}/${2}/${3}`) misbinding when groq was 429 — both fresh re-runs answered correctly, no Track-A flag touches
+step-variable binding, and the P10 net degraded it honestly. **The quality-gated flags stay default-ON only where
+proven, each reversible to the exact pre-change behaviour.** **Honest caveat (the discipline):** COMPLEX wall-clock is
+dominated by provider-timing noise — the identical nuclear-vs-solar goal spanned 66 / 157 / 73 s across three runs
+purely on which live-but-slow provider won the race — so the Track-A effect is isolated by the deterministic tests
+and the per-stage/log evidence, **never by a single COMPLEX wall-clock number. Deferred (the remaining ceiling):**
+offline generation throughput (~5 tok/s) is physics; **the rotted free bench + the absent Anthropic key are the
+remaining online ceiling** (an Anthropic/paid key is the single biggest remaining latency+quality lever and unlocks
+the still-unmeasured A1 `cache_control` TTFT win); filed — the agentic replan still 413s on groq (extend the lean
+catalog to `nextAction`/`recoverStep`), and placeholder-URL plans can misbind on multi-fetch COMPLEX goals. Full
+tables: `docs/latency-baseline.md` § A7. **TRACK A IS COMPLETE.**

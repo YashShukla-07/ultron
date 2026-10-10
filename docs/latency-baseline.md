@@ -754,3 +754,112 @@ byte; the first partial is visible while the stream is still open; Gemini partic
 claims the sink (no interleave); `VYOM_GEMINI_STREAM=0` restores the whole-answer path; and the live identity guard
 never lets a human-claim reach the sink on a SELF turn, releases a benign answer in full, and is a no-op elsewhere.
 Suite **2525/0**.
+
+---
+
+# A7 — TRACK A RE-BASELINE + SHIP (2026-10-10)
+
+> **Condition A, re-measured with the FULL Track-A stack active** — all flags default ON, all reversible: A1 prefix
+> cache (`96c8cba`), online fast-fail (`d2287d4`), lean planner (`f962827`/A1.3), online-routing correctness
+> (`f2d62d6`/A1.4), lean re-plan catalog (`750179b`), code-case plan parity (`760c260`), identity guard (`8e2e9fa`),
+> Gemini streaming (`a5d64f4`/A4). Measurement + docs only — **no behaviour changed in this phase.** Same safe method
+> as §A1.1/§A1.2: build = clean HEAD (`a5d64f4`), suite **2525/0**; headless `VyomEngine.run` pinned `Brain.ONLINE`
+> in an **APFS clone** of the workspace (real `brain.txt` stayed `LOCAL` throughout), a streaming sink attached (real
+> `ttft`/`first`), a **private Ollama on :11435** only the capture talked to (shared server untouched), keys from the
+> clone's `keys.env` (**no Anthropic**, so groq leads and `claude-*` are skipped — the same rotted free bench as
+> §A1.1). On **AC**. The §A1.1 "original online baseline" (build `96c8cba`, A1-only, cache ON) is the before.
+
+## Condition A — AFTER (full Track-A stack), the `TURN` lines
+
+| # | goal (class) | total | ttft = first | route | plan | triage | debate | ground | answer | replan | winner | reply correct? |
+|---|---|---:|---:|---|---:|---:|---:|---:|---:|---:|---|---|
+| 1 | `hii` (SIMPLE) | **1,209** | 1,167 | fast | 0 | – | – | 20 | 1,142 | – | groq (streamed) | ✓ |
+| 2 | why is the sky blue (NORMAL) | **4,911** | 4,550 | fast | 0 | 742 | 1,759 | 29 | 1,134 | – | groq (streamed) | ✓ |
+| 3 | TCP vs UDP (→HARD) | **4,989** | 2,481 | fast | 0 | 948 | 0 | 37 | 3,942 | – | groq (streamed) | ✓ |
+| 4 | how does a vaccine train… | **2,242** | 1,179 | fast | 0 | 0 | 0 | 37 | 2,150 | – | groq (streamed) | ✓ |
+| 5 | what causes inflation | **5,975** | 4,770 | planned | 3,599 | 0 | 0 | 22 | 2,291 | – | gemini-3.8 (**streamed**) | ✓ |
+| 6 | who wrote 1984 | 24,509 / **11,384**ʳ | 24,393 / 6,549ʳ | planned | 9,478 / 2,089ʳ | 0 | – | 42 | 14,861 / 9,187ʳ | – | gemini (whole) | ✓ |
+| 7 | reverse a list in python (CODE) | **8,864** | 8,430 | fast | 0 | 5,251 | 1,976 | 19 | 1,552 | – | gemini (whole) | ✓ |
+| 8 | **analyze in depth** nuclear vs solar (COMPLEX) | 65,767 / **156,798**ʳ / **72,829**ʳ | –/37,143ʳ/43,173ʳ | planned | 49,903 / 8,099ʳ / 15,922ʳ | 3,183ʳ | 19,660ʳ | 72ʳ | 125,017ʳ | – | or-super→gemini | run1 **junk** (see below); **both re-runs ✓** |
+| 9 | microservices vs monolith (COMPLEX) | **27,522** | 21,288 | planned | 7,133 | 4,112 | 8,606 | 68 | 7,543 | – | gemini (**streamed**) | ✓ |
+| 10 | search web: latest Starship (TOOL) | 32,159 / **19,087**ʳ | 29,150 / 18,701ʳ | planned | 5,301 / 8,240ʳ | 0 | – | 2,830 / 3,965ʳ | 18,616 / 1,450ʳ | – | groq / gemini | ✓ |
+| 11 | `find my file named budget` (local-action) | **28,292** | – | planned | 1,018 | – | – | – | – | 26,116 | gemini | ✓ (file list) |
+
+(ms; a value marked ʳ is a fresh-clone re-run of that noisy goal. `synth`/`gate`/`steps` omitted — `gate` ≤ 296 ms, `synth`
+≤ 100 ms. **No `models=` segment on any turn** = no generative local model ran online, in either run — the
+online=cloud rule held.)
+
+## Track-A mechanisms confirmed FIRING live (from `app.log`)
+
+- **Fast-fail hard-4xx bench (A1.2):** **5 dead providers benched 600 s** on their first failure, then skipped for the
+  rest of the run — `or-qwen`/`or-deepseek`/`or-minimax27` (404), `hf-glm53`/`hf-deepseek-r1` (402). In §A1.1 these
+  were re-walked every planned turn; here each is paid once.
+- **413 size-ceiling (A1.2):** `[groq] HTTP 413 - prompts >= 34441 chars skipped for this model` — groq's oversized
+  (replan) prompts are now skipped with no round-trip instead of 413-ing every time.
+- **Gemini streaming (A4):** Gemini models now appear **inside the streaming race** (`stream-racing 3 clouds: groq,
+  gemini-3.8, gemini-3.5-lite`) and a Gemini win streams — turn #5 (gemini-3.8) `ttft 4,770 < total 5,975` and #9
+  (gemini) `ttft 21,288 < total 27,522`. In §A1.1 a Gemini win had `ttft = total` (blank until the whole answer
+  landed). The deterministic byte-identical proof + the 1.3–3.0 s first-visible gap are in § A4 above.
+- **Online routing (A1.4):** `find my file named budget` planned **in the cloud** (`plan 1,018 ms`, no 7B) and the
+  `models=` segment is empty — the §A1.1 V2 violation (local 7B, ~5 GB, ~90 s plan) did not recur.
+
+## Ship table — §A1.1 original online baseline → NOW (full Track-A stack)
+
+Everyday/NORMAL turns — the interactive majority — dropped **sharply and consistently**; these are the headline:
+
+| goal (class) | BEFORE total (§A1.1 ON) | NOW total | BEFORE ttft | NOW ttft | what moved |
+|---|---:|---:|---:|---:|---|
+| `hii` (SIMPLE) | 1,068 | **1,209** | 1,016 | 1,167 | flat (already streamed, ~1 s) |
+| why is the sky blue (NORMAL) | 10,565 | **4,911** | 10,547 | 4,550 | **−54%** — fast-fail + a streamed groq win |
+| TCP vs UDP (→HARD) | 20,415 | **4,989** | 20,391 | 2,481 | **−76%** — dead debate skipped, streamed |
+| vaccine (NORMAL) | 2,872 | **2,242** | 1,950 | 1,179 | −22% |
+| what causes inflation (NORMAL) | 15,868 | **5,975** | 15,851 | 4,770 | **−62%** — streamed gemini (was whole) |
+| 1984 (NORMAL) | 8,861 | **11,384**ʳ | 8,843 | 6,549ʳ | ttft −26% (total within provider noise) |
+| reverse list (CODE) | 9,133 | **8,864** | 6,913 | 8,430 | flat (provider noise) |
+| nuclear vs solar (COMPLEX) | 76,275 | 66–157kᵛ | 72,205 | 37–43kᵛ | ttft earlier; total = provider-noise-bound |
+| microservices (COMPLEX) | 38,314 | **27,522** | 37,963 | 21,288 | −28%, ttft now streams (was whole) |
+| Starship (TOOL) | 15,467 | **19,087**ʳ | 15,456 | 18,701ʳ | within provider noise |
+| **`find my file`** (local-action) | **102,800** (§A1.4 before) | **8,400** (§A1.4) / 28,292 (this run) | — | — | **−92%** (V2 fixed); this run's 28 s = the deferred replan-catalog 413 |
+
+ʳ re-run value. ᵛ three runs of the identical COMPLEX goal spanned 66 / 157 / 73 s — **this is the provider-timing
+noise §A1.1 and §A1.2 already documented** (which provider wins the stream race and how fast *it* generates), not a
+flag effect. **Per the discipline, the Track-A effect is isolated by the deterministic tests + the per-stage/log
+evidence above, never by a single COMPLEX wall-clock number.**
+
+## Quality — equal-or-better, with one honest caveat
+
+- **Correctness:** every answered goal was factually correct in the capture **except run-1 #8**, which returned junk
+  ("WhatsApp Web…") — and that was **not a Track-A regression and not reproducible**: groq was 429, so `or-super`
+  produced a plan with **placeholder-URL steps** (`web.fetch | url=${1}` / `${2}` / `${3}`) whose references
+  misbound, so a fetch landed on whatsapp.com. The P10 degraded-answer net caught it honestly ("I got part of this
+  done — search web, read page; but I couldn't read page… Want me to retry…"). **Both fresh-clone re-runs of the same
+  goal produced correct, substantive nuclear-vs-solar analyses.** No Track-A flag touches step-variable binding — this
+  is **pre-existing planner-placeholder fragility surfaced by provider variance** (filed below).
+- **The quality-gated flags stay default-ON only where proven:** `VYOM_PROMPT_CACHE` (A1 A/B: offline −70% peval,
+  online quality ON ≥ OFF), `VYOM_ONLINE_FASTFAIL` (A1.2: winner byte-identical 7/8, 1 same family — only dead stages
+  skipped), `VYOM_PLANNER_LEAN` (A1.3 A/B: 29–30/30 correct, Groq 413→200), `VYOM_ONLINE_ROUTING` (A1.4: 16 verify-
+  first tests fail on the old routing), `VYOM_GEMINI_STREAM` (A4: streamed final byte-identical to the whole call).
+  Each is reversible to the exact pre-change behaviour.
+
+## What ships, what's deferred
+
+**SHIPPED (Track A complete).** The interactive online path is materially faster at no quality cost: everyday/NORMAL
+turns **~10–20 s → ~2–6 s** (sky-blue −54%, TCP/UDP −76%, inflation −62%); the find-my local-action **102 → 8 s**
+(§A1.4); a Gemini win now **streams from the first token** instead of blank-waiting the whole answer (§A4); and the
+rotted free bench is no longer paid every turn (5 dead providers benched once, groq's oversized prompts skipped).
+All eight levers are default-ON and individually reversible; suite **2525/0**.
+
+**DEFERRED — the remaining online ceiling, honestly (physics + a rotted/absent bench):**
+1. **Offline generation throughput is physics** — the heavy local tier generates at ~5 tok/s on this M3/16 GB, so any
+   substantial offline answer is generation-bound (§A0.1). Not a Track-A target; it is the hardware.
+2. **The rotted free bench + the absent Anthropic key are the remaining ONLINE ceiling.** 5 planner/Bodh slots are
+   404/402 and most judges 429; **COMPLEX wall-clock is therefore dominated by whichever live-but-slow provider wins
+   the race** (the 66/157/73 s spread). An Anthropic key (or any paid tier) is the single biggest remaining
+   online latency+quality lever — and it unlocks the A1 `cache_control` TTFT win that is still unmeasured.
+3. **Filed, not fixed here (measurement phase):** (a) the agentic **replan still 413s on groq** on a multi-tool goal
+   (`prompts >= 34,441 chars skipped`) → `find my file` paid a 26 s replan this run — extending the lean catalog's
+   reach on `nextAction`/`recoverStep` is the next lever (A1.4/FIX-A leaned the build prompt; a residual path remains);
+   (b) **planner placeholder-URL plans (`${1}/${2}/${3}`) can misbind** on multi-fetch COMPLEX goals (run-1 #8) —
+   a plan-robustness fix (validate/resolve step references, or forbid placeholder URLs) for a later phase.
+
+**TRACK A IS COMPLETE.**
