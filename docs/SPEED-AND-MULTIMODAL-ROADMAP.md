@@ -297,3 +297,24 @@ remaining online ceiling** (an Anthropic/paid key is the single biggest remainin
 the still-unmeasured A1 `cache_control` TTFT win); filed — the agentic replan still 413s on groq (extend the lean
 catalog to `nextAction`/`recoverStep`), and placeholder-URL plans can misbind on multi-fetch COMPLEX goals. Full
 tables: `docs/latency-baseline.md` § A7. **TRACK A IS COMPLETE.**
+
+**B0 — MULTIMODAL SURFACE AUDIT (2026-10-10, DONE — audit only, no code change). TRACK B BEGINS.** Full capability
+matrix in `docs/multimodal-audit.md`, every row reproduced on unchanged HEAD `4a72e42` by driving the real compiled
+tool classes with the live `keys.env` (GEMINI/OPENROUTER/GROQ/CF/HF present; no Anthropic). **Rows that WORK
+(reproduced live):** attach-image (`image.look` on a known PNG via **Gemini** read "VYOM TEST 42" + both shapes/colors,
+4.5 s), `screen.read` (routes deterministically + captures + reads with **honest grounding, no fabrication**), `ocr`
+(offline Apple Vision read the text exactly; 56 s cold warmup), `image.generate` (pollinations, 3.9 s), `web.image`
+(downloaded an Eiffel-Tower photo from Wikipedia, 14 s). **WORK (code-verified):** reading a PDF = `fs.read`→DocText→
+PDFBox (the `pdf` tool is structural merge/split/info, *not* reading), `photo.show` (display), `video.show`.
+**DEFERRED to B4 (need mic/daemons):** voice-in + voice-out + `media.transcribe` — code-verified and keyed (Groq STT),
+not headless-reproducible. **THE ONE FIRING DEFECT — the input path IS the culprit (confirmed):** a typed image
+**path or URL for *analysis*** has no deterministic route to `image.look` — `FastRouter` sends "what does /x.jpg say"
+and "look at /x.png and read the error" to **`photo.show` (display, wrong)**, sends "analyse /x.jpg" / URL cases to the
+non-deterministic LLM planner, and `VisionTool` can't fetch a URL at all; **only the UI attachment block reaches
+`image.look` reliably** (→ B1). **Second named gap:** the **free OpenRouter vision bench is rotted** — live `404` +
+repeated `429` on every call — so vision reliability rests entirely on the **Gemini key**; Netra already keeps gemini
+in the race and rejects free-model junk, which is why answers were still correct (→ B2). **Third:** `screen.read`'s
+live capture needs the app's Screen Recording TCC grant (a terminal `java` lacks it → honest "blank/dark-grey", not a
+fabrication) — an environment reality to verify live in B4. **Verdict: image understanding / OCR / generation /
+web-image / PDF-text all work today; the input path for typed image analysis is the real gap, as suspected.** No
+fixes made (B1/B2). Details + matrix: `docs/multimodal-audit.md`.
