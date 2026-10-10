@@ -62,3 +62,87 @@ suspected. (→ B2: prefer a keyed frontier/fast VLM, keep the honest "couldn't 
 possible; keyed Gemini carries vision despite a rotted free bench). **The one firing defect is the input path for
 typed image analysis — the suspected culprit is confirmed.** Voice in/out and `media.transcribe` are code-verified
 and keyed (Groq) but need a mic/daemons, so their live battery is deferred to **B4**. No fixes were made.
+
+---
+
+# B2 — Top-tier vision + reliability (2026-10-10)
+
+> Closes **GAP 2** above (vision rested entirely on the Gemini key). Every provider row below was verified **live** on two
+> real generated images — `test.jpg` (600×300: red rectangle, blue circle, "VYOM TEST 42") and `big.jpg` (2400×1600:
+> green rectangle, yellow triangle, "INVOICE #7731 TOTAL $482.19") — through the real `VisionTool → Netra →
+> callModel` code path with the keys in `runtime/vyom-workspace/keys.env`. Nothing under `runtime/` was committed.
+
+## The live finding that makes B2 matter
+During this phase the Gemini key's vision model **ran out of quota**: `gemini-3.6-flash` → `429`
+`GenerateRequestsPerDayPerProjectPerModel-FreeTier`, **limit 20 requests/day per model**, `retryDelay` ≈ 12 h. Before
+B2, every look after the 20th of the day fell to the rotted free bench (`404`/`429`) → "all vision models were
+unavailable". With B2 the very same image was answered by **Pixtral** (fallback, 4.2 s) and then — once the Gemini eye
+learned to rotate models — by **Gemini again** via `gemini-3.8-flash`, which has its own daily quota on the same key.
+
+## Netra pool (tiered, best first)
+| Tier | Eye (tag) | Provider / model | Key | Live result (test.jpg / big.jpg) |
+|---|---|---|---|---|
+| 1 PREFERRED | `gemini` | Gemini `gemini-3.6-flash` → `gemini-3.8-flash` → `gemini-3.5-flash-lite` (rotates on a per-model 429, rests the model for Google's `retryDelay`, capped 1 h) | `GEMINI_API_KEY` | 3.6-flash: **429 (daily quota spent)**; 3.8-flash: ✅ 5.5–7.2 s / ✅ 8.4 s (exact text, shapes, positions); 3.5-flash-lite ✅ 2.0 s (raw probe) |
+| 2 keyed | `pixtral` | Mistral `pixtral-12b-2409` | `MISTRAL_API_KEY` | ✅ 2.7 s / ✅ 4.5 s — exact text both |
+| 2 keyed | `cf-mistral-vl` | Cloudflare `@cf/mistralai/mistral-small-3.1-24b-instruct` | `CF_API_KEY`+`CF_ACCOUNT_ID` | ✅ 7.0 s / ✅ 10.6 s — exact text, correct positions |
+| 2 keyed | `nv-llama-3.2-11b-vision` | NVIDIA NIM `meta/llama-3.2-11b-vision-instruct` | `NVIDIA_API_KEY` | ✅ 6.6 s / ✅ 16.6 s — exact text (big image auto-fitted under NIM's ~180 KB inline cap) |
+| 2 keyed | `cf-llama4-scout` | Cloudflare `@cf/meta/llama-4-scout-17b-16e-instruct` | `CF_API_KEY` | ✅ 5.4 s / ✅ 7.3 s — exact text (one spatial slip: circle "top-right") |
+| 3 free | OpenRouter `:free` bench | `dots-3-note-preview`, `nemotron-3-nano-omni`, `gemma-4-31b/26b` | `OPENROUTER_API_KEY` | dots ✅ 5.4 s, omni ✅ 15.3 s, both gemmas `429` upstream. **Dropped:** `nemotron-nano-12b-v2-vl` and `openrouter/free` (hard `404`, "no endpoints support image input") |
+| offline | `local` | Ollama `qwen3-vl:4b` (see below) | none | ✅ correct offline reads (see local section) |
+
+**Tried and dropped on these key tiers (honest):** NVIDIA `llama-3.2-90b-vision` (timed out at 120 s),
+`llama-4-maverick`, `phi-4-multimodal`, `nemotron-nano-vl-8b` (all `410` end-of-life); Mistral `pixtral-large-latest` /
+`-2411` (`400` invalid model on this tier), `mistral-small/medium-latest` (vision-capable but `429` on every probe);
+Cloudflare `llama-3.2-11b-vision` (`403` — requires submitting a licence "agree" prompt; **not accepted on the user's
+behalf** — send `agree` once yourself to unlock it), `gemma-3-12b-it` (`403` account not allowed), `llava-1.5-7b-hf`
+(native `/ai/run` only — no content via the chat endpoint).
+
+## How the race works now (`src/ai/Netra.java`)
+- **Tiers, not a flat race.** Tier 1 (Gemini) runs alone; tier 2 (keyed) fires **at once if tier 1 fails** or after the
+  **hedge** (`VYOM_VISION_HEDGE_MS`, default 8 s) if it stalls — a stalled Gemini can still win if it lands first. Tier 3
+  (free bench) only after tier 2. So a weaker/free model can **never pre-empt** a healthy Gemini or a keyed answer
+  (before B2 the free bench raced Gemini from t=0).
+- **Junk/refusal rejection unchanged** (`isRealDescription`); a loser cut off after the win is **not** counted as a failure.
+- **Health-aware:** a keyed eye is skipped while its `CloudModel` is in a 429 cooldown or hard-4xx bench, while Prahari
+  says DOWN, or after **2 consecutive failures** (Netra benches it 2 min). Gemini is never benched (B0's false-DEGRADED fix
+  kept); its models rest individually on a 429 instead.
+- **online = cloud, offline = local** (same rule as text): `VyomCore` wires `router.online() && router.cloudEnabled()`.
+  Offline or Brain pinned LOCAL → **only** the local VLM (zero cloud calls). Online → cloud tiers only; the local VLM is
+  used online only if **no** cloud eye is usable at all, or with `VYOM_VISION_LOCAL_FALLBACK=1`.
+- **Honest failure:** all eyes fail → on-device OCR text if any (labelled "text only"), else
+  *"I couldn't read that image — every vision model (cloud and local) was unavailable or gave no real description, so I
+  won't guess at it."* Never a fabricated description.
+
+## Flags (all reversible; defaults = B2 behaviour)
+| Flag | Default | Effect |
+|---|---|---|
+| `VYOM_VISION_KEYED` | on | `0` drops the keyed tier (back to Gemini + free bench) |
+| `VYOM_VISION_HEDGE_MS` | 8000 | per-tier head start; `0` = every tier at once (the old flat race) |
+| `VYOM_VISION_GEMINI_MODELS` | `gemini-3.6-flash,gemini-3.8-flash,gemini-3.5-flash-lite` | the Gemini eye's model rotation |
+| `VYOM_VISION_LOCAL` | on | `0` disables the local VLM |
+| `VYOM_VISION_LOCAL_MODEL` | `qwen3-vl:4b` | the Ollama vision model |
+| `VYOM_VISION_LOCAL_FALLBACK` | off | `1` also tries the local VLM online after every cloud eye failed |
+| `VYOM_VISION_LOCAL_TIMEOUT_MS` | 150000 | race budget when the local VLM is in play |
+| `VYOM_VISION_LOCAL_KEEPALIVE` | `2m` | how long Ollama keeps the VLM resident after a look |
+
+## Which key upgrades quality
+1. **A paid / higher-tier `GEMINI_API_KEY`** — the single biggest lever: lifts the 20/day/model free cap that is the
+   *real* reason vision fell over. (Add `GEMINI_API_KEY2…` for more free quota; `CloudModel` already rotates numbered keys
+   for text — the vision path uses the primary key.)
+2. `MISTRAL_API_KEY` — Pixtral is the fastest fallback (1.3–4.5 s) and read every test exactly.
+3. `CF_API_KEY` — Mistral-Small-3.1 on Workers AI is the most spatially accurate fallback; sending `agree` once to
+   `@cf/meta/llama-3.2-11b-vision-instruct` would add another.
+4. `NVIDIA_API_KEY` — reliable, slower on large frames.
+
+## Local offline VLM — `qwen3-vl:4b` (Ollama)
+- **Pulled:** `ollama pull qwen3-vl:4b` — 4.4 B params, Q4_K_M, **3.3 GB on disk**, **≈4.3 GB resident** (all on GPU, ctx 8192).
+  Released after `VYOM_VISION_LOCAL_KEEPALIVE` (default 2 min) so it never sits in RAM between looks.
+- **Live (offline mode, zero cloud calls):** read both images correctly — "VYOM TEST 42" + red rectangle + blue circle;
+  "INVOICE #7731 TOTAL $482.19" + green rectangle + yellow triangle.
+- **Honest caveat — it is slow on this M3/16 GB:** ~100 s per look with the thorough default question (image prefill
+  ≈43 tok/s, generation ≈10 tok/s in this Ollama 0.32.5 build). Hence `think:false`, a 768-token reply cap, a 1024-px
+  frame, and a 150 s race budget when local is the eye. It is the *offline* guarantee, not a fast path — online, the cloud
+  tiers answer in 2–8 s. A smaller/faster local VLM (e.g. `qwen2.5vl:3b`) was not benchmarked in this phase; swap with
+  `VYOM_VISION_LOCAL_MODEL` after pulling one.
+- If the model isn't pulled (or Ollama is down) Netra skips the local eye and degrades honestly (OCR text, else
+  "couldn't read that image").

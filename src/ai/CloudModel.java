@@ -395,6 +395,75 @@ public class CloudModel {
         return "";
     }
 
+    // ---- B2: KEYED vision fallbacks (Netra's pool after gemini). Each was verified LIVE on a real image with the
+    //      user's keys (docs/multimodal-audit.md §B2). Dropped on this key tier: NVIDIA llama-3.2-90b-vision (timed
+    //      out), llama-4-maverick / phi-4-multimodal / nemotron-nano-vl (410 end-of-life); Mistral pixtral-large
+    //      (invalid model on this tier); Cloudflare llama-3.2-11b-vision (needs a licence "agree" — not accepted on
+    //      the user's behalf), gemma-3-12b (account not allowed), llava-1.5 (native /ai/run only, no chat content). ----
+    public static CloudModel nvidiaVision()  { return nvidiaOf("nv-llama-3.2-11b-vision", "meta/llama-3.2-11b-vision-instruct"); }
+    public static CloudModel pixtral()       { return mistralOf("pixtral", "pixtral-12b-2409"); }
+    public static CloudModel cfMistralVision() { return cfOf("cf-mistral-vl", "@cf/mistralai/mistral-small-3.1-24b-instruct"); }
+    public static CloudModel cfScoutVision() { return cfOf("cf-llama4-scout", "@cf/meta/llama-4-scout-17b-16e-instruct"); }
+
+    /** Is this an OpenAI-shaped endpoint (so {@link #see} can send it an image)? Gemini/Anthropic bodies differ. */
+    public boolean openAiShaped() { return !gemini && !anthropic; }
+
+    /**
+     * B2: ONE vision call on an OpenAI-shaped multimodal endpoint (NVIDIA NIM / Mistral Pixtral / Cloudflare Workers
+     * AI) — the same key rotation, 429 cooldown and hard-4xx fast-fail bench as {@link #ask}; only the user content
+     * carries the image ({@code dataUri} = data:image/jpeg;base64,…). Returns "" on any failure (never throws), so
+     * Netra treats it exactly like a failed race entrant.
+     */
+    public String see(String question, String dataUri) {
+        if (!hasKey() || !openAiShaped() || dataUri == null) return "";
+        int n = keys().size();
+        int tries = Math.min(n, MAX_TRIES_PER_CALL);
+        for (int attempt = 0; attempt < tries; attempt++) {
+        try {
+            JsonObject body = new JsonObject();
+            body.addProperty("model", model);
+            body.addProperty("temperature", 0);
+            body.addProperty("max_tokens", 1024);
+            JsonObject text = new JsonObject(); text.addProperty("type", "text"); text.addProperty("text", question);
+            JsonObject iu = new JsonObject(); iu.addProperty("url", dataUri);
+            JsonObject img = new JsonObject(); img.addProperty("type", "image_url"); img.add("image_url", iu);
+            JsonArray content = new JsonArray(); content.add(text); content.add(img);
+            JsonObject msg = new JsonObject(); msg.addProperty("role", "user"); msg.add("content", content);
+            JsonArray messages = new JsonArray(); messages.add(msg);
+            body.add("messages", messages);
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .timeout(Duration.ofSeconds(35))
+                    .header("Content-Type", "application/json")
+                    .header("Authorization", "Bearer " + key())
+                    .POST(HttpRequest.BodyPublishers.ofString(GSON.toJson(body))).build();
+            java.util.function.Function<String, java.io.InputStream> fake = transportForTest;
+            if (fake != null)                                      // TEST SEAM: same parse, no network
+                return extractOpenAI(new String(fake.apply(url).readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+            HttpResponse<String> res = Kavach.I.callApi(http, req, HttpResponse.BodyHandlers.ofString());
+            if (res.statusCode() == 429) {
+                keyIdx.incrementAndGet();                          // rotate (persists across calls)
+                if (attempt < tries - 1) continue;
+                if (tries >= n) cooldownUntil = System.currentTimeMillis() + retryAfterMs(res);   // every key throttled
+                System.out.println("  [" + name + "] vision HTTP 429 rate-limited");
+                return "";
+            }
+            if (res.statusCode() != 200) {
+                String b = res.body() == null ? "" : res.body().replaceAll("\\s+", " ").strip();
+                System.out.println("  [" + name + "] vision HTTP " + res.statusCode() + " - "
+                    + (b.length() > 200 ? b.substring(0, 200) : b));
+                noteHardStatus(res.statusCode(), null);           // 404/410/401…: bench the dead model (no size ceiling)
+                return "";
+            }
+            return extractOpenAI(res.body());
+        } catch (Exception e) {
+            System.out.println("  [" + name + "] vision request error: " + e.getMessage());
+            return "";
+        }
+        }
+        return "";
+    }
+
     /** The Gemini generateContent body — shared by the whole-answer and the streamed call, so A4's streamed request
      *  is the SAME request (contents + temperature 0) and only the endpoint differs. */
     static JsonObject geminiBody(String prompt) {

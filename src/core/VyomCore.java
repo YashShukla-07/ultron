@@ -219,6 +219,8 @@ public class VyomCore {
         VisionTool vision = new VisionTool(access);
         Netra netra = new Netra(vision, prahari);   // Netra owns vision; VisionTool is its executor
         vision.setNetra(netra);
+        // B2: images follow the text rule — online (and not LOCAL-pinned) the cloud eyes lead; offline / LOCAL the local VLM.
+        netra.setCloudPrimary(() -> router.online() && router.cloudEnabled());
         vision.setMediaMemory(mediaMemory);   // remember every image it looks at, for later recall
         // The head: skull (Kavach) around the mind (Buddhi), plus the eyes (Netra). Voice (Vaani) is attached
         // later from the GUI voice layer. Prahari stays outside - it guards the whole body, not just the head.

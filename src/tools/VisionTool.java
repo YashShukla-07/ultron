@@ -135,8 +135,8 @@ public class VisionTool implements Tool {
             return ToolResult.ok("(" + r.tag() + ") " + r.answer());
         }
 
-        // Offline fallback: no cloud vision model was reachable (no key, offline, or all rate-limited).
-        // On-device OCR still recovers any TEXT in the image, so image reading degrades instead of failing.
+        // Last resort: no vision model (cloud or local) gave a real description. On-device OCR still recovers any
+        // TEXT in the image, so image reading degrades instead of failing — and never invents what it can't see.
         if (Ocr.available()) {
             String text = Ocr.extract(file.toFile());
             if (text != null && !text.isBlank()) {
@@ -144,7 +144,8 @@ public class VisionTool implements Tool {
                 return ToolResult.ok("(offline OCR — no vision model reachable; text only) " + text.strip());
             }
         }
-        return ToolResult.fail("all vision models were unavailable (busy or rate-limited) - try again shortly");
+        return ToolResult.fail("I couldn't read that image — every vision model (cloud and local) was unavailable "
+            + "or gave no real description, so I won't guess at it. Try again shortly.");
     }
 
     /**
@@ -152,7 +153,86 @@ public class VisionTool implements Tool {
      * Kavach). Returns the answer, or "" on any failure. Netra owns which model and the ordering.
      */
     String callModel(String model, String b64, String dataUri, String question) {
-        return "gemini".equals(model) ? geminiVision(b64, question) : openrouterVision(model, dataUri, question);
+        if ("gemini".equals(model)) return geminiVision(b64, question);
+        if (Netra.LOCAL.equals(model)) return localVision(b64, question);
+        CloudModel keyed = Netra.keyed(model);
+        if (keyed != null) {   // B2: keyed cloud VLM fallback (NVIDIA / Mistral Pixtral / Cloudflare)
+            // NVIDIA NIM rejects inline images over ~180 KB of base64; the others take a 1568-px frame comfortably.
+            int cap = keyed.host().contains("nvidia") ? 175_000 : 3_000_000;
+            String fitted = fit(b64, FALLBACK_SIDE, cap);
+            return fitted == null ? "" : keyed.see(question, "data:image/jpeg;base64," + fitted);
+        }
+        return openrouterVision(model, dataUri, question);
+    }
+
+    // ---- B2: the LOCAL offline eye — an Ollama vision model (Netra.localModel(), default qwen3-vl:4b). Localhost,
+    //      so NOT through Kavach (like every local/offline path). Only called when Netra's rules allow it. ----
+    private static final int FALLBACK_SIDE = 1568;   // fallback/local frame: plenty for text + layout, far fewer tokens
+    private static final int LOCAL_SIDE = 1024;   // image prefill dominates a local look: keep the frame lean
+    private volatile long localCheckedAt;
+    private volatile boolean localPresent;
+
+    /** is the local VLM pulled on the Ollama server? Cached 30 s; any error = not ready (Netra then skips it). */
+    boolean localVisionReady(String model) {
+        long now = System.currentTimeMillis();
+        if (now - localCheckedAt < 30_000) return localPresent;
+        boolean ok;
+        try {
+            HttpRequest req = HttpRequest.newBuilder().uri(URI.create(OllamaManager.base() + "/api/tags"))
+                    .timeout(Duration.ofSeconds(2)).GET().build();
+            HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
+            String want = model.contains(":") ? model : model + ":latest";
+            ok = res.statusCode() == 200 && res.body().contains("\"" + want + "\"");
+        } catch (Exception e) { ok = false; }
+        localPresent = ok; localCheckedAt = now;
+        return ok;
+    }
+
+    private String localVision(String b64, String question) {
+        String fitted = fit(b64, LOCAL_SIDE, Integer.MAX_VALUE);
+        if (fitted == null) return "";
+        try {
+            // keep_alive bounds how long the ~3-4 GB VLM stays resident after a look (VYOM_VISION_LOCAL_KEEPALIVE).
+            String ka = Env.get("VYOM_VISION_LOCAL_KEEPALIVE");
+            // think:false + a bounded reply: a thinking VLM otherwise spends most of a slow local turn on its scratchpad.
+            String body = "{\"model\":\"" + esc(Netra.localModel()) + "\",\"stream\":false,\"think\":false,"
+                + "\"keep_alive\":\"" + esc(ka == null || ka.isBlank() ? "2m" : ka.strip()) + "\","
+                + "\"options\":{\"temperature\":0,\"num_ctx\":8192,\"num_predict\":768},"
+                + "\"messages\":[{\"role\":\"user\",\"content\":\"" + esc(question) + "\","
+                + "\"images\":[\"" + fitted + "\"]}]}";
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(OllamaManager.base() + "/api/chat"))
+                    .timeout(Duration.ofSeconds(180))   // cold load + image prefill on a laptop GPU; Netra's race caps the total
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(body)).build();
+            HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
+            if (res.statusCode() != 200) return "";
+            return CloudModel.stripThink(field(res.body(), "content"));
+        } catch (Exception e) { return ""; }
+    }
+
+    /** Re-encode a JPEG (base64) to at most maxSide px and maxB64 chars; null if it can't be made to fit. */
+    static String fit(String b64, int maxSide, int maxB64) {
+        try {
+            BufferedImage img = ImageIO.read(new java.io.ByteArrayInputStream(Base64.getDecoder().decode(b64)));
+            if (img == null) return null;
+            int w = img.getWidth(), h = img.getHeight();
+            if (Math.max(w, h) <= maxSide && b64.length() <= maxB64) return b64;   // already fits: send as-is
+            int side = Math.min(maxSide, Math.max(w, h));
+            for (int i = 0; i < 6; i++, side = side * 3 / 4) {
+                double scale = Math.min(1.0, (double) side / Math.max(w, h));
+                int nw = Math.max(1, (int) (w * scale)), nh = Math.max(1, (int) (h * scale));
+                BufferedImage small = new BufferedImage(nw, nh, BufferedImage.TYPE_INT_RGB);
+                Graphics2D g = small.createGraphics();
+                g.drawImage(img.getScaledInstance(nw, nh, Image.SCALE_SMOOTH), 0, 0, null);
+                g.dispose();
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                ImageIO.write(small, "jpg", out);
+                String enc = Base64.getEncoder().encodeToString(out.toByteArray());
+                if (enc.length() <= maxB64) return enc;
+            }
+            return null;
+        } catch (Exception e) { return null; }
     }
 
     private String openrouterVision(String model, String dataUri, String question) {
@@ -176,23 +256,59 @@ public class VisionTool implements Tool {
         } catch (Exception e) { return ""; }
     }
 
+    // B2: the Gemini eye walks the vision models on the SAME key, best first. The free tier caps each model separately
+    // (live: 20 generate requests/DAY per model), so when gemini-3.6-flash is out of quota (429) the next model still
+    // has its own — Gemini stays the preferred eye for longer, and a 429'd model sits out Google's own retryDelay
+    // (capped) instead of costing a wasted call on every look. VYOM_VISION_GEMINI_MODELS overrides the list.
+    private static final long GEMINI_COOL_CAP_MS = 3_600_000;   // re-test at least hourly, whatever retryDelay says
+    private final java.util.Map<String, Long> geminiCool = new java.util.concurrent.ConcurrentHashMap<>();
+
+    static List<String> geminiModels() {
+        String v = Env.get("VYOM_VISION_GEMINI_MODELS");
+        if (v == null || v.isBlank()) return List.of("gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite");
+        List<String> out = new java.util.ArrayList<>();
+        for (String m : v.split(",")) if (!m.isBlank()) out.add(m.strip());
+        return out;
+    }
+
+    /** Google's RetryInfo ("retryDelay": "42853s") in ms, capped; 60 s when absent. */
+    static long geminiRetryMs(String body) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"retryDelay\"\\s*:\\s*\"([0-9.]+)s\"")
+            .matcher(body == null ? "" : body);
+        long ms = 60_000;
+        if (m.find()) try { ms = (long) (Double.parseDouble(m.group(1)) * 1000); } catch (NumberFormatException ignored) {}
+        return Math.max(1_000, Math.min(GEMINI_COOL_CAP_MS, ms));
+    }
+
     private String geminiVision(String b64, String question) {
         String key = Env.get("GEMINI_API_KEY");
         if (key == null || key.isBlank()) return "";
-        try {
-            String body = "{\"contents\":[{\"parts\":["
-                + "{\"text\":\"" + esc(question) + "\"},"
-                + "{\"inline_data\":{\"mime_type\":\"image/jpeg\",\"data\":\"" + b64 + "\"}}"
-                + "]}]}";
-            HttpRequest req = HttpRequest.newBuilder()
-                    .uri(URI.create("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent?key=" + key))
-                    .timeout(Duration.ofSeconds(35))
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(body)).build();
-            HttpResponse<String> res = Kavach.I.callApi(http, req, HttpResponse.BodyHandlers.ofString());
-            if (res.statusCode() != 200) return "";
-            return field(res.body(), "text");
-        } catch (Exception e) { return ""; }
+        for (String model : geminiModels()) {
+            Long until = geminiCool.get(model);
+            if (until != null && System.currentTimeMillis() < until) continue;   // out of quota: no wasted call
+            try {
+                String body = "{\"contents\":[{\"parts\":["
+                    + "{\"text\":\"" + esc(question) + "\"},"
+                    + "{\"inline_data\":{\"mime_type\":\"image/jpeg\",\"data\":\"" + b64 + "\"}}"
+                    + "]}]}";
+                HttpRequest req = HttpRequest.newBuilder()
+                        .uri(URI.create("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent?key=" + key))
+                        .timeout(Duration.ofSeconds(35))
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(body)).build();
+                HttpResponse<String> res = Kavach.I.callApi(http, req, HttpResponse.BodyHandlers.ofString());
+                if (res.statusCode() == 200) return field(res.body(), "text");
+                if (res.statusCode() == 429) {                       // this model's quota is spent: try the next one
+                    long ms = geminiRetryMs(res.body());
+                    geminiCool.put(model, System.currentTimeMillis() + ms);
+                    System.out.println("  [gemini] vision " + model + " HTTP 429 - resting " + (ms / 1000) + "s, trying the next Gemini model");
+                    continue;
+                }
+                System.out.println("  [gemini] vision " + model + " HTTP " + res.statusCode());   // surface, don't swallow
+                return "";
+            } catch (Exception e) { return ""; }
+        }
+        return "";
     }
 
     /**

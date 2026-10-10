@@ -318,3 +318,15 @@ live capture needs the app's Screen Recording TCC grant (a terminal `java` lacks
 fabrication) — an environment reality to verify live in B4. **Verdict: image understanding / OCR / generation /
 web-image / PDF-text all work today; the input path for typed image analysis is the real gap, as suspected.** No
 fixes made (B1/B2). Details + matrix: `docs/multimodal-audit.md`.
+
+**B2 — TOP-TIER VISION + RELIABILITY (2026-10-10, DONE).** Vision no longer rests on one key. Netra's pool is now
+**tiered**: Gemini (PREFERRED, unchanged first model `gemini-3.6-flash`, now rotating to `gemini-3.8-flash` /
+`gemini-3.5-flash-lite` on a per-model 429 — each model has its own 20/day free quota) → **keyed fallbacks verified live
+on real images**: Mistral **Pixtral-12B**, Cloudflare **Mistral-Small-3.1-24B** + **Llama-4-Scout**, NVIDIA
+**Llama-3.2-11B-Vision** → the free OpenRouter bench (two hard-404 entries dropped) → a **local Ollama VLM** as the offline
+eye (online = cloud, offline/LOCAL-pin = local only, like text). A lower tier fires only when the tier above failed or
+stalled past the hedge (8 s), so a weaker model never pre-empts a healthy Gemini; junk/refusals still never win; a
+fallback that fails twice is benched 2 min; all-fail → OCR text or an honest "couldn't read that image", never a
+fabrication. **Live proof of the SPOF:** mid-phase `gemini-3.6-flash` hit its daily free quota (429, retry ≈ 12 h) —
+Pixtral answered, then Gemini resumed via 3.8-flash. Reversible flags `VYOM_VISION_*`. Deterministic stubbed-pool suite
+`VisionB2Tests`. Details, per-provider live table, dropped models, flags, key advice: `docs/multimodal-audit.md` §B2.
