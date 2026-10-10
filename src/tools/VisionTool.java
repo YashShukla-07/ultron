@@ -209,10 +209,16 @@ public class VisionTool implements Tool {
         try {
             // keep_alive bounds how long the ~3-4 GB VLM stays resident after a look (VYOM_VISION_LOCAL_KEEPALIVE).
             String ka = Env.get("VYOM_VISION_LOCAL_KEEPALIVE");
-            // think:false + a bounded reply: a thinking VLM otherwise spends most of a slow local turn on its scratchpad.
+            // think:false asks the VLM to skip its scratchpad — but B4 found Ollama 0.32.5 does NOT honour it for
+            // qwen3-vl: the model still emits ~800 tokens into a SEPARATE "thinking" field (not in "content", so
+            // stripThink can't help), which with a 768 cap starved the visible answer (done_reason=length, the read
+            // truncated mid-sentence after ~95 chars). The budget must cover the hidden reasoning AND the real
+            // description, so num_predict is raised to 2048 (B4-measured: done_reason=stop, the full read completes).
+            // Overridable with VYOM_VISION_LOCAL_NUMPREDICT; offline is the correctness guarantee, not the fast path.
+            long np = Env.l("VYOM_VISION_LOCAL_NUMPREDICT", 2048);
             String body = "{\"model\":\"" + esc(Netra.localModel()) + "\",\"stream\":false,\"think\":false,"
                 + "\"keep_alive\":\"" + esc(ka == null || ka.isBlank() ? "2m" : ka.strip()) + "\","
-                + "\"options\":{\"temperature\":0,\"num_ctx\":8192,\"num_predict\":768},"
+                + "\"options\":{\"temperature\":0,\"num_ctx\":8192,\"num_predict\":" + np + "},"
                 + "\"messages\":[{\"role\":\"user\",\"content\":\"" + esc(question) + "\","
                 + "\"images\":[\"" + fitted + "\"]}]}";
             HttpRequest req = HttpRequest.newBuilder()

@@ -346,3 +346,30 @@ image.look → web.shot → image.look → ask; desktop.commit confirms every ti
 `nextAction` check (cloud planner): Finder alert → desktop.see → **desktop.act click OK**; Mail send failure →
 desktop.see → **desktop.commit "Try Again"** (confirms). Reversible `VYOM_VISION_CHAIN=0`. Suite **2575 → 2665/0**.
 Details: `docs/multimodal-audit.md` §B3.
+
+**B4 — SHIP TRACK B: live battery on YOUR real data (2026-10-10, DONE). TRACK B COMPLETE.** Re-confirmed the whole
+multimodal stack on the **built** classes with the live `keys.env`, driving the real tool classes via the throwaway
+driver `src/test/B4Battery.java` (manual `main`, not in the suite; temp artifacts deleted, nothing under `runtime/`
+committed). **Headless — every row green live:** attach-image → `image.look` (**Gemini**, 4.6 s, read the test PNG
+correctly); **typed image URL** → `image.look` fetched it and — with Gemini on its daily 429 — **Pixtral** answered
+"the Eiffel Tower in Paris" (B1 URL-fetch + B2 keyed fallback both firing); no-image analysis → the honest
+"attach one / give me a path", **never fabricated**; `ocr` → "VYOM TEST 42" exact (offline, no key); PDF via `fs.read`
+→ "INVOICE #7731 TOTAL $482.19" exact (PDFBox); `image.generate` → a jpg; `web.image` → a real photo downloaded; and
+the B1/B3 **routing** all deterministic-correct (typed path/URL/`what does X say` → `image.look`; `show` → `photo.show`;
+`read the error on my screen and fix it` → the B3 SEE→ACT seed; `compare`/`what's different` → `image.look ×2 → ask`;
+the non-hijack guards hold for `capital of france`, `read main.py`, `what's on my screen`). **The one fix this phase
+made (closes the B2 open item — the LOCAL OFFLINE eye):** driven through the real `Netra.see` offline (`stages()=
+[[local]]`, zero cloud), `qwen3-vl:4b` **truncated mid-sentence** (`done_reason=length`, ~95 chars) because Ollama
+0.32.5 does **not** honour `think:false` for it — the model spends ~800 tokens in a separate `thinking` field that the
+old `num_predict:768` cap starved. Raised the local budget to **2048** (`VYOM_VISION_LOCAL_NUMPREDICT`, local path
+only, cloud/UI untouched, reversible): re-measured `done_reason=stop`, the offline read **completes in full** — red
+rectangle, blue circle, "VYOM TEST 42". Pull = `ollama pull qwen3-vl:4b`; **RAM 4.2 GB resident / 100% GPU** (3.3 GB
+disk), released after the keep-alive; ~66–92 s/look (offline = the correctness guarantee, not the fast path).
+**USER-DRIVEN live checklist (app on AC, with exact pass criteria — in `docs/multimodal-audit.md` §B4):** (1)
+`screen.read` with the Screen-Recording grant → real read; (2) voice-in (mic→Groq/whisper STT) → task runs; (3)
+voice-out (Kokoro/piper/espeak) → speaks; (4) `photo.show` → displays in the HUD; (5) a see→act desktop action through
+the confirm-once boundary (reversible proceeds after one confirm, outward re-asks every time, payment hands off, blank
+screen → zero actions). **No quality regression (suite 2665/0 = B3's count; cloud path byte-unchanged); every row is
+green live or degrades honestly when a key/daemon/grant is absent.** The biggest remaining quality lever is a **paid
+`GEMINI_API_KEY`** (lifts the 20-looks/day free cap, vision's only real SPOF). Details + matrices:
+`docs/multimodal-audit.md` §B4. **TRACK B IS COMPLETE.**

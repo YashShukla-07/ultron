@@ -217,3 +217,121 @@ behalf** — send `agree` once yourself to unlock it), `gemma-3-12b-it` (`403` a
 | Flag | Default | Effect |
 |---|---|---|
 | `VYOM_VISION_CHAIN` | on | `0` → no see→act chain, no compare chain, no act gate: the pre-B3 routes exactly |
+
+---
+
+# B4 — SHIP TRACK B: live battery on REAL data (2026-10-10)
+
+> The headless rows below were re-confirmed on the **built** classes (`build/classes:lib/*:lib/jcef/*`) with the live
+> keys in `runtime/vyom-workspace/keys.env`, driving the real tool classes (`VisionTool`/`Netra`, `OcrTool`,
+> `ReadTool`, `ImageTool`, `WebImageTool`, `FastRouter`) via the throwaway driver `src/test/B4Battery.java`
+> (manual `main`, **not** in the suite). Generated artifacts were written to a temp dir under the project and
+> deleted; nothing under `runtime/` was committed. Suite **2665/0** (= B3's count) before and after.
+
+## The one fix this phase made — the LOCAL OFFLINE eye was truncating (closes the B2 open item)
+B2 shipped `qwen3-vl:4b` as the offline eye but its live read was only spot-checked. B4 drove it through the real
+`Netra.see` with the thorough **default** vision question and it **truncated mid-sentence** — the read stopped at
+`"1. **Left Shape**: A"` (~95 chars), `done_reason=length`. Root cause (measured against Ollama 0.32.5 directly):
+**`think:false` is NOT honoured for qwen3-vl in this build** — the model still emits ~800 tokens into a **separate
+`thinking` field** (not inside `content`, so `stripThink` can't recover it), and with the old `num_predict:768` cap
+the hidden reasoning starved the visible answer. Fix (`src/tools/VisionTool.java`, local path only, nothing cloud/UI):
+raise the local budget to **`num_predict:2048`** (overridable with `VYOM_VISION_LOCAL_NUMPREDICT`). Re-measured:
+`done_reason=stop`, the read completes in full. **No cloud/online behaviour changed; reversible; suite 2665/0.**
+
+**LOCAL OFFLINE VLM proof (brain pinned LOCAL via `setCloudPrimary(()->false)` ⇒ `stages()=[[local]]`, ZERO cloud
+calls), after the fix:**
+```
+local look (87.7 s) => (local:qwen3-vl:4b)
+  "… plain white background … 1. Left Shape: a solid RED RECTANGLE on the left …
+     2. Right Shape: a solid BLUE CIRCLE on the right … Text: black uppercase "VYOM TEST 42" … bold sans-serif."
+```
+- **Exact pull command:** `ollama pull qwen3-vl:4b`  (already pulled from B2; `ollama list` shows it)
+- **RAM cost (measured live, `ollama ps` during the look):** **4.2 GB resident, 100% GPU, ctx 8192**; released after
+  `VYOM_VISION_LOCAL_KEEPALIVE` (default 2 min). On disk 3.3 GB (Q4_K_M).
+- **Speed:** ~66–92 s per offline look on this M3/16 GB (image prefill + ~1 000 generated tokens incl. the hidden
+  reasoning). Offline is the **correctness guarantee, not the fast path** — online cloud eyes answer in 2–10 s.
+- Swap a different local VLM with `VYOM_VISION_LOCAL_MODEL` after pulling it (e.g. `ollama pull qwen2.5vl:3b`).
+
+## Headless battery — every row re-confirmed live (online, the full stack)
+| Row | Input path | Result (live) |
+|---|---|---|
+| attach-image → `image.look` | typed file path (UI folds attachments the same way) | ✅ **Gemini** 4.6 s — white bg, red rectangle, blue circle, read correctly |
+| **typed image URL** analysis (B1) | bare `https://…Eiffel…jpg` in `path` | ✅ Gemini hit its **daily 429**, **Pixtral** fallback answered in 9.6 s: *"the Eiffel Tower in Paris, France"* — B1 URL-fetch + B2 keyed fallback both firing |
+| honest ask, **no image** (B1) | `question` only, no path/attach | ✅ *"I don't see an image to analyse — attach one … or give me a file path or an image URL"* — **never fabricated** |
+| `ocr` (offline) | file path | ✅ on-device read **"VYOM TEST 42"** exactly |
+| **pdf** read = `fs.read` | PDF path → DocText → PDFBox | ✅ extracted **"INVOICE #7731 TOTAL $482.19"** exactly |
+| `image.generate` | prompt, quality=quick | ✅ pollinations saved a jpg |
+| `web.image` | query "Eiffel Tower" | ✅ downloaded a real photo, local path returned (ready for `image.look`) |
+| **routing** `FastRouter.fastPlan` (B1/B3, deterministic) | — | ✅ all correct ↓ |
+
+**Routing (deterministic, all green):** `analyse <path>` → `[image.look]`; `what does <path> say` → `[image.look]`;
+`describe the image at <url>` → `[image.look]`; `show <path>` → `[photo.show]` (display unchanged); `read the error on
+my screen and fix it` → `[screen.read]` (B3 SEE→ACT seed, loop stays on); `compare /a and /b` and `what's different
+between /a and /b` → `[image.look, image.look, ask]` (B3 LOOK→COMPARE); and the non-hijack guards hold —
+`what is the capital of france` → `[ask]`, `read main.py` → `[fs.find, fs.read]`, `what's on my screen` →
+`[screen.read]`.
+
+## Which keys / models / grants upgrade each capability
+| Capability | Works with… | Upgrade |
+|---|---|---|
+| **Cloud vision** (`image.look`, screen reasoning) | `GEMINI_API_KEY` (free tier = 20 looks/day/model) → Pixtral (`MISTRAL_API_KEY`) → CF Mistral-Small/Llama-4-Scout (`CF_API_KEY`+`CF_ACCOUNT_ID`) → NVIDIA (`NVIDIA_API_KEY`) → free OpenRouter bench | a **paid/higher-tier `GEMINI_API_KEY`** lifts the 20/day cap (the real SPOF); add `GEMINI_API_KEY2…` for more free quota |
+| **Offline vision** | `ollama pull qwen3-vl:4b` (4.2 GB GPU) | a faster/smaller local VLM via `VYOM_VISION_LOCAL_MODEL` |
+| **OCR** | on-device Apple Vision / tesseract — **no key** | — |
+| **PDF/doc text** | PDFBox — **no key** | — |
+| **image.generate** | pollinations (key-free) → Cloudflare (`CF_*`) / HuggingFace (`HF_API_KEY`) for higher quality | CF/HF keys = better images |
+| **web.image** | key-free (Wikimedia/Commons) | — |
+| **voice-in (STT)** | **`GROQ_API_KEY`** (Groq Whisper, online) or `~/vyom-ear` sidecar / whisper.cpp (offline) | a whisper.cpp model for offline command STT (`WHISPER_MODEL`) |
+| **voice-out (TTS)** | Kokoro daemon (venv) → piper → espeak | the Kokoro daemon for the best voice |
+| **screen.read (live capture)** | macOS **Screen-Recording grant** for `Vyom.app` | the grant is the whole gate — a terminal `java` lacks it (honest "blank/dark-grey", never fabricated) |
+
+## USER-DRIVEN LIVE CHECKLIST (run with the app booted on AC — these need grants / mic / daemons the headless run can't have)
+> Launch with `./vyom` (it reads `keys.env`). Each step lists the exact action and what **PASS** looks like. A missing
+> grant/daemon/key must **degrade honestly** (a correct "I couldn't …"), never fabricate — that also counts as pass.
+
+1. **screen.read with the Screen-Recording grant.** First grant it: **System Settings ▸ Privacy & Security ▸ Screen
+   Recording ▸ enable Vyom**, then relaunch. Open any window with visible text (e.g. a browser on this doc). Ask Vyom
+   **"what's on my screen?"**
+   - **PASS:** Vyom names real on-screen text/apps (not "blank/dark-grey"). Without the grant → the honest
+     "I couldn't make out your screen" naming Screen Recording (degraded-correct).
+2. **voice-in (mic → STT → task).** With the mic available (and `GROQ_API_KEY` set for online Whisper), speak a
+   command, e.g. **"Vyom, what time is it?"**
+   - **PASS:** the spoken words are transcribed correctly and the task runs (Vyom answers the time). Offline needs the
+     `~/vyom-ear` sidecar or whisper.cpp; with neither and no Groq key it should say it can't hear, not invent a command.
+3. **voice-out (TTS speaks).** Ask anything short and let Vyom reply by voice (Kokoro daemon running).
+   - **PASS:** you hear the reply spoken aloud. No Kokoro venv → piper/espeak still speaks (lower quality); total
+     absence → a clear "voice output isn't set up", not silence pretending to speak.
+4. **photo.show displays.** Ask **"show me a photo of the Eiffel Tower"** (or `show <a local image path>`).
+   - **PASS:** the image opens in Vyom's HUD/window (the `VYOM_VIEW` marker reaches the UI). Headless this is
+     code/route-verified only; the actual display needs the app.
+5. **see → act desktop action through the confirm-once boundary.** Open a window with a harmless dismissable alert
+   (e.g. a Finder dialog) and ask **"read the error on my screen and fix it."**
+   - **PASS:** Vyom runs `screen.read → desktop.see → desktop.act` (a reversible WRITE like clicking **OK** proceeds
+     after one Gate confirm); an **outward** step (`desktop.commit`, e.g. "Send") must **re-ask every time** even after
+     "always"; a payment must hand off, never auto-complete; a blank/unreadable screen must take **zero** actions and
+     say so. (The plan/boundary is proven deterministically in `MultimodalB3Tests`; this confirms it live, and checks
+     the B3 follow-up: that `desktop.act` carries the element index from `desktop.see` rather than an empty `params`.)
+
+## AFTER — Track B capability matrix (shipped)
+| Capability | Status | Notes |
+|---|---|---|
+| attach-image → analysis | ✅ green | Gemini/keyed pool, live |
+| typed image **path** → analysis | ✅ green (B1) | deterministic route to `image.look` |
+| typed image **URL** → analysis | ✅ green (B1) | fetched via Kavach; keyed fallback answered live |
+| no-image analysis ask | ✅ honest | asks for a path/attach, never fabricates |
+| `screen.read` (routing) | ✅ green | live correctness = user-driven (grant) |
+| `ocr` | ✅ green | offline, no key |
+| pdf / doc text (`fs.read`) | ✅ green | PDFBox, no key |
+| `image.generate` | ✅ green | key-free; CF/HF upgrade |
+| `photo.show` | ✅ green (route) | display = user-driven (UI) |
+| `web.image` | ✅ green | live download |
+| **offline vision** | ✅ green (fixed) | qwen3-vl:4b, full read, 4.2 GB |
+| see→act / look→compare chains | ✅ green | B3, deterministic + live planner |
+| voice-in / voice-out | ⚠️ user-driven | keyed (Groq STT) + Kokoro/piper/espeak; needs mic/daemon — checklist above |
+
+## TRACK B COMPLETE
+Every multimodal row is **green live** or **degrades honestly** when a key/daemon/grant is absent, with **no quality
+regression** (suite 2665/0; cloud path byte-unchanged; the only code change raised the OFFLINE eye's token budget so
+its read stops truncating). The remaining live rows — screen.read with the grant, voice in/out, photo.show display,
+and a see→act desktop action — are **user-driven** (grants/mic/daemons the headless run cannot hold) and are listed
+with exact steps and pass criteria above. The single biggest quality lever remains a **paid `GEMINI_API_KEY`** (lifts
+the 20-looks/day free cap that is vision's only real SPOF).
