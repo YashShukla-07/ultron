@@ -211,6 +211,11 @@ final class BrowserTools {
                 Browser.Result r = Browser.get().screenshot(s);
                 if (!r.ok) return ToolResult.fail(r.text);
                 java.io.File f = new java.io.File(r.text);
+                // B3 internal knob (deliberately not in argNames, so the planner catalog/prompt prefix is unchanged):
+                // show=false just SAVES the capture for a following image.look - no VYOM_VIEW marker, which would
+                // otherwise take over the turn's reply (the engine shows any marker output verbatim).
+                if ("false".equalsIgnoreCase(str(args, "show")))
+                    return ToolResult.ok("Screenshot of " + s.lastUrl + "\nsaved: " + f.getAbsolutePath());
                 return ToolResult.ok("Screenshot of " + s.lastUrl + "\nVYOM_VIEW " + f.getAbsolutePath());
             } catch (ToolFail f) { return ToolResult.fail(f.getMessage()); }
         }

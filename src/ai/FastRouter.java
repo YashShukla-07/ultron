@@ -70,6 +70,14 @@ public final class FastRouter {
         //      which returns an honest "give me a path/URL or attach one" — never a fabricated answer. Runs
         //      first so it beats both webUrlPlan (which would show/defer an image URL) and the photo.show
         //      image-extension rule (which would DISPLAY an analysis path). Reversible: VYOM_VISION_INPUT. ----
+        // ---- LOOK → COMPARE (B3): a compare ask over ≥2 images/pages ("what's different between /a.png and
+        //      /b.png", "compare /a.png with https://shop.com/item") → image.look × N THEN one compare ask, in order.
+        //      Runs before B1's single-image route, which would look at the FIRST image only and drop the rest (and
+        //      before photo.show, which would DISPLAY "compare /a.png and /b.png"). Attachments: VyomEngine. ----
+        if (!goalRaw.contains("Attached file")) {
+            List<Step> cmp = VisionChain.comparePlan(goalRaw, List.of());
+            if (cmp != null) return cmp;
+        }
         List<Step> vis = imageAnalysisPlan(g, goalRaw);
         if (vis != null) return vis;
 
@@ -277,7 +285,7 @@ public final class FastRouter {
     }
 
     /** Every url/host-like token in the string (so "web a.com b.com" opens both), trailing punctuation trimmed. */
-    private static java.util.List<String> extractUrls(String s) {
+    static java.util.List<String> extractUrls(String s) {   // package-private: VisionChain (B3)
         java.util.List<String> out = new java.util.ArrayList<>();
         if (s == null) return out;
         java.util.regex.Matcher m = java.util.regex.Pattern.compile(
@@ -312,7 +320,7 @@ public final class FastRouter {
             || g.equals("time") || g.contains("tell me the time") || g.contains("the time is");
     }
     /** true if the request is about reading the live screen (not the phone). */
-    private static boolean mentionsScreen(String g) {
+    static boolean mentionsScreen(String g) {   // package-private: VisionChain (B3) reuses the screen gate
         if (g.contains("phone")) return false;
         return g.contains("my screen") || g.contains("on screen") || g.contains("on the screen")
             || g.contains("the screen") || g.contains("read the screen") || g.contains("see the screen")
@@ -668,7 +676,7 @@ public final class FastRouter {
     }
 
     // a URL that points at an image / video file (extension test - all we can know before fetching).
-    private static final java.util.regex.Pattern IMG_URL = java.util.regex.Pattern.compile(
+    static final java.util.regex.Pattern IMG_URL = java.util.regex.Pattern.compile(
         ".*\\.(?:jpg|jpeg|png|gif|webp|bmp|svg|tiff?|ico|avif|heic)$", java.util.regex.Pattern.CASE_INSENSITIVE);
     private static final java.util.regex.Pattern VIDEO_URL = java.util.regex.Pattern.compile(
         ".*\\.(?:mp4|mov|m4v|webm|mkv|avi|wmv|flv|mpe?g)$", java.util.regex.Pattern.CASE_INSENSITIVE);
@@ -776,13 +784,13 @@ public final class FastRouter {
       + "|interpret|what(?:'s| is| does| are|s)|tell me (?:what|about)|extract)\\b",
         java.util.regex.Pattern.CASE_INSENSITIVE);
     // a LOCAL image path/filename token (http(s) image URLs are pulled out separately, full, by extractUrls).
-    private static final java.util.regex.Pattern IMAGE_PATH = java.util.regex.Pattern.compile(
+    static final java.util.regex.Pattern IMAGE_PATH = java.util.regex.Pattern.compile(
         "(\\S*[\\w~./-]\\.(?:jpe?g|png|gif|webp|bmp|tiff?|heic|heif|avif|svg))\\b",
         java.util.regex.Pattern.CASE_INSENSITIVE);
     // an explicit image NOUN — the only signal that lets a verb-but-no-file goal ("analyse this image") be
     // treated as a vision ask (honest "give me one") rather than a normal question. "screen" is excluded so
     // "what's on my screen" still reaches screen.read.
-    private static final java.util.regex.Pattern IMAGE_NOUN = java.util.regex.Pattern.compile(
+    static final java.util.regex.Pattern IMAGE_NOUN = java.util.regex.Pattern.compile(
         "\\b(image|images|photo|photos|photograph|picture|pictures|pic|pics|screenshot|snapshot)\\b",
         java.util.regex.Pattern.CASE_INSENSITIVE);
 

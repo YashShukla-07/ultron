@@ -89,7 +89,7 @@ public class VisionTool implements Tool {
         String question = (qObj == null || qObj.toString().isBlank()) ? DEFAULT_Q : qObj.toString();
 
         Path file;
-        String raw = pathObj.toString().strip();
+        String raw = capturedPath(pathObj.toString().strip());
         if (raw.matches("(?i)^https?://.*")) {
             // An image URL: fetch it (through Kavach) to a temp file, then read it like any local image.
             file = fetchToTemp(raw);
@@ -146,6 +146,21 @@ public class VisionTool implements Tool {
         }
         return ToolResult.fail("I couldn't read that image — every vision model (cloud and local) was unavailable "
             + "or gave no real description, so I won't guess at it. Try again shortly.");
+    }
+
+    /**
+     * B3 chaining: a path chained from an earlier capture step arrives as that step's whole output (web.shot:
+     * "Screenshot of &lt;url&gt;\nsaved: &lt;path&gt;" or "...\nVYOM_VIEW &lt;path&gt;"). Pull the file path out of
+     * it; any ordinary single-line path/URL is returned unchanged. Pure + static.
+     */
+    static String capturedPath(String raw) {
+        if (raw == null || raw.indexOf('\n') < 0) return raw;
+        for (String line : raw.split("\\R")) {
+            String l = line.strip();
+            if (l.startsWith("saved: ")) return l.substring(7).strip();
+            if (l.startsWith("VYOM_VIEW ")) return l.substring(10).strip();
+        }
+        return raw;
     }
 
     /**

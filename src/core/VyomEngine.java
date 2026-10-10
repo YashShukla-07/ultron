@@ -94,13 +94,24 @@ public class VyomEngine {
      * fs.read (text/PDF/Office extraction). The user's own words (the text before the attachment block)
      * ride along to image.look as the question so "what's in it" is answered, not ignored.
      */
-    private List<Step> attachmentPlan(String goal) {
+    static List<Step> attachmentPlan(String goal) {   // package-private + static (pure): the B3 driver tests it
         if (goal == null || !goal.contains("Attached file")) return null;
         int cut = goal.indexOf("\n\nAttached file");
         String question = (cut > 0 ? goal.substring(0, cut) : "").strip();
 
         java.util.regex.Matcher m = ATTACH_PATH.matcher(goal);
         List<Step> plan = new java.util.ArrayList<>();
+        // B3 LOOK → COMPARE: "compare this photo to the website's" / "what's different between these" over attached
+        // images (plus any path/URL/page named in the text) → each image.look THEN one compare ask, in order -
+        // instead of N independent looks with no comparison step. Only when every attachment is an image.
+        java.util.List<String> imgs = new java.util.ArrayList<>();
+        boolean allImages = true;
+        while (m.find()) { String p = m.group(1).strip(); if (isImage(p)) imgs.add(p); else allImages = false; }
+        if (allImages && !imgs.isEmpty()) {
+            List<Step> cmp = VisionChain.comparePlan(question, imgs);
+            if (cmp != null) return cmp;
+        }
+        m.reset();
         while (m.find()) {
             String path = m.group(1).strip();
             if (isImage(path)) {
@@ -463,6 +474,7 @@ public class VyomEngine {
 
     private boolean lastFastPath = false;      // did the last run skip planning via the fast path?
     private volatile boolean lastTurnCloud = false;
+    private volatile String chainStop;         // B3: the honest reply when a see→act chain couldn't see the screen
     private String lastIcchaOffer = "";        // the Iccha offer appended last turn - so it never repeats back-to-back
 
     /** true if the most recent run answered via a cloud model (vs local ollama). */
@@ -716,6 +728,8 @@ public class VyomEngine {
         List<Step> plan = chosen.plan();
         lastFastPath = chosen.fast();
         boolean fromCache = chosen.fromCache();
+        String chainGoal = chosen.loopGoal();   // B3: non-null = a see→act chain (deterministic seed, looped)
+        chainStop = null;
 
         if (SpeakStream.cancelled()) {
             phase("idle");
@@ -758,9 +772,10 @@ public class VyomEngine {
         // the observed results until the goal is DONE. Fast-path plans are deterministic - run them as-is,
         // no loop. Safety is the SAME as mine: every WRITE/DANGEROUS step still passes the Gate, and the
         // StepBudget hard-caps total steps + time so it can never run away. See docs/JARVIS-ROADMAP.md #1.
-        StepBudget budget = lastFastPath ? StepBudget.unlimited() : StepBudget.forLoop(40, 600);
+        StepBudget budget = (lastFastPath && chainGoal == null) ? StepBudget.unlimited() : StepBudget.forLoop(40, 600);
         RunContext ctx = new RunContext(journal.doneOutputs(), budget);
-        boolean done = runAgentic(goal, plan, ctx, journal, !lastFastPath);
+        boolean done = runAgentic(chainGoal != null ? chainGoal : goal, plan, ctx, journal,
+                !lastFastPath || chainGoal != null);
 
         // Adapt on a wrong guess (the "a mis-route isn't a dead end" quality): FastRouter is a keyword router that
         // runs BEFORE any model, so it can send a real task down a one-shot deterministic route that then falls
@@ -772,7 +787,8 @@ public class VyomEngine {
         // question with no tools would just reproduce the same "I couldn't", and a genuinely unanswerable/opinion
         // ask stays put. Not recursive (re-plans + re-runs inline), so the finalization below still runs once;
         // clearing lastFastPath means the escalated real plan is learned/attributed correctly.
-        if (lastFastPath && !SpeakStream.cancelled()) {
+        // (Not for a B3 chain: it already looped, and a failed screen read must end honestly, not be re-planned blind.)
+        if (lastFastPath && chainGoal == null && !SpeakStream.cancelled()) {
             String fastOut = journal.doneOutputs().values().stream().reduce((a, b) -> b).orElse("");
             boolean blank = fastOut.isBlank();
             boolean weak  = !blank && looksInsufficient(fastOut);
@@ -868,6 +884,10 @@ public class VyomEngine {
             lastIcchaOffer = "";
         }
 
+        // B3 honesty gate: a see→act chain stopped because the screen wasn't actually seen - say exactly that (no
+        // synthesized "done", no failure-reflection guess, no offer). Nothing was acted on.
+        if (chainStop != null) { lastOutput = chainStop; lastIcchaOffer = ""; }
+
         // Self-learning: reinforce/promote a plan ONLY on a FULL success (JARVIS-ROADMAP - learn from what truly
         // worked). A partial or failed run is never learned as a proven route; a REMEMBERED plan that didn't fully
         // succeed is demoted so a stale plan stops being replayed. Fast-path + fresh cloud plans are left out.
@@ -913,7 +933,12 @@ public class VyomEngine {
 
     /** A chosen plan for a goal: the steps, whether it's a deterministic fast path, and whether it came from the
      *  remembered-plan cache. One place for plan selection, shared by the top-level turn and each sub-goal. */
-    private record Planned(List<Step> plan, boolean fast, boolean fromCache) {}
+    private record Planned(List<Step> plan, boolean fast, boolean fromCache, String loopGoal) {
+        Planned(List<Step> plan, boolean fast, boolean fromCache) { this(plan, fast, fromCache, null); }
+    }
+    // B3 SEE → ACT: a deterministic seed ([screen.read]) whose loop must STILL run - the agentic loop then picks the
+    // act step from what the screen showed. loopGoal != null marks such a chain (it runs looped, unlike a plain fast
+    // path); null = the classic behaviour (fast → as-is, planned → looped on the user's goal).
 
     /** Select the plan for a goal, exactly as the top-level turn does: attachment → direct tool → fast path →
      *  remembered plan → the LLM planner. Emits the same progress line. Never returns null (plan may be empty). */
@@ -928,6 +953,14 @@ public class VyomEngine {
         if (att != null) { TurnLap.route("attach"); status("reading attachment (" + att.get(0).tool() + ")"); return new Planned(att, true, false); }
         // NOTE: exact tool syntax ("fs.read path=…") is NOT auto-run here — a tool command must be prefixed with
         // "/" and goes through runToolCommand (output opens in its own window). Plain text is natural language.
+        // B3 SEE → ACT ("read the error on my screen and fix it"): seed the screen read, keep the agentic loop ON so
+        // the fix isn't dropped. BEFORE FastRouter, whose screen rule is a one-shot read with no loop.
+        VisionChain.Chain chain = VisionChain.seeAct(goal);
+        if (chain != null && registry.get(chain.seed().get(0).tool()) != null) {
+            TurnLap.route("chain");
+            status("see → act: reading the screen first, then acting on what's there");
+            return new Planned(chain.seed(), true, false, chain.loopGoal());
+        }
         List<Step> fast = FastRouter.fastPlan(goal);
         if (fast != null && registry.get(fast.get(0).tool()) != null) {
             TurnLap.route("fast");
@@ -1105,6 +1138,14 @@ public class VyomEngine {
         }
         if (!allowLoop) return true;
         if (plan.isEmpty()) return true;
+        // B3 SEE → ACT honesty gate: a plan that LED with a screen read never acts on a screen it didn't actually see
+        // (no grant / blank capture / every eye down) - stop here with an honest reply instead of deciding a "fix".
+        String noSight = VisionChain.actGate(plan, ctx.trace());
+        if (noSight != null) {
+            status("couldn't make out the screen — not acting on a guess");
+            chainStop = noSight;
+            return true;
+        }
         String lastTool = plan.get(plan.size() - 1).tool();
         // Seed already did the job — don't "decide the next step" into a web search
         // (that dumped Wikipedia tables into the transcript after opening a page).

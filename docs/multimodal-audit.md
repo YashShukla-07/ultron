@@ -146,3 +146,74 @@ behalf** — send `agree` once yourself to unlock it), `gemma-3-12b-it` (`403` a
   `VYOM_VISION_LOCAL_MODEL` after pulling one.
 - If the model isn't pulled (or Ollama is down) Netra skips the local eye and degrades honestly (OCR text, else
   "couldn't read that image").
+
+---
+
+# B3 — Multimodal chaining: see → reason → act / compare (2026-10-10)
+
+> Vision worked and the hands worked; the **sequence** between them didn't. Every row below was reproduced on the
+> unchanged router (`1eb9356`) with a probe over `FastRouter.fastPlan`, then fixed and proven by the deterministic
+> driver `src/test/MultimodalB3Tests.java` (real router + `VisionChain` + `WorkflowEngine.runStep` + `Gate` + the
+> Phase-13 `Sanchalan` forward model, with scripted eyes/hands so nothing touches the real screen or desktop).
+
+## What was broken (reproduced on unchanged code)
+| Goal | Before B3 | Defect |
+|---|---|---|
+| "read the error on my screen and fix it" (also "…? fix it", "can you fix the error on my screen", "…and dismiss it") | `[screen.read]` on the **fast path → no agentic loop** | the **act step was dropped**: Vyom described the error and stopped |
+| "compare /a.png and /b.png" | `[photo.show(/a.png)]` | **display**, not compare; b dropped |
+| "what's different between /a.png and /b.png" | `[image.look(/a.png)]` (question mangled) | **second image dropped**, no compare step |
+| "compare /a.png to https://shop…/item" | LLM planner | non-deterministic |
+| "compare this photo to the website's" (photo attached) | `[image.look(photo)]` | the website side never looked at, no compare step |
+| two attached images + "what's different?" | `[image.look(x), image.look(y)]` | no compare step (only generic synthesis) |
+
+## The fix — `src/ai/VisionChain.java` (pure + static), thin wiring elsewhere
+1. **SEE → ACT.** A screen goal that also asks for an action (an *imperative* act clause — "and fix it", "? fix it",
+   "can you dismiss…"; **not** "how do I fix…" (advice) or "what does the update dialog say" (a noun)) gets a
+   deterministic **seed `[screen.read]`** with a see-focused question (quote the error word-for-word, name the app,
+   list the controls) and the **agentic loop stays ON** (`VyomEngine.choosePlan` → `Planned.loopGoal`), with a loop
+   goal naming the Kara route: `desktop.see app=<app>` → `desktop.act` (reversible) or `desktop.commit` (outward —
+   asks first), or the file/code tools if the error is in code. The act step is still chosen by the planner **from
+   what was actually seen** — never pre-baked.
+2. **LOOK → COMPARE.** A compare ask over ≥2 sources (attachments, typed paths, image URLs, a web page) becomes
+   `image.look × N` (a page = `web.shot show=false` then `image.look ${shot}`) **then one compare `ask`** over the real
+   descriptions, which forbids inventing any detail neither description contains. Independent looks still run in
+   parallel (U5). "Compare this photo…" with **no image given** → `image.look` with no path → the honest
+   "attach one / give me a path" (B1's contract).
+3. **Honest degradation.** `VisionChain.actGate` sits between the seed and the loop: if the B3 screen read failed or
+   came back blank/unreadable (no Screen Recording grant, B0's "completely blank and dark grey", every eye down), the
+   loop **never decides an action** — the turn ends with *"I couldn't actually make out your screen, so I haven't
+   touched anything — I won't act on a guess."* + the concrete reason (the grant). A real read — even "I don't see any
+   error" — is not gated (the loop decides). Compare: an unreadable image or no browser page → the dependent compare
+   step is **skipped** (`dependsOnFailed`), so nothing is compared on a guess.
+4. **Boundaries unchanged.** No change to `Kara`, `Sanchalan`, `Seema`, `Gate`, `DesktopSafety` or the desktop tools:
+   `desktop.act` still refuses outward steps, `desktop.commit` is DANGEROUS (confirms every time, even after
+   "always"), payments are never performed, both hands still execute through `Kara.perform` (forward model).
+5. Small seams: `web.shot` gained an internal `show=false` knob (not advertised in `argNames`, so the planner
+   catalog/prompt-cache prefix is byte-identical) — without it the capture's `VYOM_VIEW` marker would replace the
+   turn's reply; `VisionTool.capturedPath` pulls the file out of a chained capture's output.
+
+## Driver results (deterministic — `MultimodalB3Tests`, all green)
+| Goal | Plan / trace |
+|---|---|
+| read the error on my screen and fix it | seed `screen.read` (see-question) → loop ON → trace **screen.read → desktop.see → desktop.act**; Gate asked once (WRITE only); `Sanchalan.samples(desktop.act)=1` |
+| compare this photo to the website's (+ attached photo) | **image.look(photo) → web.shot(show=false) → image.look(${2}) → ask(${1}, ${3})** |
+| compare /tmp/a.png to https://shop.example.com/item/42 | image.look(a) → web.shot(url) → image.look(${2}) → ask |
+| what's different between /tmp/a.png and /tmp/b.png | image.look(a) ∥ image.look(b) → ask(${1}, ${2}) — compare runs over both real descriptions |
+| outward fix (desktop.commit delete) | DENY → DECLINED, never ran; ALLOW_ALWAYS → still re-asked next time (3 asks / 2 runs) |
+| blank / no-grant / all-eyes-down screen read | gate stops; **0 actions, 0 gate prompts**; no-grant reply names Screen Recording |
+| one compare image unreadable / no browser page | compare step skipped — nothing compared on a guess |
+| controls ("how do I fix…", "what's on my screen", "show /a.png", "what's in /a.png", "find similar photos", "compare iphone vs pixel photo quality", image+pdf attachments) | unchanged routes |
+
+## Live planner check (scratch driver, not committed; real cloud `AiPlanner.nextAction`, 52 real tools, scripted screen reading)
+- Finder alert *"The operation can't be completed because the item "report.pdf" is in use." [OK]* → `desktop.see app=Finder`
+  → **`desktop.act click target=OK`** (WRITE, reversible) → (then investigates `fs.find report.pdf`).
+- Mail alert *"The message could not be sent… [Try Again] [Send Later]"* → `desktop.see app=Mail` →
+  **`desktop.commit click "Try Again"`** (DANGEROUS → confirms first), summary "resend the email after SMTP timeout".
+- The user's brain pin (`runtime/vyom-workspace/brain.txt` = LOCAL) was not touched (scratch pin used).
+- Observed, out of B3 scope: the planner sometimes leaves `params={}` on `desktop.act` instead of copying the element
+  index from `desktop.see`; the cua driver then has to resolve the target by its label — a live-battery check for B4.
+
+## Flags
+| Flag | Default | Effect |
+|---|---|---|
+| `VYOM_VISION_CHAIN` | on | `0` → no see→act chain, no compare chain, no act gate: the pre-B3 routes exactly |

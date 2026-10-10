@@ -330,3 +330,19 @@ fallback that fails twice is benched 2 min; all-fail → OCR text or an honest "
 fabrication. **Live proof of the SPOF:** mid-phase `gemini-3.6-flash` hit its daily free quota (429, retry ≈ 12 h) —
 Pixtral answered, then Gemini resumed via 3.8-flash. Reversible flags `VYOM_VISION_*`. Deterministic stubbed-pool suite
 `VisionB2Tests`. Details, per-provider live table, dropped models, flags, key advice: `docs/multimodal-audit.md` §B2.
+
+**B3 — MULTIMODAL CHAINING: see → reason → act / compare (2026-10-10, DONE).** Reproduced first on the unchanged
+router: "read the error on my screen and fix it" ran a **one-shot `screen.read` with no agentic loop**, so the fix was
+silently dropped; "compare /a.png and /b.png" went to `photo.show` (display); "what's different between /a.png and
+/b.png" looked at a.png only. New pure faculty `src/ai/VisionChain.java`: **SEE→ACT** seeds `[screen.read]` (a
+see-focused question) and keeps the loop ON with a loop goal naming the Kara route (`desktop.see` → `desktop.act` /
+`desktop.commit`) — the act is still chosen from what was seen and still passes the unchanged Gate/Seema/payment
+boundary + Phase-13 forward model; **LOOK→COMPARE** builds `image.look × N` (page = `web.shot show=false` → look) **then
+one compare `ask`** for typed paths/URLs (FastRouter) and attachments (`attachmentPlan`); **honest degradation** —
+`actGate` ends the turn with "I couldn't make out your screen, so I haven't touched anything" on a blank/no-grant/
+all-eyes-down read, and an unreadable compare image skips the compare. Deterministic driver `MultimodalB3Tests`
+(real router + WorkflowEngine + Gate + Sanchalan, scripted eyes/hands): screen.read → desktop.see → desktop.act;
+image.look → web.shot → image.look → ask; desktop.commit confirms every time; blank screen → 0 actions. Live
+`nextAction` check (cloud planner): Finder alert → desktop.see → **desktop.act click OK**; Mail send failure →
+desktop.see → **desktop.commit "Try Again"** (confirms). Reversible `VYOM_VISION_CHAIN=0`. Suite **2575 → 2665/0**.
+Details: `docs/multimodal-audit.md` §B3.
