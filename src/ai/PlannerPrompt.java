@@ -316,6 +316,22 @@ public final class PlannerPrompt {
     }
 
     /**
+     * A LEAN tool catalog for the planner's SMALLER prompts — the mid-task re-plan sites (recoverStep,
+     * critiquePlan, nextAction) that used to paste the FULL ~14k-token catalog of every tool's long description.
+     * Online that pushed each one past Groq's 8,000 tokens-per-minute cap (a 413 on every re-plan); offline it blew
+     * the 8,192-token window. Same shape as {@link #build}'s catalog: every tool as a one-line entry (so the model
+     * still SEES all of them), then the FULL lines only for the tools this goal is most likely to need. Pure.
+     */
+    public static String leanCatalog(List<Tool> tools, String goal) {
+        StringBuilder sb = new StringBuilder();
+        for (Tool t : tools) if (t != null && t.name() != null && !t.name().isBlank()) sb.append(compactLine(t));
+        Selection sel = select(goal, tools, List.of());
+        sb.append("\nDetails for the tools most likely needed:\n");
+        for (Tool t : tools) if (t != null && sel.detailed.contains(t.name())) sb.append(fullLine(t));
+        return sb.toString();
+    }
+
+    /**
      * Assemble the lean prompt. {@code header} is the planner's fixed opening (persona + directives),
      * {@code folders} the file-tool folder note, {@code rules} the planner's ordered rule entries, {@code context}
      * the per-goal environment/memory/lessons/playbook/conversation blocks.

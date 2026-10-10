@@ -110,6 +110,31 @@ public class PlannerLeanTests {
         check("lean pieces: words drop stopwords and fold plurals", PlannerPrompt.words("Send the messages to my friends").equals(java.util.Set.of("send", "message", "friend")));
     }
 
+    /** FIX A: the mid-task re-plan sites (recoverStep / critiquePlan / nextAction) use the LEAN catalog, so their
+     *  prompt fits Groq's 8k-token/min cap instead of pasting the full ~30k-char catalog (measured live: full
+     *  re-plan prompt 7707 tokens → over-limit; lean 2682 → HTTP 200). */
+    static void leanCatalogForReplan() {
+        List<Tool> reg = registry();
+        // the re-plan catalog takes no rules — it details the goal-relevant tools by word overlap (name/hint/desc),
+        // which is all recoverStep/critiquePlan/nextAction need: they already carry the goal + the failing step.
+        String cat = PlannerPrompt.leanCatalog(reg, "schedule a nightly backup reminder");
+        boolean allListed = true;
+        for (Tool t : reg) allListed &= cat.contains("- " + t.name() + " (");
+        check("lean catalog: every tool is still listed (one line each)", allListed);
+        String details = cat.substring(cat.indexOf("Details for the tools most likely needed:"));
+        check("lean catalog: the goal-relevant tool gets full detail (with its hint)",
+                details.contains("- schedule (op, spec, goal): ") && details.contains("[WHEN:"));
+        check("lean catalog: ask / web.search / web.fetch are always detailed",
+                details.contains("- ask (") && details.contains("- web.search (") && details.contains("- web.fetch ("));
+        check("lean catalog: an unrelated tool is listed but NOT detailed",
+                cat.contains("- filler7 (") && !details.contains("- filler7 ("));
+        // far smaller than pasting every tool's full line
+        StringBuilder full = new StringBuilder();
+        for (Tool t : reg) full.append(PlannerPrompt.fullLine(t));
+        check("lean catalog: under half the full catalog (" + cat.length() + " vs " + full.length() + ")",
+                cat.length() * 2 < full.length());
+    }
+
     static void leanFlag() {
         try {
             System.setProperty("VYOM_PLANNER_LEAN", "0");

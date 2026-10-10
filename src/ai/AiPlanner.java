@@ -142,7 +142,7 @@ public class AiPlanner {
                     // steps before they run, so a wrong-but-valid plan is caught here instead of failing at
                     // runtime (recoverStep is the after-the-fact safety net; this is the before-the-fact one).
                     if (planCritique && isCloud && steps.size() >= 3 && !SpeakStream.cancelled()) {
-                        List<Step> revised = critiquePlan(goal, steps, catalog);
+                        List<Step> revised = critiquePlan(goal, steps);
                         if (revised != null) {
                             System.out.println("  bodh revised the plan (" + steps.size()
                                     + " -> " + revised.size() + " steps)");
@@ -215,7 +215,7 @@ public class AiPlanner {
         boolean online = router.online() && router.cloudEnabled() && !router.clouds().isEmpty();
         String argsStr = failedArgs == null ? "" : failedArgs.toString();
         String prompt = "You fix ONE failed step in a tool-running system.\n"
-                + "Available tools:\n" + catalog() + "\n"
+                + "Available tools:\n" + planCatalog(goal) + "\n"
                 + "The user's goal: " + goal + "\n"
                 + "The step that FAILED: " + failedTool + " with args " + argsStr + "\n"
                 + "The error was: " + error + "\n\n"
@@ -240,10 +240,10 @@ public class AiPlanner {
      * null (askClouds yields ""), so the original plan stands. Package-private for reuse; the review prompt
      * forbids adding destructive or out-of-scope steps so critique can't widen the blast radius.
      */
-    List<Step> critiquePlan(String goal, List<Step> steps, String catalog) {
+    List<Step> critiquePlan(String goal, List<Step> steps) {
         String rendered = renderSteps(steps);
         String prompt = "You are the REVIEWER on a planning bodh for a tool-running system.\n"
-                + "Available tools:\n" + catalog + "\n"
+                + "Available tools:\n" + planCatalog(goal) + "\n"
                 + "The user's goal: " + goal + "\n"
                 + "A proposed plan (one step per line, format: toolname | key=value):\n" + rendered + "\n\n"
                 + "If this plan correctly, safely and completely achieves the goal, reply with exactly: OK\n"
@@ -292,7 +292,7 @@ public class AiPlanner {
                 + "If the goal is a short/vague FOLLOW-UP, first resolve it against the recent conversation below "
                 + "into a self-contained request (e.g. after ISRO, 'about mission mars' -> search 'ISRO Mars "
                 + "mission Mangalyaan', not a bare 'mars mission'). Put the specific subject into your tool args.\n"
-                + "Available tools:\n" + catalog() + "\n"
+                + "Available tools:\n" + planCatalog(goal) + "\n"
                 + envBlock(goal)
                 + memory.forPrompt(goal, 8)
                 + lessons.forPrompt(goal, 6)
@@ -338,6 +338,17 @@ public class AiPlanner {
         if (steps.isEmpty()) return null;
         if (!validator.check(steps).isEmpty()) return null;              // incomplete/invalid -> planner
         return steps;
+    }
+
+    /**
+     * The tool catalog for a re-plan prompt (recoverStep / critiquePlan / nextAction). LEAN (default): every tool
+     * as a one-liner plus full detail only for the goal-relevant ones, so the prompt fits Groq's 8k-token/min cap
+     * (was a 413 on every mid-task re-plan) and the offline window. VYOM_PLANNER_LEAN=0 restores the full catalog.
+     */
+    private String planCatalog(String goal) {
+        return PlannerPrompt.lean()
+                ? PlannerPrompt.leanCatalog(new ArrayList<>(registry.all()), goal)
+                : catalog();
     }
 
     private String catalog() {
