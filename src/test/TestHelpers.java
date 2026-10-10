@@ -6,6 +6,11 @@ public class TestHelpers {
     public static boolean firstIs(List<Step> p, String t, String k, String v) {
         return p != null && !p.isEmpty() && p.get(0).tool().equals(t) && v.equals(p.get(0).args().get(k));
     }
+    public static String argOf(List<Step> p, String k) {
+        if (p == null || p.isEmpty()) return null;
+        Object v = p.get(0).args().get(k);
+        return v == null ? null : v.toString();
+    }
     public static String firstToken(String listOutput) {
         String first = listOutput.lines().findFirst().orElse("");
         String[] parts = first.trim().split("\\s+");

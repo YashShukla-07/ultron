@@ -62,6 +62,17 @@ public final class FastRouter {
         String g = goalRaw.strip().toLowerCase();
         if (g.isEmpty()) return null;
 
+        // ---- IMAGE ANALYSIS (B1): a typed image PATH or URL the user wants READ/UNDERSTOOD (not merely
+        //      displayed) routes deterministically to image.look. Disambiguated by the VERB: analysis verbs
+        //      ("look at / what does / read / analyse / describe / what's in") win here; pure display verbs
+        //      ("show / open / view / preview") fall through to the photo.show block below. An analysis ask
+        //      that NAMES an image but carries none (no attach, no path, no URL) still reaches image.look,
+        //      which returns an honest "give me a path/URL or attach one" — never a fabricated answer. Runs
+        //      first so it beats both webUrlPlan (which would show/defer an image URL) and the photo.show
+        //      image-extension rule (which would DISPLAY an analysis path). Reversible: VYOM_VISION_INPUT. ----
+        List<Step> vis = imageAnalysisPlan(g, goalRaw);
+        if (vis != null) return vis;
+
         // ---- "web <url>" / "golden eye" / "gods eye" / "world view" -> Chromium (web.open) ----
         if (g.startsWith("web ") || g.startsWith("open web ") || g.startsWith("open in chromium")
                 || isGoldenEye(g)) {
@@ -754,6 +765,94 @@ public final class FastRouter {
             return one("web.goto", "url", withScheme);
 
         return null;
+    }
+
+    // ---- B1: image-analysis input routing --------------------------------------------------------------
+    // A VISION verb means "read/understand this image", not "put it on screen" — so it routes to image.look
+    // (analysis), never photo.show (display). Kept deliberately narrow so plain questions ("what is the
+    // capital of france") and file reads ("read main.py") don't match without an actual image reference.
+    private static final java.util.regex.Pattern VISION_VERB = java.util.regex.Pattern.compile(
+        "\\b(look(?:ing)? at|read|analy[sz]e|analy[sz]ing|describe|identif(?:y|ies)|caption|examine|inspect"
+      + "|interpret|what(?:'s| is| does| are|s)|tell me (?:what|about)|extract)\\b",
+        java.util.regex.Pattern.CASE_INSENSITIVE);
+    // a LOCAL image path/filename token (http(s) image URLs are pulled out separately, full, by extractUrls).
+    private static final java.util.regex.Pattern IMAGE_PATH = java.util.regex.Pattern.compile(
+        "(\\S*[\\w~./-]\\.(?:jpe?g|png|gif|webp|bmp|tiff?|heic|heif|avif|svg))\\b",
+        java.util.regex.Pattern.CASE_INSENSITIVE);
+    // an explicit image NOUN — the only signal that lets a verb-but-no-file goal ("analyse this image") be
+    // treated as a vision ask (honest "give me one") rather than a normal question. "screen" is excluded so
+    // "what's on my screen" still reaches screen.read.
+    private static final java.util.regex.Pattern IMAGE_NOUN = java.util.regex.Pattern.compile(
+        "\\b(image|images|photo|photos|photograph|picture|pictures|pic|pics|screenshot|snapshot)\\b",
+        java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /** true unless VYOM_VISION_INPUT is explicitly turned off (reversible flag, default ON). */
+    private static boolean visionInputOn() {
+        String v = Env.get("VYOM_VISION_INPUT");
+        return v == null || !(v.equalsIgnoreCase("0") || v.equalsIgnoreCase("off") || v.equalsIgnoreCase("false"));
+    }
+
+    /**
+     * Deterministic plan for an image-ANALYSIS request on a typed path or URL (B1). Returns:
+     *   - image.look(path=&lt;url|path&gt;[, question]) when a vision verb meets an image URL or local path,
+     *   - image.look (no path) when a vision verb NAMES an image but none is attached/typed → VisionTool
+     *     answers with an honest ask (never a fabrication),
+     *   - null otherwise (display intents, non-image reads, plain questions → the existing routes/planner).
+     * Pure + static (unit-testable). The attachment block is handled earlier by VyomEngine, so a goal that
+     * still carries one is left alone here.
+     */
+    static List<Step> imageAnalysisPlan(String g, String goalRaw) {
+        if (!visionInputOn()) return null;
+        if (goalRaw == null || goalRaw.contains("Attached file")) return null;   // attachments: handled upstream
+        if (!VISION_VERB.matcher(g).find()) return null;
+
+        // 1) an image URL the user wants analysed -> fetch + image.look (VisionTool downloads it). Only a REAL
+        //    URL (scheme or www.) takes this branch — extractUrls also yields a bare "x.jpg" fragment out of a
+        //    local path like /tmp/x.jpg, which must fall through to the local-path branch below, not be prefixed.
+        for (String u : extractUrls(goalRaw)) {
+            if (!u.matches("(?i)^(https?://|www\\.).*")) continue;
+            String bare = u.replaceAll("[?#].*$", "");
+            if (IMG_URL.matcher(bare).matches()) {
+                String url = u.matches("(?i)^https?://.*") ? u : "https://" + u;
+                return lookPlan(url, visionQuestion(goalRaw, u));
+            }
+        }
+
+        // 2) a local image path/filename the user wants analysed -> image.look directly.
+        java.util.regex.Matcher m = IMAGE_PATH.matcher(goalRaw);
+        if (m.find()) {
+            String path = m.group(1);
+            if (!path.matches("(?i)^https?://.*"))   // URLs were handled above (full, with any query string)
+                return lookPlan(path, visionQuestion(goalRaw, path));
+        }
+
+        // 3) a vision ask that NAMES an image but carries none -> honest ask via image.look (no path).
+        if (IMAGE_NOUN.matcher(g).find()) return one("image.look");
+
+        return null;   // vision verb but no image reference (e.g. "read main.py", "what is the capital") -> defer
+    }
+
+    /** An image.look step, with an optional question (null/blank -> VisionTool's thorough default). */
+    private static List<Step> lookPlan(String path, String question) {
+        Map<String, Object> a = new LinkedHashMap<>();
+        a.put("path", path);
+        if (question != null && !question.isBlank()) a.put("question", question);
+        List<Step> s = new ArrayList<>(); s.add(new Step("image.look", a)); return s;
+    }
+
+    /** The user's actual question with the path/URL token and leading vision verb peeled off, or null when
+     *  what remains is just a generic "look at this image" (so the thorough default question is used). */
+    private static String visionQuestion(String goalRaw, String token) {
+        String q = goalRaw.replace(token, " ").replaceAll("\\s+", " ").strip();
+        q = q.replaceAll("(?i)^(please\\s+|can you\\s+|could you\\s+)?"
+              + "(look(?:ing)? at|analy[sz]e|analy[sz]ing|describe|read|examine|inspect|interpret|see|view)"
+              + "(?:\\s+(?:and\\s+)?|$)", "")
+             .strip();
+        String low = q.toLowerCase();
+        if (q.isEmpty() || low.matches("^(please\\s+)?(this|that|the|my|it)?\\s*"
+                + "(image|photo|photograph|picture|pic|screenshot|snapshot|file|one)?\\s*(please|now|for me)?[.!?]*$"))
+            return null;
+        return q;
     }
 
     // ======================================================================

@@ -212,6 +212,45 @@ public class AiTests {
                 TestHelpers.tool(FastRouter.fastPlan("play beach.mp4")).equals("video.show"));
         check("router: greeting -> ask", TestHelpers.tool(FastRouter.fastPlan("hi")).equals("ask"));
         check("router: image ext -> photo.show", TestHelpers.tool(FastRouter.fastPlan("show me dog.jpg")).equals("photo.show"));
+        // B1 — frictionless image INPUT: analysis verbs on a typed path/URL go to image.look (read), while
+        // pure display verbs keep going to photo.show (show). Disambiguated by the VERB, not the extension.
+        check("B1: 'what does /x.jpg say' -> image.look (analysis, not display)",
+                TestHelpers.firstIs(FastRouter.fastPlan("what does /tmp/x.jpg say"), "image.look", "path", "/tmp/x.jpg"));
+        check("B1: 'look at /x.png and read the error' -> image.look",
+                TestHelpers.firstIs(FastRouter.fastPlan("look at /tmp/x.png and read the error"), "image.look", "path", "/tmp/x.png"));
+        check("B1: 'analyse /x.jpg' -> image.look (was null/planner before)",
+                TestHelpers.firstIs(FastRouter.fastPlan("analyse /tmp/x.jpg"), "image.look", "path", "/tmp/x.jpg"));
+        check("B1: 'describe the image at /x.png' -> image.look",
+                TestHelpers.firstIs(FastRouter.fastPlan("describe the image at /tmp/x.png"), "image.look", "path", "/tmp/x.png"));
+        check("B1: an image URL for analysis -> image.look (full URL, VisionTool fetches it)",
+                TestHelpers.firstIs(FastRouter.fastPlan("what's in https://example.com/pic.png"),
+                        "image.look", "path", "https://example.com/pic.png"));
+        check("B1: 'read the error in https://.../shot.jpg' -> image.look",
+                TestHelpers.firstIs(FastRouter.fastPlan("read the error in https://host.io/a/shot.jpg"),
+                        "image.look", "path", "https://host.io/a/shot.jpg"));
+        check("B1: DISPLAY verb on a path stays photo.show (no quality drop)",
+                TestHelpers.tool(FastRouter.fastPlan("show me /tmp/x.jpg")).equals("photo.show"));
+        check("B1: 'open /x.png' stays photo.show (display)",
+                TestHelpers.tool(FastRouter.fastPlan("open /tmp/x.png")).equals("photo.show"));
+        check("B1: a display image URL stays photo.show",
+                TestHelpers.tool(FastRouter.fastPlan("show https://example.com/pic.png")).equals("photo.show"));
+        check("B1: no-image analysis -> image.look with NO path (honest ask, never fabricated)",
+                TestHelpers.tool(FastRouter.fastPlan("analyse this image")).equals("image.look")
+                && TestHelpers.argOf(FastRouter.fastPlan("analyse this image"), "path") == null);
+        check("B1: 'what's in this picture' with no image -> image.look honest-ask",
+                TestHelpers.tool(FastRouter.fastPlan("what's in this picture")).equals("image.look")
+                && TestHelpers.argOf(FastRouter.fastPlan("what's in this picture"), "path") == null);
+        check("B1: a plain question with no image is NOT hijacked to image.look",
+                !TestHelpers.tool(FastRouter.fastPlan("what is the capital of france")).equals("image.look"));
+        check("B1: 'read main.py' is a file read, not image.look",
+                !TestHelpers.tool(FastRouter.fastPlan("read main.py")).equals("image.look"));
+        check("B1: 'what's on my screen' still reaches screen.read (image noun excludes 'screen')",
+                TestHelpers.tool(FastRouter.fastPlan("what's on my screen")).equals("screen.read"));
+        check("B1: the vision question peels the verb+path ('read the error')",
+                "read the error".equals(TestHelpers.argOf(
+                    FastRouter.fastPlan("look at /tmp/x.png and read the error"), "question")));
+        check("B1: a generic 'look at /x.jpg' carries NO question (uses the thorough default)",
+                TestHelpers.argOf(FastRouter.fastPlan("look at /tmp/x.jpg"), "question") == null);
         check("router: non-obvious -> null (defer to planner)",
                 FastRouter.fastPlan("compare the gdp of india and china in 2011") == null);
         check("ctx: referent is contextual", FastRouter.isContextual("open it") && FastRouter.isContextual("do that again"));

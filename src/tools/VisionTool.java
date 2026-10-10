@@ -34,6 +34,33 @@ public class VisionTool implements Tool {
 
     public VisionTool(FileAccess access) { this.access = access; }
 
+    /**
+     * Download an image URL to a temp file so analysis works on a bare URL, not only a local path (B1).
+     * Routed through Kavach.browse — the SSRF-guarded, size-capped arbitrary-URL fetch that photo.show /
+     * web.image already use for web images (NOT callApi, which is for allowlisted API endpoints only).
+     * Returns null on any failure (bad status, empty body, blocked/network error) so the caller degrades honestly.
+     */
+    private Path fetchToTemp(String url) {
+        try {
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .timeout(Duration.ofSeconds(20))
+                    .header("User-Agent", Http.nextUa())
+                    .header("Accept", "image/*")
+                    .GET().build();
+            // Http.CLIENT is the shared, redirect-FOLLOWING browse client (photo.show / web.image use it) — an
+            // image URL often 302s to a CDN, which VisionTool's own API client (redirects NEVER) would drop.
+            HttpResponse<byte[]> res = Kavach.I.browse(Http.CLIENT, req, HttpResponse.BodyHandlers.ofByteArray());
+            if (res.statusCode() != 200) return null;
+            byte[] body = res.body();
+            if (body == null || body.length == 0) return null;
+            Path tmp = Files.createTempFile("vyom-vision-", ".img");
+            Files.write(tmp, body);
+            tmp.toFile().deleteOnExit();
+            return tmp;
+        } catch (Exception e) { return null; }
+    }
+
     /** Fold this image into multimodal memory (best-effort; never affects the vision result). */
     private void remember(Path file, String understanding) {
         if (media == null || file == null) return;
@@ -54,20 +81,29 @@ public class VisionTool implements Tool {
     public ToolResult run(Map<String, Object> args) {
         if (Abort.stopped()) return Abort.stoppedResult();
         Object pathObj = args.get("path");
-        if (pathObj == null) return ToolResult.fail("missing arg: path");
+        // Honest ask (never a fabricated answer): an analysis intent reached here with no image to look at.
+        if (pathObj == null || pathObj.toString().isBlank())
+            return ToolResult.ok("I don't see an image to analyse — attach one with the + button, "
+                + "or give me a file path or an image URL and I'll read it.");
         Object qObj = args.get("question");
         String question = (qObj == null || qObj.toString().isBlank()) ? DEFAULT_Q : qObj.toString();
 
         Path file;
-        try {
-            String raw = pathObj.toString().strip();
-            if (raw.startsWith("~")) raw = System.getProperty("user.home") + raw.substring(1);
-            file = access.resolve(raw);
-        } catch (Exception e) {
-            return ToolResult.fail("cannot access that path: " + e.getMessage());
+        String raw = pathObj.toString().strip();
+        if (raw.matches("(?i)^https?://.*")) {
+            // An image URL: fetch it (through Kavach) to a temp file, then read it like any local image.
+            file = fetchToTemp(raw);
+            if (file == null) return ToolResult.fail("couldn't download that image URL: " + raw);
+        } else {
+            try {
+                if (raw.startsWith("~")) raw = System.getProperty("user.home") + raw.substring(1);
+                file = access.resolve(raw);
+            } catch (Exception e) {
+                return ToolResult.fail("cannot access that path: " + e.getMessage());
+            }
+            if (file == null) return ToolResult.fail("path not allowed or invalid: " + pathObj);
+            if (!Files.exists(file)) return ToolResult.fail("no such image: " + file);
         }
-        if (file == null) return ToolResult.fail("path not allowed or invalid: " + pathObj);
-        if (!Files.exists(file)) return ToolResult.fail("no such image: " + file);
 
         String b64;
         try {
