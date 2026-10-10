@@ -208,7 +208,7 @@ public class AiRouter {
      * Like {@link #askClouds}, but STREAMS the answer to {@code onPartial} as it is generated (accumulated
      * text, so the sink can render it live) - for the user-facing seat (Bodh's chair) so a debated answer
      * appears token-by-token instead of landing whole after a silent pause. An OpenAI-compatible model streams;
-     * one that can't (Gemini/Claude) falls back to a normal whole-answer call, so it always degrades cleanly.
+     * Gemini streams via its native SSE (A4); one that can't (Claude) falls back to a whole-answer call.
      * A null sink just delegates to {@link #askClouds}. Returns the full answer (same contract as askClouds).
      */
     public String askCloudsStream(String prompt, List<String> order, java.util.function.Consumer<String> onPartial) {
@@ -219,11 +219,11 @@ public class AiRouter {
                 if (!c.name.equals(wantName)) continue;
                 if (!c.available()) continue;
                 long t0 = System.nanoTime();
-                String reply = c.supportsOpenAiStream() ? c.askStream(prompt, onPartial) : c.ask(prompt);
+                String reply = c.supportsStream() ? c.askStream(prompt, onPartial) : c.ask(prompt);
                 reportOutcome(c.name, reply, (System.nanoTime() - t0) / 1_000_000);
                 if (reply != null && !reply.isBlank()) {
                     lastCloudWinner = c.name;
-                    System.out.println("  (chair " + (c.supportsOpenAiStream() ? "streamed" : "answered") + " by cloud: " + c.name + ")");
+                    System.out.println("  (chair " + (c.supportsStream() ? "streamed" : "answered") + " by cloud: " + c.name + ")");
                     return reply;
                 }
             }
@@ -316,7 +316,7 @@ public class AiRouter {
             long t0 = System.nanoTime();
             String reply = null;
             try {
-                if (c.supportsOpenAiStream()) reply = c.askStream(prompt, onPartial);
+                if (c.supportsStream()) reply = c.askStream(prompt, onPartial);
                 else { reply = c.ask(prompt); if (reply != null && !reply.isBlank()) onPartial.accept(reply.strip()); }
             } catch (Exception e) { Fault.note("cloud:" + c.name, e); }
             reportOutcome(c.name, reply, (System.nanoTime() - t0) / 1_000_000);
@@ -336,14 +336,14 @@ public class AiRouter {
                 String reply = null;
                 long t0 = System.nanoTime();
                 try {
-                    if (c.supportsOpenAiStream()) {
+                    if (c.supportsStream()) {   // OpenAI-shaped + Gemini (A4 native SSE) stream token-by-token
                         // Forward accumulated text to the real sink ONLY once THIS racer owns the claim.
                         java.util.function.Consumer<String> gated = acc -> {
                             if (claim.get() == c || claim.compareAndSet(null, c)) onPartial.accept(acc);
                         };
                         reply = c.askStream(prompt, gated);
                     } else {
-                        reply = c.ask(prompt);   // Gemini/Anthropic can't stream: whole answer, claim if first
+                        reply = c.ask(prompt);   // Anthropic (or Gemini under VYOM_GEMINI_STREAM=0): whole answer, claim if first
                         if (reply != null && !reply.isBlank()
                                 && (claim.get() == c || claim.compareAndSet(null, c))) onPartial.accept(reply.strip());
                     }

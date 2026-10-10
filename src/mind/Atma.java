@@ -231,6 +231,71 @@ public class Atma {
         return claimsHuman(answer) ? HONEST_SELF : answer;
     }
 
+    /** A4 — live-stream identity guard switch. Default ON; VYOM_STREAM_SELF_GUARD in {0,false,no,off} restores the
+     *  pre-A4 behaviour (the raw stream reaches the sink; only the returned final text is guarded). */
+    static boolean streamGuardOn() {
+        String v = Env.get("VYOM_STREAM_SELF_GUARD");
+        if (v == null || v.isBlank()) return true;
+        String s = v.trim().toLowerCase();
+        return !(s.equals("0") || s.equals("false") || s.equals("no") || s.equals("off"));
+    }
+
+    /**
+     * A4 — the identity guard on the LIVE stream (closes 8e2e9fa's "the spoken preview can still differ" caveat).
+     * On a SELF/identity turn the returned sink forwards only text up to the last CLOSED clause (one ending in
+     * , . ! ? ;) — exactly {@link #claimsHuman}'s clause split. A closed clause's verdict can never change as more
+     * text arrives, so: if the closed text claims to be human, the sink LATCHES SILENT (the claim is never shown or
+     * spoken, and the final text — guarded by {@link #honest} — becomes {@link #HONEST_SELF}); otherwise it forwards
+     * the closed prefix, which is append-only for the voice sink's char offsets. {@link #flushStream} then releases
+     * the held-back last clause once the answer is complete. On EVERY other turn (and with the flag off) this
+     * returns the very same sink object, so non-identity streaming is untouched.
+     */
+    public static java.util.function.Consumer<String> honestStream(String question, java.util.function.Consumer<String> sink) {
+        if (sink == null || !streamGuardOn() || !isSelfQuestion(question)) return sink;
+        return new HonestStream(sink);
+    }
+
+    /** Release the held-back tail of a guarded stream once the answer is complete (a no-op for an unguarded sink,
+     *  or when the complete text claims to be human — then nothing more is shown and the final is the honest line). */
+    public static void flushStream(java.util.function.Consumer<String> live) {
+        if (live instanceof HonestStream h) h.flush();
+    }
+
+    static final class HonestStream implements java.util.function.Consumer<String> {
+        private final java.util.function.Consumer<String> sink;
+        private String last;          // the latest RAW accumulated text seen (the race sink's own string)
+        private int shown = 0;        // chars of `last` already forwarded
+        private boolean tripped;      // a closed clause claimed to be human -> silent for the rest of the turn
+        HonestStream(java.util.function.Consumer<String> sink) { this.sink = sink; }
+
+        @Override public synchronized void accept(String acc) {
+            if (tripped || acc == null) return;
+            last = acc;
+            int cut = lastClauseEnd(acc);
+            if (cut <= shown) return;                         // no newly-closed clause yet: hold the tail back
+            String closed = acc.substring(0, cut);
+            if (claimsHuman(closed)) { tripped = true; return; }
+            shown = cut;
+            sink.accept(closed);
+        }
+
+        synchronized void flush() {
+            if (tripped || last == null || last.length() <= shown) return;
+            if (claimsHuman(last)) { tripped = true; return; }   // the final open clause was the claim
+            shown = last.length();
+            sink.accept(last);
+        }
+
+        synchronized boolean tripped() { return tripped; }
+
+        /** index just past the last clause delimiter {@link #claimsHuman} splits on, or 0 if there is none. */
+        private static int lastClauseEnd(String t) {
+            for (int i = t.length() - 1; i >= 0; i--)
+                if (",.!?;".indexOf(t.charAt(i)) >= 0) return i + 1;
+            return 0;
+        }
+    }
+
     /** Does this text assert, in some clause, that the speaker is a human/real person, WITHOUT a disclaimer in that
      *  same clause? Clause-split on sentence/comma breaks so "a program, not a real person" is correctly read as a
      *  denial. Package-private + pure, so it is directly unit-tested. */

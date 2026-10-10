@@ -705,3 +705,52 @@ Same result both ways (the same file list). \*The AUTO-after run hit a PlanCache
 The agentic **replan** prompt (`AiPlanner.nextAction`) and `recoverStep` still send the FULL tool catalog (~35k chars),
 so Groq still 413s on them ("prompts >= 34,952 chars skipped") and replans fall through to slower providers (5–30 s).
 The lean prompt (§A1.3) covers `buildPrompt` only — extending it to `nextAction`/`recoverStep` is the next lever.
+
+# A4 — GEMINI STREAMING: first visible output = first token, not whole answer (2026-10-10)
+
+> Change: Gemini now streams through its native SSE endpoint (`…:streamGenerateContent?alt=sse`) and joins the
+> streaming race, so a Gemini win shows tokens as they generate instead of a blank screen until the whole answer
+> lands. Closes §A1.1 hotspot #3 (the 6–25 s online first-visible gap). Default ON;
+> `VYOM_GEMINI_STREAM=0/false/no/off` restores the whole-answer path exactly. Final answer is byte-identical to the
+> non-streamed Gemini call (same `contents` body, same `temperature 0`, same `extractGemini` parse — the SSE chunks
+> are just that parse applied per `data:` line, concatenated).
+
+## What changed
+
+- `CloudModel.supportsStream()` — `askStream` now streams OpenAI-shaped providers **and** Gemini (via SSE); only
+  Anthropic (which answers whole) and `VYOM_GEMINI_STREAM=0` fall back to the whole-answer call. Native structured
+  tool-calling still gates on `supportsOpenAiStream()` (OpenAI-only), unchanged.
+- `AiRouter.askCloudsRaceStream` / `askCloudsStream` (Bodh's chair) now let a Gemini racer **claim the `onPartial`
+  sink** on its first token, exactly like an OpenAI-shaped racer. Same claim-by-CAS rule → no interleaving.
+- `Atma.honestStream` — the identity guard now also wraps the LIVE stream on a SELF turn (closing 8e2e9fa's "the
+  spoken preview can differ from the guarded final" caveat): it forwards only text up to the last CLOSED clause and
+  LATCHES SILENT if a closed clause claims to be human, so an un-guarded human-claim can never be shown or spoken;
+  `flushStream` releases the held-back tail when the answer completes. The very same sink object on every other turn
+  and under `VYOM_STREAM_SELF_GUARD=0`.
+
+## Measured — live, online, a Gemini-winning turn (the `gemini` seat = gemini-3.6-flash)
+
+Driven through the real `AiRouter.askCloudsRaceStream` path with a first-visible-timestamping sink (the §A1.1 seam),
+`gemini` forced to win. `done_ms` is unchanged by the flag (same model, same full answer); the win is **first visible
+output**, and the "blank until done" coupling that grows with answer length is broken.
+
+| prompt (answer len) | mode | first_visible_ms | done_ms | gap (done − first) |
+|---|---|---:|---:|---:|
+| "why is the sky blue" (~580 ch) | BEFORE (`=0`, whole) | **7,169** | 7,174 | 5 ms |
+| | AFTER (streamed) | **6,486** | 7,396 | 910 ms |
+| TCP handshake vs UDP, ~12 sentences (~2,000 ch) | BEFORE (whole), 3 runs | **11,540 / 10,731 / 11,950** | 11,545 / 10,736 / 11,955 | ~5 ms |
+| | AFTER (streamed), 3 runs | **9,020 / 8,915 / 8,764** | 11,582 / 11,886 / 10,076 | **1.3–3.0 s** |
+
+BEFORE, `first_visible == done`: the user sees nothing until the whole answer is complete — the gap scales to the
+6–25 s §A1.1 reported on long turns. AFTER, the first token lands **1.3–3.0 s early on a 2,000-char answer** (and
+earlier still as answers get longer), at the model's real first-token time. Quality unchanged: the deterministic test
+pins the streamed final as **byte-identical** to the whole-answer call.
+
+## Verify-first
+
+`src/test/GeminiStreamTests.java` (29 checks, off-network via `CloudModel.transportForTest`): the SSE chunks parse
+and feed `onPartial` as accumulated text; the streamed final == the whole-answer (`:generateContent`) call byte-for-
+byte; the first partial is visible while the stream is still open; Gemini participates in `askCloudsRaceStream` and
+claims the sink (no interleave); `VYOM_GEMINI_STREAM=0` restores the whole-answer path; and the live identity guard
+never lets a human-claim reach the sink on a SELF turn, releases a benign answer in full, and is a no-op elsewhere.
+Suite **2525/0**.

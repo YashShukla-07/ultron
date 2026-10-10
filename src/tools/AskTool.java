@@ -300,7 +300,11 @@ public class AskTool implements Tool {
             prompt = Personality.voice(question.toString(), task);
         }
         long tAnswer = TurnLap.mark();   // A0: the answer stage (the one streamed model call)
-        String answer = ai.ask(prompt, question.toString(), SpeakStream.current());
+        // A4: on a SELF turn the live stream is identity-guarded too (Atma.honestStream: closed clauses only, a
+        // human-claim never reaches the screen/voice); on every other turn this is the very same sink.
+        java.util.function.Consumer<String> live = Atma.honestStream(question.toString(), SpeakStream.current());
+        String answer = ai.ask(prompt, question.toString(), live);
+        if (!SpeakStream.cancelled()) Atma.flushStream(live);   // release the guarded stream's held-back last clause
         TurnLap.add("answer", tAnswer);
 
         if (SpeakStream.cancelled()) {

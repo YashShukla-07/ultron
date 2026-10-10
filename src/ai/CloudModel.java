@@ -49,6 +49,26 @@ public class CloudModel {
 
     /** A hard, won't-self-heal failure (model gone / out of credits): 404, 402, 401. Benched long, not forever. */
     private static boolean hardDown(int status) { return status == 404 || status == 402 || status == 401; }
+
+    /**
+     * A4 — GEMINI STREAMING (docs/latency-baseline.md §A1.1 hotspot #3). Gemini won 13/20 online answers but was
+     * asked WHOLE (generateContent), so a Gemini win showed nothing for 6–25 s. With this ON a Gemini model streams
+     * through its native SSE endpoint ({@code :streamGenerateContent?alt=sse}) — same request body, same model,
+     * same temperature — and joins the streaming race like the OpenAI-shaped providers, so the first visible token
+     * lands at Gemini's first-token time. Default ON; VYOM_GEMINI_STREAM in {0,false,no,off} restores the
+     * whole-answer behaviour exactly.
+     */
+    static boolean geminiStream() {
+        String v = Env.get("VYOM_GEMINI_STREAM");
+        if (v == null || v.isBlank()) return true;
+        String s = v.trim().toLowerCase();
+        return !(s.equals("0") || s.equals("false") || s.equals("no") || s.equals("off"));
+    }
+
+    /** TEST SEAM (never set in production): when non-null, {@link #ask}/{@link #askStream} read the response body
+     *  from this (request URL -> body) instead of the network, as a 200. Kavach only admits the real provider hosts,
+     *  so a localhost fake server can't stand in; this lets a test drive the exact parse/claim/race code offline. */
+    volatile java.util.function.Function<String, java.io.InputStream> transportForTest;
     // Idle-gap cap for a streaming response. The request .timeout() only bounds time-to-headers; once we're
     // reading the SSE body a server that stalls the connection open would block readLine() forever (the answer
     // freezes mid-sentence, un-cancellable). If no data arrives for this long, close the stream and return what
@@ -310,13 +330,7 @@ public class CloudModel {
             if (anthropic) {
                 body = anthropicBody(model, prompt);
             } else if (gemini) {
-                JsonObject part = new JsonObject(); part.addProperty("text", prompt);
-                JsonArray parts = new JsonArray(); parts.add(part);
-                JsonObject content = new JsonObject(); content.add("parts", parts);
-                JsonArray contents = new JsonArray(); contents.add(content);
-                body.add("contents", contents);
-                JsonObject gc = new JsonObject(); gc.addProperty("temperature", 0);
-                body.add("generationConfig", gc);
+                body = geminiBody(prompt);
                 reqUrl = url + "?key=" + key();
             } else {
                 body.addProperty("model", model);
@@ -339,6 +353,11 @@ public class CloudModel {
                 b.header("Authorization", "Bearer " + key());
             }
 
+            java.util.function.Function<String, java.io.InputStream> fake = transportForTest;
+            if (fake != null) {                                    // TEST SEAM: same parse, no network
+                String raw = new String(fake.apply(reqUrl).readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                return anthropic ? extractAnthropic(raw) : gemini ? extractGemini(raw) : extractOpenAI(raw);
+            }
             HttpResponse<String> res = Kavach.I.callApi(http, b.build(), HttpResponse.BodyHandlers.ofString());
             if (res.statusCode() == 429) {
                 FastRouter.note429();                              // feed the rate-limit pressure signal
@@ -376,6 +395,25 @@ public class CloudModel {
         return "";
     }
 
+    /** The Gemini generateContent body — shared by the whole-answer and the streamed call, so A4's streamed request
+     *  is the SAME request (contents + temperature 0) and only the endpoint differs. */
+    static JsonObject geminiBody(String prompt) {
+        JsonObject body = new JsonObject();
+        JsonObject part = new JsonObject(); part.addProperty("text", prompt);
+        JsonArray parts = new JsonArray(); parts.add(part);
+        JsonObject content = new JsonObject(); content.add("parts", parts);
+        JsonArray contents = new JsonArray(); contents.add(content);
+        body.add("contents", contents);
+        JsonObject gc = new JsonObject(); gc.addProperty("temperature", 0);
+        body.add("generationConfig", gc);
+        return body;
+    }
+
+    /** A4: the native SSE endpoint for this Gemini model — {@code …:generateContent} → {@code …:streamGenerateContent?alt=sse}. */
+    String geminiStreamUrl() {
+        return url.replace(":generateContent", ":streamGenerateContent") + "?alt=sse";
+    }
+
     /**
      * The Anthropic Messages request body. max_tokens is REQUIRED, NO temperature (rejected on Opus 5), effort=low
      * keeps the planner snappy/cheap while still reasoning at frontier level. A1: when the prompt starts with a
@@ -401,29 +439,44 @@ public class CloudModel {
 
     public boolean supportsOpenAiStream() { return !gemini && !anthropic; }
 
-    /** SSE chat.completions stream. {@code onPartial} gets the accumulated assistant text. */
+    /** Can {@link #askStream} stream this model? OpenAI-shaped always; Gemini via its native SSE (A4, flag-gated);
+     *  Anthropic not (it answers whole). The streaming race / chair use this; tool-calling stays OpenAI-only. */
+    public boolean supportsStream() { return !anthropic && (!gemini || geminiStream()); }
+
+    /** SSE stream — OpenAI chat.completions, or Gemini streamGenerateContent (A4). {@code onPartial} gets the
+     *  accumulated assistant text; the return is the whole text, the same concatenation the whole-answer call parses. */
     public String askStream(String prompt, java.util.function.Consumer<String> onPartial) {
-        if (!hasKey() || !supportsOpenAiStream()) return "";
+        if (!hasKey() || !supportsStream()) return "";
         if (fastFail() && prompt != null && prompt.length() >= tooBigChars) return "";   // known-too-big: skip
         int n = keys().size();
         int tries = Math.min(n, MAX_TRIES_PER_CALL);
         for (int attempt = 0; attempt < tries; attempt++) {
         try {
-            JsonObject body = new JsonObject();
-            body.addProperty("model", model);
-            body.addProperty("temperature", 0);
-            body.addProperty("stream", true);
-            JsonObject msg = new JsonObject();
-            msg.addProperty("role", "user");
-            msg.addProperty("content", prompt);
-            JsonArray messages = new JsonArray(); messages.add(msg);
-            body.add("messages", messages);
+            JsonObject body;
+            String reqUrl;
+            if (gemini) {                                       // A4: same body as ask(), the native SSE endpoint
+                body = geminiBody(prompt);
+                reqUrl = geminiStreamUrl() + "&key=" + key();
+            } else {
+                body = new JsonObject();
+                body.addProperty("model", model);
+                body.addProperty("temperature", 0);
+                body.addProperty("stream", true);
+                JsonObject msg = new JsonObject();
+                msg.addProperty("role", "user");
+                msg.addProperty("content", prompt);
+                JsonArray messages = new JsonArray(); messages.add(msg);
+                body.add("messages", messages);
+                reqUrl = url;
+            }
+            java.util.function.Function<String, java.io.InputStream> fake = transportForTest;
+            if (fake != null) return readSse(fake.apply(reqUrl), onPartial);   // TEST SEAM: same parse, no network
             HttpRequest.Builder b = HttpRequest.newBuilder()
-                    .uri(URI.create(url))
+                    .uri(URI.create(reqUrl))
                     .timeout(Duration.ofSeconds(45))
                     .header("Content-Type", "application/json")
-                    .header("Authorization", "Bearer " + key())
                     .POST(HttpRequest.BodyPublishers.ofString(GSON.toJson(body)));
+            if (!gemini) b.header("Authorization", "Bearer " + key());   // gemini carries its key in the URL
             HttpResponse<java.io.InputStream> res = Kavach.I.callApi(http, b.build(),
                     HttpResponse.BodyHandlers.ofInputStream());
             if (res.statusCode() == 429) {
@@ -433,50 +486,62 @@ public class CloudModel {
                 if (tries >= n) cooldownUntil = System.currentTimeMillis() + DEFAULT_COOLDOWN_MS;  // all keys tried -> bench
                 return "";
             }
-            if (res.statusCode() != 200) { noteHardStatus(res.statusCode(), prompt); return ""; }
-            StringBuilder acc = new StringBuilder();
-            final long gen = SpeakStream.epoch();
-            final java.io.InputStream bodyStream = res.body();
-            final long[] lastProgress = { System.currentTimeMillis() };
-            // Watchdog: unblock a stalled or barged-in stream by closing the body from the side — a blocked
-            // readLine() then throws (caught below) and we return whatever streamed so far, instead of hanging.
-            Thread watchdog = new Thread(() -> {
-                try {
-                    while (true) {
-                        Thread.sleep(1000);
-                        if (!SpeakStream.live(gen)
-                                || System.currentTimeMillis() - lastProgress[0] > STREAM_IDLE_MS) {
-                            try { bodyStream.close(); } catch (Exception ignored) {}
-                            return;
-                        }
-                    }
-                } catch (InterruptedException ignored) {}
-            }, "cloud-stream-watchdog");
-            watchdog.setDaemon(true);
-            watchdog.start();
-            try (java.io.BufferedReader r = new java.io.BufferedReader(
-                    new java.io.InputStreamReader(bodyStream, java.nio.charset.StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = r.readLine()) != null) {
-                    lastProgress[0] = System.currentTimeMillis();
-                    if (!line.startsWith("data:")) continue;
-                    String data = line.substring(5).strip();
-                    if (data.isEmpty() || "[DONE]".equals(data)) continue;
-                    String piece = extractOpenAIDelta(data);
-                    if (piece.isEmpty()) continue;
-                    acc.append(piece);
-                    if (!SpeakStream.live(gen)) break;
-                    if (onPartial != null) onPartial.accept(acc.toString());
-                }
-            } finally {
-                watchdog.interrupt();   // normal finish: stop the watchdog so it can't close a reused connection
+            if (res.statusCode() != 200) {
+                if (gemini) System.out.println("  [" + name + "] stream HTTP " + res.statusCode());   // surface (was whole-call logged)
+                noteHardStatus(res.statusCode(), prompt);
+                return "";
             }
-            return acc.toString();
+            return readSse(res.body(), onPartial);
         } catch (Exception e) {
             return "";
         }
         }
         return "";
+    }
+
+    /** Read an SSE body to the end (or a stall / barge-in), feeding {@code onPartial} the accumulated text after
+     *  each non-empty delta. Both shapes use {@code data: <json>} lines: an OpenAI chunk carries
+     *  {@code choices[0].delta.content}; a Gemini chunk is a whole GenerateContentResponse whose
+     *  {@code candidates[0].content.parts[].text} is the delta — parsed by the very {@link #extractGemini} the
+     *  whole-answer call uses, so the concatenation is byte-identical to the non-streamed answer. */
+    private String readSse(java.io.InputStream bodyStream, java.util.function.Consumer<String> onPartial) throws Exception {
+        StringBuilder acc = new StringBuilder();
+        final long gen = SpeakStream.epoch();
+        final long[] lastProgress = { System.currentTimeMillis() };
+        // Watchdog: unblock a stalled or barged-in stream by closing the body from the side — a blocked
+        // readLine() then throws (caught below) and we return whatever streamed so far, instead of hanging.
+        Thread watchdog = new Thread(() -> {
+            try {
+                while (true) {
+                    Thread.sleep(1000);
+                    if (!SpeakStream.live(gen)
+                            || System.currentTimeMillis() - lastProgress[0] > STREAM_IDLE_MS) {
+                        try { bodyStream.close(); } catch (Exception ignored) {}
+                        return;
+                    }
+                }
+            } catch (InterruptedException ignored) {}
+        }, "cloud-stream-watchdog");
+        watchdog.setDaemon(true);
+        watchdog.start();
+        try (java.io.BufferedReader r = new java.io.BufferedReader(
+                new java.io.InputStreamReader(bodyStream, java.nio.charset.StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = r.readLine()) != null) {
+                lastProgress[0] = System.currentTimeMillis();
+                if (!line.startsWith("data:")) continue;
+                String data = line.substring(5).strip();
+                if (data.isEmpty() || "[DONE]".equals(data)) continue;
+                String piece = gemini ? extractGemini(data) : extractOpenAIDelta(data);
+                if (piece.isEmpty()) continue;
+                acc.append(piece);
+                if (!SpeakStream.live(gen)) break;
+                if (onPartial != null) onPartial.accept(acc.toString());
+            }
+        } finally {
+            watchdog.interrupt();   // normal finish: stop the watchdog so it can't close a reused connection
+        }
+        return acc.toString();
     }
 
     /**
