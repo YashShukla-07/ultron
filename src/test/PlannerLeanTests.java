@@ -135,6 +135,58 @@ public class PlannerLeanTests {
                 cat.length() * 2 < full.length());
     }
 
+    /** FIX B: the code tool's op/path/symbol discipline (the UNDERSTANDING CODE rule) now travels into the per-goal
+     *  TAIL beside the `code` tool whenever a code step is planned — not stranded in the far-off general block. This
+     *  closes f962827's 1/30 miss where LEAN added a stray path= to `code | op=find`. */
+    static void leanCodeCaseKeepsPathGuidanceInTail() {
+        // a slice with the REAL code tool + its real UNDERSTANDING CODE rule (AiPlanner.rules carries it)
+        List<Tool> reg = new ArrayList<>(registry());
+        reg.add(tool("code", "Understand a codebase. Args: op = map (path optional -> a map of every source file's "
+                + "classes and functions) or find (symbol = a name -> the files/lines where it's DEFINED). Read-only.",
+                "see a project's shape or jump to where a symbol is defined", "op", "path", "symbol"));
+        for (String goal : new String[]{"where is the method resolveTool defined", "map the codebase",
+                "find the function parseSteps", "jump to the class Registry"}) {
+            String p = PlannerPrompt.build(AiPlanner.HEADER, reg, "", AiPlanner.rules("/scripts"), AiPlanner.EXAMPLES,
+                    "## ENV\n", "", goal);
+            String tail = p.substring(p.indexOf("## DETAILS FOR THE TOOLS MOST LIKELY NEEDED"));
+            check("lean code [" + goal + "]: the code tool is detailed in the tail", tail.contains("- code ("));
+            check("lean code [" + goal + "]: the op/path/symbol discipline is in the tail",
+                    tail.contains("UNDERSTANDING CODE") && tail.contains("op=find | symbol=X")
+                            && tail.contains("optional path=subdir"));
+        }
+        // the UNDERSTANDING CODE rule is a tool-rule now, so a NON-code goal does not drag it in (no bloat / no
+        // leak). Checked on a clean, realistic registry — the ~100 identical-arg fillers above skew the rarity
+        // weighting and are not representative of the live 112-tool registry (verified: live, no non-code goal
+        // details `code` or keeps this rule).
+        List<Tool> clean = new ArrayList<>();
+        clean.add(tool("ask", "Answer a question or explain something.", "", "question"));
+        clean.add(tool("web.search", "Search the web for current information.", "", "query"));
+        clean.add(tool("web.fetch", "Fetch a web page and extract text.", "", "url", "about"));
+        clean.add(tool("app.open", "Open a Mac application by name.", "", "name"));
+        clean.add(tool("code", "Understand a codebase. Args: op = map or find (symbol).", "see a project's shape", "op", "path", "symbol"));
+        List<String> toolRules = new ArrayList<>();
+        for (String r : PlannerPrompt.group(AiPlanner.rules("/scripts"))) if (PlannerPrompt.isToolRule(r)) toolRules.add(r);
+        PlannerPrompt.Selection sel = PlannerPrompt.select("open safari", clean, toolRules);
+        check("lean code: a non-code goal does NOT detail the code tool", !sel.detailed.contains("code"));
+        check("lean code: a non-code goal does NOT carry the code discipline",
+                sel.toolRules.stream().noneMatch(r -> r.startsWith("- UNDERSTANDING CODE")));
+    }
+
+    /** FIX B mechanism: a dedicated how-to rule that names exactly ONE detailed tool (its arg discipline) is kept in
+     *  the tail; a rule for a tool that is NOT detailed is not. */
+    static void leanKeepsDedicatedRuleForADetailedTool() {
+        List<Tool> reg = registry();
+        List<String> grouped = PlannerPrompt.group(AiPlanner.rules("/scripts"));
+        List<String> toolRules = new ArrayList<>();
+        for (String r : grouped) if (PlannerPrompt.isToolRule(r)) toolRules.add(r);
+        // schedule goal: schedule is detailed, its single-tool rule is kept
+        PlannerPrompt.Selection sel = PlannerPrompt.select("schedule a nightly backup", reg, toolRules);
+        boolean scheduleRuleKept = sel.toolRules.stream().anyMatch(r -> r.contains("schedule | op=add"));
+        check("lean clause-D: a detailed tool's dedicated rule is kept", scheduleRuleKept);
+        boolean crackLeftOut = sel.toolRules.stream().noneMatch(r -> r.contains("crack a wifi password"));
+        check("lean clause-D: a rule for a NON-detailed tool is left out", crackLeftOut);
+    }
+
     static void leanFlag() {
         try {
             System.setProperty("VYOM_PLANNER_LEAN", "0");

@@ -148,6 +148,7 @@ public final class PlannerPrompt {
     static boolean isToolRule(String rule) {
         if (rule == null) return false;
         return rule.startsWith("- To ") || rule.startsWith("- For BIRTHDAYS")
+            || rule.startsWith("- UNDERSTANDING CODE")   // the code tool's op/path/symbol discipline — travels to the tail beside `code`
             || rule.startsWith("Example - goal:") || rule.startsWith("schedule | ");
     }
 
@@ -309,6 +310,17 @@ public final class PlannerPrompt {
             int n2 = 0;
             for (String n : toolsNamed(r, tools)) if (detailed.contains(n) && !ALWAYS_DETAILED.contains(n)) n2++;
             if (n2 >= 2) kept.add(r);
+        }
+        // (D) A DEDICATED how-to rule — one that names exactly ONE detailed tool — is that tool's argument/path
+        // discipline (e.g. the code tool's "op=map (optional path=subdir) / op=find | symbol=X"). When that tool is
+        // being detailed, keep its rule so the discipline travels into the per-goal tail BESIDE the tool, where the
+        // model plans — not stranded in the far-off general block. This closes f962827's 1/30 code-case miss (LEAN
+        // added a stray path= to `code | op=find`): the find/path discipline is now always in the tail on a code step.
+        for (String r : groupedToolRules) {
+            if (kept.size() >= MAX_RULES || kept.contains(r)) continue;
+            int n1 = 0;
+            for (String n : toolsNamed(r, tools)) if (detailed.contains(n) && !ALWAYS_DETAILED.contains(n)) n1++;
+            if (n1 == 1) kept.add(r);
         }
         List<String> ordered = new ArrayList<>();
         for (String r : groupedToolRules) if (kept.contains(r)) ordered.add(r);   // original rule order
