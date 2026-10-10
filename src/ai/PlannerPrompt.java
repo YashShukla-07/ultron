@@ -47,6 +47,11 @@ public final class PlannerPrompt {
      *  token-dense (Hinglish, markdown, long past answers), and either alone could push the prompt past the window. */
     static int recallChars() { return Math.max(0, Env.i("VYOM_PLANNER_RECALL_CHARS", 1200)); }
     static int convChars()   { return Math.max(0, Env.i("VYOM_PLANNER_CONV_CHARS", 2000)); }
+    /** The agentic replan's step-trace budget (chars). The trace accumulates every tool result so far and is the
+     *  one piece that grows without bound — renderTrace caps each STEP at 20k, but several big steps (a file find,
+     *  a few web fetches) still stack to tens of thousands of chars, which is what pushed nextAction past Groq's
+     *  8k-TPM cap (a 413 on the replan) even after the catalog was leaned. */
+    static int traceChars()  { return Math.max(0, Env.i("VYOM_PLANNER_TRACE_CHARS", 8000)); }
 
     private static final Set<String> STOP = Set.of(
         "the", "and", "for", "you", "your", "with", "from", "that", "this", "what", "whats", "how", "can", "please",
@@ -206,6 +211,27 @@ public final class PlannerPrompt {
             start = next + 1;
         }
         return header + turns.substring(start);
+    }
+
+    /**
+     * The agentic-replan step trace within {@code max} chars, keeping the MOST RECENT steps — the ones the next
+     * action actually depends on — and eliding whole earlier steps from the front. The leading header line is kept
+     * and the tail is trimmed to a clean line boundary. Pure; returns the trace unchanged when it already fits.
+     */
+    static String traceWithin(String trace, int max) {
+        if (trace == null) return "";
+        if (trace.length() <= max) return trace;
+        int nl = trace.indexOf('\n', trace.startsWith("\n") ? 1 : 0);
+        String header = nl >= 0 ? trace.substring(0, nl + 1) : "";
+        String body   = nl >= 0 ? trace.substring(nl + 1) : trace;
+        String marker = "[… earlier steps elided to fit]\n";
+        int budget = max - header.length() - marker.length();
+        if (budget <= 0) return headWithin(trace, max);
+        if (body.length() <= budget) return header + body;
+        String tail = body.substring(body.length() - budget);
+        int cut = tail.indexOf('\n');                    // start the kept tail on a clean line
+        if (cut >= 0 && cut < tail.length() - 1) tail = tail.substring(cut + 1);
+        return header + marker + tail;
     }
 
     /** The lean per-goal context: the environment (date) whole, recalled notes and the conversation each bounded. */

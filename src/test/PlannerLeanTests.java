@@ -187,6 +187,54 @@ public class PlannerLeanTests {
         check("lean clause-D: a rule for a NON-detailed tool is left out", crackLeftOut);
     }
 
+    /** A realistic renderTrace() output for a replan: a header + N numbered steps, newest last. */
+    static String bigTrace(int steps, int charsPerStep) {
+        StringBuilder sb = new StringBuilder("\nSteps done so far this task (tool + inputs -> result):\n");
+        for (int i = 1; i <= steps; i++) {
+            sb.append(i).append(". fs.find | name=resume dir=/Users/your-user ->\n");
+            StringBuilder body = new StringBuilder();
+            while (body.length() < charsPerStep) body.append("/Users/your-user/Documents/folder/file-step").append(i).append('-').append(body.length()).append(".pdf\n");
+            sb.append(body).append("\n\n");
+        }
+        return sb.toString();
+    }
+
+    /** EDGE-A: the agentic replan's accumulated step TRACE is bounded to within the budget, the leading header is
+     *  kept, and the MOST RECENT step (what the next action depends on) survives while the earliest is elided. */
+    static void leanBoundsReplanTrace() {
+        String trace = bigTrace(6, 6000);            // ~36k chars, well past the 8k-char budget
+        String bounded = PlannerPrompt.traceWithin(trace, PlannerPrompt.traceChars());
+        check("lean trace: a large trace is bounded to the budget", bounded.length() <= PlannerPrompt.traceChars());
+        check("lean trace: the step header line is kept", bounded.startsWith("\nSteps done so far this task"));
+        check("lean trace: the MOST RECENT step survives", bounded.contains("file-step6-"));
+        check("lean trace: the OLDEST step is elided", !bounded.contains("file-step1-"));
+        check("lean trace: the elision is marked", bounded.contains("earlier steps elided"));
+        // a trace already within budget is returned untouched (pure no-op below the cap)
+        String small = bigTrace(1, 200);
+        check("lean trace: a small trace is unchanged", PlannerPrompt.traceWithin(small, PlannerPrompt.traceChars()).equals(small));
+    }
+
+    /** EDGE-A: the LIVE nextAction prompt shape (lean catalog + bounded recall/conv/trace) fits under Groq's 8k-TPM
+     *  cap, where the SAME pieces unbounded (VYOM_PLANNER_LEAN=0 behaviour) blow past it — the residual 413 that
+     *  FIX-A's catalog lean left on the replan path. Approx 4 chars/token, so the cap is ~32,000 chars. */
+    static void leanReplanPromptFitsGroqCap() {
+        int capChars = 32000;                         // 8,000 tokens * ~4 chars/token
+        String goal = "find my resume pdf";
+        String catalog = PlannerPrompt.leanCatalog(registry(), goal);
+        String recall = "";
+        StringBuilder conv = new StringBuilder("Recent conversation:\n");
+        for (int i = 0; i < 20; i++) conv.append("User: earlier message ").append(i).append("\nVyom: earlier reply ").append(i).append('\n');
+        String trace = bigTrace(6, 6000);
+
+        int unbounded = catalog.length() + recall.length() + conv.length() + trace.length() + 800;
+        check("lean replan: UNBOUNDED (the pre-fix shape) exceeds the 8k cap", unbounded > capChars);
+
+        String bConv  = PlannerPrompt.conversationWithin(conv.toString(), PlannerPrompt.convChars());
+        String bTrace = PlannerPrompt.traceWithin(trace, PlannerPrompt.traceChars());
+        int bounded = catalog.length() + recall.length() + bConv.length() + bTrace.length() + 800;
+        check("lean replan: BOUNDED (the fix) fits under the 8k cap", bounded < capChars);
+    }
+
     static void leanFlag() {
         try {
             System.setProperty("VYOM_PLANNER_LEAN", "0");

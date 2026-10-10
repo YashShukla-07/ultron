@@ -288,19 +288,31 @@ public class AiPlanner {
         if (SpeakStream.cancelled()) return null;
         syncVocab();
         boolean online = router.online() && router.cloudEnabled() && !router.clouds().isEmpty();
+        // The catalog is leaned by planCatalog, but the replan's two unbounded pieces - the accumulated step TRACE
+        // (renderTrace caps each step at 20k, yet several big results still stack to tens of thousands of chars) and
+        // the conversation/recall - are what still pushed this prompt past Groq's 8k-TPM cap (a residual 413 on the
+        // agentic replan, e.g. `find my file` after a large fs.find). When lean (default), bound them the same way
+        // buildPrompt does, keeping the MOST RECENT trace the next action depends on. VYOM_PLANNER_LEAN=0 restores full.
+        boolean lean = PlannerPrompt.lean();
+        String recall = memory.forPrompt(goal, 8) + lessons.forPrompt(goal, 6)
+                + playbook.forPrompt(goal, 4) + Kaushal.I.forPrompt(goal, 2);
+        String conv = conversation.contextFor(goal, 20);
+        String trace = ctx.renderTrace();
+        if (lean) {
+            recall = PlannerPrompt.headWithin(recall, PlannerPrompt.recallChars());
+            conv   = PlannerPrompt.conversationWithin(conv, PlannerPrompt.convChars());
+            trace  = PlannerPrompt.traceWithin(trace, PlannerPrompt.traceChars());
+        }
         String prompt = "You are executing a goal ONE step at a time for a tool-running system.\n"
                 + "If the goal is a short/vague FOLLOW-UP, first resolve it against the recent conversation below "
                 + "into a self-contained request (e.g. after ISRO, 'about mission mars' -> search 'ISRO Mars "
                 + "mission Mangalyaan', not a bare 'mars mission'). Put the specific subject into your tool args.\n"
                 + "Available tools:\n" + planCatalog(goal) + "\n"
                 + envBlock(goal)
-                + memory.forPrompt(goal, 8)
-                + lessons.forPrompt(goal, 6)
-                + playbook.forPrompt(goal, 4)
-                + Kaushal.I.forPrompt(goal, 2)
-                + conversation.contextFor(goal, 20)
+                + recall
+                + conv
                 + "Goal: " + goal + "\n"
-                + ctx.renderTrace() + "\n"
+                + trace + "\n"
                 + "If the goal is now FULLY achieved by the steps above, reply with exactly: DONE\n"
                 + "Otherwise, first use a <thought>...</thought> block to reason through the problem step-by-step. "
                 + "Then, reply with the next step(s) in the format: toolname | key=value | key=value\n"
