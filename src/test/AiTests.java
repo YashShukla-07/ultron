@@ -672,6 +672,50 @@ public class AiTests {
         check("validator: unknown tool flagged", v.check(List.of(new Step("nope", Map.of()))).toString().contains("unknown"));
         check("validator: missing arg flagged", v.check(List.of(new Step("t.x", Map.of()))).toString().contains("missing"));
         check("validator: unexpected arg flagged", v.check(List.of(new Step("t.x", Map.<String, Object>of("b", "1")))).toString().contains("unexpected"));
+
+        // EDGE-B: a placeholder/example URL bound into a fetch/open step is rejected (never executed) so the plan
+        // re-asks or ends honestly; a real URL and a ${n} step reference pass. Reproduces the §A7 misbind.
+        Registry rw = new Registry();
+        rw.register(new Tool() {
+            public String name() { return "web.fetch"; }
+            public String description() { return ""; }
+            public Risk risk() { return Risk.SAFE; }
+            public List<String> argNames() { return List.of("url", "about"); }
+            public List<String> requiredArgs() { return List.of("url"); }
+            public ToolResult run(Map<String, Object> a) { return ToolResult.ok(""); }
+        });
+        Validator vw = new Validator(rw);
+        String[] fakes = {"https://example.com", "http://www.example.org/page", "<url>",
+                "https://your-link-here.com", "your-url-here", "https://...", "http://", "https://yoursite.com/x"};
+        boolean allRejected = true;
+        for (String u : fakes)
+            allRejected &= vw.check(List.of(new Step("web.fetch", Map.<String, Object>of("url", u, "about", "x"))))
+                    .toString().contains("placeholder/example URL");
+        check("validator: placeholder/example URLs are all rejected", allRejected);
+
+        String[] reals = {"https://en.wikipedia.org/wiki/Mars", "http://localhost:8000/x", "${1}",
+                "https://news.ycombinator.com", "https://example-site.co.in/real"};
+        boolean allPass = true;
+        for (String u : reals)
+            allPass &= vw.check(List.of(new Step("web.fetch", Map.<String, Object>of("url", u, "about", "x")))).isEmpty();
+        check("validator: real URLs and a ${n} reference pass untouched", allPass);
+
+        // the detector itself (unit-level): precise, no false positive on a lookalike real domain
+        check("validator: placeholderUrl flags example.com", Validator.placeholderUrl("https://example.com"));
+        check("validator: placeholderUrl flags a bare scheme", Validator.placeholderUrl("https://"));
+        check("validator: placeholderUrl passes a real example-like domain", !Validator.placeholderUrl("https://example-site.co.in/real"));
+        // a placeholder in a NON-url arg (e.g. a search query mentioning example.com) is NOT touched
+        Registry rq = new Registry();
+        rq.register(new Tool() {
+            public String name() { return "web.search"; }
+            public String description() { return ""; }
+            public Risk risk() { return Risk.SAFE; }
+            public List<String> argNames() { return List.of("query"); }
+            public List<String> requiredArgs() { return List.of("query"); }
+            public ToolResult run(Map<String, Object> a) { return ToolResult.ok(""); }
+        });
+        check("validator: a non-url arg is never URL-checked",
+                new Validator(rq).check(List.of(new Step("web.search", Map.<String, Object>of("query", "reviews of example.com")))).isEmpty());
     }
     public static void cloudPicker_priorities() {
         check("picker: planning leads with frontier", CloudPicker.planOrder().get(0).equals("claude-opus"));
