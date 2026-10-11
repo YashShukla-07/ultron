@@ -403,6 +403,23 @@ public class LifecycleTests {
         }
     }
 
+    // ---------------------------------------------------------------- voice.stt idle window
+
+    public static void ear_idle_ms_zero_really_disables_idle_release() {
+        check("ear idle: VYOM_EAR_IDLE_MS=0 -> 0 (disabled), not the 120s default", VaaniDaemon.idleMs("0") == 0);
+        check("ear idle: unset -> 120s default", VaaniDaemon.idleMs(null) == 120_000 && VaaniDaemon.idleMs(" ") == 120_000);
+        check("ear idle: an explicit window is kept", VaaniDaemon.idleMs("5000") == 5000);
+        check("ear idle: negative / garbage -> the default", VaaniDaemon.idleMs("-3") == 120_000 && VaaniDaemon.idleMs("x") == 120_000);
+        // and Lifecycle never reaps a resource whose window is 0, however long it has been idle
+        Lifecycle.resetForTest();
+        AtomicInteger reaps = new AtomicInteger();
+        Lifecycle.resource("t.ear0", Lifecycle.Kind.VOICE, "p").up(bool(true)).ours(bool(true))
+                .idle(VaaniDaemon.idleMs("0"), at(new AtomicLong(0)), null, count(reaps)).register();
+        List<String> released = Lifecycle.tick();
+        check("ear idle: a 0 window is never idle-released by the tick", released.isEmpty() && reaps.get() == 0);
+        Lifecycle.resetForTest();
+    }
+
     // ---------------------------------------------------------------- readout (FIX 3)
 
     public static void report_lists_every_resource_read_only() {

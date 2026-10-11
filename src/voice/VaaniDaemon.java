@@ -33,7 +33,7 @@ final class VaaniDaemon {
     // the next utterance. lastUseMs is bumped by every real rpc, so an ACTIVE conversation never reaps mid-flow;
     // only genuine idle frees the RAM. Caveat: the first utterance after a reap pays the model reload (seconds, not
     // a download — setup-vaani-ear.sh pre-fetches weights). Env-tunable; VYOM_EAR_IDLE_MS=0 disables reaping.
-    private static final long IDLE_MS = envMs("VYOM_EAR_IDLE_MS", 120_000);
+    private static final long IDLE_MS = idleMs(Env.get("VYOM_EAR_IDLE_MS"));
     private volatile long lastUseMs = System.currentTimeMillis();
     private static final java.util.concurrent.atomic.AtomicInteger INSTANCES = new java.util.concurrent.atomic.AtomicInteger();
 
@@ -47,6 +47,14 @@ final class VaaniDaemon {
     // unusually slow hosts.
     private static final long READY_TIMEOUT_MS = envMs("VYOM_EAR_READY_MS", 90_000);
     private static final long REQ_TIMEOUT_MS   = envMs("VYOM_EAR_REQ_MS",   45_000);
+
+    /** VYOM_EAR_IDLE_MS: unset / blank / unparsable / negative -> the 120s default; 0 -> never idle-released
+     *  (Lifecycle skips a resource whose idle window is <= 0). */
+    static long idleMs(String v) {
+        if (v == null || v.isBlank()) return 120_000;
+        try { long n = Long.parseLong(v.trim()); return n >= 0 ? n : 120_000; }
+        catch (Exception e) { return 120_000; }
+    }
 
     private static long envMs(String key, long dflt) {
         String v = Env.get(key);
@@ -62,7 +70,9 @@ final class VaaniDaemon {
         final VaaniDaemon self = this;
         int n = INSTANCES.incrementAndGet();
         Lifecycle.resource(n == 1 ? "voice.stt" : "voice.stt#" + n, Lifecycle.Kind.VOICE,
-                "speech-to-text model: spawned on first utterance, released after " + Lifecycle.human(IDLE_MS) + " without transcription")
+                "speech-to-text model: spawned on first utterance, " + (IDLE_MS > 0
+                        ? "released after " + Lifecycle.human(IDLE_MS) + " without transcription"
+                        : "never idle-released (VYOM_EAR_IDLE_MS=0)"))
             .up(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { Process p = self.proc; return p != null && p.isAlive(); } })
             .ours(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { Process p = self.proc; return p != null && p.isAlive(); } })
             .stop(new Runnable() { public void run() { self.shutdown(); } })
@@ -207,7 +217,7 @@ final class VaaniDaemon {
      */
     void reapIfIdle() {
         synchronized (lock) {
-            if (proc != null && proc.isAlive() && System.currentTimeMillis() - lastUseMs > IDLE_MS)
+            if (IDLE_MS > 0 && proc != null && proc.isAlive() && System.currentTimeMillis() - lastUseMs > IDLE_MS)
                 kill();   // idle too long -> free the model; next rpc's ensure() brings it back
         }
     }
