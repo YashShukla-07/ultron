@@ -55,8 +55,35 @@ for pyd in vaani_aec.py kokoro_daemon.py vaani_ear.py piper_hindi_wrapper.py; do
   if [[ -f "scripts/$pyd" ]]; then cp "scripts/$pyd" "$BUILD/input/"; else echo "   (skip $pyd - not present)"; fi
 done
 [[ -f scripts/hinglish_lexicon.tsv ]] && cp scripts/hinglish_lexicon.tsv "$BUILD/input/"   # Hindi voice lexicon
-CP_LINE="Class-Path:"; for j in lib/*.jar lib/jcef/*.jar; do CP_LINE="$CP_LINE $(basename "$j")"; done
-printf 'Main-Class: VyomUI\n%s\n' "$CP_LINE" > "$BUILD/manifest.txt"
+# Build the manifest. A JAR manifest allows at most 72 BYTES per physical line (including the
+# line terminator); a Class-Path longer than that MUST be wrapped onto continuation lines that
+# each start with a single space. We have ~20 bundled jars (incl. the ~71-char JCEF basename),
+# so the unwrapped single line is ~700 bytes and `jar --manifest` rejects it with
+# "java.io.IOException: line too long (line 2)". Wrap it properly (and de-dupe the lib/ vs
+# lib/jcef/ overlap), then fail fast if any line would still exceed the limit.
+JARS=""; for j in lib/*.jar lib/jcef/*.jar; do JARS="$JARS $(basename "$j")"; done
+python3 - "$BUILD/manifest.txt" $JARS <<'PY'
+import sys
+out_path = sys.argv[1]
+seen, jars = set(), []
+for j in sys.argv[2:]:
+    if j not in seen:                      # de-dupe lib/ vs lib/jcef/ overlap (harmless but wasteful)
+        seen.add(j); jars.append(j)
+cp = "Class-Path: " + " ".join(jars)
+def wrap(line):
+    b = line.encode("utf-8")
+    parts = [b[:71]]                       # first line: <=71 bytes of content (+newline = 72)
+    rest = b[71:]
+    while rest:
+        parts.append(b" " + rest[:70])     # continuation: leading space + <=70 bytes (+newline = 72)
+        rest = rest[70:]
+    return b"\n".join(parts).decode("utf-8")
+body = "\n".join(["Manifest-Version: 1.0", "Main-Class: VyomUI", wrap(cp)])
+for ln in body.split("\n"):                # check each PHYSICAL line (71 content bytes + newline = 72)
+    if len(ln.encode("utf-8")) > 71:
+        sys.exit("manifest line exceeds 72 bytes (incl. newline): %r" % ln)
+open(out_path, "w").write(body + "\n\n")   # manifest ends with a blank line
+PY
 jar --create --file "$BUILD/input/vyom.jar" --manifest "$BUILD/manifest.txt" -C "$BUILD/classes" .
 
 echo "==> bundle standalone whisper-cli (drop the Homebrew dependency)"
