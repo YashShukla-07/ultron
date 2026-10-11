@@ -175,6 +175,71 @@ public class LifecycleTests {
         check("lifecycle mode: policies default ON", Lifecycle.evictEnabled());
     }
 
+    // ---------------------------------------------------------------- mode-flip hysteresis (watchMode only)
+
+    /** A scripted mode signal: sample i returns script[i] (the last value repeats once the script is used up). */
+    static java.util.function.BooleanSupplier scripted(final boolean[] script, final AtomicInteger i) {
+        return new java.util.function.BooleanSupplier() { public boolean getAsBoolean() {
+            int n = i.getAndIncrement();
+            return script[Math.min(n, script.length - 1)];
+        } };
+    }
+
+    /** Run the real watchMode duty over {@code script}; returns {online-policy runs, offline-policy runs, sample index of
+     *  the first offline-policy run (-1 if none)}. */
+    static int[] runWatch(boolean[] script) {
+        Lifecycle.resetForTest();
+        final AtomicInteger online = new AtomicInteger(), offline = new AtomicInteger(), firstOffAt = new AtomicInteger(-1);
+        final AtomicInteger sample = new AtomicInteger();
+        Lifecycle.resource("t.heavy", Lifecycle.Kind.ENGINE, "p")
+            .onCloudPrimary(count(online))
+            .onLocalPrimary(new Runnable() { public void run() {
+                offline.incrementAndGet(); firstOffAt.compareAndSet(-1, sample.get() - 1); } })
+            .register();
+        Lifecycle.watchMode(scripted(script, sample), 10);
+        final int need = script.length + 2;
+        waitFor(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { return sample.get() >= need; } }, 5000);
+        Lifecycle.cancel("mode-watch");
+        int[] r = { online.get(), offline.get(), firstOffAt.get() };
+        Lifecycle.resetForTest();
+        return r;
+    }
+
+    static final boolean[] FLAKY = { true, true, false, true, true, false, true, true, false, true, true };
+
+    public static void watch_mode_ignores_single_sample_blips() {
+        int[] r = runWatch(FLAKY);
+        check("debounce: a flaky net (3 single-sample offline blips) never relaunches the heavy engine (offline runs="
+                + r[1] + ", online runs=" + r[0] + ")", r[1] == 0 && r[0] == 1);
+    }
+
+    public static void watch_mode_acts_on_a_real_flip_after_two_observations() {
+        int[] r = runWatch(new boolean[] { true, true, false, false, false, false });
+        check("debounce: a real online→offline flip acts exactly once, on its 2nd consecutive sighting (sample "
+                + r[2] + ")", r[1] == 1 && r[2] == 3 && r[0] == 1);
+        int[] boot = runWatch(new boolean[] { true, true, true });
+        check("debounce: the first (boot) observation is still immediate", boot[0] == 1 && boot[1] == 0);
+    }
+
+    public static void watch_mode_debounce_flag_off_acts_every_sample() {
+        System.setProperty("VYOM_LIFECYCLE_DEBOUNCE", "0");
+        try {
+            int[] r = runWatch(FLAKY);
+            check("debounce: VYOM_LIFECYCLE_DEBOUNCE=0 restores per-sample flips (offline runs=" + r[1] + ")",
+                    r[1] == 3 && r[0] == 4);
+            check("debounce: the readout says the debounce is OFF", Lifecycle.report().contains("VYOM_LIFECYCLE_DEBOUNCE=0"));
+        } finally { System.clearProperty("VYOM_LIFECYCLE_DEBOUNCE"); }
+    }
+
+    public static void observe_mode_stays_immediate() {
+        Lifecycle.resetForTest();
+        AtomicInteger local = new AtomicInteger();
+        Lifecycle.resource("t.imm", Lifecycle.Kind.ENGINE, "p").onLocalPrimary(count(local)).register();
+        Lifecycle.observeMode(true); Lifecycle.observeMode(false);
+        check("debounce: observeMode itself is NOT debounced (one call = one flip)", local.get() == 1);
+        Lifecycle.resetForTest();
+    }
+
     // ---------------------------------------------------------------- Powertrain heavy engine (FIX 2)
 
     public static void heavy_engine_we_launched_is_released_when_online() throws Exception {

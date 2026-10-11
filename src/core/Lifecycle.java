@@ -31,7 +31,8 @@ import java.util.function.Supplier;
  *       scheduler instead of private sleep-loops (fixed delay, so a slow duty never overlaps itself).</li>
  *   <li><b>mode</b> — {@link #observeMode}: on offline→online (cloud-primary) every resource's online policy runs
  *       (stop OUR heavy engine, unload OUR local models — embeddings stay), on online→offline its offline policy.
- *       {@code VYOM_LIFECYCLE_EVICT=0} turns the mode policies off (pre-Lifecycle WHEN, byte-identical).</li>
+ *       {@code VYOM_LIFECYCLE_EVICT=0} turns the mode policies off (pre-Lifecycle WHEN, byte-identical). The watcher
+ *       debounces flips (2 consecutive observations; {@code VYOM_LIFECYCLE_DEBOUNCE=0} turns that off).</li>
  *   <li><b>readout</b> — {@link #report()} backs the "lifecycle" command: name, up, ours, policy, idle/keep-alive.</li>
  * </ul>
  * Deferred by design: reacting to real memory pressure ({@code kern.memorystatus_vm_pressure_level}) would plug into
@@ -265,12 +266,28 @@ public final class Lifecycle {
     /** The mode policies are ON unless VYOM_LIFECYCLE_EVICT is 0/false/off/no. */
     public static boolean evictEnabled() { return flagOn("VYOM_LIFECYCLE_EVICT"); }
 
-    /** Watch the brain mode on a duty: every {@code periodMs} read {@code cloudPrimary} and apply any transition. */
+    /** Mode-flip hysteresis in {@link #watchMode} is ON unless VYOM_LIFECYCLE_DEBOUNCE is 0/false/off/no. */
+    static boolean debounceEnabled() { return flagOn("VYOM_LIFECYCLE_DEBOUNCE"); }
+
+    /** A flip seen once by the watcher, waiting for its confirming second observation (null = none). */
+    private static volatile Boolean pendingFlip;
+
+    /**
+     * Watch the brain mode on a duty: every {@code periodMs} read {@code cloudPrimary} and apply any transition.
+     * Hysteresis: a flip AWAY from the established mode acts only when seen on 2 consecutive observations, so a
+     * flaky network that blips for one sample never parks + relaunches the heavy engine (a 60s cold start) each time;
+     * a real flip lands one period later. The first observation (boot) is immediate. {@link #observeMode} itself stays
+     * immediate. {@code VYOM_LIFECYCLE_DEBOUNCE=0} acts on every observation (the pre-debounce behaviour).
+     */
     public static void watchMode(BooleanSupplier cloudPrimary, long periodMs) {
+        pendingFlip = null;
         every("mode-watch", periodMs, periodMs, new Runnable() { public void run() {
             boolean cp;
             try { cp = cloudPrimary.getAsBoolean(); } catch (Throwable t) { return; }   // unknown -> no transition
-            observeMode(cp);
+            Boolean cur = mode();
+            if (!debounceEnabled() || cur == null || cur == cp) { pendingFlip = null; observeMode(cp); return; }
+            if (Boolean.valueOf(cp).equals(pendingFlip)) { pendingFlip = null; observeMode(cp); }   // confirmed
+            else pendingFlip = cp;                                                                  // first sighting
         } });
     }
 
@@ -324,6 +341,8 @@ public final class Lifecycle {
             .append("mode: ").append(m == null ? "unknown (not observed yet)" : (m ? "ONLINE — cloud is the brain"
                     : "OFFLINE/LOCAL — local is the brain"))
             .append(" · mode policies ").append(evictEnabled() ? "ON" : "OFF (VYOM_LIFECYCLE_EVICT=0)")
+            .append(" · flip debounce ").append(debounceEnabled() ? "2 observations" : "OFF (VYOM_LIFECYCLE_DEBOUNCE=0)")
+            .append(pendingFlip == null ? "" : " (flip to " + (pendingFlip ? "online" : "offline") + " awaiting confirmation)")
             .append(" · last transition: ").append(lastTransition).append('\n');
         List<Resource> all = snapshot();
         all.sort(Comparator.comparingInt(r -> r.kind.ordinal()));
@@ -390,5 +409,6 @@ public final class Lifecycle {
         cancelAllDuties();
         synchronized (REG) { REG.clear(); }
         synchronized (modeLock) { lastCloudPrimary = null; lastTransition = "none yet"; }
+        pendingFlip = null;
     }
 }
