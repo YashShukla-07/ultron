@@ -5310,12 +5310,12 @@ public class VyomUI extends Application {
             () -> BackgroundLearning.setEnabled(false)));
         box.getChildren().add(serverRow("Ollama  (local LLM)",
             () -> ollama.isUp(),
-            () -> ollama.ensureUp(),
-            () -> ollama.shutdown()));
+            () -> Lifecycle.start("ollama"),
+            () -> Lifecycle.stop("ollama")));
         box.getChildren().add(serverRow("Golden Eye  (npm dev server)",
             GoldenEye::isRunning,
-            GoldenEye::ensureUp,
-            GoldenEye::shutdown));
+            () -> { GoldenEye.isUrl(null); Lifecycle.start("golden-eye"); },   // isUrl: loads (= registers) GoldenEye first
+            () -> Lifecycle.stop("golden-eye")));
         box.getChildren().add(helpLine("Chromium engine: " + (Chromium.get().ready() ? "ready" : "loads on first web.open (~150MB)")));
         box.getChildren().add(helpLine("Voice (Whisper · Kokoro · Vaani): tied to the app; quit Vyom to stop."));
         return box;

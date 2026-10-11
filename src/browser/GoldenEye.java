@@ -51,7 +51,7 @@ public final class GoldenEye {
         // drives the Servers menu's start/stop. Someone else's dev server is never ours, so it is never touched.
         Lifecycle.resource("golden-eye", Lifecycle.Kind.PROCESS, "npm dev server: started on demand, stopped at exit if I started it")
             .up(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { return isRunning(); } })
-            .ours(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { return devProc != null; } })
+            .ours(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { return startedByUs(); } })   // alive, not just non-null
             .start(new Runnable() { public void run() { ensureUp(); } })
             .stop(new Runnable() { public void run() { shutdown(); } })
             .register();
