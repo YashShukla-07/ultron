@@ -93,3 +93,26 @@ Rules: `ours()` is true only while **we** started it and it is alive (an externa
   network blip no longer parks + relaunches the heavy engine (a 60 s cold start each time).
 - **Watchdog vs online flip** — the engine watchdog never restarts heavy :8001 once it is parked or the cloud is the
   brain, even if its health probe was in flight when the flip ran.
+
+## Memory-pressure-aware release — measured, NOT built (2026-10-11)
+
+A hook on `kern.memorystatus_vm_pressure_level` would plug into `tick()`. Before building it we measured whether it
+was needed: a realistic offline session (M3/16 GB, battery + Low Power Mode, user's Chrome/Claude/WhatsApp open)
+driven through the real `VyomEngine`/`Powertrain`/`Lifecycle` — `hii` (SIMPLE, 3B), a NORMAL→local-debate turn (7B),
+one COMPLEX B-tree/LSM turn (planner + 30B + 7B + web, 808 s), a long idle stretch, then a casual follow-up —
+sampled every 5 s (297 samples, 27 min): pressure level, `vm_stat` free/compressed/wired, `/api/ps`, process-tree RSS.
+
+Result: **164× normal / 125× warn / 8× critical; min free 14 MB, max compressed 10.1 GB.** Every warn **and** every
+critical sample coincided with a turn **in flight** loading or running a big model (30B 13.6 GB or 7B 4.9 GB) — *not*
+with an idle one — with a single exception: a ~28 s tail where the 30B sat in its own 30 s `keep_alive` immediately
+after the COMPLEX turn and unloaded itself on schedule, dropping straight back to normal. The genuine sustained-idle
+stretches — nothing resident for 5½ min, then the 3.6 GB fast model warm in its 5 m window — stayed **normal the whole
+time**. macOS compression absorbs an idle local model; pressure is driven almost entirely by a model actively loading.
+
+**Decision: not needed, and it would risk a quality drop.** The only warn-while-resident window is a heavy model's own
+`keep_alive` tail (self-resolves in ≤ 30 s). A release hook firing there would evict a *just-used* 30B ~24 s early and
+pay a ~60 s cold reload on a likely COMPLEX follow-up — the regression the "be conservative, a cold reload costs
+5–20 s" rule exists to prevent. The real sustained-idle RAM holder (the fast 3B) never pushed past normal, so the hook
+has no beneficial case here. Ollama's `keep_alive` (heavy 30 s / fast 5 m / online 30 s) already *is* the idle-release
+policy; `VYOM_LIFECYCLE_PRESSURE` was left unbuilt. Re-measure if the heavy tier ever becomes resident-by-default or the
+idle windows grow. (Matches the master-live-battery L3 summary, 2026-10-11.)
