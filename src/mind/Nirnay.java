@@ -91,7 +91,7 @@ public final class Nirnay {
                 reply = router.askCloudsRace(prompt(goal), FAST_ORDER);
             else if (router.localEnabled()) {
                 TurnLap.faculty("triage");   // A0.1
-                reply = router.askModel(FAST_LOCAL, prompt(goal));
+                reply = router.askModel(offlineTriageModel(base.level()), prompt(goal));
             }
             else
                 return base;
@@ -102,6 +102,15 @@ public final class Nirnay {
             Fault.note("nirnay", e);   // the triage check failed - say so; the keyword verdict still stands
             return base;
         }
+    }
+
+    /** The local model for the offline read: {@link #FAST_LOCAL} (today), or — under VYOM_LOCAL_DEBATE_ONE_HEAVY —
+     *  a model that is already resident, so the triage never loads the 7B on a turn the 30B will answer
+     *  ({@link OllamaModels#triageModelFor}). */
+    static String offlineTriageModel(Vivek.Level kwLevel) {
+        if (!OllamaModels.localDebateOneHeavy()) return FAST_LOCAL;
+        return OllamaModels.triageModelFor(OllamaModels.residentNames(),
+                kwLevel != null && kwLevel != Vivek.Level.SIMPLE, Bodh.LOCAL_CHAIR, FAST_LOCAL);
     }
 
     // ---- pure logic (unit-tested without a model) --------------------------------------------------------

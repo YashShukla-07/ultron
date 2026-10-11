@@ -82,6 +82,55 @@ final class OllamaModels {
     }
 
     /**
+     * VYOM_LOCAL_DEBATE_ONE_HEAVY: an offline DEBATED turn runs on ONE big local model. When the local debate's chair
+     * is the heavy 30B, the 30B also writes the proposal (instead of the 7B), and Nirnay's offline triage uses a model
+     * that is ALREADY resident — so a COMPLEX offline turn never loads the 7B next to (or just before) the 30B.
+     * Unset/blank ⇒ {@code def}; {@code 0/off/false/no} ⇒ off, anything else ⇒ on. Reversible.
+     */
+    static boolean localDebateOneHeavy() {
+        String v = Env.get("VYOM_LOCAL_DEBATE_ONE_HEAVY");
+        if (v == null || v.isBlank()) return LOCAL_DEBATE_ONE_HEAVY_DEFAULT;
+        v = v.trim().toLowerCase();
+        return !(v.equals("0") || v.equals("false") || v.equals("off") || v.equals("no"));
+    }
+    static final boolean LOCAL_DEBATE_ONE_HEAVY_DEFAULT = false;
+
+    /** The resident models' names ({@code GET /api/ps}); empty on any failure. */
+    static List<String> residentNames() {
+        List<String> out = new ArrayList<>();
+        for (Loaded m : resident()) out.add(m.name());
+        return out;
+    }
+
+    /** Is {@code model} among {@code residentNames} (canonical-name compare)? Pure. */
+    static boolean isResident(String model, List<String> residentNames) {
+        if (model == null || residentNames == null) return false;
+        for (String n : residentNames) if (n != null && norm(n).equals(norm(model))) return true;
+        return false;
+    }
+
+    /**
+     * PURE: which local model Nirnay's offline triage should use under {@link #localDebateOneHeavy}. A model that is
+     * ALREADY resident wins — the heavy first (it is this line of work's brain), then the usual triage model, then any
+     * other resident local chat model (never an embedding or vision model) — so the triage never loads anything.
+     * Nothing resident: a non-SIMPLE keyword verdict will run the offline debate, which loads the heavy anyway, so
+     * triage on the heavy (no extra load); a SIMPLE verdict keeps the usual small triage model (loading the heavy
+     * for a maybe-greeting would be the waste).
+     */
+    static String triageModelFor(List<String> residentNames, boolean kwNonSimple, String heavy, String usual) {
+        if (isResident(heavy, residentNames)) return heavy;
+        if (isResident(usual, residentNames)) return usual;
+        if (residentNames != null)
+            for (String n : residentNames) {
+                if (n == null || n.isBlank() || isEmbed(n)) continue;
+                String l = n.toLowerCase();
+                if (l.contains("-vl") || l.contains("vision") || l.contains("llava")) continue;
+                return n;
+            }
+        return kwNonSimple ? heavy : usual;
+    }
+
+    /**
      * OFFLINE "one heavy at a time" (VYOM_OFFLINE_ONE_HEAVY, default ON). Before a HEAVY local model
      * ({@link FastRouter#isOfflineOnly} — the 30B, the real RAM hog) is loaded, release OUR resident SMALL
      * (non-heavy) non-embedding models so the heavy model loads into a slot already free of them. Measured

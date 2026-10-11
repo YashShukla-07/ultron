@@ -207,7 +207,7 @@ public class Bodh {
     /** a smaller/faster local model drafts; the first reachable one wins. */
     private static final List<String> LOCAL_PROPOSERS = List.of("qwen2.5:7b", "vyom-fast-trained:3b", "vyom-code:7b");
     /** a DIFFERENT, stronger local model reviews + finalises - the cross-check that makes it a debate, not one voice. */
-    private static final String LOCAL_CHAIR = "vyom-think:30b";
+    static final String LOCAL_CHAIR = "vyom-think:30b";
 
     /**
      * LOCAL BODH - the offline debate. When the cloud can't run (offline, LOCAL pin, or every cloud failed), Vyom
@@ -226,7 +226,17 @@ public class Bodh {
         String ctx = flow == null ? "" : flow;
 
         String proposal = null;
-        for (String m : LOCAL_PROPOSERS) {
+        // VYOM_LOCAL_DEBATE_ONE_HEAVY: when the chair is the heavy 30B, the 30B drafts too — one big model per turn,
+        // never the 7B proposer (~5 GB) loaded and run before the 30B (~13 GB). If the heavy can't draft, fall back
+        // to the small proposers ONLY when the heavy is not resident (missing/unreachable): loading the 7B next to a
+        // resident 30B is exactly the stack this avoids, so then the caller's single-model answer takes over.
+        if (OllamaModels.localDebateOneHeavy() && FastRouter.isOfflineOnly(LOCAL_CHAIR)) {
+            try { proposal = router.askModel(LOCAL_CHAIR, proposePrompt(question, ctx, grounding)); }
+            catch (Exception e) { proposal = null; }
+            if ((proposal == null || proposal.isBlank())
+                    && OllamaModels.isResident(LOCAL_CHAIR, OllamaModels.residentNames())) return null;
+        }
+        if (proposal == null || proposal.isBlank()) for (String m : LOCAL_PROPOSERS) {
             if (SpeakStream.cancelled()) return null;
             try { proposal = router.askModel(m, proposePrompt(question, ctx, grounding)); }
             catch (Exception e) { proposal = null; }
