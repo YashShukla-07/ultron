@@ -456,7 +456,7 @@ public class AiRouter {
             
             HttpRequest req = HttpRequest.newBuilder()
                     .uri(URI.create(OllamaManager.base() + "/api/generate"))
-                    .timeout(Duration.ofMinutes(3))
+                    .timeout(localTimeout(model))
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(new com.google.gson.Gson().toJson(body)))
                     .build();
@@ -472,6 +472,21 @@ public class AiRouter {
         } catch (Exception e) {
             return "";
         }
+    }
+
+    /**
+     * Request timeout for a BLOCKING local call. A HEAVY local model ({@link FastRouter#isOfflineOnly} — the 30B)
+     * gets {@code VYOM_OLLAMA_HEAVY_TIMEOUT_MS} (default 8 min); every other model keeps the old 3 min. Measured on
+     * the M3/16 GB (docs/latency-baseline.md "Offline RAM diet"): the 30B chair of the offline debate alone takes
+     * 199–223 s, so the old fixed 3 min abandoned it seconds before it finished — the client gave up, Ollama aborted
+     * the generation, and the debate silently returned the 7B's draft after burning 3 minutes of 30B compute. The
+     * heavy budget is a stall ceiling, not a target: a healthy call returns as soon as it is done.
+     */
+    static Duration localTimeout(String model) {
+        if (!FastRouter.isOfflineOnly(model)) return Duration.ofMinutes(3);
+        String env = Env.get("VYOM_OLLAMA_HEAVY_TIMEOUT_MS");
+        if (env != null && !env.isBlank()) try { return Duration.ofMillis(Long.parseLong(env.trim())); } catch (Exception ignored) {}
+        return Duration.ofMinutes(8);
     }
 
     /** Strip a local model's {@code <think>…</think>} reasoning block (Qwen3-class models like
