@@ -245,6 +245,63 @@ public class LifecycleTests {
         check("heavy policy: cleanup — the relaunched engine was stopped", !pt.ownsHeavy());
     }
 
+    /** A heavy health probe for the race: the FIRST call (the watchdog's) signals it is in flight, blocks until the
+     *  online flip has run, then reports DOWN; the next call (ensureHeavy's "already up?") is DOWN too; later calls
+     *  (waitUp) report UP so an unfixed relaunch returns promptly instead of waiting 60s. */
+    static java.util.function.BooleanSupplier blockingHeavyProbe(final java.util.concurrent.CountDownLatch inFlight,
+                                                                  final java.util.concurrent.CountDownLatch flipped,
+                                                                  final AtomicInteger calls) {
+        return new java.util.function.BooleanSupplier() { public boolean getAsBoolean() {
+            int n = calls.incrementAndGet();
+            if (n == 1) {
+                inFlight.countDown();
+                try { flipped.await(10, TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                return false;
+            }
+            return n > 2;
+        } };
+    }
+
+    public static void heavy_watchdog_never_relaunches_after_an_online_flip_mid_probe() throws Exception {
+        Lifecycle.resetForTest();
+        String prevOllama = isolateOllama("http://127.0.0.1:9");
+        java.util.function.BooleanSupplier prevProbe = Powertrain.cloudPrimaryProbe();
+        System.setProperty("VYOM_STREAM_HEAVY", "1");
+        System.setProperty("VYOM_HEAVY_ENGINE_CMD", "sleep 300");
+        final java.util.concurrent.atomic.AtomicBoolean cloud = new java.util.concurrent.atomic.AtomicBoolean(false);
+        Powertrain.setCloudPrimaryProbe(flag(cloud));
+        final Powertrain pt = new Powertrain(new OllamaManager());
+        java.util.concurrent.CountDownLatch inFlight = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch flipped = new java.util.concurrent.CountDownLatch(1);
+        AtomicInteger calls = new AtomicInteger();
+        FakeProc ours = new FakeProc();
+        try {
+            pt.runningForTest(true);
+            pt.adoptHeavy(ours);
+            pt.heavyHealthForTest(blockingHeavyProbe(inFlight, flipped, calls));
+            Lifecycle.observeMode(false);
+            // the watchdog duty thread: reads heavyProc != null, then its probe blocks mid-flight
+            Thread wd = new Thread(new Runnable() { public void run() { pt.watchdogPass(); } }, "test-watchdog");
+            wd.start();
+            boolean probing = inFlight.await(5, TimeUnit.SECONDS);
+            // the mode-watch thread meanwhile: the cloud becomes the brain → online policy parks OUR heavy engine
+            cloud.set(true);
+            Lifecycle.observeMode(true);
+            flipped.countDown();
+            wd.join(15_000);
+            check("heavy race: the watchdog probe was in flight when the online flip ran", probing && ours.destroys.get() == 1);
+            check("heavy race: the watchdog does NOT relaunch :8001 while online (owns=" + pt.ownsHeavy() + ")",
+                    !pt.ownsHeavy() && !wd.isAlive());
+            check("heavy race: the engine stays parked, so it returns when offline", pt.heavyParked());
+        } finally {
+            pt.heavyHealthForTest(null);
+            pt.shutdownAll();
+            Powertrain.setCloudPrimaryProbe(prevProbe);
+            System.clearProperty("VYOM_STREAM_HEAVY"); System.clearProperty("VYOM_HEAVY_ENGINE_CMD");
+            Lifecycle.resetForTest(); restoreOllama(prevOllama);
+        }
+    }
+
     public static void heavy_engine_untouched_when_flag_off() {
         Lifecycle.resetForTest();
         String prevOllama = isolateOllama("http://127.0.0.1:9");

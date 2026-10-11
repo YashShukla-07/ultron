@@ -44,7 +44,9 @@ public class Powertrain {
     // True when we deliberately stopped (online flip) or deferred (online boot) OUR heavy engine — so going
     // offline again brings it back exactly as an offline boot would.
     private volatile boolean heavyWanted = false;
-    private int fastFails = 0, heavyFails = 0;         // watchdog restart counters (only the watchdog duty touches them)
+    private volatile java.util.function.BooleanSupplier heavyHealth;   // test seam: null = the real :8001 probe
+    private int fastFails = 0, heavyFails = 0;         // watchdog restart counters (only the watchdog duty touches them;
+                                                       // a park is signalled via heavyWanted, never by resetting these)
 
     // fast-tier activity signal (Ollama path): the warmer re-warms only while the fast tier was recently used,
     // so it never pins the 3B's RAM once the cloud is doing all the answering. Bumped by Ai.noteFastUse -> here.
@@ -79,7 +81,7 @@ public class Powertrain {
             .under("engines").register();
         Lifecycle.resource("heavy:8001", Lifecycle.Kind.ENGINE,
                 "offline-only (VYOM_STREAM_HEAVY): stopped when online if I launched it, relaunched when offline")
-            .up(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { return Ai.streamHeavy() && self.heavy.up(); } })
+            .up(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { return Ai.streamHeavy() && self.heavyUp(); } })
             .ours(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { return self.ownsHeavy(); } })
             .detail(new java.util.function.Supplier<String>() { public String get() {
                 return !Ai.streamHeavy() ? "off (VYOM_STREAM_HEAVY unset)"
@@ -93,6 +95,9 @@ public class Powertrain {
                 return lastFastUseAt == 0 ? "fast tier not used yet" : "last local use " + Lifecycle.human(msSinceFastUse()) + " ago"; } })
             .under("ollama").register();
     }
+
+    /** test seam: the wired probe (so a test can restore it). */
+    static java.util.function.BooleanSupplier cloudPrimaryProbe() { return cloudPrimaryProbe; }
 
     /** Is the cloud the primary brain right now? (VyomCore's probe: online && not LOCAL-pinned; false if unwired.) */
     static boolean cloudPrimaryNow() {
@@ -108,8 +113,7 @@ public class Powertrain {
         Process h;
         synchronized (stopLock) { h = heavyProc; heavyProc = null; }
         if (h != null) {
-            heavyWanted = true;
-            heavyFails = 0;
+            heavyWanted = true;   // the watchdog sees this, skips any in-flight restart and resets its own counter
             stop(h, "heavy:8001 (cloud is the brain — parked until offline)");
         }
     }
@@ -122,6 +126,14 @@ public class Powertrain {
         final Powertrain self = this;
         Lifecycle.once("heavy-relaunch", 0, new Runnable() { public void run() { self.ensureHeavy(); } });
     }
+
+    /** The :8001 health probe (the test seam replaces it; default = the Colibri probe, unchanged). */
+    private boolean heavyUp() {
+        java.util.function.BooleanSupplier h = heavyHealth;
+        return h != null ? h.getAsBoolean() : heavy.up();
+    }
+    /** test seam: replace the :8001 health probe (null restores the real one). */
+    void heavyHealthForTest(java.util.function.BooleanSupplier h) { heavyHealth = h; }
 
     /** test seam: is a parked heavy engine waiting to come back offline? */
     boolean heavyParked() { return heavyWanted; }
@@ -234,11 +246,11 @@ public class Powertrain {
 
     /** Launch the :8001 heavy streamer if enabled and not already answering. Default command: the bundled colibri.sh. */
     private void ensureHeavy() {
-        if (heavy.up()) return;
+        if (heavyUp()) return;
         String cmd = Env.get("VYOM_HEAVY_ENGINE_CMD");
         if (cmd == null || cmd.isBlank()) cmd = "env COLI_PORT=8001 ./colibri.sh serve";
         adoptHeavy(launch(cmd, "runtime/heavy-engine.log", "heavy:8001"));
-        if (heavyProc != null) waitUp(heavy::up, 60, "heavy:8001");
+        if (heavyProc != null) waitUp(this::heavyUp, 60, "heavy:8001");
     }
 
     /** Start a server process from a whitespace-split command, logging its output for post-mortem. Never throws. */
@@ -380,7 +392,7 @@ public class Powertrain {
     }
 
     /** One watchdog pass (a Lifecycle duty, every VYOM_POWERTRAIN_WATCHDOG_MS). */
-    private void watchdogPass() {
+    void watchdogPass() {
         final int MAX_FAILS = 5;                     // after this many consecutive restart attempts, stop trying
         if (!running) return;
         // Fast :8000 — only if we launched it (fastProc != null) and it has since died.
@@ -394,17 +406,35 @@ public class Powertrain {
         } else if (fastProc != null && fast.up()) {
             fastFails = 0;                        // healthy again -> reset the counter
         }
-        // Heavy :8001 — same, gated on the flag.
-        if (Ai.streamHeavy() && heavyProc != null && !heavy.up() && heavyFails < MAX_FAILS) {
+        // Heavy :8001 — same, gated on the flag. The online flip (Lifecycle's mode-watch, another thread) may park the
+        // engine while this pass's probe is in flight: that DOWN is the flip's doing, not a crash, so never restart.
+        if (heavyWanted) heavyFails = 0;          // parked: a fresh restart budget for when it returns offline
+        if (Ai.streamHeavy() && heavyProc != null && !heavyUp() && heavyFails < MAX_FAILS) {
+            if (heavyOffDuty()) return;           // parked (or about to be) while the probe ran — leave it parked
             heavyFails++;
             System.err.println("POWERTRAIN WARN heavy:8001 not answering — restart attempt " + heavyFails + "/" + MAX_FAILS);
-            stop(heavyProc, "heavy:8001"); heavyProc = null;
+            Process dead;
+            synchronized (stopLock) { dead = heavyProc; heavyProc = null; }   // take it once (the flip may race us)
+            stop(dead, "heavy:8001");
             sleep(backoffMs(heavyFails));
+            if (heavyOffDuty()) return;           // the flip landed during the backoff
             ensureHeavy();
-            if (heavy.up()) heavyFails = 0;
-        } else if (heavyProc != null && heavy.up()) {
+            if (heavyOffDuty()) { parkHeavy(); return; }   // the flip landed mid-launch: hand it to the parked state
+            if (heavyUp()) heavyFails = 0;
+        } else if (heavyProc != null && heavyUp()) {
             heavyFails = 0;
         }
+    }
+
+    /** The heavy engine must not be (re)started now: it is parked, or the cloud is the brain under the mode policy. */
+    private boolean heavyOffDuty() { return heavyWanted || (Lifecycle.evictEnabled() && cloudPrimaryNow()); }
+
+    /** Stop a heavy engine the watchdog just relaunched after the online flip already ran, and park it (as the flip
+     *  would have) so it returns offline. */
+    private void parkHeavy() {
+        Process h;
+        synchronized (stopLock) { h = heavyProc; heavyProc = null; }
+        if (h != null) { heavyWanted = true; stop(h, "heavy:8001 (cloud is the brain — parked until offline)"); }
     }
 
     /** Exponential-ish backoff before a restart: 1s, 2s, 4s, 8s, capped at 30s. */
@@ -418,7 +448,7 @@ public class Powertrain {
         String fastLine  = fast.up()  ? "UP"   : (fastProc  != null ? "DOWN (launched, not answering)"
                 : (fastEngineCmd() == null ? "not launched (Ollama 3B is the fast tier)" : "DOWN"));
         String heavyLine = !Ai.streamHeavy() ? "off (VYOM_STREAM_HEAVY unset)"
-                : (heavy.up() ? "UP" : (heavyProc != null ? "DOWN (launched, not answering)" : "DOWN"));
+                : (heavyUp() ? "UP" : (heavyProc != null ? "DOWN (launched, not answering)" : "DOWN"));
         String warm = fastOllamaModelSafe();
         System.out.println("POWERTRAIN doctor:"
                 + "\n  ollama :11434   " + (o ? "UP" : "DOWN")
