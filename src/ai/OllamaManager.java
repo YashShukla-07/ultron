@@ -49,7 +49,8 @@ public class OllamaManager {
             .start(new Runnable() { public void run() { self.ensureUp(); } })
             .stop(new Runnable() { public void run() { self.shutdown(); } })
             .detail(new java.util.function.Supplier<String>() { public String get() {
-                return self.startedByUs() ? "OLLAMA_KEEP_ALIVE=5m, max 2 models resident" : "server env not set by me"; } })
+                return self.startedByUs() ? "OLLAMA_KEEP_ALIVE=5m, max 2 models resident" + (kvQ8Enabled() ? ", KV cache q8_0" : "")
+                                          : "server env not set by me"; } })
             .register();
         OllamaModels.register();
     }
@@ -81,15 +82,7 @@ public class OllamaManager {
         if (bin == null) return false;   // ollama not installed anywhere we know
         try {
             ProcessBuilder pb = new ProcessBuilder(bin, "serve");
-            pb.environment().put("OLLAMA_KEEP_ALIVE", "5m");   // free the model's RAM after 5 min idle (was -1 = pinned forever)
-            // Cap how many models Ollama holds resident AT ONCE, so heavy tiers can't stack and swamp a 16 GB Mac
-            // (3B + 7B + 30B ≈ 20 GB -> swap/thrash). With Rapid-MLX carrying the fast tier, Ollama here only ever
-            // needs the tiny embed model plus ONE heavy (the 30B) on demand; loading a new heavy evicts the
-            // previous one by LRU instead of adding to the pile. Env-tunable (VYOM_OLLAMA_MAX_LOADED, default 2).
-            // NOTE: only applies when Vyom STARTS ollama; if ollama is already running, set this in its own env.
-            String maxLoaded = Env.get("VYOM_OLLAMA_MAX_LOADED");
-            pb.environment().put("OLLAMA_MAX_LOADED_MODELS",
-                    (maxLoaded != null && !maxLoaded.isBlank()) ? maxLoaded.trim() : "2");
+            serverEnv(pb.environment());
             pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
             pb.redirectError(ProcessBuilder.Redirect.DISCARD);
             adopt(pb.start());
@@ -102,6 +95,37 @@ public class OllamaManager {
             try { Thread.sleep(500); } catch (InterruptedException ignored) { return isUp(); }
         }
         return isUp();
+    }
+
+    /**
+     * The environment for an ollama server VYOM starts (never applied to one that is already running — the user's
+     * own server keeps its own env). Pure apart from reading the VYOM_* dials, so it is unit-testable.
+     */
+    static void serverEnv(java.util.Map<String, String> env) {
+        env.put("OLLAMA_KEEP_ALIVE", "5m");   // free the model's RAM after 5 min idle (was -1 = pinned forever)
+        // Cap how many models Ollama holds resident AT ONCE, so heavy tiers can't stack and swamp a 16 GB Mac
+        // (3B + 7B + 30B ≈ 20 GB -> swap/thrash). With Rapid-MLX carrying the fast tier, Ollama here only ever
+        // needs the tiny embed model plus ONE heavy (the 30B) on demand; loading a new heavy evicts the
+        // previous one by LRU instead of adding to the pile. Env-tunable (VYOM_OLLAMA_MAX_LOADED, default 2).
+        String maxLoaded = Env.get("VYOM_OLLAMA_MAX_LOADED");
+        env.put("OLLAMA_MAX_LOADED_MODELS", (maxLoaded != null && !maxLoaded.isBlank()) ? maxLoaded.trim() : "2");
+        // VYOM_OLLAMA_KV_Q8 (default ON): an 8-bit KV cache (+ flash attention, which q8_0 KV requires and Ollama
+        // 0.32 already auto-enables). Measured on a private instance (docs/latency-baseline.md "Offline RAM diet"):
+        // the 30B's 8192-token KV 768 → 408 MiB, resident 14.27 → 13.92 GB (less of it spilling to the CPU), decode
+        // equal-or-better; 3B KV 288 → 153 MiB; temperature-0 answers identical or equivalent. 0/off/false/no ⇒ the
+        // old env exactly.
+        if (kvQ8Enabled()) {
+            env.put("OLLAMA_FLASH_ATTENTION", "1");
+            env.put("OLLAMA_KV_CACHE_TYPE", "q8_0");
+        }
+    }
+
+    /** VYOM_OLLAMA_KV_Q8: default ON; {@code 0/off/false/no} ⇒ off. Only affects an ollama Vyom itself starts. */
+    static boolean kvQ8Enabled() {
+        String v = Env.get("VYOM_OLLAMA_KV_Q8");
+        if (v == null || v.isBlank()) return true;
+        v = v.trim().toLowerCase();
+        return !(v.equals("0") || v.equals("false") || v.equals("off") || v.equals("no"));
     }
 
     /** Record a process WE started. Its crash-safe cleanup is {@link Lifecycle}'s single exit hook. */
