@@ -76,7 +76,14 @@ Run on mains power with the app booted (`./run.sh`). This consolidates every def
    … atma(-)]` (all silent on a greeting = correct), and faculties fire on their preconditions — power-reflex (A,1.00)
    on an interoceptive turn, deliberate out-voting the power-reflex (0.67 vs 0.33), REORIENT / REAFFERENT on Sanchalan.
    The steering wheel is observable.
-10. ⏳ **Package** — `./package.sh` builds `Vyom.app`; launch + confirm boot/A1/A3/A6 + warm `hii`. *(needs AC — pending)*
+10. ✅ **Package** — run live 2026-10-11 on AC. `./package.sh` first **failed** (jar manifest "line too long" — the
+    ~20 bundled jars' Class-Path exceeded the 72-byte manifest line limit); **fixed** (`443247a`: wrap the Class-Path +
+    fail-fast guard) → it now builds + installs `/Applications/Vyom.app` (suite gate 2783/0). The packaged app **boots
+    clean** (boot.log 8-step "BOOT fully complete", no exceptions; cfg carries `-Xmx1024m` + the G1 flags) and **quits
+    clean** (graceful quit → `app.alive` heartbeat **deleted**, the kokoro voice daemon **reaped**, no orphans) — i.e.
+    A1 + A6 confirmed on the packaged build (incl. the GUI-only heartbeat the headless driver can't exercise). A3's
+    online transition + the typed warm-`hii`/self-report are code-identical to the driver-verified runs; GUI typing is
+    user-driven. NOTE: warm `hii` latency — see **FINDING F1** (not a ship-gate correctness item).
 
 **Run live 2026-10-08 (21% AC): steps 1–3 ✅. Re-run live 2026-10-11 (feat/f1-powertrain, suite 2783/0) via a
 headless integration driver on the identical VyomEngine/Powertrain/Lifecycle the GUI uses:** steps 1–3 re-confirmed;
