@@ -47,8 +47,14 @@ public final class GoldenEye {
     private static volatile int activePort = -1;
 
     static {
-        // Kill our npm even if Vyom exits abruptly (Cmd-Q, kill, crash).
-        Runtime.getRuntime().addShutdownHook(new Thread(GoldenEye::shutdown, "GoldenEye-shutdown"));
+        // Lifecycle (the one owner of WHEN) kills our npm at quit and on an abrupt exit (Cmd-Q, kill, crash), and
+        // drives the Servers menu's start/stop. Someone else's dev server is never ours, so it is never touched.
+        Lifecycle.resource("golden-eye", Lifecycle.Kind.PROCESS, "npm dev server: started on demand, stopped at exit if I started it")
+            .up(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { return isRunning(); } })
+            .ours(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { return devProc != null; } })
+            .start(new Runnable() { public void run() { ensureUp(); } })
+            .stop(new Runnable() { public void run() { shutdown(); } })
+            .register();
     }
 
     private GoldenEye() {}

@@ -75,6 +75,16 @@ final class Ocr {
     // ---- resident daemon state (guarded by LOCK) ----
     private static final Object LOCK = new Object();
     private static Process proc;
+
+    static {
+        // Lifecycle (the one owner of WHEN) stops the resident OCR daemon at exit. Before, ensureUp() added a NEW
+        // JVM shutdown hook on every (re)spawn, so hooks piled up over a long session.
+        Lifecycle.resource("ocr", Lifecycle.Kind.PROCESS, "Vision OCR daemon: spawned on first OCR, stopped at exit")
+            .up(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { Process p = proc; return p != null && p.isAlive(); } })
+            .ours(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { Process p = proc; return p != null && p.isAlive(); } })
+            .stop(new Runnable() { public void run() { synchronized (LOCK) { kill(); } } })
+            .register();
+    }
     private static BufferedWriter in;
     private static BufferedReader out;
 
@@ -152,7 +162,6 @@ final class Ocr {
             proc = pb.start();
             in = new BufferedWriter(new OutputStreamWriter(proc.getOutputStream(), StandardCharsets.UTF_8));
             out = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8));
-            Runtime.getRuntime().addShutdownHook(new Thread(Ocr::kill));
             return true;
         } catch (Exception e) {
             kill();

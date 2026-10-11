@@ -28,9 +28,9 @@ public final class VyomLearn {
         System.out.println("Vyom background learning: starting the mind headless (no GUI)…");
         VyomCore core = new VyomCore(new Scanner(""), name -> {});   // constructor starts the mind's daemons
 
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+        Lifecycle.atExit("mind (headless learner)", Lifecycle.Kind.MIND, new Runnable() { public void run() {
             try { core.mastak.stop(); } catch (Throwable ignore) {}
-        }));
+        } });
 
         // Stay alive for the whole login session; poll the toggle so turning it OFF stops learning promptly.
         while (BackgroundLearning.enabled()) {

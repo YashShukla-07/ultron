@@ -197,8 +197,9 @@ public final class Sanchalan {
         this(prerna, playbook, Paths.get(AppDirs.workspace(), "sanchalan"), Bhaav.I);
         // R5: the model is written on a debounce, so a clean exit must flush the last window (live instance only —
         // a test instance's temp dir is never touched after the run).
-        try { Runtime.getRuntime().addShutdownHook(new Thread(this::flush, "vyom-sanchalan-flush")); }
-        catch (Exception ignored) {}
+        // Owned by Lifecycle: runs on the clean quit too (a JVM hook alone was skipped by Chromium's halt).
+        final Sanchalan self = this;
+        Lifecycle.atExit("sanchalan-flush", Lifecycle.Kind.DATA, new Runnable() { public void run() { self.flush(); } });
     }
 
     /** test seam: an explicit dir (and any efferents, which may be null) so unit tests never touch the real

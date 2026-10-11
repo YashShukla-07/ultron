@@ -49,10 +49,15 @@ public final class McpClient {
     private static final int INBOX_CAP = 10_000;               // bound the reply queue: a chatty server can't OOM us
 
     static {
-        // Best-effort: don't leave MCP server child processes orphaned when the JVM exits normally.
-        // (The app may Runtime.halt() on quit, which skips hooks - shutdownAll() is idempotent either way.)
-        try { Runtime.getRuntime().addShutdownHook(new Thread(McpClient::shutdownAll, "mcp-shutdown")); }
-        catch (Exception ignored) {}
+        // Lifecycle (the one owner of WHEN) closes every MCP server at exit — on the clean quit too, which runs
+        // before Chromium's Runtime.halt() (that halt skips JVM hooks, so a hook alone used to leak the servers).
+        Lifecycle.resource("mcp-servers", Lifecycle.Kind.PROCESS, "MCP tool servers: connected on first use, closed at exit")
+            .up(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { return !CONNS.isEmpty(); } })
+            .ours(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { return !CONNS.isEmpty(); } })
+            .stop(new Runnable() { public void run() { shutdownAll(); } })
+            .detail(new java.util.function.Supplier<String>() { public String get() {
+                return CONNS.isEmpty() ? "" : "servers: " + String.join(", ", new java.util.TreeSet<>(CONNS.keySet())); } })
+            .register();
     }
 
     /** A configured server: the command to launch and its args/env. */

@@ -26,7 +26,16 @@ public final class Chromium {
     private volatile String status = "idle";
     private Consumer<String> progress = s -> {};
 
-    private Chromium() {}
+    private Chromium() {
+        // Listed by Lifecycle for the readout, but deliberately NOT stopped by it: CEF must go LAST at quit because
+        // its shutdown may Runtime.halt(0) — VyomUI.stop() calls Lifecycle.shutdownAll() first, then this.
+        final Chromium self = this;
+        Lifecycle.resource("chromium", Lifecycle.Kind.PROCESS,
+                "web engine: starts on first web.open; never idle-disposed (macOS embedding); shut down LAST at quit")
+            .up(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { return self.ready(); } })
+            .ours(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { return self.ready(); } })
+            .register();
+    }
 
     public boolean ready()  { return app != null; }
     public boolean failed() { return failed; }

@@ -31,17 +31,12 @@ public final class Presence {
      */
     public static void startAppHeartbeat() {
         beat();   // write one immediately so a just-launched app is visible before the first sleep
-        Thread t = new Thread(() -> {
-            while (true) {
-                try { Thread.sleep(BEAT_MS); } catch (InterruptedException e) { return; }
-                beat();
-            }
-        }, "vyom-app-heartbeat");
-        t.setDaemon(true);
-        t.start();
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+        // Lifecycle owns the cadence and the exit: the beat is a duty, and quitting deletes the file (also on the
+        // clean quit, which skips JVM hooks when Chromium halts — the learner no longer waits out a stale beat).
+        Lifecycle.every("app-heartbeat", BEAT_MS, BEAT_MS, new Runnable() { public void run() { beat(); } });
+        Lifecycle.atExit("app-heartbeat-file", Lifecycle.Kind.DATA, new Runnable() { public void run() {
             try { Files.deleteIfExists(file()); } catch (Exception ignored) {}
-        }));
+        } });
     }
 
     private static void beat() {
