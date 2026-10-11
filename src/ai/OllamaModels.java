@@ -73,6 +73,64 @@ final class OllamaModels {
         return out;
     }
 
+    /** VYOM_OFFLINE_ONE_HEAVY (default ON): an offline turn holds at most ONE big local model at a time. Reversible. */
+    static boolean oneHeavyEnabled() {
+        String v = Env.get("VYOM_OFFLINE_ONE_HEAVY");
+        if (v == null || v.isBlank()) return true;
+        v = v.trim().toLowerCase();
+        return !(v.equals("0") || v.equals("false") || v.equals("off") || v.equals("no"));
+    }
+
+    /**
+     * OFFLINE "one heavy at a time" (VYOM_OFFLINE_ONE_HEAVY, default ON). Before a HEAVY local model
+     * ({@link FastRouter#isOfflineOnly} — the 30B, the real RAM hog) is loaded, release OUR resident SMALL
+     * (non-heavy) non-embedding models so the heavy model loads into a slot already free of them. Measured
+     * (docs/latency-baseline.md): an offline COMPLEX turn runs the 7B proposer (≈5 GB) for ~150 s, then loads the
+     * 30B (≈13.6 GB) chair; letting Ollama decide the handoff left a non-deterministic window where the just-freed
+     * 7B pages and the loading 30B drove free memory to ~14 MB. Evicting the small model EXPLICITLY first (its
+     * {@code keep_alive:0}) makes the handoff deterministic — the heavy load never fights the 7B for pages, and the
+     * turn's resident set is one big model, not two.
+     *
+     * <p>Deliberately ONE-DIRECTIONAL: it NEVER evicts a warm heavy before a small (L3: a cold heavy reload costs
+     * 5–20 s — the small is the cheap one to reload later). No-op online ({@code cloudPrimary}), when the flag is
+     * off, or when the incoming model isn't heavy. Embeddings stay (semantic recall needs them). A model someone
+     * else loaded is never touched. Returns the names released.
+     */
+    static List<String> oneHeavyBefore(String incoming, boolean cloudPrimary) {
+        List<String> residentNames = new ArrayList<>();
+        // Only pay a /api/ps round-trip when a HEAVY load is actually incoming offline — the common small-model
+        // path short-circuits here (toReleaseForHeavy would return empty anyway), so no extra HTTP on the hot path.
+        if (!cloudPrimary && oneHeavyEnabled() && incoming != null && FastRouter.isOfflineOnly(incoming))
+            for (Loaded m : resident()) residentNames.add(m.name());
+        List<String> released = new ArrayList<>();
+        for (String name : toReleaseForHeavy(incoming, cloudPrimary, residentNames))
+            if (unload(name)) released.add(name);
+        if (!released.isEmpty())
+            System.out.println("LIFECYCLE one-heavy: released " + released + " before loading " + incoming);
+        return released;
+    }
+
+    /**
+     * PURE decision (unit-tested without a model): which of {@code residentNames} must be unloaded before the
+     * incoming heavy model loads. Empty online, when the flag is off, when the incoming model isn't heavy, or when
+     * nothing resident qualifies. A name qualifies only if it is a SMALL (non-heavy) model that is OURS and not an
+     * embedding model — never a warm heavy (one-directional), never embeddings, never someone else's model.
+     */
+    static List<String> toReleaseForHeavy(String incoming, boolean cloudPrimary, List<String> residentNames) {
+        if (cloudPrimary || !oneHeavyEnabled()) return List.of();
+        if (incoming == null || !FastRouter.isOfflineOnly(incoming)) return List.of();
+        List<String> out = new ArrayList<>();
+        if (residentNames == null) return out;
+        for (String name : residentNames) {
+            if (name == null || name.isBlank()) continue;
+            if (FastRouter.isOfflineOnly(name)) continue;     // never evict a (warm) heavy here — one-directional
+            if (isEmbed(name) || !isOurs(name)) continue;     // keep embeddings; never touch someone else's model
+            if (norm(name).equals(norm(incoming))) continue;  // (incoming is heavy, so this never matches — be exact)
+            out.add(name);
+        }
+        return out;
+    }
+
     /** Unload every resident model that is OURS and not an embedding model. Returns the names released. */
     static List<String> releaseOurs() {
         List<String> released = new ArrayList<>();

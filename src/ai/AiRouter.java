@@ -441,6 +441,9 @@ public class AiRouter {
 
     private String callOllama(String model, String prompt) {
         try {
+            // OFFLINE one-heavy-at-a-time: free our resident small models before this HEAVY model loads (no-op
+            // online, when the flag is off, or when `model` isn't heavy). See OllamaModels.oneHeavyBefore.
+            OllamaModels.oneHeavyBefore(model, online() && cloudEnabled());
             com.google.gson.JsonObject body = new com.google.gson.JsonObject();
             body.addProperty("model", model);
             body.addProperty("stream", false);
@@ -490,6 +493,8 @@ public class AiRouter {
     String callOllamaStream(String model, String prompt, java.util.function.Consumer<String> onToken) {
         if (onToken == null) return callOllama(model, prompt);
         try {
+            // OFFLINE one-heavy-at-a-time (see callOllama / OllamaModels.oneHeavyBefore).
+            OllamaModels.oneHeavyBefore(model, online() && cloudEnabled());
             com.google.gson.JsonObject body = new com.google.gson.JsonObject();
             body.addProperty("model", model);
             body.addProperty("stream", true);

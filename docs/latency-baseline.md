@@ -883,3 +883,64 @@ All eight levers are default-ON and individually reversible; suite **2525/0**.
    a plan-robustness fix (validate/resolve step references, or forbid placeholder URLs) for a later phase.
 
 **TRACK A IS COMPLETE.**
+
+---
+
+## Offline heavy-turn memory budget — one big local model at a time (2026-10-12)
+
+**Flag:** `VYOM_OFFLINE_ONE_HEAVY` (default **ON**, reversible — `0/off/false/no` restores the old behaviour).
+Only touches the OFFLINE local path; online/cloud routing is never affected.
+
+### Measure-first (M3 / 16 GB, Low Power Mode ON, battery)
+
+A recording proxy (`VYOM_OLLAMA_URL` → logging forwarder) in front of the shared Ollama, a 5 s sampler
+(`memory_pressure` / `vm_stat` / `GET /api/ps`), and a headless driver replaying the **exact** offline COMPLEX
+turn `AskTool` runs on a LOCAL-pinned brain (Nirnay triage → `Bodh.localBodh` → `Samiksha.verify`). Prompt:
+*"Compare B-tree and LSM-tree storage engines for a write-heavy time-series database …"*.
+
+**Which calls stack the 7B under the 30B** (proxy + /api/ps, BEFORE):
+
+| phase | model | proxy dur | resident during |
+|---|---|---|---|
+| Nirnay triage | `qwen2.5:7b` | 10.1 s | 7B (5.0 G) |
+| `localBodh` **proposer** | `qwen2.5:7b` | **149.9 s** | 7B (5.0 G) |
+| `localBodh` **chair** | `vyom-think:30b` | 222.9 s | 30B (11.6 G) |
+| `Samiksha.verify` | `vyom-think:30b` | 77.9 s | 30B (11.6 G) |
+
+The turn's **working set spans both big models**: the 7B proposer (≈5 GB) is loaded and run for ~150 s and then the
+30B chair (≈13.6 GB) loads. The 7B carries a **5 m `keep_alive`**, so at the moment the 30B loads the 7B is still
+resident — the stack. On this box Ollama *usually* evicts the 7B first (its fit-estimate), but a **1 s-resolution
+handoff probe** showed the real cost: as the 30B loads, **free memory drops to ~14–18 MB** (matching L3's documented
+"min free 14 MB") while the just-freed 7B pages and the loading 30B contend. That eviction is **non-deterministic**
+(Ollama's fit-estimate race) and is exactly what produced L3's transient 18.5 GB / both-resident sample through the
+GUI. Of the ~420 s turn, the 30B's generation runs the whole time at ~6 % free (continuous compression/swap) — that
+pressure is the **30B alone on 16 GB** and is inherent (hardware), not the stack.
+
+### Fix
+
+`OllamaModels.oneHeavyBefore(model, cloudPrimary)` at both local-generate choke points (`AiRouter` and `Ai`): before a
+**heavy** model (`FastRouter.isOfflineOnly` — the 30B) loads offline, it issues `keep_alive:0` for OUR resident
+**small** non-embedding models and lets that unload **complete** before the heavy `generate` request is sent. Pure
+decision in `toReleaseForHeavy` (unit-tested, `OneHeavyTests`). **One-directional** — it never evicts a warm heavy to
+make room for a small one (L3: a cold heavy reload costs 5–20 s). Embeddings are always kept (semantic recall needs
+them offline too); a model someone else loaded is never touched.
+
+### Before / after (same COMPLEX turn)
+
+| metric | BEFORE (flag off) | AFTER (flag on) |
+|---|---|---|
+| 7B + 30B co-resident samples | 0 (Ollama race) | **0 (deterministic)** |
+| handoff | Ollama fit-estimate evicts 7B | explicit `keep_alive:0` unload **completes before** the 30B request (proxy: `qwen2.5:7b … DONE dur=0.0s` immediately before `vyom-think:30b REQ`) |
+| embedding during the 7B phase | — | **kept** (`nomic-embed-text` resident alongside the 7B, verified) |
+| peak resident model VRAM | 12.0 G | 11.6 G |
+| COMPLEX wall-time | ~420 s | ~428 s (noise) |
+
+The **peak is the 30B alone in both** — the fix removes the co-residence *risk* (makes "one heavy at a time" a
+guarantee), it does **not** reduce the single-heavy-model pressure (that is the 13 GB model on 16 GB and cannot be).
+
+### Quality gate (no regression)
+
+3 COMPLEX + 3 NORMAL offline prompts, each via the real `localBodh` path, flag **ON vs OFF**: **all six answers
+byte-identical** (temperature 0; the fix changes only *when* the small model unloads, never a generate input). The
+same B-tree COMPLEX answer was also byte-identical across the unfixed→fixed build. Suite **2791 → 2805 / 0**
+(+14 `OneHeavyTests`).
