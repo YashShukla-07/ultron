@@ -316,8 +316,29 @@ public class Powertrain {
         Lifecycle.every("ollama-fast-warm", interval, interval, new Runnable() { public void run() {
             // Lifecycle mode policy: never re-pin the local fast model while the cloud is the brain.
             if (Lifecycle.evictEnabled() && cloudPrimaryNow()) return;
-            if (self.running && self.ollama.isUp() && msSinceFastUse() < idle) self.warmOllama(model);
+            if (self.running && self.ollama.isUp() && msSinceFastUse() < idle
+                    && !holdWarm(OllamaModels.oneHeavyEnabled(), BackgroundGate.busy(), heavyResidentNames())) self.warmOllama(model);
         } });
+    }
+
+    /**
+     * Should the fast-tier warmer HOLD this tick? (VYOM_OFFLINE_ONE_HEAVY, default ON.) Measured live (docs/latency-
+     * baseline.md "Offline RAM diet"): on an offline COMPLEX turn the 3-minute warm tick re-loaded the 3B (~3.75 GB)
+     * right after one-heavy had released it — once mid-turn while the 7B planned, and once queued behind the 30B
+     * chair, where it would load next to (or evict) the heavy model. So it holds while a user turn is in flight (the
+     * turn uses the model it needs; a re-pin only competes) and while a HEAVY local model is resident (its 30 s
+     * keep_alive window). The next tick after that re-warms as before. Flag off ⇒ never holds (old behaviour). Pure.
+     */
+    static boolean holdWarm(boolean oneHeavy, boolean turnBusy, java.util.List<String> residentNames) {
+        if (!oneHeavy) return false;
+        if (turnBusy) return true;
+        if (residentNames != null) for (String n : residentNames) if (FastRouter.isOfflineOnly(n)) return true;
+        return false;
+    }
+
+    /** The resident model names, fetched only when the hold could depend on them (flag on, no turn in flight). */
+    private static java.util.List<String> heavyResidentNames() {
+        return (OllamaModels.oneHeavyEnabled() && !BackgroundGate.busy()) ? OllamaModels.residentNames() : java.util.List.of();
     }
 
     /** Pick the fast Ollama model: VYOM_FAST_OLLAMA_MODEL, else the first installed of the SIMPLE-tier roster. */

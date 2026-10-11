@@ -131,4 +131,21 @@ public class OneHeavyTests {
             check("COMPLEX handoff frees 7B only, keeps embeddings", rel.equals(List.of(SMALL)));
         } finally { restoreFlag(prev); OllamaModels.forgetForTest(); }
     }
+    // ---- the fast-tier warmer must not re-pin the 3B under a heavy turn (Powertrain.holdWarm) ----
+
+    public static void warmer_holds_during_a_turn() {
+        check("warmer holds while a user turn is in flight", Powertrain.holdWarm(true, true, List.of()));
+    }
+
+    public static void warmer_holds_while_heavy_resident() {
+        check("warmer holds while the 30B is resident", Powertrain.holdWarm(true, false, List.of(EMBED, HEAVY)));
+        check("warmer runs when only small/embedding models are resident", !Powertrain.holdWarm(true, false, List.of(EMBED, SMALL2)));
+        check("warmer runs when nothing is resident", !Powertrain.holdWarm(true, false, List.of()));
+        check("warmer null-safe", !Powertrain.holdWarm(true, false, null));
+    }
+
+    public static void warmer_flag_off_never_holds() {
+        check("one-heavy OFF: warmer never holds (old behaviour) — busy", !Powertrain.holdWarm(false, true, List.of(HEAVY)));
+        check("one-heavy OFF: warmer never holds — heavy resident", !Powertrain.holdWarm(false, false, List.of(HEAVY)));
+    }
 }
