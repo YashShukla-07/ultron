@@ -196,12 +196,90 @@ public class EngineExitHookTests {
                 !threw && !pt.ownsFast() && !pt.ownsHeavy());
     }
 
+    // ---------------------------------------------------------------- process TREE (colibri.sh -> coli -> engine)
+
+    /** Start {@code sh -c script} and wait until it has at least {@code n} descendants; returns them (pids). */
+    private static java.util.List<ProcessHandle> treeOf(Process p, int n) {
+        java.util.List<ProcessHandle> d = new java.util.ArrayList<>();
+        for (int i = 0; i < 50; i++) {
+            d = new java.util.ArrayList<>(p.descendants().toList());
+            if (d.size() >= n) break;
+            try { Thread.sleep(100); } catch (InterruptedException e) { break; }
+        }
+        return d;
+    }
+
+    private static boolean allDead(java.util.List<ProcessHandle> hs) {
+        for (int i = 0; i < 30; i++) {
+            boolean any = false;
+            for (ProcessHandle h : hs) if (h.isAlive()) any = true;
+            if (!any) return true;
+            try { Thread.sleep(100); } catch (InterruptedException e) { return false; }
+        }
+        return false;
+    }
+
+    private static void killAll(java.util.List<ProcessHandle> hs) { for (ProcessHandle h : hs) h.destroyForcibly(); }
+
+    public static void tree_root_only_stop_would_orphan_children() throws Exception {
+        // control: proves the tree tests are meaningful — the OLD root-only SIGTERM leaves the child engine running
+        Process p = new ProcessBuilder("sh", "-c", "sleep 300 & wait").start();
+        java.util.List<ProcessHandle> kids = treeOf(p, 1);
+        p.destroy(); p.waitFor(3, TimeUnit.SECONDS);
+        Thread.sleep(300);
+        boolean orphaned = !kids.isEmpty() && kids.get(0).isAlive();
+        check("exit-hook tree (control): a root-only SIGTERM orphans the child engine", orphaned);
+        killAll(kids);
+    }
+
+    public static void tree_shutdown_stops_children_and_grandchildren() throws Exception {
+        Powertrain pt = new Powertrain(new OllamaManager());
+        // launcher -> {child sleep, child sh -> grandchild sleep}: the colibri.sh -> coli -> engine shape
+        Process launcher = new ProcessBuilder("sh", "-c", "sleep 300 & sh -c 'sleep 300 & wait' & wait").start();
+        java.util.List<ProcessHandle> tree = treeOf(launcher, 3);
+        pt.adoptHeavy(launcher);
+        Runtime.getRuntime().removeShutdownHook(pt.exitHook());
+        check("exit-hook tree: the launched engine has a real child+grandchild tree (" + tree.size() + " descendants)", tree.size() >= 3);
+        long t0 = System.nanoTime();
+        pt.shutdownAll();
+        long ms = (System.nanoTime() - t0) / 1_000_000;
+        boolean dead = allDead(tree) && !launcher.isAlive();
+        check("exit-hook tree: shutdownAll stops the launcher AND every child/grandchild (" + ms + "ms)", dead);
+        if (!dead) killAll(tree);
+    }
+
+    public static void tree_sigterm_ignoring_tree_is_force_killed_within_the_bound() throws Exception {
+        // trap "" TERM is inherited by the children, so the whole tree ignores SIGTERM: only the SIGKILL sweep ends it
+        Process launcher = new ProcessBuilder("sh", "-c", "trap '' TERM; sleep 300 & sleep 300 & wait").start();
+        java.util.List<ProcessHandle> tree = treeOf(launcher, 2);
+        long t0 = System.nanoTime();
+        Powertrain.stopTree(launcher, 3000);
+        long ms = (System.nanoTime() - t0) / 1_000_000;
+        boolean dead = allDead(tree) && !launcher.isAlive();
+        check("exit-hook tree: a SIGTERM-ignoring tree is SIGKILLed after ONE shared 3s deadline (" + ms + "ms, "
+                + tree.size() + " kids)", dead && tree.size() >= 2 && ms >= 2900 && ms < 4000);
+        if (!dead) killAll(tree);
+    }
+
     // ---------------------------------------------------------------- END-TO-END in a child JVM
 
     /** Child JVM: start a `sleep 300` "engine", print its pid, then exit the way {@code args[0]} says. */
     public static final class Child {
         public static void main(String[] args) throws Exception {
             String mode = args[0];
+            if (mode.equals("powertrain-tree")) {            // a launcher whose CHILD is the real engine (colibri.sh shape)
+                Process launcher = new ProcessBuilder("sh", "-c", "sleep 300 & wait").start();
+                new Powertrain(new OllamaManager()).adoptHeavy(launcher);
+                long kid = -1;
+                for (int i = 0; i < 50 && kid < 0; i++) {
+                    java.util.Optional<ProcessHandle> c = launcher.descendants().findFirst();
+                    if (c.isPresent()) kid = c.get().pid(); else Thread.sleep(100);
+                }
+                System.out.println("PID " + kid);
+                System.out.flush();
+                Thread.sleep(120_000);
+                return;
+            }
             Process engine = new ProcessBuilder("sleep", "300").start();
             if (mode.startsWith("ollama")) new OllamaManager().adopt(engine);       // WE started it
             else if (mode.startsWith("powertrain")) new Powertrain(new OllamaManager()).adoptFast(engine);
@@ -248,6 +326,8 @@ public class EngineExitHookTests {
         check("exit-hook E2E: an uncaught-exception crash stops the Vyom-started ollama (survived=" + b + ")", Boolean.FALSE.equals(b));
         Boolean c = engineSurvives("powertrain", "1");
         check("exit-hook E2E: SIGTERM to the JVM stops the Vyom-launched fast engine (survived=" + c + ")", Boolean.FALSE.equals(c));
+        Boolean t = engineSurvives("powertrain-tree", "1");
+        check("exit-hook E2E: SIGTERM to the JVM also stops the launched engine's CHILD (survived=" + t + ")", Boolean.FALSE.equals(t));
         Boolean d = engineSurvives("external", "1");
         check("exit-hook E2E: an engine Vyom did NOT start survives the JVM's SIGTERM (survived=" + d + ")", Boolean.TRUE.equals(d));
         Boolean e = engineSurvives("ollama", "0");

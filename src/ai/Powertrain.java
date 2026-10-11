@@ -368,12 +368,43 @@ public class Powertrain {
 
     private void stop(Process p, String label) {
         if (p == null) return;
+        stopTree(p, 3000);
+        System.out.println("POWERTRAIN stopped " + label);
+    }
+
+    /**
+     * Stop a launched engine AND everything it spawned, bounded by one shared {@code graceMs} deadline. Needed because
+     * the launched process is rarely the one holding the model: {@code colibri.sh} execs into {@code coli serve}
+     * (Python), which Popen's the C engine; a first run also has {@code make}/cc children. SIGTERM to the root alone
+     * orphans that engine whenever Python dies before its own cleanup runs (a SIGTERM during model load, before its
+     * handler is installed, or our SIGKILL landing mid-teardown) — and an orphan keeps its RAM and port (:8000/:8001),
+     * which also breaks a watchdog restart. So: snapshot the tree FIRST (once the root dies its children re-parent to
+     * launchd and are no longer its descendants), SIGTERM root + tree together, wait until the deadline, then
+     * SIGKILL every survivor (re-scanning live members for anything spawned after the snapshot). Never throws.
+     */
+    static void stopTree(Process p, long graceMs) {
+        if (p == null) return;
+        java.util.LinkedHashSet<ProcessHandle> tree = new java.util.LinkedHashSet<>();
+        try { p.descendants().forEach(tree::add); } catch (Exception ignored) {}
+        try { p.destroy(); } catch (Exception ignored) {}
+        for (ProcessHandle h : tree) { try { h.destroy(); } catch (Exception ignored) {} }
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(graceMs);
         try {
-            p.destroy();
-            if (!p.waitFor(3, TimeUnit.SECONDS)) p.destroyForcibly();
-            System.out.println("POWERTRAIN stopped " + label);
-        } catch (InterruptedException ie) { Thread.currentThread().interrupt(); p.destroyForcibly(); }
+            p.waitFor(Math.max(0, graceMs), TimeUnit.MILLISECONDS);
+            for (ProcessHandle h : tree) {
+                long left = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+                if (left <= 0) break;
+                try { h.onExit().get(left, TimeUnit.MILLISECONDS); } catch (java.util.concurrent.TimeoutException te) { break; }
+            }
+        } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
         catch (Exception ignored) {}
+        // late spawns: anything a still-live member started after the snapshot
+        java.util.List<ProcessHandle> late = new java.util.ArrayList<>();
+        for (ProcessHandle h : tree) { try { if (h.isAlive()) h.descendants().forEach(late::add); } catch (Exception ignored) {} }
+        try { if (p.isAlive()) p.descendants().forEach(late::add); } catch (Exception ignored) {}
+        tree.addAll(late);
+        try { if (p.isAlive()) p.destroyForcibly(); } catch (Exception ignored) {}
+        for (ProcessHandle h : tree) { try { if (h.isAlive()) h.destroyForcibly(); } catch (Exception ignored) {} }
     }
 
     private static void sleep(long ms) {
