@@ -26,7 +26,13 @@ final class VaaniAec {
     private final Object startLock = new Object();
 
     private VaaniAec() {
-        Runtime.getRuntime().addShutdownHook(new Thread(this::kill));
+        // Lifecycle (the one owner of WHEN) stops the echo canceller at exit; this class keeps start/kill.
+        final VaaniAec self = this;
+        Lifecycle.resource("voice.aec", Lifecycle.Kind.VOICE, "WebRTC echo cancel: started with voice, stopped at exit")
+            .up(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { return self.live(); } })
+            .ours(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { Process p = self.proc; return p != null && p.isAlive(); } })
+            .stop(new Runnable() { public void run() { self.kill(); } })
+            .register();
     }
 
     String engine() { return engine.isBlank() ? (starting ? "webrtc-installing" : "") : engine; }

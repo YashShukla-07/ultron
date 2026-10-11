@@ -67,7 +67,6 @@ public class VoiceOutput {
     // model soon after speech and the main model after real idle. Re-warm is the same proven cold path used on
     // crash recovery, so a quiet Vyom drops back to ~0 for TTS and pays the reload only on the next reply.
     private volatile long lastTtsUseMs = System.currentTimeMillis();
-    private volatile boolean voiceClosed = false;
 
     // ---- optional Qwen TTS (same JSON-lines daemon shape as Kokoro) ----
     private final boolean useQwen;
@@ -118,7 +117,6 @@ public class VoiceOutput {
         this.useQwen = qq != null;
         this.qwenPy = qq != null ? qq[0] : null;
         this.qwenScript = qq != null ? qq[1] : null;
-        if (useQwen) Runtime.getRuntime().addShutdownHook(new Thread(this::killQwen));
 
         String[] pp = (forceEspeak || (forceKokoro && useKokoro)) ? null : resolvePiper();
         this.usePiper = pp != null;
@@ -130,30 +128,54 @@ public class VoiceOutput {
 
         this.espeakBin = (forceKokoro && useKokoro) || (forcePiper && usePiper) ? null : resolveEspeak();
         this.useEspeak = espeakBin != null;
+        registerLifecycle();
+    }
+
+    /**
+     * Hand the WHEN of the TTS daemons to {@link Lifecycle} (the one owner): the prefetch Kokoro (needed only
+     * mid-utterance) is released {@link #TTS_PRE_IDLE_MS} after speech, the main one {@link #TTS_MAIN_IDLE_MS} after
+     * real idle — never while audio is playing — and all of them stop at exit. This class keeps the HOW: spawn on
+     * demand ({@code ensureKokoro*}), and the locked release in {@link #reapKokoro}.
+     */
+    private void registerLifecycle() {
+        final VoiceOutput self = this;
+        final java.util.function.LongSupplier lastUse = new java.util.function.LongSupplier() {
+            public long getAsLong() { return self.lastTtsUseMs; } };
+        final java.util.function.BooleanSupplier playing = new java.util.function.BooleanSupplier() {
+            public boolean getAsBoolean() { return self.isPlaying(); } };
         if (useKokoro) {
-            Runtime.getRuntime().addShutdownHook(new Thread(() -> { killKokoro(); killKokoroPre(); }));
-            startTtsReaper();
+            Lifecycle.resource("voice.tts", Lifecycle.Kind.VOICE,
+                    "Kokoro voice: kept through a conversation, released after " + Lifecycle.human(TTS_MAIN_IDLE_MS) + " idle (never mid-speech)")
+                .up(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { Process p = self.kokoroProc; return p != null && p.isAlive(); } })
+                .ours(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { Process p = self.kokoroProc; return p != null && p.isAlive(); } })
+                .stop(new Runnable() { public void run() { self.killKokoro(); } })
+                .idle(TTS_MAIN_IDLE_MS, lastUse, playing, new Runnable() { public void run() { self.reapKokoro(false); } })
+                .register();
+            Lifecycle.resource("voice.tts-prefetch", Lifecycle.Kind.VOICE,
+                    "2nd Kokoro for the next clause: released " + Lifecycle.human(TTS_PRE_IDLE_MS) + " after speech")
+                .up(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { Process p = self.kokoroPreProc; return p != null && p.isAlive(); } })
+                .ours(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { Process p = self.kokoroPreProc; return p != null && p.isAlive(); } })
+                .stop(new Runnable() { public void run() { self.killKokoroPre(); } })
+                .idle(TTS_PRE_IDLE_MS, lastUse, playing, new Runnable() { public void run() { self.reapKokoro(true); } })
+                .under("voice.tts")
+                .register();
+        }
+        if (useQwen) {
+            Lifecycle.resource("voice.qwen-tts", Lifecycle.Kind.VOICE, "Qwen voice daemon: spawned on demand, stopped at exit")
+                .up(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { Process p = self.qwenProc; return p != null && p.isAlive(); } })
+                .ours(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { Process p = self.qwenProc; return p != null && p.isAlive(); } })
+                .stop(new Runnable() { public void run() { self.killQwen(); } })
+                .register();
         }
     }
 
-    /** Releases idle Kokoro daemons so their models stop occupying RAM when Vyom isn't speaking. The prefetch
-     *  daemon (needed only mid-utterance) is dropped soon after speech; the main daemon is kept warm through a
-     *  conversation and dropped after real idle. Never reaps while audio is playing. Daemon thread; harmless to
-     *  leave running — it exits when the JVM does or when {@link #shutdownDaemons()} flips voiceClosed. */
-    private void startTtsReaper() {
-        Thread t = new Thread(() -> {
-            while (!voiceClosed) {
-                try { Thread.sleep(5_000); } catch (InterruptedException ie) { return; }
-                if (voiceClosed || isPlaying()) continue;
-                long idle = System.currentTimeMillis() - lastTtsUseMs;
-                if (idle > TTS_PRE_IDLE_MS && kokoroPreProc != null && kokoroPreProc.isAlive())
-                    synchronized (kokoroPreLock) { killKokoroPre(); }
-                if (idle > TTS_MAIN_IDLE_MS && kokoroProc != null && kokoroProc.isAlive())
-                    synchronized (kokoroLock) { killKokoro(); }
-            }
-        }, "vyom-tts-reaper");
-        t.setDaemon(true);
-        t.start();
+    /** Release one Kokoro daemon if it is STILL idle and nothing is playing (re-checked under its own lock). */
+    private void reapKokoro(boolean prefetch) {
+        long window = prefetch ? TTS_PRE_IDLE_MS : TTS_MAIN_IDLE_MS;
+        synchronized (prefetch ? kokoroPreLock : kokoroLock) {
+            if (isPlaying() || System.currentTimeMillis() - lastTtsUseMs <= window) return;
+            if (prefetch) killKokoroPre(); else killKokoro();
+        }
     }
 
     private static boolean eq(String a, String b) { return a != null && a.equalsIgnoreCase(b); }
@@ -698,10 +720,9 @@ public class VoiceOutput {
 
     public void stop() { cutPlayback(true); }
 
-    /** Kill the TTS sidecar daemons (Kokoro + Qwen). Called explicitly on app quit before
-     *  Chromium's Runtime.halt() skips the JVM shutdown hooks. Idempotent. */
+    /** Kill the TTS sidecar daemons (Kokoro + Qwen). Lifecycle does this at quit (each daemon is its own resource);
+     *  kept for direct callers. Idempotent. */
     public void shutdownDaemons() {
-        voiceClosed = true;   // stop the idle reaper
         try { killKokoro(); } catch (Throwable ignore) {}
         try { killKokoroPre(); } catch (Throwable ignore) {}
         try { killQwen(); } catch (Throwable ignore) {}

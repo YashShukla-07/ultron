@@ -35,8 +35,7 @@ final class VaaniDaemon {
     // a download — setup-vaani-ear.sh pre-fetches weights). Env-tunable; VYOM_EAR_IDLE_MS=0 disables reaping.
     private static final long IDLE_MS = envMs("VYOM_EAR_IDLE_MS", 120_000);
     private volatile long lastUseMs = System.currentTimeMillis();
-    private volatile boolean reaping = false;
-    private volatile boolean closed = false;
+    private static final java.util.concurrent.atomic.AtomicInteger INSTANCES = new java.util.concurrent.atomic.AtomicInteger();
 
     // A sidecar that CRASHES is handled by EOF (readLine -> null). A sidecar that stays alive but
     // stops answering (stalled model load, GIL wedge, half-dead OOM) would otherwise block readLine
@@ -58,6 +57,18 @@ final class VaaniDaemon {
 
     private VaaniDaemon(String py, String script) {
         this.py = py; this.script = script;
+        // Lifecycle (the one owner of WHEN) releases the model after IDLE_MS without transcription and stops the
+        // sidecar at exit; this class keeps the HOW (spawn on demand in ensure(), the locked idle re-check in reapIfIdle).
+        final VaaniDaemon self = this;
+        int n = INSTANCES.incrementAndGet();
+        Lifecycle.resource(n == 1 ? "voice.stt" : "voice.stt#" + n, Lifecycle.Kind.VOICE,
+                "speech-to-text model: spawned on first utterance, released after " + Lifecycle.human(IDLE_MS) + " without transcription")
+            .up(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { Process p = self.proc; return p != null && p.isAlive(); } })
+            .ours(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { Process p = self.proc; return p != null && p.isAlive(); } })
+            .stop(new Runnable() { public void run() { self.shutdown(); } })
+            .idle(IDLE_MS, new java.util.function.LongSupplier() { public long getAsLong() { return self.lastUseMs; } },
+                  null, new Runnable() { public void run() { self.reapIfIdle(); } })
+            .register();
     }
 
     static VaaniDaemon resolve() {
@@ -173,8 +184,7 @@ final class VaaniDaemon {
             String listed = line.length() > 5 ? line.substring(5).strip() : "";
             if (listed.isEmpty() || "none".equalsIgnoreCase(listed)) { p.destroy(); return false; }
             proc = p; in = i; out = o; engines = listed;
-            lastUseMs = System.currentTimeMillis();
-            startReaper();   // release the model's ~0.3-0.5 GB after real idle (no-op if already running / disabled)
+            lastUseMs = System.currentTimeMillis();   // Lifecycle's idle tick releases the ~0.3-0.5 GB after real idle
             return true;
         } catch (Exception e) {
             kill();
@@ -187,31 +197,19 @@ final class VaaniDaemon {
         proc = null; in = null; out = null;
     }
 
-    /** Permanent teardown (app quit): stop the reaper and drop the process for good. Idempotent. */
-    void shutdown() { closed = true; synchronized (lock) { kill(); } }
+    /** Permanent teardown (app quit): drop the process for good. Idempotent. Called by Lifecycle at exit. */
+    void shutdown() { synchronized (lock) { kill(); } }
 
     /**
-     * Start the idle reaper once (lazily, when the daemon first spawns). It releases the resident STT model after
-     * {@link #IDLE_MS} of no transcription; ensure() respawns it on the next utterance. Guarded by {@code lock} so
-     * it can never race an in-flight rpc, and it re-checks idle AFTER acquiring the lock — so a call that was
-     * running when the timer fired (and just bumped lastUseMs) is never killed out from under. No-op when reaping
-     * is disabled (IDLE_MS<=0) or already started. Daemon thread; exits when the JVM does or shutdown() flips closed.
+     * Release the resident STT model if it is STILL idle. Lifecycle's tick decides when to ask; the re-check happens
+     * here under {@code lock}, so a call that was running when the tick fired (and just bumped lastUseMs) is never
+     * killed out from under. ensure() respawns it on the next utterance.
      */
-    private void startReaper() {
-        if (IDLE_MS <= 0 || reaping) return;
-        reaping = true;
-        Thread t = new Thread(() -> {
-            while (!closed) {
-                try { Thread.sleep(Math.max(5_000, IDLE_MS / 3)); } catch (InterruptedException e) { return; }
-                if (closed) return;
-                synchronized (lock) {
-                    if (proc != null && proc.isAlive() && System.currentTimeMillis() - lastUseMs > IDLE_MS)
-                        kill();   // idle too long -> free the model; next rpc's ensure() brings it back
-                }
-            }
-        }, "vyom-ear-reaper");
-        t.setDaemon(true);
-        t.start();
+    void reapIfIdle() {
+        synchronized (lock) {
+            if (proc != null && proc.isAlive() && System.currentTimeMillis() - lastUseMs > IDLE_MS)
+                kill();   // idle too long -> free the model; next rpc's ensure() brings it back
+        }
     }
 
     /**
