@@ -35,7 +35,9 @@ Thinking stops first, then data is flushed, then the heavy processes go.
 | PROCESS | `ocr`, `mcp-servers`, `chromium`, `golden-eye` |
 
 Lazy owners (`Ocr`, `McpClient`, `GoldenEye`, `Chromium`, `VaaniAec`) register when their class loads; the readout
-loads them (registration only — their static init starts nothing) so they are listed before first use.
+loads them (registration only — their static init starts nothing) so they are listed before first use, and
+`Lifecycle.start/stop/restart(name)` does the same for a name not registered yet — so a menu action reaches its
+owner even in a fresh session (Servers ▸ Start Golden Eye before anything loaded GoldenEye).
 
 ## Flags
 

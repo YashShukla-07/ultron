@@ -116,9 +116,19 @@ public final class Lifecycle {
 
     // ---------------------------------------------------------------- explicit control (menus, restart)
 
+    /** Resolve a name for explicit control. Some owners register only when their class first loads (GoldenEye, Ocr,
+     *  McpClient, Chromium, VaaniAec), so in a fresh session a menu's start/stop would otherwise find nothing and
+     *  silently do nothing: an unknown name loads those owners (which only REGISTERS them) and is looked up again. */
+    static Resource resolve(String name) {
+        Resource r = get(name);
+        if (r != null) return r;
+        registerLazyOwners();
+        return get(name);
+    }
+
     /** Start a registered resource by name. Returns false if unknown or it has no start. Never throws. */
     public static boolean start(String name) {
-        Resource r = get(name);
+        Resource r = resolve(name);
         if (r == null || r.start == null) return false;
         run("start " + name, r.start);
         return true;
@@ -126,7 +136,7 @@ public final class Lifecycle {
 
     /** Stop a registered resource by name — only if WE started it. Returns false if unknown/not ours. */
     public static boolean stop(String name) {
-        Resource r = get(name);
+        Resource r = resolve(name);
         if (r == null || r.stop == null || !safe(r.ours)) return false;
         run("stop " + name, r.stop);
         return true;

@@ -485,6 +485,41 @@ public class LifecycleTests {
         Lifecycle.resetForTest();
     }
 
+    // ---------------------------------------------------------------- control of lazily-registered owners
+
+    /** Child JVM: a FRESH session where nothing has loaded GoldenEye yet (so it has not registered). Uses stop(), which
+     *  is harmless here (nothing of ours runs), then reports whether the name resolved. */
+    public static final class LazyControlChild {
+        public static void main(String[] args) {
+            boolean before = Lifecycle.get("golden-eye") != null;
+            Lifecycle.stop("golden-eye");                 // what Servers ▸ Stop/Restart Golden Eye calls first
+            boolean after = Lifecycle.get("golden-eye") != null;
+            System.out.println("LAZY before=" + before + " after=" + after);
+        }
+    }
+
+    /** Run {@link LazyControlChild} in a fresh JVM and return its LAZY line (null on failure). */
+    static String runLazyChild(String cls) {
+        try {
+            ProcessBuilder pb = new ProcessBuilder(System.getProperty("java.home") + "/bin/java", "-cp",
+                    System.getProperty("java.class.path"), cls);
+            pb.redirectErrorStream(true);
+            Process p = pb.start();
+            String out = new String(p.getInputStream().readAllBytes());
+            p.waitFor(30, TimeUnit.SECONDS);
+            for (String line : out.split("\n")) if (line.startsWith("LAZY ")) return line.trim();
+            return null;
+        } catch (Exception e) { return null; }
+    }
+
+    public static void menu_control_reaches_owners_that_register_lazily() {
+        String r = runLazyChild("LifecycleTests$LazyControlChild");
+        check("lifecycle control: in a fresh session golden-eye is not registered yet (" + r + ")",
+                r != null && r.contains("before=false"));
+        check("lifecycle control: Start/Stop/Restart by name still reaches it — the lazy owner registers on demand (" + r + ")",
+                r != null && r.contains("after=true"));
+    }
+
     // ---------------------------------------------------------------- readout (FIX 3)
 
     public static void report_lists_every_resource_read_only() {
