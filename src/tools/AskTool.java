@@ -109,7 +109,11 @@ public class AskTool implements Tool {
         // -> paramBodh. Skipped for a web-grounded synthesis step (must answer strictly from the fetched data).
         // P9 (fast gist then recurrent refinement): this cheap, deterministic pass ALWAYS runs; recurrence/debate
         // is spent only on the ambiguous cases the gist can't confidently place (Nirnay, below).
-        Vivek.Level level = grounded ? Vivek.Level.SIMPLE : Vivek.effective(question.toString());
+        // A plan step that only PRESENTS a plugin's fetched result ("Tell the user the joke: ${1}" → the question now
+        // carries "HTTP 200\n{json}") is the same situation as a grounded synthesis step: answer from the data, no
+        // debate. Without this the keyword gist read the raw payload as HARD and a joke went to the debate panel.
+        boolean renderStep = !grounded && hasPluginPayload(question.toString());
+        Vivek.Level level = (grounded || renderStep) ? Vivek.Level.SIMPLE : Vivek.effective(question.toString());
         Vivek.Level gist  = level;   // the cheap gist verdict, before any model-checked re-triage
 
         // Nirnay: have a MODEL second-opinion the keyword triage before anything downstream inherits it. Vivek and
@@ -128,7 +132,7 @@ public class AskTool implements Tool {
         // above skips this whole block). The re-check itself (Nirnay.check) is unchanged: upgrade-only, cached,
         // fail-safe offline.
         boolean forceFresh = false;
-        if (!grounded && !casual && Vivek.effort() != Vivek.Effort.QUICK) {
+        if (!grounded && !renderStep && !casual && Vivek.effort() != Vivek.Effort.QUICK) {
             long tTriage = TurnLap.mark();   // A0: the triage stage (Nirnay's model re-check)
             boolean kwFresh = Grounding.needsFresh(question.toString());
             Nirnay.Escalation esc = Nirnay.decide(question.toString(), gist, kwFresh,
@@ -145,7 +149,7 @@ public class AskTool implements Tool {
         // neuromodulate, shared with the integration test). Every read is cheap + in-memory; with no urgency, no
         // low battery, no resource pressure and NO genuine reward context the bus stays NEUTRAL and the tier is
         // unchanged (BRAIN-AUDIT #1: neutral momentum used to be read as half-strength "calm" every turn).
-        if (!grounded && !casual) {
+        if (!grounded && !renderStep && !casual) {
             String battery = null; boolean pressure = false;
             try {
                 // BRAIN-AUDIT #8 — the NE battery source is an AGED read (§B.1), not the bare un-aged Jagat.now():
@@ -222,8 +226,12 @@ public class AskTool implements Tool {
             String verdict = (level == Vivek.Level.HARD)
                     ? bodh.paramBodh(question.toString(), debateFlow)
                     : bodh.uuchBodh(question.toString(), debateFlow);
-            if ((verdict == null || verdict.isBlank()) && !SpeakStream.cancelled())
-                verdict = bodh.localBodh(question.toString(), debateFlow);   // OFFLINE (or cloud failed): debate across LOCAL models
+            // OFFLINE: debate across LOCAL models. ONLINE (the cloud is the brain): a dead/rate-limited cloud panel must
+            // NOT pull the local 7B + 30B into RAM (live repro: a "tell me a joke" turn on AUTO loaded 11 GB and took
+            // 131 s) — fall through to the single-model answer below, which tries the remaining cloud providers and
+            // only then the light local fallback it already has. VYOM_ONLINE_LOCAL_DEBATE=1 restores the old fallback.
+            if ((verdict == null || verdict.isBlank()) && !SpeakStream.cancelled() && localDebateAllowed(Powertrain.cloudPrimaryNow()))
+                verdict = bodh.localBodh(question.toString(), debateFlow);
             TurnLap.add("debate", tDebate);
             if (verdict != null && !verdict.isBlank() && !SpeakStream.cancelled()) {
                 var sink = SpeakStream.current();
@@ -544,6 +552,23 @@ public class AskTool implements Tool {
      * answer is generated at the right depth from the first token - it works on the live streaming path and
      * costs no extra model call. SIMPLE stays crisp on purpose (a padded greeting is its own kind of failure).
      */
+    /** Does this ask question carry a plugin's raw HTTP result — "HTTP nnn" immediately followed by a line break
+     *  (PluginTool's status line, then the body; a plan substitutes it mid-sentence: "Tell the user the joke: ${1}")?
+     *  A user's own question ("HTTP 404 error on my site, why?") has text after the code, so it never matches. */
+    static boolean hasPluginPayload(String q) {
+        return q != null && java.util.regex.Pattern.compile("\\bHTTP \\d{3}\\r?\\n").matcher(q).find();
+    }
+
+    /** May a failed cloud debate fall back to the LOCAL debate (7B proposer + 30B chair)? Always offline; online only
+     *  with VYOM_ONLINE_LOCAL_DEBATE=1 (online = cloud only, so by default it falls through to the single-model path). */
+    static boolean localDebateAllowed(boolean cloudPrimary) {
+        if (!cloudPrimary) return true;
+        String v = Env.get("VYOM_ONLINE_LOCAL_DEBATE");
+        if (v == null || v.isBlank()) return false;
+        v = v.trim().toLowerCase();
+        return v.equals("1") || v.equals("true") || v.equals("on") || v.equals("yes");
+    }
+
     private static String depthRubric(Vivek.Level level) {
         if (level == null) return "";
         switch (level) {
