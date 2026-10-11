@@ -944,3 +944,138 @@ guarantee), it does **not** reduce the single-heavy-model pressure (that is the 
 byte-identical** (temperature 0; the fix changes only *when* the small model unloads, never a generate input). The
 same B-tree COMPLEX answer was also byte-identical across the unfixed→fixed build. Suite **2791 → 2805 / 0**
 (+14 `OneHeavyTests`).
+
+---
+
+## Offline RAM diet (2026-10-12)
+
+Goal: cut local-model RAM and keep offline answers fast, with zero breakage. Three independent changes, each behind
+its own flag, proven with numbers + side-by-side answers, and only switched on if every gate passes.
+
+### Method (same for every number below)
+
+* **Real engine, headless**: a driver boots `Powertrain` + `VyomEngine` exactly as the GUI does, on an APFS clone
+  of the workspace with `brain.txt = LOCAL` (the user's own `brain.txt` was never touched — sha `f51a416a…` before
+  and after). Each run re-clones, so no reflex/knowledge learned in one run leaks into the next.
+* A **recording proxy** in front of the shared Ollama (`VYOM_OLLAMA_URL` → proxy → `:11434`) logs every
+  generate with Ollama's own load / prompt-eval / eval timings and **mirrors a client disconnect upstream** (so a
+  client timeout aborts generation exactly as it does without the proxy). A **5 s sampler** records
+  `kern.memorystatus_vm_pressure_level` (1 normal / 2 warn / 4 critical), free %, free MB, compressor, swap, the
+  ollama process-tree RSS and `GET /api/ps`.
+* Conditions: M3 / 16 GB, **battery, Low Power Mode 0** for every run (Apple Silicon does not throttle on battery
+  without Low Power Mode). The user's own Vyom.app (AUTO, online → cloud brain, only `nomic-embed-text` resident)
+  was running throughout; it adds background noise equally to every run.
+* Each run starts with no chat model resident on the shared server.
+
+### Baseline (before any change)
+
+| turn | wall | what actually ran (proxy) |
+|---|---|---|
+| `hii` (first, right after boot pre-warm) | 1.47 s | 3B, prompt 2384 tok cached |
+| `hii` (warm) | 0.68 s | 3B, 12 tok @ 25 tok/s |
+| NORMAL "What is the difference between a process and a thread?" | 0.96 s | **no model** — a cached Pratibha reflex, **in Hindi** (defect B below) |
+| COMPLEX "Compare B-tree and LSM-tree … write-heavy time-series database" | **449 s** | 30B planner **aborted at 180.1 s** → 7B re-plan 55 s → 7B triage 2.4 s → 7B proposer 27 s → 30B chair **aborted at 180.2 s** |
+
+COMPLEX memory: peak resident **11.98 G** (30B 11.61 + embed 0.37), pressure 1/2/4 = 26/55/6 samples, max swap
+5.9 G, min free 16 MB, **16 samples with two big models co-resident** (7B + the warmer's 3B, defect C).
+
+The answer the user got was the **7B draft** (the 30B chair never finished inside the client's budget), and it was
+wrong on the central point: *"B-tree: Offers faster write performance … LSM-tree: Slower writes"*.
+
+### Defects found while measuring (each fixed + tested + committed separately)
+
+| | defect | evidence | fix |
+|---|---|---|---|
+| A `5dbff9c` | the heavy 30B was abandoned at a fixed 3-min client timeout, seconds before finishing; the turn shipped the 7B draft after ~6 min of wasted 30B compute | proxy: planner `dur=180.1s ABORTED`, chair `dur=180.2s ABORTED`; given time they finish at 193 s / 158 s | `AiRouter.localTimeout`: heavy model → `VYOM_OLLAMA_HEAVY_TIMEOUT_MS` (default **8 min**), every other model keeps 3 min. COMPLEX turn **449 → 401 s** and the shown answer is the 30B chair's (correct) verdict. +6 `HeavyTimeoutTests` |
+| B `36c44c2` | Pratibha replayed a **Devanagari** answer for an **English** question (instant, no model) — breaks "never switch his script" | baseline NORMAL turn, 97 ms | `Pratibha.switchesScript`: recall ignores / learn never settles an answer whose letters are mostly Devanagari (reflex keys are always Latin). +8 `PratibhaScriptTests` |
+| C `b0999a0` | the 3-min fast-tier warmer re-loaded the 3B (3.75 G) mid-COMPLEX turn, right after one-heavy released it — next to the 7B, and queued behind the 30B chair | proxy: `vyom-fast-trained:3b keep_alive=5m` at 191 s / 391 s / 495 s; sampler: 7B+3B co-resident | `Powertrain.holdWarm`: under `VYOM_OFFLINE_ONE_HEAVY` the tick holds while a turn is in flight or a heavy is resident. Co-resident big-model samples **16 → 0**. +9 checks in `OneHeavyTests` |
+
+Honest note on A: the 30B's answers are correct but **terse** (50–115 tokens) — `vyom-think:30b` carries the
+planning-engine system prompt (+ `/no_think`) from `models/vyom-think-30b.Modelfile`, so as a chair it writes short
+verdicts. That is the model's own persona, unchanged here; worth a separate look (a chat-persona variant of the 30B).
+Also: under this machine's pressure the 30B planner once took **432 s** (prefill ~16 tok/s) — inside the 8-min
+budget, but not by much.
+
+### Change 1 — one heavy model per debated turn (`VYOM_LOCAL_DEBATE_ONE_HEAVY`) — **OFF (failed gates)**
+
+When the debate's chair is the 30B, the 30B also drafts, and Nirnay's offline triage uses an already-resident model,
+so a COMPLEX turn never loads the 7B. A/B on the same build (A+B+C applied), flag 0 vs 1:
+
+| | OFF | ON |
+|---|---|---|
+| peak resident | 11.98 G (30B alone) | 11.98 G (30B alone) — **no change** |
+| big-model loads | 14 in 6 turns (7B ↔ 30B evict each other; chair reload 19.7–21.5 s) | 30B only (chair reload 0.2 s) |
+| proposal step | 7B: 94 s (466 tok @ 5.9 tok/s) | 30B: **298 s** (376 tok @ **1.5 tok/s**) |
+| triage | 7B 7 s | 30B 40 s |
+| COMPLEX B-tree | 706 s | **803 s** |
+| COMPLEX WAL | 244 s | **336 s** |
+| pressure 1/2/4 | 21 % / 72 % / 7.6 % of samples | 3.6 % / 90 % / 5.9 % |
+
+Under this pressure the 30B's decode is 2–5× slower than the 7B's, so moving the ~400-token draft onto it costs
+far more than the avoided reload saves. **Peak GB not down + wall time worse ⇒ default stays OFF.** Quality was at
+least as good with ON (B-tree: ON says LSM has *lower* write amplification and names the trade-off precisely; OFF
+had it backwards) — so this is a real quality-vs-speed trade-off, left as opt-in. The ON run was stopped after 2 of
+6 prompts (battery 15 %); the speed verdict was already unambiguous at every stage.
+Flag 0 is byte-identical to the old path (models, prompts, order) — `LocalDebateOneHeavyTests` (+37).
+
+### Change 2 — lighter fast brain (`VYOM_FAST_OLLAMA_MODEL=vyom-fast-trained:3b-q4`) — **opt-in**
+
+New tag `vyom-fast-trained:3b-q4` built with `ollama create -q q4_K_M` from the bf16 fused fine-tune
+(`models/train/fused` — the same source the Q8 was built from; no download, nothing overwritten). Template, system
+prompt and parameters are byte-identical to the Q8 (`ollama show --modelfile` diff). Code: the setting used to steer
+only the warmer; it now also leads the SIMPLE answer roster (`Ai.simpleRoster`, unset = old list, `FastModelSettingTests`).
+Measured on the production casual prompt (temperature 0, num_ctx 8192, num_predict 384), one model resident at a time:
+
+| | Q8_0 | Q4_K_M |
+|---|---|---|
+| disk | 3.3 GB | 1.9 GB |
+| resident | 3.75 GB | **2.39 GB** |
+| decode (median, 15 prompts) | 9.6 tok/s | **16.5 tok/s** |
+| warm `hii` | 1.42 s | 1.23 s |
+| cold load | 2.7 s | 1.2 s |
+
+Quality (10 casual + 5 NORMAL, side by side): casual roughly equal — Q4 fixes Q8's "good morning → *Goodnight*",
+both answer Hinglish "kya chal raha hai" in English (an existing 3B drift) and both tell weak jokes; "sir" persona in
+both. NORMAL: **one Q4 factual error** — "How many minutes are in a day?" → *60,480* (Q8: 1440). RAM/speed pass,
+correctness is not clearly "at least as good" ⇒ **stays opt-in**; making it the default is the user's call.
+
+### Change 3 — 8-bit KV cache (`VYOM_OLLAMA_KV_Q8`) — **ON for an Ollama Vyom starts**
+
+Private instance `OLLAMA_HOST=127.0.0.1:11500` (same models dir), production options. Ollama 0.32.5 **already
+auto-enables flash attention** (`--flash-attn auto` → "Flash Attention enabled"), so the lever is the KV type:
+
+| | default (FA auto, KV f16) | FA + KV q8_0 |
+|---|---|---|
+| 30B KV @ 8192 | 768 MiB | **408 MiB** |
+| 30B resident (`/api/ps`) | 14.27 GB (2.66 GB on CPU) | **13.92 GB** |
+| 30B decode | 2.75 / 2.03 tok/s | 3.80 / 2.97 tok/s |
+| 3B KV / resident | 288 MiB / 3.75 GB | 153 MiB / 3.62 GB |
+| 3B decode | 7.2 / 8.2 tok/s | 12.9 / 6.6 tok/s (mixed; single samples) |
+| answers, temperature 0 | — | 3 / 4 byte-identical, 1 adds one equivalent phrase |
+
+`OllamaManager.serverEnv` applies it **only** to a server Vyom itself launches (`OllamaKvQ8Tests`; flag off = the old
+two-key env exactly). The user's Ollama is started externally, so it is unchanged. To enable it there:
+
+1. Quit the running server (the terminal running `ollama serve`, or `brew services stop ollama` if you use brew services).
+2. Start it with the two variables:
+   `OLLAMA_FLASH_ATTENTION=1 OLLAMA_KV_CACHE_TYPE=q8_0 ollama serve`
+   (brew services: `launchctl setenv OLLAMA_FLASH_ATTENTION 1; launchctl setenv OLLAMA_KV_CACHE_TYPE q8_0`, then
+   `brew services start ollama`).
+3. Check: load any model, then `grep "llama_kv_cache: size" ~/.ollama/logs/server.log` (or the serve terminal) should
+   say `K (q8_0)`. Undo = start it again without the two variables.
+
+### Summary
+
+| change | RAM before → after | speed before → after | quality | shipped |
+|---|---|---|---|---|
+| A heavy timeout fix | — | COMPLEX 449 → 401 s; 30B work no longer discarded | 7B draft (wrong) → 30B verdict (correct, terse) | **ON** |
+| B reflex script fix | — | — | no Hindi replies to English questions | **ON** |
+| C warmer hold | big-model co-resident samples 16 → 0 | — | — | **ON** (`VYOM_OFFLINE_ONE_HEAVY`) |
+| 1 one-heavy debate | peak 11.98 → 11.98 G | B-tree 706 → 803 s, WAL 244 → 336 s | ON ≥ OFF | **OFF** (failed gates) |
+| 2 Q4 fast brain | 3.75 → 2.39 GB | 9.6 → 16.5 tok/s, warm hii 1.42 → 1.23 s | casual ≈, NORMAL 1 error | **opt-in** |
+| 3 KV q8 | 30B 14.27 → 13.92 GB, 3B 3.75 → 3.62 GB | 30B decode ↑, 3B mixed | equivalent | **ON** (Vyom-started ollama only) |
+
+Rollback (one line each): A `VYOM_OLLAMA_HEAVY_TIMEOUT_MS=180000` · B `git revert 36c44c2` · C `VYOM_OFFLINE_ONE_HEAVY=0`
+(also turns off the older one-heavy unload) · 1 already off (`VYOM_LOCAL_DEBATE_ONE_HEAVY=0`) · 2 unset
+`VYOM_FAST_OLLAMA_MODEL` (and `ollama rm vyom-fast-trained:3b-q4` to drop the tag) · 3 `VYOM_OLLAMA_KV_Q8=0`.
+Suite 2827 → 2899 / 0.
