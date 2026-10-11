@@ -1,0 +1,330 @@
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * Lifecycle — the ONE owner of every resource's WHEN. Pins: idle release (busy-safe, own window), shutdown order + only
+ * what is ours, a replaced registration never orphans the old owner, named duties, the edge-triggered mode policy
+ * (idempotent, reversible), the Powertrain heavy-engine online/offline policy (ours only, never external), the
+ * OllamaModels online release (ours only, embeddings kept) and the read-only readout.
+ * No lambdas (TestRunner invokes no-arg synthetic methods); every helper takes a parameter.
+ */
+public class LifecycleTests {
+    private static void check(String n, boolean ok) { TestRunner.check(n, ok); }
+
+    static java.util.function.BooleanSupplier bool(final boolean v) {
+        return new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { return v; } };
+    }
+    static java.util.function.BooleanSupplier flag(final java.util.concurrent.atomic.AtomicBoolean b) {
+        return new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { return b.get(); } };
+    }
+    static Runnable count(final AtomicInteger n) { return new Runnable() { public void run() { n.incrementAndGet(); } }; }
+    static Runnable record(final List<String> log, final String name) {
+        return new Runnable() { public void run() { log.add(name); } };
+    }
+    static java.util.function.LongSupplier at(final AtomicLong t) {
+        return new java.util.function.LongSupplier() { public long getAsLong() { return t.get(); } };
+    }
+    static boolean waitFor(java.util.function.BooleanSupplier cond, long ms) {
+        long end = System.currentTimeMillis() + ms;
+        while (System.currentTimeMillis() < end) {
+            if (cond.getAsBoolean()) return true;
+            try { Thread.sleep(20); } catch (InterruptedException e) { return false; }
+        }
+        return cond.getAsBoolean();
+    }
+
+    /** Point every Ollama call at a dead private port so a test can never touch the SHARED ollama's models. */
+    static String isolateOllama(String deadUrl) {
+        String prev = System.getProperty("VYOM_OLLAMA_URL");
+        System.setProperty("VYOM_OLLAMA_URL", deadUrl);
+        return prev;
+    }
+    static void restoreOllama(String prev) {
+        if (prev == null) System.clearProperty("VYOM_OLLAMA_URL"); else System.setProperty("VYOM_OLLAMA_URL", prev);
+    }
+
+    /** A fake engine process that counts stops. */
+    static class FakeProc extends Process {
+        final AtomicInteger destroys = new AtomicInteger();
+        volatile boolean alive = true;
+        @Override public OutputStream getOutputStream() { return OutputStream.nullOutputStream(); }
+        @Override public InputStream getInputStream() { return InputStream.nullInputStream(); }
+        @Override public InputStream getErrorStream() { return InputStream.nullInputStream(); }
+        @Override public int waitFor() { return 0; }
+        @Override public boolean waitFor(long t, TimeUnit u) { return !alive; }
+        @Override public int exitValue() { if (alive) throw new IllegalThreadStateException(); return 143; }
+        @Override public boolean isAlive() { return alive; }
+        @Override public void destroy() { destroys.incrementAndGet(); alive = false; }
+        @Override public Process destroyForcibly() { destroys.incrementAndGet(); alive = false; return this; }
+    }
+
+    // ---------------------------------------------------------------- idle release
+
+    public static void idle_tick_releases_only_idle_not_busy_resources() {
+        Lifecycle.resetForTest();
+        AtomicInteger reapedIdle = new AtomicInteger(), reapedBusy = new AtomicInteger(), reapedFresh = new AtomicInteger(),
+                      reapedDown = new AtomicInteger();
+        AtomicLong old = new AtomicLong(System.currentTimeMillis() - 10_000), fresh = new AtomicLong(System.currentTimeMillis());
+        Lifecycle.resource("t.idle", Lifecycle.Kind.VOICE, "p").up(bool(true)).idle(1_000, at(old), null, count(reapedIdle)).register();
+        Lifecycle.resource("t.busy", Lifecycle.Kind.VOICE, "p").up(bool(true)).idle(1_000, at(old), bool(true), count(reapedBusy)).register();
+        Lifecycle.resource("t.fresh", Lifecycle.Kind.VOICE, "p").up(bool(true)).idle(60_000, at(fresh), null, count(reapedFresh)).register();
+        Lifecycle.resource("t.down", Lifecycle.Kind.VOICE, "p").up(bool(false)).idle(1_000, at(old), null, count(reapedDown)).register();
+        List<String> released = Lifecycle.tick();
+        check("lifecycle idle: a resource idle past its window is released", reapedIdle.get() == 1 && released.contains("t.idle"));
+        check("lifecycle idle: never released while busy (e.g. audio playing)", reapedBusy.get() == 0);
+        check("lifecycle idle: not released inside its own window", reapedFresh.get() == 0);
+        check("lifecycle idle: a resource that is already down is left alone", reapedDown.get() == 0);
+        check("lifecycle idle: registering an idle resource starts the ONE reap tick", Lifecycle.scheduled("idle-reap"));
+        Lifecycle.resetForTest();
+    }
+
+    // ---------------------------------------------------------------- exit
+
+    public static void shutdown_runs_in_kind_order_and_only_ours() {
+        Lifecycle.resetForTest();
+        List<String> order = Collections.synchronizedList(new ArrayList<>());
+        Lifecycle.resource("t.proc", Lifecycle.Kind.PROCESS, "p").ours(bool(true)).stop(record(order, "PROCESS")).register();
+        Lifecycle.resource("t.engine", Lifecycle.Kind.ENGINE, "p").ours(bool(true)).stop(record(order, "ENGINE")).register();
+        Lifecycle.atExit("t.flush", Lifecycle.Kind.DATA, record(order, "DATA"));
+        Lifecycle.resource("t.mind", Lifecycle.Kind.MIND, "p").ours(bool(true)).stop(record(order, "MIND")).register();
+        Lifecycle.resource("t.external", Lifecycle.Kind.SERVER, "p").up(bool(true)).ours(bool(false))
+            .stop(record(order, "EXTERNAL")).register();
+        Lifecycle.shutdownAll();
+        check("lifecycle exit: stops in order mind → data → engines → processes (" + order + ")",
+                order.equals(List.of("MIND", "DATA", "ENGINE", "PROCESS")));
+        check("lifecycle exit: something NOT started by us is never stopped", !order.contains("EXTERNAL"));
+        check("lifecycle exit: Lifecycle.stop refuses an external resource", !Lifecycle.stop("t.external"));
+        Lifecycle.resetForTest();
+    }
+
+    public static void replaced_registration_never_orphans_the_first_owner() {
+        Lifecycle.resetForTest();
+        AtomicInteger first = new AtomicInteger(), second = new AtomicInteger();
+        Lifecycle.resource("t.same", Lifecycle.Kind.ENGINE, "p").ours(bool(true)).stop(count(first)).register();
+        Lifecycle.resource("t.same", Lifecycle.Kind.ENGINE, "p").ours(bool(true)).stop(count(second)).register();
+        Lifecycle.shutdownAll();
+        check("lifecycle exit: a second registration under the same name keeps the first (still-owned) one stoppable",
+                first.get() == 1 && second.get() == 1);
+        Lifecycle.resetForTest();
+    }
+
+    // ---------------------------------------------------------------- duties
+
+    public static void duties_run_replace_and_cancel_by_name() throws Exception {
+        Lifecycle.resetForTest();
+        final AtomicInteger a = new AtomicInteger(), b = new AtomicInteger();
+        Lifecycle.every("t.duty", 0, 20, count(a));
+        check("lifecycle duty: a named duty runs on its cadence", waitFor(new java.util.function.BooleanSupplier() {
+            public boolean getAsBoolean() { return a.get() >= 3; } }, 3000));
+        Lifecycle.every("t.duty", 0, 20, count(b));           // same name -> replaces, never doubles
+        int aNow = a.get();
+        Thread.sleep(150);
+        check("lifecycle duty: re-registering a name replaces the old duty", a.get() <= aNow + 1 && b.get() >= 2);
+        Lifecycle.cancel("t.duty");
+        int bNow = b.get();
+        Thread.sleep(150);
+        check("lifecycle duty: cancel stops it", b.get() <= bNow + 1 && !Lifecycle.scheduled("t.duty"));
+        final AtomicInteger boom = new AtomicInteger();
+        Lifecycle.every("t.throws", 0, 20, new Runnable() { public void run() { boom.incrementAndGet(); throw new IllegalStateException("x"); } });
+        check("lifecycle duty: a throwing duty keeps running (fault noted, never killed)",
+                waitFor(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { return boom.get() >= 3; } }, 3000));
+        Lifecycle.resetForTest();
+        check("lifecycle duty: shutdown/reset cancels every duty", !Lifecycle.scheduled("t.throws"));
+    }
+
+    // ---------------------------------------------------------------- mode policy
+
+    public static void mode_policy_is_edge_triggered_and_idempotent() {
+        Lifecycle.resetForTest();
+        AtomicInteger cloud = new AtomicInteger(), local = new AtomicInteger();
+        Lifecycle.resource("t.brain", Lifecycle.Kind.ENGINE, "p").onCloudPrimary(count(cloud)).onLocalPrimary(count(local)).register();
+        Lifecycle.observeMode(false);
+        check("lifecycle mode: an offline boot applies nothing (today's eager pre-warm owns it)", cloud.get() == 0 && local.get() == 0);
+        Lifecycle.observeMode(true);
+        check("lifecycle mode: offline→online runs the online policy once", cloud.get() == 1);
+        Lifecycle.observeMode(true); Lifecycle.observeMode(true);
+        check("lifecycle mode: staying online is a no-op (idempotent)", cloud.get() == 1);
+        Lifecycle.observeMode(false);
+        check("lifecycle mode: online→offline runs the offline policy once", local.get() == 1 && cloud.get() == 1);
+
+        Lifecycle.resetForTest();
+        AtomicInteger boot = new AtomicInteger();
+        Lifecycle.resource("t.brain2", Lifecycle.Kind.ENGINE, "p").onCloudPrimary(count(boot)).register();
+        Lifecycle.observeMode(true);
+        check("lifecycle mode: an ONLINE boot applies the online policy on the first observation", boot.get() == 1);
+        Lifecycle.resetForTest();
+    }
+
+    public static void mode_policy_flag_off_restores_old_behaviour() {
+        Lifecycle.resetForTest();
+        System.setProperty("VYOM_LIFECYCLE_EVICT", "0");
+        try {
+            AtomicInteger cloud = new AtomicInteger(), local = new AtomicInteger();
+            Lifecycle.resource("t.brain", Lifecycle.Kind.ENGINE, "p").onCloudPrimary(count(cloud)).onLocalPrimary(count(local)).register();
+            Lifecycle.observeMode(false); Lifecycle.observeMode(true); Lifecycle.observeMode(false);
+            check("lifecycle mode: VYOM_LIFECYCLE_EVICT=0 -> no mode policy ever runs", cloud.get() == 0 && local.get() == 0);
+            check("lifecycle mode: the readout says the policies are OFF", Lifecycle.report().contains("VYOM_LIFECYCLE_EVICT=0"));
+        } finally { System.clearProperty("VYOM_LIFECYCLE_EVICT"); Lifecycle.resetForTest(); }
+        check("lifecycle mode: policies default ON", Lifecycle.evictEnabled());
+    }
+
+    // ---------------------------------------------------------------- Powertrain heavy engine (FIX 2)
+
+    public static void heavy_engine_we_launched_is_released_when_online() throws Exception {
+        Lifecycle.resetForTest();
+        String prevOllama = isolateOllama("http://127.0.0.1:9");
+        Powertrain pt = new Powertrain(new OllamaManager());
+        // a real launcher with a child (the colibri.sh -> engine shape), adopted as OUR heavy engine
+        Process launcher = new ProcessBuilder("sh", "-c", "sleep 300 & wait").start();
+        List<ProcessHandle> kids = new ArrayList<>();
+        for (int i = 0; i < 50 && kids.isEmpty(); i++) { kids = launcher.descendants().toList(); Thread.sleep(50); }
+        pt.adoptHeavy(launcher);
+        // an engine somebody ELSE started on the side — never ours, must survive
+        Process external = new ProcessBuilder("sleep", "300").start();
+        try {
+            Lifecycle.observeMode(false);
+            check("heavy policy: offline — our heavy engine keeps running", launcher.isAlive() && pt.ownsHeavy());
+            Lifecycle.observeMode(true);
+            boolean dead = launcher.waitFor(5, TimeUnit.SECONDS);
+            boolean kidsDead = true;
+            for (ProcessHandle k : kids) { k.onExit().get(3, TimeUnit.SECONDS); kidsDead &= !k.isAlive(); }
+            check("heavy policy: offline→online stops the heavy engine WE launched (and its child)", dead && kidsDead && !kids.isEmpty());
+            check("heavy policy: it is parked (comes back offline), no longer owned", pt.heavyParked() && !pt.ownsHeavy());
+            check("heavy policy: an externally-started engine is untouched by the flip", external.isAlive());
+            Lifecycle.observeMode(true);
+            check("heavy policy: a repeated online observation is a no-op", external.isAlive() && !pt.ownsHeavy());
+        } finally {
+            external.destroyForcibly(); launcher.destroyForcibly();
+            for (ProcessHandle k : kids) k.destroyForcibly();
+            pt.shutdownAll(); Lifecycle.resetForTest(); restoreOllama(prevOllama);
+        }
+    }
+
+    public static void heavy_stop_on_online_is_exactly_once() {
+        Lifecycle.resetForTest();
+        String prevOllama = isolateOllama("http://127.0.0.1:9");
+        Powertrain pt = new Powertrain(new OllamaManager());
+        FakeProc heavy = new FakeProc();
+        pt.adoptHeavy(heavy);
+        Lifecycle.observeMode(false); Lifecycle.observeMode(true); Lifecycle.observeMode(true);
+        pt.shutdownAll();
+        Lifecycle.shutdownAll();
+        check("heavy policy: online flip + quit + exit = stopped exactly once (destroys=" + heavy.destroys.get() + ")",
+                heavy.destroys.get() == 1);
+        Lifecycle.resetForTest(); restoreOllama(prevOllama);
+    }
+
+    public static void heavy_engine_returns_when_offline_again() {
+        Lifecycle.resetForTest();
+        String prevOllama = isolateOllama("http://127.0.0.1:9");
+        System.setProperty("VYOM_STREAM_HEAVY", "1");
+        System.setProperty("VYOM_HEAVY_ENGINE_CMD", "sleep 300");
+        System.setProperty("VYOM_COLIBRI_HEAVY_URL", "http://127.0.0.1:9");   // discard port: never answers
+        final Powertrain pt = new Powertrain(new OllamaManager());
+        try {
+            pt.runningForTest(true);
+            pt.adoptHeavy(new FakeProc());
+            Lifecycle.observeMode(false); Lifecycle.observeMode(true);
+            check("heavy policy: parked while online", pt.heavyParked() && !pt.ownsHeavy());
+            Lifecycle.observeMode(false);
+            boolean back = waitFor(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { return pt.ownsHeavy(); } }, 5000);
+            check("heavy policy: online→offline relaunches the parked heavy engine", back && !pt.heavyParked());
+        } finally {
+            pt.shutdownAll();
+            System.clearProperty("VYOM_STREAM_HEAVY"); System.clearProperty("VYOM_HEAVY_ENGINE_CMD");
+            System.clearProperty("VYOM_COLIBRI_HEAVY_URL");
+            Lifecycle.resetForTest(); restoreOllama(prevOllama);
+        }
+        check("heavy policy: cleanup — the relaunched engine was stopped", !pt.ownsHeavy());
+    }
+
+    public static void heavy_engine_untouched_when_flag_off() {
+        Lifecycle.resetForTest();
+        String prevOllama = isolateOllama("http://127.0.0.1:9");
+        System.setProperty("VYOM_LIFECYCLE_EVICT", "0");
+        Powertrain pt = new Powertrain(new OllamaManager());
+        FakeProc heavy = new FakeProc();
+        try {
+            pt.adoptHeavy(heavy);
+            Lifecycle.observeMode(false); Lifecycle.observeMode(true);
+            check("heavy policy: VYOM_LIFECYCLE_EVICT=0 -> heavy keeps running online (old behaviour)",
+                    heavy.destroys.get() == 0 && pt.ownsHeavy());
+        } finally { System.clearProperty("VYOM_LIFECYCLE_EVICT"); pt.shutdownAll(); Lifecycle.resetForTest(); restoreOllama(prevOllama); }
+    }
+
+    // ---------------------------------------------------------------- OllamaModels (FIX 2, models)
+
+    /** A fake Ollama: /api/ps lists three models; /api/generate records each body. */
+    static com.sun.net.httpserver.HttpServer fakeOllama(final List<String> generates) throws Exception {
+        com.sun.net.httpserver.HttpServer srv = com.sun.net.httpserver.HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        final String exp = java.time.OffsetDateTime.now().plusMinutes(5).toString();
+        srv.createContext("/api/ps", new com.sun.net.httpserver.HttpHandler() {
+            public void handle(com.sun.net.httpserver.HttpExchange ex) throws java.io.IOException {
+                byte[] b = ("{\"models\":[{\"name\":\"t-mine:3b\",\"expires_at\":\"" + exp + "\",\"size_vram\":3500000000},"
+                        + "{\"name\":\"t-embed-text:latest\",\"expires_at\":\"" + exp + "\",\"size_vram\":350000000},"
+                        + "{\"name\":\"t-theirs:7b\",\"expires_at\":\"" + exp + "\",\"size_vram\":4700000000}]}").getBytes();
+                ex.sendResponseHeaders(200, b.length); ex.getResponseBody().write(b); ex.close();
+            }
+        });
+        srv.createContext("/api/generate", new com.sun.net.httpserver.HttpHandler() {
+            public void handle(com.sun.net.httpserver.HttpExchange ex) throws java.io.IOException {
+                generates.add(new String(ex.getRequestBody().readAllBytes()));
+                byte[] b = "{}".getBytes();
+                ex.sendResponseHeaders(200, b.length); ex.getResponseBody().write(b); ex.close();
+            }
+        });
+        srv.start();
+        return srv;
+    }
+
+    public static void online_flip_unloads_only_our_non_embedding_models() throws Exception {
+        Lifecycle.resetForTest();
+        OllamaModels.forgetForTest();
+        List<String> gens = Collections.synchronizedList(new ArrayList<>());
+        com.sun.net.httpserver.HttpServer srv = fakeOllama(gens);
+        String prev = System.getProperty("VYOM_OLLAMA_URL");
+        System.setProperty("VYOM_OLLAMA_URL", "http://127.0.0.1:" + srv.getAddress().getPort());
+        try {
+            FastRouter.keepAlive("t-mine:3b", false);              // the chokepoint every local call passes through
+            OllamaModels.noteOurs("t-embed-text:latest");
+            new OllamaManager();                                    // registers ollama + ollama-models
+            check("models: a model asked for via FastRouter.keepAlive is recorded as ours", OllamaModels.isOurs("t-mine:3b"));
+            Lifecycle.observeMode(false); Lifecycle.observeMode(true);
+            String all = String.join("\n", gens);
+            check("models: offline→online unloads OUR chat model with keep_alive 0 (" + gens.size() + " calls)",
+                    all.contains("\"t-mine:3b\"") && all.contains("\"keep_alive\":0"));
+            check("models: embeddings stay resident (semantic memory works online)", !all.contains("t-embed-text"));
+            check("models: a model somebody else loaded is never touched", !all.contains("t-theirs"));
+            String r = Lifecycle.report();
+            check("models: the readout shows each model, whose it is and its keep_alive left",
+                    r.contains("t-mine:3b (mine") && r.contains("t-theirs:7b (not mine") && r.contains("left"));
+        } finally {
+            if (prev == null) System.clearProperty("VYOM_OLLAMA_URL"); else System.setProperty("VYOM_OLLAMA_URL", prev);
+            srv.stop(0); OllamaModels.forgetForTest(); Lifecycle.resetForTest();
+        }
+    }
+
+    // ---------------------------------------------------------------- readout (FIX 3)
+
+    public static void report_lists_every_resource_read_only() {
+        Lifecycle.resetForTest();
+        AtomicInteger stops = new AtomicInteger();
+        Lifecycle.resource("t.parent", Lifecycle.Kind.SERVER, "always up").up(bool(true)).ours(bool(true)).stop(count(stops)).register();
+        Lifecycle.resource("t.child", Lifecycle.Kind.MODEL, "online: released").up(bool(false)).under("t.parent").register();
+        Lifecycle.resource("t.ext", Lifecycle.Kind.PROCESS, "p").up(bool(true)).ours(bool(false)).register();
+        String r = Lifecycle.report();
+        check("readout: shows name, UP, started-by-me and policy", r.contains("t.parent  UP · started by me · policy: always up"));
+        check("readout: a child is listed under its parent", r.contains("    └ t.child  down"));
+        check("readout: an external resource is labelled as not started by me", r.contains("t.ext  UP · not started by me"));
+        check("readout: says whether the mode policies are on", r.contains("mode policies ON"));
+        check("readout: is read-only (stopped nothing)", stops.get() == 0);
+        Lifecycle.resetForTest();
+    }
+}

@@ -102,18 +102,15 @@ public class Colibri {
      */
     public static void startKeepWarm() {
         if (warming) return; warming = true;
-        Thread t = new Thread(() -> {
-            Colibri c = new Colibri();
-            try { Thread.sleep(4000); } catch (InterruptedException e) { return; }   // let startup settle
+        final Colibri c = new Colibri();
+        // Scheduled by Lifecycle (the one owner of WHEN): the same 4s settle + pre-warm, then the same cadence.
+        Lifecycle.once("colibri-fast-prewarm", 4000, new Runnable() { public void run() {
             lastUseAt = System.currentTimeMillis();        // treat launch as fresh activity for the first window
             if (c.up()) c.warm();                          // pre-warm so the first local answer is instant
-            while (true) {
-                try { Thread.sleep(warmIntervalMs()); } catch (InterruptedException e) { return; }
+            Lifecycle.every("colibri-fast-warm", warmIntervalMs(), warmIntervalMs(), new Runnable() { public void run() {
                 if (c.up() && msSinceUse() < idleWindowMs()) c.warm();
-            }
-        }, "vyom-colibri-warmer");
-        t.setDaemon(true);
-        t.start();
+            } });
+        } });
     }
 
     /**
@@ -129,15 +126,10 @@ public class Colibri {
     public static void startKeepWarmHeavy(String heavyUrl) {
         if (!Ai.streamHeavy()) return;                 // flag OFF -> never warm the heavy streamer
         if (warmingHeavy) return; warmingHeavy = true;
-        Thread t = new Thread(() -> {
-            Colibri c = new Colibri(heavyUrl, true);
-            while (true) {
-                try { Thread.sleep(warmIntervalMs()); } catch (InterruptedException e) { return; }
-                if (c.up() && msSinceHeavyUse() < idleWindowMs()) c.warm();
-            }
-        }, "vyom-colibri-heavy-warmer");
-        t.setDaemon(true);
-        t.start();
+        final Colibri c = new Colibri(heavyUrl, true);
+        Lifecycle.every("colibri-heavy-warm", warmIntervalMs(), warmIntervalMs(), new Runnable() { public void run() {
+            if (c.up() && msSinceHeavyUse() < idleWindowMs()) c.warm();
+        } });
     }
 
     public Colibri() { this(Env.get("VYOM_COLIBRI_URL"), false); }

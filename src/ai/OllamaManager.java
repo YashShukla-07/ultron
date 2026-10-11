@@ -33,19 +33,32 @@ public class OllamaManager {
 
     private volatile Process started; // non-null only if WE started ollama
     private final Object stopLock = new Object();   // serialises shutdown() vs the exit hook (stop exactly once)
-    private final java.util.concurrent.atomic.AtomicBoolean hookRegistered = new java.util.concurrent.atomic.AtomicBoolean();
-    private volatile Thread exitHook;                 // the registered JVM shutdown hook (null until WE start a process)
 
     /**
-     * Crash-safe engine cleanup is ON unless VYOM_ENGINE_SHUTDOWN_HOOK is 0/false/off/no. Shared with
-     * {@link Powertrain} so one flag reverts both owners to "clean-quit cleanup only".
+     * Registers with {@link Lifecycle} — the ONE owner that decides when ollama stops (clean quit, crash-safe exit
+     * hook, the Servers menu). This class keeps only the HOW: ensureUp / isUp / shutdown / startedByUs. The server
+     * stays up in BOTH modes (embeddings serve online too); only the models inside it follow the mode
+     * ({@link OllamaModels}). An externally-started ollama is never ours, so it is never stopped.
      */
-    static boolean exitHookEnabled() {
-        String v = Env.get("VYOM_ENGINE_SHUTDOWN_HOOK");
-        if (v == null || v.isBlank()) return true;
-        v = v.trim().toLowerCase();
-        return !(v.equals("0") || v.equals("false") || v.equals("off") || v.equals("no"));
+    public OllamaManager() {
+        final OllamaManager self = this;
+        Lifecycle.resource("ollama", Lifecycle.Kind.SERVER,
+                "always up in both modes (embeddings serve online); stopped at quit only if I started it")
+            .up(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { return self.isUp(); } })
+            .ours(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { return self.startedByUs(); } })
+            .start(new Runnable() { public void run() { self.ensureUp(); } })
+            .stop(new Runnable() { public void run() { self.shutdown(); } })
+            .detail(new java.util.function.Supplier<String>() { public String get() {
+                return self.startedByUs() ? "OLLAMA_KEEP_ALIVE=5m, max 2 models resident" : "server env not set by me"; } })
+            .register();
+        OllamaModels.register();
     }
+
+    /**
+     * Crash-safe engine cleanup is ON unless VYOM_ENGINE_SHUTDOWN_HOOK is 0/false/off/no (now owned by
+     * {@link Lifecycle}'s single exit hook; kept here for existing callers).
+     */
+    static boolean exitHookEnabled() { return Lifecycle.engineHookEnabled(); }
 
     /** true if the ollama server is currently answering. */
     public boolean isUp() {
@@ -91,31 +104,8 @@ public class OllamaManager {
         return isUp();
     }
 
-    /** Record a process WE started and, the first time, register the crash-safe exit hook. */
-    void adopt(Process p) {
-        started = p;
-        if (p != null) registerExitHook();
-    }
-
-    /**
-     * Register ONE JVM shutdown hook per manager (lazily, the first time WE start ollama) that runs the same
-     * {@link #shutdown()}. The clean-quit handler in VyomUI already calls shutdown(); this covers the abnormal
-     * exits it misses (uncaught exception / System.exit / external SIGTERM), which would otherwise orphan a
-     * Vyom-started `ollama serve` and its resident model. An externally-started ollama is never adopted, so the
-     * hook is never registered for it — and shutdown() is a no-op while {@code started == null} anyway.
-     * NOTE: Runtime.halt(0) (Chromium's quit path) skips shutdown hooks — fine, because on a clean quit the
-     * explicit cleanup has already run BEFORE the halt; the hook only matters when halt is never reached.
-     * SIGKILL (kill -9) runs nothing at all; that case stays out of reach.
-     */
-    private void registerExitHook() {
-        if (!exitHookEnabled() || !hookRegistered.compareAndSet(false, true)) return;
-        Thread t = new Thread(this::shutdown, "vyom-ollama-exit");
-        try { Runtime.getRuntime().addShutdownHook(t); exitHook = t; }
-        catch (IllegalStateException alreadyExiting) { /* JVM is already shutting down: nothing to add */ }
-    }
-
-    /** test seam: the registered exit hook, or null if none was registered. */
-    Thread exitHook() { return exitHook; }
+    /** Record a process WE started. Its crash-safe cleanup is {@link Lifecycle}'s single exit hook. */
+    void adopt(Process p) { started = p; }
 
     /** Stop ollama ONLY if we started it. Call on app exit. Idempotent: the clean quit and the exit hook may
      *  both call it — the first takes the process under the lock, any later call finds null and returns. */

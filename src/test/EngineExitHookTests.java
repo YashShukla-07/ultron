@@ -7,14 +7,15 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Crash-safe engine shutdown hook: a Vyom-STARTED local engine (ollama serve, fast :8000, heavy :8001) is stopped on JVM
- * exit even when VyomUI's clean-quit handler never ran (crash / uncaught exception / external SIGTERM), while an
- * externally-started engine is never touched and a double shutdown (clean quit + hook) is a safe no-op.
+ * Crash-safe engine shutdown, now owned by {@link Lifecycle}'s ONE exit hook: a Vyom-STARTED local engine (ollama
+ * serve, fast :8000, heavy :8001) is stopped on JVM exit even when VyomUI's clean-quit handler never ran (crash /
+ * uncaught exception / external SIGTERM), while an externally-started engine is never touched and a double shutdown
+ * (clean quit + hook) is a safe no-op. The managers no longer register hooks of their own.
  *
- * <p>Deterministic unit pins on {@link OllamaManager} + {@link Powertrain}, then an END-TO-END proof in a child JVM
- * (real Runtime hooks, real SIGTERM, real uncaught exception) that the adopted process dies with the JVM — and that it
- * survives when the hook is disabled or the process was never ours. No lambdas here (TestRunner invokes no-arg
- * synthetic methods), and every helper takes a parameter for the same reason.
+ * <p>Deterministic unit pins on {@link OllamaManager} + {@link Powertrain} through the center, then an END-TO-END proof
+ * in a child JVM (real Runtime hooks, real SIGTERM, real uncaught exception) that the adopted process dies with the JVM —
+ * and that it survives when the hook is disabled or the process was never ours. No lambdas here (TestRunner invokes
+ * no-arg synthetic methods), and every helper takes a parameter for the same reason.
  */
 public class EngineExitHookTests {
     private static void check(String n, boolean ok) { TestRunner.check(n, ok); }
@@ -42,28 +43,27 @@ public class EngineExitHookTests {
         catch (Exception e) { throw new RuntimeException(e); }
     }
 
-    // ---------------------------------------------------------------- (a) hook registered when WE start a process
+    // ---------------------------------------------------------------- (a) ONE hook for the whole app
 
-    public static void ollama_hook_registered_only_when_we_start_a_process() {
+    public static void lifecycle_owns_the_single_exit_hook() {
         OllamaManager m = new OllamaManager();
-        check("exit-hook: a fresh OllamaManager registers NO hook", m.exitHook() == null);
-
-        Process p1 = sleeper(60);
-        m.adopt(p1);
-        Thread hook = m.exitHook();
-        check("exit-hook: adopting a Vyom-started ollama registers the hook", hook != null && m.startedByUs());
-
-        m.shutdown();
-        check("exit-hook: shutdown stopped the real process we started", waitDead(p1));
-        Process p2 = sleeper(60);
-        m.adopt(p2);                                   // a 'Restart Ollama' = shutdown + a second start
-        check("exit-hook: a second start re-uses the SAME hook (registered once, never per-call)", m.exitHook() == hook);
-
+        Powertrain pt = new Powertrain(m);
+        Thread hook = Lifecycle.exitHook();
+        check("exit-hook: registering ollama + engines installs Lifecycle's hook", hook != null);
         boolean wasRegistered = Runtime.getRuntime().removeShutdownHook(hook);
         boolean twice = Runtime.getRuntime().removeShutdownHook(hook);
+        Runtime.getRuntime().addShutdownHook(hook);    // put it back — it guards the rest of the run
         check("exit-hook: the hook is really registered with the JVM Runtime, exactly once", wasRegistered && !twice);
-        m.shutdown();
-        check("exit-hook: cleanup — second process stopped", waitDead(p2));
+        new OllamaManager(); new Powertrain(new OllamaManager());
+        check("exit-hook: more managers re-use the SAME single hook (never one per manager)", Lifecycle.exitHook() == hook);
+
+        OllamaManager latest = new OllamaManager();   // the name "ollama" now points at the newest manager
+        Process p1 = sleeper(60);
+        latest.adopt(p1);
+        check("exit-hook: a Vyom-started ollama is ours to Lifecycle", latest.startedByUs());
+        Lifecycle.stop("ollama");
+        check("exit-hook: Lifecycle.stop(\"ollama\") stopped the real process we started", waitDead(p1));
+        pt.shutdownAll();
     }
 
     // ---------------------------------------------------------------- (b) idempotent shutdown
@@ -72,28 +72,26 @@ public class EngineExitHookTests {
         OllamaManager m = new OllamaManager();
         CountingProcess fake = new CountingProcess();
         m.adopt(fake);
-        Thread hook = m.exitHook();
-        Runtime.getRuntime().removeShutdownHook(hook);   // don't leave a test hook behind in the runner JVM
-
+        Runnable hookStop = Lifecycle.get("ollama").stop;   // exactly what the exit hook runs for ollama
         boolean threw = false;
         try {
             m.shutdown();      // the clean-quit path
             m.shutdown();      // a second explicit call
-            hook.run();        // then the JVM exit hook fires too
+            hookStop.run();    // then the JVM exit hook fires too
         } catch (Throwable t) { threw = true; }
         check("exit-hook: clean quit + hook = stopped EXACTLY once (destroys=" + fake.destroys.get() + ")",
                 fake.destroys.get() == 1);
         check("exit-hook: double/triple shutdown throws nothing", !threw);
         check("exit-hook: after shutdown we no longer claim ownership", !m.startedByUs());
+        check("exit-hook: Lifecycle refuses to stop what is no longer ours", !Lifecycle.stop("ollama"));
     }
 
     public static void ollama_concurrent_quit_and_hook_stop_once() throws Exception {
         final OllamaManager m = new OllamaManager();
         CountingProcess fake = new CountingProcess();
         m.adopt(fake);
-        Runtime.getRuntime().removeShutdownHook(m.exitHook());
         Runnable r = new Runnable() { public void run() { m.shutdown(); } };
-        Thread a = new Thread(r), b = new Thread(r), c = new Thread(m.exitHook()::run);
+        Thread a = new Thread(r), b = new Thread(r), c = new Thread(Lifecycle.get("ollama").stop);
         a.start(); b.start(); c.start();
         a.join(5000); b.join(5000); c.join(5000);
         check("exit-hook: racing quit/hook threads stop the engine exactly once, no deadlock (destroys="
@@ -107,7 +105,6 @@ public class EngineExitHookTests {
             @Override public void destroy() { destroys.incrementAndGet(); }
         };
         m.adopt(stubborn);
-        Runtime.getRuntime().removeShutdownHook(m.exitHook());
         long t0 = System.nanoTime();
         m.shutdown();
         long ms = (System.nanoTime() - t0) / 1_000_000;
@@ -135,7 +132,7 @@ public class EngineExitHookTests {
             boolean up = m.ensureUp();
             check("exit-hook: an already-running (external) ollama is reported up", up);
             check("exit-hook: an external ollama is NOT adopted (started==null)", !m.startedByUs());
-            check("exit-hook: an external ollama registers NO exit hook", m.exitHook() == null);
+            check("exit-hook: Lifecycle will not stop an external ollama", !Lifecycle.stop("ollama"));
             boolean threw = false;
             try { m.shutdown(); m.shutdown(); } catch (Throwable t) { threw = true; }
             check("exit-hook: shutdown with started==null is a silent no-op", !threw);
@@ -148,46 +145,48 @@ public class EngineExitHookTests {
 
     // ---------------------------------------------------------------- reversible flag
 
-    public static void flag_off_registers_no_hook_but_clean_quit_still_works() {
+    public static void flag_off_hook_skips_engines_but_clean_quit_still_works() {
+        Lifecycle.resetForTest();
         System.setProperty("VYOM_ENGINE_SHUTDOWN_HOOK", "0");
         try {
             OllamaManager m = new OllamaManager();
             CountingProcess fake = new CountingProcess();
             m.adopt(fake);
-            check("exit-hook: VYOM_ENGINE_SHUTDOWN_HOOK=0 -> no ollama hook registered", m.exitHook() == null);
-            m.shutdown();
-            check("exit-hook: flag off -> the clean-quit shutdown still stops it", fake.destroys.get() == 1);
-
             Powertrain pt = new Powertrain(new OllamaManager());
             CountingProcess f2 = new CountingProcess();
             pt.adoptFast(f2);
-            check("exit-hook: VYOM_ENGINE_SHUTDOWN_HOOK=0 -> no powertrain hook registered", pt.exitHook() == null);
-            pt.shutdownAll();
-            check("exit-hook: flag off -> shutdownAll still stops the fast engine", f2.destroys.get() == 1);
+            final java.util.concurrent.atomic.AtomicInteger voice = new java.util.concurrent.atomic.AtomicInteger();
+            Lifecycle.atExit("test-voice", Lifecycle.Kind.VOICE, new Runnable() { public void run() { voice.incrementAndGet(); } });
+
+            Lifecycle.shutdownAll(true);                 // what the JVM hook runs
+            check("exit-hook: VYOM_ENGINE_SHUTDOWN_HOOK=0 -> the hook leaves ollama alone", fake.destroys.get() == 0);
+            check("exit-hook: VYOM_ENGINE_SHUTDOWN_HOOK=0 -> the hook leaves the fast engine alone", f2.destroys.get() == 0);
+            check("exit-hook: VYOM_ENGINE_SHUTDOWN_HOOK=0 -> non-engine cleanup (voice) still runs in the hook", voice.get() == 1);
+
+            Lifecycle.shutdownAll();                     // the clean quit
+            check("exit-hook: flag off -> the clean quit still stops ollama", fake.destroys.get() == 1);
+            check("exit-hook: flag off -> the clean quit still stops the fast engine", f2.destroys.get() == 1);
         } finally {
             System.clearProperty("VYOM_ENGINE_SHUTDOWN_HOOK");
+            Lifecycle.resetForTest();
         }
         check("exit-hook: flag defaults ON", OllamaManager.exitHookEnabled());
     }
 
     // ---------------------------------------------------------------- Powertrain (fast / heavy)
 
-    public static void powertrain_hook_once_and_idempotent() {
+    public static void powertrain_stops_each_engine_exactly_once() {
         Powertrain pt = new Powertrain(new OllamaManager());
         pt.adoptFast(null);                          // launch() failed / nothing configured -> nothing of ours
-        check("exit-hook: Powertrain with nothing launched registers NO hook", pt.exitHook() == null);
+        check("exit-hook: Powertrain with nothing launched owns nothing", !pt.ownsFast() && !pt.ownsHeavy());
+        check("exit-hook: Lifecycle won't 'stop' engines it doesn't own", !Lifecycle.stop("engines"));
 
         CountingProcess fast = new CountingProcess(), heavy = new CountingProcess();
         pt.adoptFast(fast);
-        Thread hook = pt.exitHook();
         pt.adoptHeavy(heavy);
-        check("exit-hook: launching fast registers the Powertrain hook", hook != null);
-        check("exit-hook: launching heavy too re-uses the SAME hook (registered once)", pt.exitHook() == hook);
-        boolean wasRegistered = Runtime.getRuntime().removeShutdownHook(hook);
-        check("exit-hook: Powertrain hook is really registered with the JVM Runtime", wasRegistered);
-
+        Runnable hookStop = Lifecycle.get("engines").stop;
         boolean threw = false;
-        try { pt.shutdownAll(); pt.shutdownAll(); hook.run(); } catch (Throwable t) { threw = true; }
+        try { pt.shutdownAll(); pt.shutdownAll(); hookStop.run(); } catch (Throwable t) { threw = true; }
         check("exit-hook: shutdownAll + hook stop fast exactly once (destroys=" + fast.destroys.get() + ")",
                 fast.destroys.get() == 1);
         check("exit-hook: shutdownAll + hook stop heavy exactly once (destroys=" + heavy.destroys.get() + ")",
@@ -238,7 +237,6 @@ public class EngineExitHookTests {
         Process launcher = new ProcessBuilder("sh", "-c", "sleep 300 & sh -c 'sleep 300 & wait' & wait").start();
         java.util.List<ProcessHandle> tree = treeOf(launcher, 3);
         pt.adoptHeavy(launcher);
-        Runtime.getRuntime().removeShutdownHook(pt.exitHook());
         check("exit-hook tree: the launched engine has a real child+grandchild tree (" + tree.size() + " descendants)", tree.size() >= 3);
         long t0 = System.nanoTime();
         pt.shutdownAll();
@@ -283,7 +281,7 @@ public class EngineExitHookTests {
             Process engine = new ProcessBuilder("sleep", "300").start();
             if (mode.startsWith("ollama")) new OllamaManager().adopt(engine);       // WE started it
             else if (mode.startsWith("powertrain")) new Powertrain(new OllamaManager()).adoptFast(engine);
-            // mode "external": the process exists but was never adopted -> must never be touched
+            else new Powertrain(new OllamaManager());   // "external": the managers + hook exist, but the engine is not ours
             System.out.println("PID " + engine.pid());
             System.out.flush();
             if (mode.endsWith("-crash")) throw new IllegalStateException("simulated crash (uncaught)");

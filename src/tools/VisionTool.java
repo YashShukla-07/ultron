@@ -216,6 +216,7 @@ public class VisionTool implements Tool {
             // description, so num_predict is raised to 2048 (B4-measured: done_reason=stop, the full read completes).
             // Overridable with VYOM_VISION_LOCAL_NUMPREDICT; offline is the correctness guarantee, not the fast path.
             long np = Env.l("VYOM_VISION_LOCAL_NUMPREDICT", 2048);
+            OllamaModels.noteOurs(Netra.localModel());   // ours -> Lifecycle releases it on an offline→online flip
             String body = "{\"model\":\"" + esc(Netra.localModel()) + "\",\"stream\":false,\"think\":false,"
                 + "\"keep_alive\":\"" + esc(ka == null || ka.isBlank() ? "2m" : ka.strip()) + "\","
                 + "\"options\":{\"temperature\":0,\"num_ctx\":8192,\"num_predict\":" + np + "},"

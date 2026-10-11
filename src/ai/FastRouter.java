@@ -1033,6 +1033,9 @@ public final class FastRouter {
      * Ollama's duration syntax ("30s", "5m", "0" = unload now, "-1" = pin).
      */
     public static String keepAlive(String model, boolean cloudPrimary) {
+        // Every Ollama request that asks a model to stay resident passes through here, so this is where Lifecycle
+        // learns which models WE loaded (OllamaModels) — only those are ever released on an offline→online flip.
+        OllamaModels.noteOurs(model);
         boolean unloadFast = cloudPrimary || isOfflineOnly(model);
         String env = Env.get(unloadFast ? "VYOM_OLLAMA_KEEPALIVE_HEAVY" : "VYOM_OLLAMA_KEEPALIVE");
         if (env != null && !env.isBlank()) return env.trim();

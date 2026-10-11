@@ -40,8 +40,11 @@ public class Powertrain {
     private volatile Process heavyProc;                // non-null only if WE launched the :8001 engine
     private volatile boolean running = false;          // false after shutdownAll() so the watchdog stops
     private final Object stopLock = new Object();      // serialises shutdownAll() vs the exit hook (stop exactly once)
-    private final java.util.concurrent.atomic.AtomicBoolean hookRegistered = new java.util.concurrent.atomic.AtomicBoolean();
-    private volatile Thread exitHook;                  // the registered JVM shutdown hook (null until WE launch an engine)
+    // Lifecycle mode policy: the heavy engine is a LOCAL brain, so it is not kept running while the cloud answers.
+    // True when we deliberately stopped (online flip) or deferred (online boot) OUR heavy engine — so going
+    // offline again brings it back exactly as an offline boot would.
+    private volatile boolean heavyWanted = false;
+    private int fastFails = 0, heavyFails = 0;         // watchdog restart counters (only the watchdog duty touches them)
 
     // fast-tier activity signal (Ollama path): the warmer re-warms only while the fast tier was recently used,
     // so it never pins the 3B's RAM once the cloud is doing all the answering. Bumped by Ai.noteFastUse -> here.
@@ -54,7 +57,76 @@ public class Powertrain {
     /** VyomCore wires this to {@code () -> router.online() && router.cloudEnabled()}. */
     public static void setCloudPrimaryProbe(java.util.function.BooleanSupplier p) { cloudPrimaryProbe = p; }
 
-    public Powertrain(OllamaManager ollama) { this.ollama = ollama; }
+    public Powertrain(OllamaManager ollama) {
+        this.ollama = ollama;
+        // Register with Lifecycle — the ONE owner of WHEN (quit, crash-safe exit hook, the Servers menu, mode flips).
+        // This class keeps the HOW: launch / health-check / restart / stop of the engines it launched.
+        final Powertrain self = this;
+        Lifecycle.resource("engines", Lifecycle.Kind.ENGINE,
+                "supervisor: launches + watchdogs the local engines; stops only what I launched")
+            .up(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { return self.running; } })
+            // the supervisor itself is always ours while it runs (its stop only ever touches engines WE launched)
+            .ours(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { return self.running || self.ownsFast() || self.ownsHeavy(); } })
+            .start(new Runnable() { public void run() { self.startAll(); } })
+            .stop(new Runnable() { public void run() { self.shutdownAll(); } })
+            .onCloudPrimary(new Runnable() { public void run() { self.onCloudPrimary(); } })
+            .onLocalPrimary(new Runnable() { public void run() { self.onLocalPrimary(); } })
+            .register();
+        Lifecycle.resource("fast:8000", Lifecycle.Kind.ENGINE,
+                "opt-in fast tier (VYOM_FAST_ENGINE_CMD); kept in both modes; kept warm while used in the last 10m")
+            .up(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { return self.fast.up(); } })
+            .ours(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { return self.ownsFast(); } })
+            .under("engines").register();
+        Lifecycle.resource("heavy:8001", Lifecycle.Kind.ENGINE,
+                "offline-only (VYOM_STREAM_HEAVY): stopped when online if I launched it, relaunched when offline")
+            .up(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { return Ai.streamHeavy() && self.heavy.up(); } })
+            .ours(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { return self.ownsHeavy(); } })
+            .detail(new java.util.function.Supplier<String>() { public String get() {
+                return !Ai.streamHeavy() ? "off (VYOM_STREAM_HEAVY unset)"
+                     : (self.heavyWanted && !self.ownsHeavy() ? "parked while online — returns offline" : ""); } })
+            .under("engines").register();
+        Lifecycle.resource("ollama-fast-warm", Lifecycle.Kind.MODEL,
+                "keeps the local fast model warm ONLY while local is the brain and it was used in the last 10m")
+            .up(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { return Lifecycle.scheduled("ollama-fast-warm"); } })
+            .ours(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { return Lifecycle.scheduled("ollama-fast-warm"); } })
+            .detail(new java.util.function.Supplier<String>() { public String get() {
+                return lastFastUseAt == 0 ? "fast tier not used yet" : "last local use " + Lifecycle.human(msSinceFastUse()) + " ago"; } })
+            .under("ollama").register();
+    }
+
+    /** Is the cloud the primary brain right now? (VyomCore's probe: online && not LOCAL-pinned; false if unwired.) */
+    static boolean cloudPrimaryNow() {
+        java.util.function.BooleanSupplier probe = cloudPrimaryProbe;
+        try { return probe != null && probe.getAsBoolean(); } catch (Throwable ignore) { return false; }
+    }
+
+    /** Lifecycle online policy: the cloud is the brain now, so the local brains we run stop pinning RAM —
+     *  OUR heavy engine is stopped (never an external one), and the fast warmer's activity clock is cleared so it
+     *  stops re-pinging the local fast model. Reversible via VYOM_LIFECYCLE_EVICT=0 (Lifecycle never calls this). */
+    void onCloudPrimary() {
+        lastFastUseAt = 0;
+        Process h;
+        synchronized (stopLock) { h = heavyProc; heavyProc = null; }
+        if (h != null) {
+            heavyWanted = true;
+            heavyFails = 0;
+            stop(h, "heavy:8001 (cloud is the brain — parked until offline)");
+        }
+    }
+
+    /** Lifecycle offline policy: local is the brain again — bring back the heavy engine we parked, exactly as an
+     *  offline boot would have launched it. The fast tier is unchanged (lazy/eager warm as before). */
+    void onLocalPrimary() {
+        if (!running || !Ai.streamHeavy() || !heavyWanted || heavyProc != null) return;
+        heavyWanted = false;
+        final Powertrain self = this;
+        Lifecycle.once("heavy-relaunch", 0, new Runnable() { public void run() { self.ensureHeavy(); } });
+    }
+
+    /** test seam: is a parked heavy engine waiting to come back offline? */
+    boolean heavyParked() { return heavyWanted; }
+    /** test seam: mark the supervisor running without the full boot (bringUp launches real servers). */
+    void runningForTest(boolean r) { running = r; }
 
     /** Mark real use of the Ollama fast tier, so its keep-warm stays active while you're using it (and only then). */
     public static void noteFastUse() { lastFastUseAt = System.currentTimeMillis(); }
@@ -67,10 +139,7 @@ public class Powertrain {
     private static boolean shouldPrewarmFast() {
         String pw = Env.get("VYOM_PREWARM_FAST");
         if (pw != null && !pw.isBlank()) return !pw.trim().equals("0");
-        java.util.function.BooleanSupplier probe = cloudPrimaryProbe;
-        boolean cloudPrimary = false;
-        try { cloudPrimary = probe != null && probe.getAsBoolean(); } catch (Throwable ignore) {}
-        return !cloudPrimary;   // eager when NOT cloud-primary (offline/local); lazy when online
+        return !cloudPrimaryNow();   // eager when NOT cloud-primary (offline/local); lazy when online
     }
 
     // ------------------------------------------------------------------ boot
@@ -80,9 +149,8 @@ public class Powertrain {
      *  never freezes the caller's UI thread. Never throws. */
     public void startAll() {
         running = true;
-        Thread t = new Thread(this::bringUp, "vyom-powertrain-start");
-        t.setDaemon(true);
-        t.start();
+        final Powertrain self = this;
+        Lifecycle.once("engines-bringup", 0, new Runnable() { public void run() { self.bringUp(); } });
     }
 
     private void bringUp() {
@@ -101,10 +169,19 @@ public class Powertrain {
         if (oll && !fast.up()) startOllamaFastWarmer();
 
         // 4. Heavy disk-streamer on :8001 — only when the flag is on (else zero cost, unchanged behaviour).
-        if (Ai.streamHeavy()) { ensureHeavy(); Colibri.startKeepWarmHeavy(Ai.heavyUrl()); }
+        //    Online boot (cloud is the brain): park it instead — Lifecycle launches it on the first offline flip.
+        if (Ai.streamHeavy()) {
+            if (Lifecycle.evictEnabled() && cloudPrimaryNow()) {
+                heavyWanted = true;
+                System.out.println("POWERTRAIN heavy:8001 parked — cloud is the brain; it launches when you go offline");
+            } else ensureHeavy();
+            Colibri.startKeepWarmHeavy(Ai.heavyUrl());
+        }
 
-        // 5. Watchdog + the boot readiness readout.
+        // 5. Watchdog + the boot readiness readout, and the mode watch that applies Lifecycle's online/offline policy.
         startWatchdog();
+        Lifecycle.watchMode(new java.util.function.BooleanSupplier() {
+            public boolean getAsBoolean() { return cloudPrimaryNow(); } }, envMs("VYOM_POWERTRAIN_WATCHDOG_MS", 10_000));
         doctor();
     }
 
@@ -113,6 +190,10 @@ public class Powertrain {
      *  second call finds nothing left to stop. */
     public void shutdownAll() {
         running = false;
+        Lifecycle.cancel("engine-watchdog");
+        Lifecycle.cancel("ollama-fast-prewarm");
+        Lifecycle.cancel("ollama-fast-warm");
+        Lifecycle.cancel("mode-watch");
         synchronized (stopLock) {
             Process f = fastProc;  fastProc  = null;
             Process h = heavyProc; heavyProc = null;
@@ -121,28 +202,10 @@ public class Powertrain {
         }
     }
 
-    /** Record the :8000 engine WE launched (null = nothing launched) and register the exit hook on the first one. */
-    void adoptFast(Process p)  { fastProc = p;  if (p != null) registerExitHook(); }
-    /** Record the :8001 engine WE launched (null = nothing launched) and register the exit hook on the first one. */
-    void adoptHeavy(Process p) { heavyProc = p; if (p != null) registerExitHook(); }
-
-    /**
-     * Register ONE JVM shutdown hook per Powertrain (lazily, the first time WE launch an engine) that runs the same
-     * {@link #shutdownAll()}, so a crash / uncaught exception / external SIGTERM doesn't orphan a Vyom-launched
-     * fast or heavy server. A user-started engine is never adopted, so it is never touched. Ollama has its own hook
-     * in {@link OllamaManager}. Reversible: VYOM_ENGINE_SHUTDOWN_HOOK=0.
-     * NOTE: Runtime.halt(0) (Chromium's quit path) skips shutdown hooks — fine, because on a clean quit VyomUI's
-     * explicit cleanup has already run BEFORE the halt; the hook only matters when halt is never reached.
-     */
-    private void registerExitHook() {
-        if (!OllamaManager.exitHookEnabled() || !hookRegistered.compareAndSet(false, true)) return;
-        Thread t = new Thread(this::shutdownAll, "vyom-powertrain-exit");
-        try { Runtime.getRuntime().addShutdownHook(t); exitHook = t; }
-        catch (IllegalStateException alreadyExiting) { /* JVM is already shutting down: nothing to add */ }
-    }
-
-    /** test seam: the registered exit hook, or null if none was registered. */
-    Thread exitHook() { return exitHook; }
+    /** Record the :8000 engine WE launched (null = nothing launched). Crash-safe cleanup = Lifecycle's exit hook. */
+    void adoptFast(Process p)  { fastProc = p; }
+    /** Record the :8001 engine WE launched (null = nothing launched). Crash-safe cleanup = Lifecycle's exit hook. */
+    void adoptHeavy(Process p) { heavyProc = p; }
 
     /** test seam: is a launched engine still owned? */
     boolean ownsFast()  { return fastProc  != null; }
@@ -218,28 +281,31 @@ public class Powertrain {
      * releases the model's RAM on its own once the cloud is carrying every answer. Mirrors {@link Colibri}'s warmer.
      */
     private void startOllamaFastWarmer() {
-        Thread t = new Thread(() -> {
-            sleep(4000);
-            String model = fastOllamaModel();
-            if (model == null) return;                  // no fast model installed -> nothing to warm
-            // LEAN-ONLINE (the RAM fix): do NOT eagerly pre-warm the local fast tier at boot. When the cloud is the
-            // primary brain it answers everything and this 3B is only a FALLBACK — pre-warming pinned ~3.8 GB on the
-            // GPU for ~10 min every launch (measured) even online. Instead warm LAZILY: keep it warm only while it is
-            // ACTUALLY being used (Ai.noteFastUse, set on a real local turn), so an online session that never falls
-            // back never loads it, and the first offline turn loads it naturally (then the warmer keeps it hot).
-            // Mode-aware (see shouldPrewarmFast): eager when offline/local-primary, lazy when the cloud is primary.
-            if (shouldPrewarmFast()) {
-                lastFastUseAt = System.currentTimeMillis();   // treat launch as fresh activity for the first window
-                warmOllama(model);
-            }
-            long interval = 180_000, idle = 600_000;    // same defaults as Colibri's warmer
-            while (running) {
-                sleep(interval);
-                if (running && ollama.isUp() && msSinceFastUse() < idle) warmOllama(model);
-            }
-        }, "vyom-ollama-fast-warmer");
-        t.setDaemon(true);
-        t.start();
+        final Powertrain self = this;
+        Lifecycle.once("ollama-fast-prewarm", 4000, new Runnable() { public void run() { self.fastWarmerBoot(); } });
+    }
+
+    /** The warmer's boot step (pre-warm if local is the brain), then its cadence as a Lifecycle duty. */
+    private void fastWarmerBoot() {
+        final String model = fastOllamaModel();
+        if (model == null) return;                  // no fast model installed -> nothing to warm
+        // LEAN-ONLINE (the RAM fix): do NOT eagerly pre-warm the local fast tier at boot. When the cloud is the
+        // primary brain it answers everything and this 3B is only a FALLBACK — pre-warming pinned ~3.8 GB on the
+        // GPU for ~10 min every launch (measured) even online. Instead warm LAZILY: keep it warm only while it is
+        // ACTUALLY being used (Ai.noteFastUse, set on a real local turn), so an online session that never falls
+        // back never loads it, and the first offline turn loads it naturally (then the warmer keeps it hot).
+        // Mode-aware (see shouldPrewarmFast): eager when offline/local-primary, lazy when the cloud is primary.
+        if (shouldPrewarmFast()) {
+            lastFastUseAt = System.currentTimeMillis();   // treat launch as fresh activity for the first window
+            warmOllama(model);
+        }
+        final long interval = 180_000, idle = 600_000;    // same defaults as Colibri's warmer
+        final Powertrain self = this;
+        Lifecycle.every("ollama-fast-warm", interval, interval, new Runnable() { public void run() {
+            // Lifecycle mode policy: never re-pin the local fast model while the cloud is the brain.
+            if (Lifecycle.evictEnabled() && cloudPrimaryNow()) return;
+            if (self.running && self.ollama.isUp() && msSinceFastUse() < idle) self.warmOllama(model);
+        } });
     }
 
     /** Pick the fast Ollama model: VYOM_FAST_OLLAMA_MODEL, else the first installed of the SIMPLE-tier roster. */
@@ -307,39 +373,38 @@ public class Powertrain {
      * user-started or unconfigured engine is left entirely alone).
      */
     private void startWatchdog() {
-        Thread t = new Thread(() -> {
-            long interval = envMs("VYOM_POWERTRAIN_WATCHDOG_MS", 10_000);
-            int fastFails = 0, heavyFails = 0;
-            final int MAX_FAILS = 5;                     // after this many consecutive restart attempts, stop trying
-            while (running) {
-                sleep(interval);
-                if (!running) break;
-                // Fast :8000 — only if we launched it (fastProc != null) and it has since died.
-                if (fastProc != null && !fast.up() && fastFails < MAX_FAILS) {
-                    fastFails++;
-                    System.err.println("POWERTRAIN WARN fast:8000 not answering — restart attempt " + fastFails + "/" + MAX_FAILS);
-                    stop(fastProc, "fast:8000"); fastProc = null;
-                    sleep(backoffMs(fastFails));
-                    ensureFast();
-                    if (fast.up()) fastFails = 0;
-                } else if (fastProc != null && fast.up()) {
-                    fastFails = 0;                        // healthy again -> reset the counter
-                }
-                // Heavy :8001 — same, gated on the flag.
-                if (Ai.streamHeavy() && heavyProc != null && !heavy.up() && heavyFails < MAX_FAILS) {
-                    heavyFails++;
-                    System.err.println("POWERTRAIN WARN heavy:8001 not answering — restart attempt " + heavyFails + "/" + MAX_FAILS);
-                    stop(heavyProc, "heavy:8001"); heavyProc = null;
-                    sleep(backoffMs(heavyFails));
-                    ensureHeavy();
-                    if (heavy.up()) heavyFails = 0;
-                } else if (heavyProc != null && heavy.up()) {
-                    heavyFails = 0;
-                }
-            }
-        }, "vyom-powertrain-watchdog");
-        t.setDaemon(true);
-        t.start();
+        long interval = envMs("VYOM_POWERTRAIN_WATCHDOG_MS", 10_000);
+        fastFails = 0; heavyFails = 0;
+        final Powertrain self = this;
+        Lifecycle.every("engine-watchdog", interval, interval, new Runnable() { public void run() { self.watchdogPass(); } });
+    }
+
+    /** One watchdog pass (a Lifecycle duty, every VYOM_POWERTRAIN_WATCHDOG_MS). */
+    private void watchdogPass() {
+        final int MAX_FAILS = 5;                     // after this many consecutive restart attempts, stop trying
+        if (!running) return;
+        // Fast :8000 — only if we launched it (fastProc != null) and it has since died.
+        if (fastProc != null && !fast.up() && fastFails < MAX_FAILS) {
+            fastFails++;
+            System.err.println("POWERTRAIN WARN fast:8000 not answering — restart attempt " + fastFails + "/" + MAX_FAILS);
+            stop(fastProc, "fast:8000"); fastProc = null;
+            sleep(backoffMs(fastFails));
+            ensureFast();
+            if (fast.up()) fastFails = 0;
+        } else if (fastProc != null && fast.up()) {
+            fastFails = 0;                        // healthy again -> reset the counter
+        }
+        // Heavy :8001 — same, gated on the flag.
+        if (Ai.streamHeavy() && heavyProc != null && !heavy.up() && heavyFails < MAX_FAILS) {
+            heavyFails++;
+            System.err.println("POWERTRAIN WARN heavy:8001 not answering — restart attempt " + heavyFails + "/" + MAX_FAILS);
+            stop(heavyProc, "heavy:8001"); heavyProc = null;
+            sleep(backoffMs(heavyFails));
+            ensureHeavy();
+            if (heavy.up()) heavyFails = 0;
+        } else if (heavyProc != null && heavy.up()) {
+            heavyFails = 0;
+        }
     }
 
     /** Exponential-ish backoff before a restart: 1s, 2s, 4s, 8s, capped at 30s. */
