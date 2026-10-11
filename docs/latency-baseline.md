@@ -314,6 +314,26 @@ now actually reads the 2,091-token persona+preamble it was being sent (and the r
 peval is the per-turn volatile tail (~200–400 tokens at ~180 tok/s on battery). `how are you` is the honest outlier:
 its tail carries ~1k tokens of gated Atma self-context — see below.
 
+## History hop (2026-10-11) — the history in the volatile tail is now prefix-stable (`VYOM_HISTORY_HOP`, default ON)
+
+The live battery (2026-10-11) measured warm `hii` at ~5–7 s again. Root cause, measured with a recording proxy in front
+of Ollama + direct replays: Vyom's prompts WERE prefix-stable up to the conversation history (78–92% shared), and
+Ollama reused that prefix (identical prompt → 42 ms; same prefix + tiny tail → ~100 ms) — but the history block
+SLID by one exchange every turn (`recentFlow(12)` = exactly the last 12; past 40 turns the deque folded one turn per
+turn, changing the summary + the whole 40-turn history). Its first line changed every turn, so the WHOLE history was
+re-evaluated each turn at ~210 tok/s of new prompt (more turns of long answers in the history → 1.5–5 s).
+Fix (`Conversation.windowFrom` / `evictPastCap`): windows HOP — the start moves every n/3 turns (12-exchange casual
+window spans 12..15) and the deque folds in batches of cap/8 (holds 40..44) — never fewer turns than before.
+Unit: consecutive casual prompts sharing the history prefix 11/39 → 32/39; full history past 40 turns 0/79 → 67/79.
+
+| warm `hii`, turns 2–4, same session (Low Power Mode on) | peval | total |
+|---|---:|---:|
+| `VYOM_HISTORY_HOP=0` (old sliding window) | 1,166–1,483 ms | 2,942–3,407 ms |
+| **hop (default)** | **116–138 ms** | **823–1,256 ms** |
+
+Every n/3-th turn the window hops and pays ~1 s once. NOTE: macOS Low Power Mode was ON for this capture
+(`pmset -g` → `lowpowermode 1`): it throttles the GPU (3B Q8 decode ~10 tok/s); it is a user setting, not changed.
+
 ## Quality proofs
 
 - **Flag OFF = byte-identical to pre-A1.** The pre-A1 commit and the new build with `VYOM_PROMPT_CACHE=0` assemble

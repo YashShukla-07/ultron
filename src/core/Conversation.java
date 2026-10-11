@@ -37,6 +37,51 @@ public class Conversation {
 
     private record Turn(String user, String outcome) {}
     private final Deque<Turn> turns = new ArrayDeque<>();
+    // Absolute count of turns ever appended — the anchor that lets a history window HOP (see windowFrom) even after
+    // the deque has evicted its oldest turns.
+    private long added = 0;
+
+    /**
+     * PREFIX-STABLE HISTORY (VYOM_HISTORY_HOP, default ON). The history sits right after the answer prompt's stable
+     * persona block, so if its FIRST line changes every turn, Ollama's KV cache can reuse nothing past the persona and
+     * the whole history is re-evaluated on every local turn (measured on the M3: ~210 tok/s of new prompt → 1–3 s per
+     * turn, the warm-"hii" regression vs A1). Windows therefore HOP: the start moves only every few turns and new turns
+     * are appended in between, so consecutive prompts share the history as a prefix. A window NEVER shows fewer turns
+     * than the old sliding one (it shows n..n+step-1), so no context is lost. =0 restores the sliding window exactly.
+     */
+    static boolean hopEnabled() {
+        String v = Env.get("VYOM_HISTORY_HOP");
+        if (v == null || v.isBlank()) return true;
+        v = v.trim().toLowerCase();
+        return !(v.equals("0") || v.equals("false") || v.equals("off") || v.equals("no"));
+    }
+
+    /** Hop step for a window of n: n/3 (so a 12-exchange window spans 12..15; a window of 3 or less never hops). */
+    static int hopStep(int n) { return Math.max(1, n / 3); }
+
+    /** Index into {@link #turns} where a window of (at least) the last {@code n} turns starts. Hopping: the absolute
+     *  start advances in steps of {@link #hopStep}, so it holds still between steps; sliding (flag off): size - n. */
+    private int windowFrom(int n) {
+        int k = turns.size();
+        if (n <= 0) return k;
+        if (!hopEnabled() || added <= n) return Math.max(0, k - n);
+        long step = hopStep(n);
+        long startAbs = ((added - n) / step) * step;      // <= added - n  ⇒  never fewer than n turns
+        long firstAbs = added - k;                         // absolute index of the deque's oldest turn
+        return (int) Math.max(0, Math.min(k - n, startAbs - firstAbs));
+    }
+
+    /** Eviction slack: past maxTurns the deque folds its oldest turns into the summary in a BATCH of this many, so
+     *  the summary + history change only once per batch (it holds maxTurns..maxTurns+slack, never fewer). 0 = old
+     *  one-at-a-time eviction. */
+    private static int evictSlack(int cap) { return hopEnabled() ? Math.max(0, cap / 8) : 0; }
+
+    /** Fold the oldest turns into the summary once the deque passes its cap (+ the hop slack). */
+    private void evictPastCap() {
+        int cap = maxTurns();
+        if (turns.size() > cap + evictSlack(cap))
+            while (turns.size() > cap) foldIntoSummary(turns.removeFirst());
+    }
 
     // #5 compaction: turns evicted past the window aren't lost - they fold into a terse rolling summary
     // (deterministic, no model call) so long sessions keep continuity beyond the last turns.
@@ -49,7 +94,8 @@ public class Conversation {
 
     public synchronized void add(String userGoal, String outcome) {
         turns.addLast(new Turn(compact(userGoal, maxUser()), compact(outcome, maxOutcome())));
-        while (turns.size() > maxTurns()) foldIntoSummary(turns.removeFirst());
+        added++;
+        evictPastCap();
         autoSave();
     }
 
@@ -94,7 +140,7 @@ public class Conversation {
      *  ("no, that's wrong") can re-work the PREVIOUS question with tools instead of being answered as fresh chat. */
     public synchronized String lastUserGoal() { return turns.isEmpty() ? null : turns.peekLast().user(); }
 
-    public synchronized void clear() { turns.clear(); older.setLength(0); }
+    public synchronized void clear() { turns.clear(); older.setLength(0); added = 0; }
 
     /** Set the auto-save path. If the file already exists, its contents are loaded (resume from last session). */
     public void setSavePath(java.nio.file.Path p) {
@@ -153,7 +199,8 @@ public class Conversation {
             if (p[0].equals("OLDER") && p.length >= 2) older.append(unesc(p[1]));
             else if (p[0].equals("TURN") && p.length >= 3) turns.addLast(new Turn(unesc(p[1]), unesc(p[2])));
         }
-        while (turns.size() > maxTurns()) foldIntoSummary(turns.removeFirst());
+        while (turns.size() > maxTurns()) foldIntoSummary(turns.removeFirst());   // a resumed session starts at the cap
+        added = turns.size();
     }
 
     private static String esc(String s) {
@@ -232,7 +279,7 @@ public class Conversation {
             "\n\nRecent conversation so far (oldest first) - use it to keep continuity and to "
           + "understand references like 'it', 'that', 'the last one'. Answer the NEW question; "
           + "do not restate this history:\n");
-        for (Turn t : recent.subList(Math.max(0, recent.size() - n), recent.size()))
+        for (Turn t : recent.subList(windowFrom(n), recent.size()))   // hops: prefix-stable across turns
             sb.append("User: ").append(t.user()).append("\nVyom: ").append(t.outcome()).append("\n");
         return sb.toString();
     }
@@ -249,7 +296,7 @@ public class Conversation {
         boolean strong = FastRouter.isContextual(goal);
         int window = strong ? Math.max(1, maxTurns) : Math.min(6, turns.size());
         java.util.List<Turn> recent = new java.util.ArrayList<>(turns);
-        int from = Math.max(0, recent.size() - window);
+        int from = windowFrom(window);   // hops like recentFlow, so the planner prompt stays prefix-stable too
         // Always carry the condensed older thread (it's "" until the window overflows, so it costs nothing early
         // and stays terse after). The keyword gate that sets `strong` is brittle - a real follow-up it misreads as
         // non-contextual must NOT be planned blind to everything before the last few turns. `strong` still widens
