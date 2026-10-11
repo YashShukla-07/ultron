@@ -39,6 +39,9 @@ public class Powertrain {
     private volatile Process fastProc;                 // non-null only if WE launched the :8000 engine
     private volatile Process heavyProc;                // non-null only if WE launched the :8001 engine
     private volatile boolean running = false;          // false after shutdownAll() so the watchdog stops
+    private final Object stopLock = new Object();      // serialises shutdownAll() vs the exit hook (stop exactly once)
+    private final java.util.concurrent.atomic.AtomicBoolean hookRegistered = new java.util.concurrent.atomic.AtomicBoolean();
+    private volatile Thread exitHook;                  // the registered JVM shutdown hook (null until WE launch an engine)
 
     // fast-tier activity signal (Ollama path): the warmer re-warms only while the fast tier was recently used,
     // so it never pins the 3B's RAM once the cloud is doing all the answering. Bumped by Ai.noteFastUse -> here.
@@ -105,12 +108,45 @@ public class Powertrain {
         doctor();
     }
 
-    /** Stop ONLY the engines we launched ourselves. Ollama is owned + stopped by the caller (VyomUI). */
+    /** Stop ONLY the engines we launched ourselves. Ollama is owned + stopped by the caller (VyomUI). Idempotent:
+     *  the clean quit and the exit hook may both call it — each process is taken (and nulled) under the lock, so a
+     *  second call finds nothing left to stop. */
     public void shutdownAll() {
         running = false;
-        stop(fastProc,  "fast:8000");  fastProc  = null;
-        stop(heavyProc, "heavy:8001"); heavyProc = null;
+        synchronized (stopLock) {
+            Process f = fastProc;  fastProc  = null;
+            Process h = heavyProc; heavyProc = null;
+            stop(f, "fast:8000");
+            stop(h, "heavy:8001");
+        }
     }
+
+    /** Record the :8000 engine WE launched (null = nothing launched) and register the exit hook on the first one. */
+    void adoptFast(Process p)  { fastProc = p;  if (p != null) registerExitHook(); }
+    /** Record the :8001 engine WE launched (null = nothing launched) and register the exit hook on the first one. */
+    void adoptHeavy(Process p) { heavyProc = p; if (p != null) registerExitHook(); }
+
+    /**
+     * Register ONE JVM shutdown hook per Powertrain (lazily, the first time WE launch an engine) that runs the same
+     * {@link #shutdownAll()}, so a crash / uncaught exception / external SIGTERM doesn't orphan a Vyom-launched
+     * fast or heavy server. A user-started engine is never adopted, so it is never touched. Ollama has its own hook
+     * in {@link OllamaManager}. Reversible: VYOM_ENGINE_SHUTDOWN_HOOK=0.
+     * NOTE: Runtime.halt(0) (Chromium's quit path) skips shutdown hooks — fine, because on a clean quit VyomUI's
+     * explicit cleanup has already run BEFORE the halt; the hook only matters when halt is never reached.
+     */
+    private void registerExitHook() {
+        if (!OllamaManager.exitHookEnabled() || !hookRegistered.compareAndSet(false, true)) return;
+        Thread t = new Thread(this::shutdownAll, "vyom-powertrain-exit");
+        try { Runtime.getRuntime().addShutdownHook(t); exitHook = t; }
+        catch (IllegalStateException alreadyExiting) { /* JVM is already shutting down: nothing to add */ }
+    }
+
+    /** test seam: the registered exit hook, or null if none was registered. */
+    Thread exitHook() { return exitHook; }
+
+    /** test seam: is a launched engine still owned? */
+    boolean ownsFast()  { return fastProc  != null; }
+    boolean ownsHeavy() { return heavyProc != null; }
 
     // ------------------------------------------------------------------ launch/health per engine
 
@@ -119,7 +155,7 @@ public class Powertrain {
         if (fast.up()) return;                          // already running (maybe the user started it) — leave it
         String cmd = fastEngineCmd();
         if (cmd == null) return;                        // nothing to launch -> the warm Ollama 3B is the fast tier
-        fastProc = launch(cmd, "runtime/fast-engine.log", "fast:8000");
+        adoptFast(launch(cmd, "runtime/fast-engine.log", "fast:8000"));
         if (fastProc != null) waitUp(fast::up, 40, "fast:8000");   // a first model load can take ~20-30s
     }
 
@@ -138,7 +174,7 @@ public class Powertrain {
         if (heavy.up()) return;
         String cmd = Env.get("VYOM_HEAVY_ENGINE_CMD");
         if (cmd == null || cmd.isBlank()) cmd = "env COLI_PORT=8001 ./colibri.sh serve";
-        heavyProc = launch(cmd, "runtime/heavy-engine.log", "heavy:8001");
+        adoptHeavy(launch(cmd, "runtime/heavy-engine.log", "heavy:8001"));
         if (heavyProc != null) waitUp(heavy::up, 60, "heavy:8001");
     }
 
