@@ -1353,12 +1353,39 @@ public class VyomEngine {
         finally { TurnLap.add("synth", tSyn); }
     }
 
+    /** Raw MACHINE output that must never reach the user verbatim, however short: an HTTP plugin's status line
+     *  ("HTTP 200\n{...}") or a bare JSON object/array. A 134-char "tell me a joke" plugin reply used to slip under
+     *  the 200-char synthesis threshold and show up as "HTTP 200" + raw JSON instead of a joke. */
+    static boolean looksMachineOutput(String s) {
+        if (s == null) return false;
+        String t = s.strip();
+        if (t.isEmpty()) return false;
+        if (t.matches("(?s)^HTTP \\d{3}\\b.*")) return true;
+        return (t.startsWith("{") && t.endsWith("}")) || (t.startsWith("[") && t.endsWith("]"));
+    }
+
+    /** Offline fallback when no cloud can rewrite machine output: at least drop a successful HTTP status line, so
+     *  the user sees the payload, not "HTTP 200". Anything else is returned unchanged. */
+    static String tidyMachineOutput(String s) {
+        if (s == null) return "";
+        String t = s.strip();
+        if (t.matches("(?s)^HTTP 2\\d{2}\\b[^\\n]*\\n.+")) return t.substring(t.indexOf('\n') + 1).strip();
+        return s;
+    }
+
+    /** Should the final reply be rewritten into prose? Long raw output always was; now short MACHINE output is too.
+     *  Explicit chat tools (ask / echo.say / notify.send) are already prose and are never rewritten. */
+    static boolean shouldSynthesize(String raw, String lastTool) {
+        if (raw == null || raw.isBlank()) return false;
+        if ("ask".equals(lastTool) || "echo.say".equals(lastTool) || "notify.send".equals(lastTool)) return false;
+        return raw.length() >= 200 || looksMachineOutput(raw);
+    }
+
     private String synthesizeAnswer(String goal, RunContext ctx, String rawLastOutput) {
-        if (!core.router.online() || core.router.clouds().isEmpty()) return rawLastOutput;
-        // If the output is already short or it was an explicit chat/ask tool, keep it as is.
-        if (rawLastOutput.length() < 200 || ctx.trace().isEmpty()) return rawLastOutput;
+        if (ctx.trace().isEmpty()) return rawLastOutput;
         String lastTool = ctx.trace().get(ctx.trace().size() - 1).tool();
-        if (lastTool.equals("ask") || lastTool.equals("echo.say") || lastTool.equals("notify.send")) return rawLastOutput;
+        if (!shouldSynthesize(rawLastOutput, lastTool)) return rawLastOutput;
+        if (!core.router.online() || core.router.clouds().isEmpty()) return tidyMachineOutput(rawLastOutput);
 
         String prompt = Personality.CORE + "\n\n"
                 + "You are summarizing the successful completion of a goal for Yash. The raw tool output below "
@@ -1373,7 +1400,7 @@ public class VyomEngine {
             // (JSON / a table dump) instead of a clean answer. Say why - don't let output quality drop silently.
             Fault.note("synthesis", "cloud synthesis unavailable — showing the raw tool output");
             status("couldn't distill that into a clean answer (cloud didn't respond) — showing the raw result");
-            return rawLastOutput;
+            return tidyMachineOutput(rawLastOutput);
         }
         return reply.strip();
     }
