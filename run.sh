@@ -9,7 +9,12 @@ javac --module-path "$FXMP" --add-modules javafx.controls,javafx.graphics,javafx
 # opens grants reflection, not the compiled-in static access CEF uses). Without --add-exports .../sun.awt the
 # engine downloads + inits fine but throws IllegalAccessError in buildNativeWebWindow and NO web window appears.
 # The sun.lwawt / peer opens keep CEF's own AWT embedding happy on macOS.
-java --module-path "$FXMP" --add-modules javafx.controls,javafx.graphics,javafx.media,javafx.web,javafx.swing \
+# Heap: the SAME ceiling + GC flags as the packaged app (package.sh). Without -Xmx the JVM defaults to 1/4 of RAM
+# (~4 GB here) and G1 lets garbage pile up toward it. Measured 2026-10-11 (GC log, no attach): GUI idle peak 77 MB
+# used / 39 MB live; 4 real turns (incl. local 30B + web search) peak 422 MB used / 17 MB live after GC, 0 full
+# GCs — 1024m is >10x the combined live set.
+java -Xmx1024m -XX:+UseStringDeduplication -XX:G1PeriodicGCInterval=30000 -XX:+G1PeriodicGCInvokesConcurrent \
+     --module-path "$FXMP" --add-modules javafx.controls,javafx.graphics,javafx.media,javafx.web,javafx.swing \
      --add-opens java.desktop/sun.awt=ALL-UNNAMED --add-opens java.desktop/sun.lwawt=ALL-UNNAMED \
      --add-opens java.desktop/sun.lwawt.macosx=ALL-UNNAMED --add-opens java.desktop/java.awt.peer=ALL-UNNAMED \
      --add-exports java.desktop/com.apple.eawt=ALL-UNNAMED --add-exports java.desktop/com.apple.eawt.event=ALL-UNNAMED \
