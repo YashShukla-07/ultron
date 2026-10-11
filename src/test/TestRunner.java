@@ -15,6 +15,13 @@ public class TestRunner {
 
     public static void main(String[] args) throws Exception {
         System.out.println("Vyom Test Runner starting...");
+        // The suite records deliberate fake faults; keep them out of the REAL workspace faults.log (set before any
+        // test class loads Fault, whose log path is fixed at class init).
+        if (System.getProperty("VYOM_FAULT_LOG") == null) {
+            java.io.File tmp = File.createTempFile("vyom-test-faults", ".log");
+            tmp.deleteOnExit();
+            System.setProperty("VYOM_FAULT_LOG", tmp.getAbsolutePath());
+        }
         File testDir = new File("src/test");
         
         List<Class<?>> testClasses = new ArrayList<>();

@@ -22,7 +22,14 @@ public final class Fault {
     public record Entry(long at, String where, String msg) {}
 
     static final int MAX = 200;
-    private static final Path LOG = Paths.get(AppDirs.workspace(), "faults.log");
+    // VYOM_FAULT_LOG overrides the file (TestRunner points it at a temp file, so the suite's deliberate fake faults —
+    // "boom", "x" — never pollute the REAL workspace faults.log the live checks read as evidence).
+    private static final Path LOG = logPath();
+
+    static Path logPath() {
+        String o = Env.get("VYOM_FAULT_LOG");
+        return (o != null && !o.isBlank()) ? Paths.get(o.strip()) : Paths.get(AppDirs.workspace(), "faults.log");
+    }
     private static final Deque<Entry> RECENT = new ArrayDeque<>();
     private static volatile Consumer<String> listener;   // optional live sink (e.g. the HUD activity feed)
     private static long total = 0;                        // lifetime count, for a "N faults" summary
