@@ -288,6 +288,17 @@ between /a and /b` → `[image.look, image.look, ask]` (B3 LOOK→COMPARE); and 
 > Launch with `./vyom` (it reads `keys.env`). Each step lists the exact action and what **PASS** looks like. A missing
 > grant/daemon/key must **degrade honestly** (a correct "I couldn't …"), never fabricate — that also counts as pass.
 
+> **LIVE-BATTERY RESULTS 2026-10-11** (feat/f1-powertrain, suite 2783/0; headless integration driver on the identical
+> VyomEngine the GUI uses — see brain-research/PHASE15-LOG.md): **(1) screen.read ✅ route + honest-degrade** —
+> routed to `tool=screen.read`, ran a real capture, honestly reported the screen as black (no Screen-Recording grant in
+> the headless process) with NO fabrication; live pixel reading with the grant is still user-driven. *(nuance: it
+> attributed the black frame to "display off/sleep" rather than naming the Screen-Recording permission — honest, but
+> the permission-naming phrasing could be sharper.)* **(2) voice-in / (3) voice-out — user-driven** (mic + STT/TTS
+> daemons not in the headless run). **(4) photo.show ✅ route + real fetch** — `VYOM_VIEW …/images/web/web-6ccd0272.jpg`
+> marker emitted, a real 844 KB Eiffel Tower jpg fetched, answer "Showing web-6ccd0272.jpg (found on the web)"; the HUD
+> display itself is user-driven. **(5) see→act — suite-verified** (MultimodalB3Tests); live needs the cua daemon + a
+> dialog (user-driven).
+
 1. **screen.read with the Screen-Recording grant.** First grant it: **System Settings ▸ Privacy & Security ▸ Screen
    Recording ▸ enable Vyom**, then relaunch. Open any window with visible text (e.g. a browser on this doc). Ask Vyom
    **"what's on my screen?"**

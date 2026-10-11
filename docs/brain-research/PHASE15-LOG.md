@@ -55,18 +55,36 @@ Run on mains power with the app booted (`./run.sh`). This consolidates every def
    France?" no); `report()` → *"Nothing's in front of me right now — I'm idle, just ticking over in the background.
    Overall self: sure 388 · hedged 35 · unsure 12."* — honest, model-free, read from REAL state (idle Dwar mode, no
    Chetana winner, the real persisted Ahamkara calibration), **no fabrication, no user-model leak** (self/other wall).
-4. ⏳ **Robustness (P10)** — force a faculty fault → an honest degraded reply, and the fault shows under "what failed".
-5. ⏳ **Self-repair (P11)** — drive a thrash → the HUD self-report names the repair; `app.log` shows the `selfcheck=` LAP token. *(user-driven)*
-6. ⏳ **Perception (P12)** — speak a stressed utterance → `app.log` shows `MODE …→reorient` + the heard-tone percept. *(user-driven, mic)*
-7. ⏳ **Action mastery (P13)** — run a desktop action (cua daemon up) → `app.log` shows the `SANCHALAN …` predicted-vs-actual line. *(user-driven, cua)*
-8. ⏳ **Personalization (P14)** — over sessions, `downscale: … usermodel-pruned=N`; the established set tracks real recent interests.
-9. ⏳ **Faculty-trace audit** — across a representative turn set, read the per-turn `LAP … trace=[…]` and confirm each
-   faculty fires on its precondition (admitted / suppressed / stale / silent) — the "steering wheel", observable. *(GUI turns)*
-10. ⏳ **Package** — `./package.sh` builds `Vyom.app`; launch it and confirm a warm `hii` is fast + in his voice. *(heavy build)*
+4. ◑ **Robustness (P10)** — suite-verified (Phase10ChaosTests) + **partial live** (2026-10-11): across many adverse
+   live conditions — ollama request timeouts, cloud 404/429/cooldowns, shutdown interrupting in-flight vision calls —
+   `VyomEngine.guardTurn` containment held: **no raw exception ever propagated**; turns returned a fail/degraded reply
+   and the driver never crashed. The specific forced-faculty-fault→degraded-message path is not injectable headlessly.
+5. ◑ **Self-repair (P11)** — **wired + suite-verified** (2026-10-11): `Chikitsa.selfCheckLive` is wired into the live
+   turn (`AskTool.java:186`, emits `selfcheck=ACTION(issue)`); Phase11Tests' live path freezes an active mode →"stuck"
+   → RESET_MODE → auto-correct → decaying concern. A live **thrash** (>5 Dwar mode switches in 10 s) was **not
+   reproducible headlessly** — driver turns are too slow to thrash the arbiter; needs rapid GUI typing. *(user-driven)*
+6. ⏳ **Perception (P12)** — *(user-driven, mic)* — needs real mic audio for a stressed heard-tone percept (Karna);
+   no headless percept-inject path. Deferred to a live GUI mic session.
+7. ✅ **Action mastery (P13)** — run live 2026-10-11: the **Sanchalan forward model fires on EVERY tool turn** —
+   `SANCHALAN n=1 tool=… pred=…(c…) got=OK/FAIL rpe=… err=… lat=…`. Observed a real
+   `REORIENT salience=1.00 (predicted-success→got-failure)` on a failed turn and `REAFFERENT(self-caused→cancelled)`
+   on a `photo.show`. The cua-DESKTOP-specific action path needs the cua daemon (user-driven); the forward model itself
+   is live-verified.
+8. ◑ **Personalization (P14)** — **note() growth live** (2026-10-11: "remember favourite colour teal"); `downscale`
+   pruning is idle/multi-session (Manthan) → suite-verified, not single-session-observable.
+9. ✅ **Faculty-trace audit** — run live 2026-10-11: every answer turn prints `LAP … trace=[antahkarana(-) sambandh(-)
+   … atma(-)]` (all silent on a greeting = correct), and faculties fire on their preconditions — power-reflex (A,1.00)
+   on an interoceptive turn, deliberate out-voting the power-reflex (0.67 vs 0.33), REORIENT / REAFFERENT on Sanchalan.
+   The steering wheel is observable.
+10. ⏳ **Package** — `./package.sh` builds `Vyom.app`; launch + confirm boot/A1/A3/A6 + warm `hii`. *(needs AC — pending)*
 
-**Run live 2026-10-08 (21% AC): steps 1–3 ✅.** Steps 4–10 remain — they need GUI typing / the mic / the cua daemon /
-the packaging build, so they are user-driven on AC and cannot be run headless. When this battery is green and
-`Vyom.app` is packaged, the roadmap is marked COMPLETE.
+**Run live 2026-10-08 (21% AC): steps 1–3 ✅. Re-run live 2026-10-11 (feat/f1-powertrain, suite 2783/0) via a
+headless integration driver on the identical VyomEngine/Powertrain/Lifecycle the GUI uses:** steps 1–3 re-confirmed;
+**P13 (7) + faculty-trace (9) ✅; P10 (4) + P11 (5) + P14 (8) suite-verified with partial/wired live confirmation;
+P12 (6) + voice + cua-desktop + package (10) remain user-driven / need AC.** Lifecycle Part A: **A1 ✅ A2 ✅ A3 ✅
+A4 ✅ A6 ✅ (driver; packaged-app heartbeat + A5 voice user-driven).** Full table + the L3 memory-pressure summary +
+**latency FINDING F1** (warm casual `hii` ~9–11 s, prompt re-ingested every turn — a Track-A regression vs the recorded
+A1 ~1.5 s baseline; flagged for a dedicated speed phase, NOT fixed here) are in the live-battery record.
 
 ## Status — ✅ ROADMAP COMPLETE (2026-10-08)
 All 15 phases are delivered and the arc is **clean-green (2253/0)**; the roadmap is **marked COMPLETE** (see the banner
