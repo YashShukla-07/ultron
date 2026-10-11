@@ -66,7 +66,7 @@ public class ScreenReadTool implements Tool {
         try {
             // `screencapture` captures the WHOLE display (Robot's in-process path returns only
             // our own windows on macOS). Robot stays as a headless/non-mac fallback.
-            if (!captureWithCommand(temp) && !captureWithRobot(temp))
+            if (!captureWithCommand(temp) && !captureWithRobot(temp))   // both blank/failed = no grant
                 return ToolResult.fail(PERMISSION_MSG);
 
             Map<String, Object> vArgs = new LinkedHashMap<>();
@@ -116,13 +116,27 @@ public class ScreenReadTool implements Tool {
         }
     }
 
-    /** Fallback: the macOS `screencapture` command (kept for non-mac/headless cases). */
-    private boolean captureWithCommand(Path temp) {
+    /**
+     * The macOS `screencapture` command. Without the Screen-Recording grant it still "succeeds" and writes a real
+     * PNG that is all black - so apply the same blank check as the Robot path, or the black frame reaches vision and
+     * gets described as "the display is off/asleep" instead of naming the missing permission.
+     */
+    boolean captureWithCommand(Path temp) {
         try {
             ToolResult cap = backends.get("local").run("screencapture -x -t png '" + temp + "'");
-            return cap.ok() && Files.exists(temp) && Files.size(temp) > 1000;
+            return cap.ok() && Files.exists(temp) && Files.size(temp) > 1000 && !isBlankFile(temp);
         } catch (Exception e) {
             return false;
+        }
+    }
+
+    /** true if the PNG at {@code p} is all-black or unreadable (a denied capture). */
+    static boolean isBlankFile(Path p) {
+        try {
+            BufferedImage img = ImageIO.read(p.toFile());
+            return img == null || isBlank(img);
+        } catch (Exception e) {
+            return true;
         }
     }
 
