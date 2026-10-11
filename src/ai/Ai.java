@@ -55,9 +55,32 @@ public class Ai {
             // SIMPLE = greetings / quick chit-chat, where VOICE is everything and no tool recall is needed:
             // use the LoRA-fine-tuned Vyom 3B (models/train/) - it speaks in his voice natively. Falls back to
             // the prompt-wrapped vyom-fast:3b, then the 7B, if the trained model isn't built on this machine.
-            case SIMPLE:  return java.util.List.of("vyom-fast-trained:3b", "vyom-fast:3b", "qwen2.5:7b");
+            case SIMPLE:  return simpleRoster();
             default:      return java.util.List.of("qwen2.5:7b", "qwen2.5:7b");
         }
+    }
+
+    /** The trained fast model's default tag (Q8_0). */
+    static final String DEFAULT_FAST = "vyom-fast-trained:3b";
+
+    /**
+     * The trained fast model the SIMPLE tier answers with: {@code VYOM_FAST_OLLAMA_MODEL} when set (opt-in — e.g. the
+     * lighter {@code vyom-fast-trained:3b-q4}), else {@link #DEFAULT_FAST}. The SAME setting {@link Powertrain} keeps
+     * warm, so the warmed model is the one that answers (before, the setting only steered the warmer).
+     */
+    static String fastModel() {
+        String env = Env.get("VYOM_FAST_OLLAMA_MODEL");
+        return (env == null || env.isBlank()) ? DEFAULT_FAST : env.trim();
+    }
+
+    /** The SIMPLE-tier roster. Unset setting ⇒ exactly the old list; an opt-in model leads, and the old list stays
+     *  behind it as the fallback (a missing/broken opt-in tag degrades to today's model, never to nothing). */
+    static java.util.List<String> simpleRoster() {
+        String fast = fastModel();
+        if (fast.equals(DEFAULT_FAST)) return java.util.List.of(DEFAULT_FAST, "vyom-fast:3b", "qwen2.5:7b");
+        java.util.List<String> out = new java.util.ArrayList<>(java.util.List.of(fast));
+        for (String m : new String[]{DEFAULT_FAST, "vyom-fast:3b", "qwen2.5:7b"}) if (!m.equals(fast)) out.add(m);
+        return java.util.List.copyOf(out);
     }
 
     public Ai() { this(null); }
@@ -120,7 +143,7 @@ public class Ai {
         // cloud is far better there, and a wrong local answer is worse than retrying the cloud).
         java.util.List<String> models = !localAllowed ? java.util.List.of()
                 : (online ? (route.complexity == FastRouter.Complexity.SIMPLE
-                        ? java.util.List.of("vyom-fast-trained:3b", "vyom-fast:3b", "qwen2.5:7b")
+                        ? simpleRoster()
                         : java.util.List.of())
                    : localFor(goalHint));
         // FAST LOCAL BRAIN: the configurable local engine (VYOM_COLIBRI_URL). It now points at Rapid-MLX
@@ -169,7 +192,7 @@ public class Ai {
         // Adapt from the fast tier's MEASURED latency once we have data (precision from the dyno, not a guess):
         // a warm 3B that reliably answers in ~300ms shouldn't wait the full 700ms before hedging; a slower box
         // gets a bit more room. Clamp to a sane band, and fall back to 700ms cold (no measurements yet).
-        double avg = Math.max(FastRouter.avgMs("vyom-fast-trained:3b"), FastRouter.avgMs("vyom-fast:3b"));
+        double avg = Math.max(FastRouter.avgMs(fastModel()), FastRouter.avgMs("vyom-fast:3b"));
         if (avg > 0) return Math.max(400, Math.min(1500, Math.round(avg * 1.2)));
         return 700;
     }
