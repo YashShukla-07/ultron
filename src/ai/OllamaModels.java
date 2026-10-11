@@ -26,10 +26,17 @@ final class OllamaModels {
     private static final Set<String> OURS = ConcurrentHashMap.newKeySet();
 
     /** Record that Vyom asked Ollama to keep {@code model} resident. Cheap; safe from any thread. */
-    static void noteOurs(String model) { if (model != null && !model.isBlank()) OURS.add(model.trim()); }
+    static void noteOurs(String model) { if (model != null && !model.isBlank()) OURS.add(norm(model)); }
 
     /** Did Vyom load this model? (test seam + readout) */
-    static boolean isOurs(String model) { return model != null && OURS.contains(model.trim()); }
+    static boolean isOurs(String model) { return model != null && !model.isBlank() && OURS.contains(norm(model)); }
+
+    /** Ollama's canonical name: an untagged request ("vyom") is listed by /api/ps as "vyom:latest", so both sides are
+     *  compared with ":latest" appended when the last path segment carries no tag ("host:5000/x" is still untagged). */
+    static String norm(String model) {
+        String m = model.trim();
+        return m.substring(m.lastIndexOf('/') + 1).contains(":") ? m : m + ":latest";
+    }
 
     /** test seam */
     static void forgetForTest() { OURS.clear(); }

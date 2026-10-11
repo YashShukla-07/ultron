@@ -320,13 +320,22 @@ public class LifecycleTests {
 
     /** A fake Ollama: /api/ps lists three models; /api/generate records each body. */
     static com.sun.net.httpserver.HttpServer fakeOllama(final List<String> generates) throws Exception {
+        return fakeOllama(generates, new String[] { "t-mine:3b", "t-embed-text:latest", "t-theirs:7b" });
+    }
+
+    /** A fake Ollama whose /api/ps lists exactly {@code resident} (names as Ollama reports them). */
+    static com.sun.net.httpserver.HttpServer fakeOllama(final List<String> generates, final String[] resident) throws Exception {
         com.sun.net.httpserver.HttpServer srv = com.sun.net.httpserver.HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         final String exp = java.time.OffsetDateTime.now().plusMinutes(5).toString();
         srv.createContext("/api/ps", new com.sun.net.httpserver.HttpHandler() {
             public void handle(com.sun.net.httpserver.HttpExchange ex) throws java.io.IOException {
-                byte[] b = ("{\"models\":[{\"name\":\"t-mine:3b\",\"expires_at\":\"" + exp + "\",\"size_vram\":3500000000},"
-                        + "{\"name\":\"t-embed-text:latest\",\"expires_at\":\"" + exp + "\",\"size_vram\":350000000},"
-                        + "{\"name\":\"t-theirs:7b\",\"expires_at\":\"" + exp + "\",\"size_vram\":4700000000}]}").getBytes();
+                StringBuilder js = new StringBuilder("{\"models\":[");
+                for (int i = 0; i < resident.length; i++) {
+                    if (i > 0) js.append(',');
+                    js.append("{\"name\":\"").append(resident[i]).append("\",\"expires_at\":\"").append(exp)
+                      .append("\",\"size_vram\":").append(1000000000L * (i + 1)).append('}');
+                }
+                byte[] b = js.append("]}").toString().getBytes();
                 ex.sendResponseHeaders(200, b.length); ex.getResponseBody().write(b); ex.close();
             }
         });
@@ -362,6 +371,32 @@ public class LifecycleTests {
             String r = Lifecycle.report();
             check("models: the readout shows each model, whose it is and its keep_alive left",
                     r.contains("t-mine:3b (mine") && r.contains("t-theirs:7b (not mine") && r.contains("left"));
+        } finally {
+            if (prev == null) System.clearProperty("VYOM_OLLAMA_URL"); else System.setProperty("VYOM_OLLAMA_URL", prev);
+            srv.stop(0); OllamaModels.forgetForTest(); Lifecycle.resetForTest();
+        }
+    }
+
+    public static void untagged_model_names_match_ollamas_latest_tag() throws Exception {
+        Lifecycle.resetForTest();
+        OllamaModels.forgetForTest();
+        List<String> gens = Collections.synchronizedList(new ArrayList<>());
+        // Ollama reports an untagged pull as "<name>:latest"; a tagged one stays as asked.
+        com.sun.net.httpserver.HttpServer srv = fakeOllama(gens, new String[] { "t-plain:latest", "t-tagged:3b", "t-other:latest" });
+        String prev = System.getProperty("VYOM_OLLAMA_URL");
+        System.setProperty("VYOM_OLLAMA_URL", "http://127.0.0.1:" + srv.getAddress().getPort());
+        try {
+            OllamaModels.noteOurs("t-plain");            // requested untagged, as Ai/FastRouter may name it
+            OllamaModels.noteOurs("t-tagged:3b");
+            check("models: an untagged request matches Ollama's \"<name>:latest\"", OllamaModels.isOurs("t-plain:latest"));
+            check("models: and the untagged name still matches itself", OllamaModels.isOurs("t-plain"));
+            check("models: a different tag is NOT ours (t-tagged:7b)", !OllamaModels.isOurs("t-tagged:7b"));
+            new OllamaManager();
+            Lifecycle.observeMode(false); Lifecycle.observeMode(true);
+            String all = String.join("\n", gens);
+            check("models: offline→online releases the untagged-requested model (" + gens.size() + " calls)",
+                    all.contains("\"t-plain:latest\"") && all.contains("\"t-tagged:3b\""));
+            check("models: a :latest model somebody else loaded is still never touched", !all.contains("t-other"));
         } finally {
             if (prev == null) System.clearProperty("VYOM_OLLAMA_URL"); else System.setProperty("VYOM_OLLAMA_URL", prev);
             srv.stop(0); OllamaModels.forgetForTest(); Lifecycle.resetForTest();
