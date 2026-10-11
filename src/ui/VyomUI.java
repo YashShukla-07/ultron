@@ -4107,16 +4107,16 @@ public class VyomUI extends Application {
         // ----- Servers menu (start/stop, off-thread so the UI never blocks) -----
         javafx.scene.control.Menu servers = new javafx.scene.control.Menu("Servers");
         servers.getItems().addAll(
-            serverMenuItem("Start Ollama",       () -> ollama.ensureUp()),
-            serverMenuItem("Stop Ollama",        () -> ollama.shutdown()),
+            serverMenuItem("Start Ollama",       () -> Lifecycle.start("ollama")),
+            serverMenuItem("Stop Ollama",        () -> Lifecycle.stop("ollama")),
             new javafx.scene.control.SeparatorMenuItem(),
-            serverMenuItem("Start Golden Eye",   GoldenEye::ensureUp),
-            serverMenuItem("Stop Golden Eye",    GoldenEye::shutdown),
+            serverMenuItem("Start Golden Eye",   () -> Lifecycle.start("golden-eye")),
+            serverMenuItem("Stop Golden Eye",    () -> Lifecycle.stop("golden-eye")),
             new javafx.scene.control.SeparatorMenuItem(),
-            serverMenuItem("Restart Ollama",     () -> { ollama.shutdown(); ollama.ensureUp(); }),
-            serverMenuItem("Restart Golden Eye", () -> { GoldenEye.shutdown(); GoldenEye.ensureUp(); }),
+            serverMenuItem("Restart Ollama",     () -> Lifecycle.restart("ollama")),
+            serverMenuItem("Restart Golden Eye", () -> Lifecycle.restart("golden-eye")),
             new javafx.scene.control.SeparatorMenuItem(),
-            serverMenuItem("Restart Engines",    () -> { powertrain.shutdownAll(); powertrain.startAll(); }),
+            serverMenuItem("Restart Engines",    () -> Lifecycle.restart("engines")),
             serverMenuItem("Engine Doctor",      () -> powertrain.doctor()));
 
         // ----- Tools menu: EVERY capability, straight from the live registry, grouped into submenus. -----
@@ -6300,20 +6300,13 @@ public class VyomUI extends Application {
 
     @Override
     public void stop(){
-        // Run ALL child-process cleanup EXPLICITLY here, because Chromium.shutdown() may call
-        // Runtime.halt(0) (to dodge JCEF's crashing dispose hook) which skips every JVM
-        // shutdown hook - so the daemons + Golden Eye would otherwise leak whenever a web
-        // window was opened this session. Each kill is idempotent.
+        // Run ALL cleanup EXPLICITLY here, because Chromium.shutdown() may call Runtime.halt(0) (to dodge JCEF's
+        // crashing dispose hook) which skips every JVM shutdown hook. Lifecycle is the ONE owner: it stops the mind,
+        // flushes data, then every engine / server / voice daemon / process WE started, in order. Idempotent.
         try { saveCurrentSession(); } catch (Throwable ignore) {}   // persist the open session before we tear down
         try { if (wake != null) wake.stop(); } catch (Throwable ignore) {}
-        try { if (vyom != null) vyom.shutdown(); } catch (Throwable ignore) {}   // stop self-learning daemons (Manthan)
-        try { powertrain.shutdownAll(); } catch (Throwable ignore) {}   // stop any fast/heavy engines WE launched
-        try { ollama.shutdown(); } catch (Throwable ignore) {}
-        try { GoldenEye.shutdown(); } catch (Throwable ignore) {}
-        try { if (voiceOut != null) voiceOut.shutdownDaemons(); } catch (Throwable ignore) {}
-        try { stt.shutdown(); } catch (Throwable ignore) {}
-        try { VaaniAec.I.kill(); } catch (Throwable ignore) {}
-        Chromium.get().shutdown();   // may Runtime.halt(0) here if CEF started; cleanup already ran
+        try { Lifecycle.shutdownAll(); } catch (Throwable ignore) {}
+        Chromium.get().shutdown();   // LAST: may Runtime.halt(0) here if CEF started; cleanup already ran
     }
 
     public static void main(String[] args){ launch(args); }

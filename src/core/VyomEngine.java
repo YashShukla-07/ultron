@@ -48,7 +48,7 @@ public class VyomEngine {
      * Stop the engine's background agents cleanly when the app closes. Idempotent and fast: the self-learning
      * stores all persist atomically as they learn, so there's nothing to flush here - this just ends the
      * background daemons (Manthan) so nothing keeps running after the window is gone. Prahari is a JVM daemon
-     * thread that dies with the process; the child-process daemons are torn down by VyomUI.stop() directly.
+     * thread that dies with the process; the child-process daemons are torn down by {@link Lifecycle#shutdownAll()}.
      */
     public void shutdown() {
         try { core.mastak.stop(); } catch (Throwable ignore) {}
@@ -203,6 +203,21 @@ public class VyomEngine {
         });
         doot.start();
         if (doot.active()) status("messaging agent listening");
+
+        // Lifecycle: the mind's daemons are ONE managed resource — they stop first at quit (before data is flushed and
+        // processes go). Their pacing stays their own (BackgroundGate pauses them during a turn).
+        final VyomEngine self = this;
+        Lifecycle.resource("mind", Lifecycle.Kind.MIND,
+                "Gyan · Manthan · Antahkarana · Kaal · Jagat · Doot — paused during turns (BackgroundGate), stopped first at quit")
+            .up(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { return true; } })
+            .ours(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { return true; } })
+            .stop(new Runnable() { public void run() { self.shutdown(); } })
+            .register();
+        Lifecycle.resource("prahari", Lifecycle.Kind.MIND, "cloud-provider health watchdog: runs while the app runs")
+            .up(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { return true; } })
+            .ours(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { return true; } })
+            .stop(new Runnable() { public void run() { self.core.prahari.stop(); } })
+            .register();
 
         status("vyom ready - " + registry.all().size() + " tools");
     }
@@ -607,6 +622,11 @@ public class VyomEngine {
             StringBuilder sb = new StringBuilder("Recent faults (" + Fault.count() + " total this run — newest last):\n");
             for (String line : f) sb.append("- ").append(line).append("\n");
             return sb.toString().strip();
+        }
+
+        // Lifecycle (read-only): every resource Vyom runs — up?, started by me?, its mode policy, idle / keep-alive.
+        if (goal.equals("lifecycle") || goal.equals("what are you running") || goal.equals("what is running")) {
+            return Lifecycle.report();
         }
 
         // Kaal (prospective memory): "remind me to … in 10 minutes / at 6pm" is a scheduling request, not a task
