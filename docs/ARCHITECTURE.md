@@ -71,6 +71,7 @@ src/
 | `Abort` | cooperative cancellation flag |
 | `Journal` | append-only log of every run |
 | `Scheduler` | persistent, cron-like scheduling of commands |
+| `Lifecycle` | the ONE owner of WHEN for every process/engine/model/daemon: exit (the only JVM hook), idle release, duties, online/offline mode policy, the `lifecycle` readout — new resources register here, see [LIFECYCLE.md](LIFECYCLE.md) |
 | `AppDirs` | where data, secrets and the workspace live on disk |
 | `Env` | reads `keys.env` / environment config |
 | `Http` | shared HTTP client with rotating realistic desktop User-Agents |

@@ -1,0 +1,93 @@
+# Lifecycle — the one owner of WHEN
+
+[`src/core/Lifecycle.java`](../src/core/Lifecycle.java) is Vyom's launchd: the single place that decides **when**
+every resource starts, idles out, flips with the brain mode, and stops. Each subsystem keeps its proven **how**
+(spawn, health check, stop, idle re-check under its own lock) and hands it to Lifecycle as a `Resource`.
+
+Before it, lifecycle was scattered: 11 JVM shutdown hooks, 5 private reaper/warmer/watchdog threads, and a GUI
+quit path that called six cleanups by hand. Now the app has **one** JVM hook, **one** scheduler, **one** idle tick.
+
+## What it owns
+
+| Concern | How |
+|---|---|
+| **Exit** | ONE JVM shutdown hook + `Lifecycle.shutdownAll()` (the GUI calls it before Chromium's `Runtime.halt(0)`, which skips hooks). Stops in `Kind` order; only what **we** started (`ours()`) is ever stopped. Idempotent (quit + hook). |
+| **Idle** | One reap tick (`VYOM_LIFECYCLE_TICK_MS`, 5 s) releases any resource idle past its own window, never while it reports busy; the subsystem's `reap` re-checks under its own lock. A window `<= 0` is never idle-released. |
+| **Duties** | Keep-warm pings, the engine watchdog, heartbeats: named `every` / `once` duties on one scheduler (fixed delay, never overlapping itself; a throwing duty is noted, not killed). |
+| **Mode** | `watchMode` observes "is the cloud the primary brain?" every `VYOM_POWERTRAIN_WATCHDOG_MS` (10 s). offline→online runs each resource's `onCloudPrimary` (park OUR heavy :8001, unload OUR non-embedding Ollama models); online→offline runs `onLocalPrimary` (relaunch the parked heavy engine). Edge-triggered and idempotent; an online boot applies the online policy on the first observation. Flips are **debounced**: a flip away from the established mode acts only on its 2nd consecutive observation. `observeMode()` itself is immediate. |
+| **Readout** | `Lifecycle.report()` backs the read-only **`lifecycle`** command: mode, policy flags, every resource (UP/down, started-by-me, policy, idle left, detail) grouped by Kind with children indented, and the duty list. |
+| **Explicit control** | `Lifecycle.start/stop/restart(name)` — the Servers menu and the Settings server rows go through these (stop refuses anything not ours). |
+
+## Kind order (shutdown = ordinal)
+
+`MIND → DATA → ENGINE → MODEL → SERVER → VOICE → PROCESS`
+
+Thinking stops first, then data is flushed, then the heavy processes go.
+
+| Kind | Registered today |
+|---|---|
+| MIND | `mind`, `prahari`, `mind (headless learner)` |
+| DATA | `app-heartbeat-file`, `sanchalan-flush` |
+| ENGINE | `engines` (supervisor) → `fast:8000`, `heavy:8001` |
+| MODEL | `ollama-models`, `ollama-fast-warm` (both under `ollama`) |
+| SERVER | `ollama` |
+| VOICE | `voice.stt`, `voice.tts` → `voice.tts-prefetch`, `voice.qwen-tts`, `voice.aec` |
+| PROCESS | `ocr`, `mcp-servers`, `chromium`, `golden-eye` |
+
+Lazy owners (`Ocr`, `McpClient`, `GoldenEye`, `Chromium`, `VaaniAec`) register when their class loads; the readout
+loads them (registration only — their static init starts nothing) so they are listed before first use.
+
+## Flags
+
+All reversible; unset = the default shown.
+
+| Flag | Default | Effect |
+|---|---|---|
+| `VYOM_LIFECYCLE_EVICT` | on | `0` turns the mode policies off (pre-Lifecycle WHEN, byte-identical): nothing is parked/unloaded on a flip, the fast warmer is not gated by mode, an online boot launches heavy :8001. |
+| `VYOM_LIFECYCLE_DEBOUNCE` | on | `0` makes `watchMode` act on every observation (no 2-sample hysteresis). |
+| `VYOM_LIFECYCLE_TICK_MS` | 5000 | idle reap tick period (min 1000). |
+| `VYOM_ENGINE_SHUTDOWN_HOOK` | on | `0`: the crash/exit **hook** leaves ENGINE + SERVER resources alone (a clean quit still stops them). |
+| `VYOM_POWERTRAIN_WATCHDOG_MS` | 10000 | engine watchdog and mode-watch period. |
+| `VYOM_STREAM_HEAVY` | off | enables the heavy :8001 streamer (and its offline-only policy). |
+| `VYOM_PREWARM_FAST` | auto | `1`/`0` force the boot pre-warm of the Ollama fast model; auto = eager offline, lazy online. |
+| `VYOM_EAR_IDLE_MS` | 120000 | STT model idle release; `0` = never idle-released. |
+| `VYOM_TTS_MAIN_IDLE_MS` / `VYOM_TTS_PRE_IDLE_MS` | 120000 / 20000 | Kokoro main / prefetch idle release (never mid-speech). |
+| `VYOM_COLIBRI_WARM_MS` / `VYOM_COLIBRI_IDLE_MS` | 180000 / 600000 | Colibri keep-warm ping period / stop warming after this idle. |
+
+## Registering a new resource
+
+Anything that starts a process, holds a model, owns a timer, or must flush at exit registers here. **Never** add a
+JVM shutdown hook or a private sleep-loop thread — `LifecycleGuardTests` fails the suite on any `addShutdownHook(`
+outside `Lifecycle.java` (explicit allowlist, empty today).
+
+```java
+final Foo self = this;
+Lifecycle.resource("foo", Lifecycle.Kind.PROCESS, "foo daemon: spawned on first use, released after 2m idle")
+    .up(new BooleanSupplier() { public boolean getAsBoolean() { Process p = self.proc; return p != null && p.isAlive(); } })
+    .ours(new BooleanSupplier() { public boolean getAsBoolean() { Process p = self.proc; return p != null && p.isAlive(); } })
+    .start(new Runnable() { public void run() { self.ensure(); } })        // optional: Servers menu / restart
+    .stop(new Runnable() { public void run() { self.shutdown(); } })       // idempotent; only what WE started
+    .idle(120_000, lastUseSupplier, busySupplier, new Runnable() { public void run() { self.reapIfIdle(); } })
+    .onCloudPrimary(...).onLocalPrimary(...)                               // optional mode policies
+    .under("parent")                                                       // optional: indent in the readout
+    .register();
+
+Lifecycle.atExit("foo-flush", Lifecycle.Kind.DATA, new Runnable() { public void run() { self.flush(); } });
+Lifecycle.every("foo-warm", firstDelayMs, periodMs, body);                 // a named duty (re-register replaces)
+Lifecycle.once("foo-bringup", delayMs, body);
+```
+
+Rules: `ours()` is true only while **we** started it and it is alive (an external process is never stopped);
+`reap` must re-check idleness under the subsystem's own lock; `lastUse` counts real use only (warming never counts);
+`stop` must be safe to call twice.
+
+## Deliberate behaviour changes
+
+- **L0-F3 — the Ollama fast warmer does not re-warm while the cloud is the brain.** Its `ollama-fast-warm` duty
+  skips its ping when `VYOM_LIFECYCLE_EVICT` is on and the cloud is primary, and the online flip clears the fast-use
+  clock — so an online session never re-pins the ~3.8 GB local fast model. The first local turn after going offline
+  loads it naturally and the warmer keeps it hot again. `VYOM_LIFECYCLE_EVICT=0` restores the old behaviour.
+- **Mode-flip debounce** — a genuine flip lands one watch period later (≤ 20 s instead of ≤ 10 s); a single-sample
+  network blip no longer parks + relaunches the heavy engine (a 60 s cold start each time).
+- **Watchdog vs online flip** — the engine watchdog never restarts heavy :8001 once it is parked or the cloud is the
+  brain, even if its health probe was in flight when the flip ran.
