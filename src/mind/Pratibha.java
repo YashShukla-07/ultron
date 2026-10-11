@@ -56,6 +56,7 @@ public class Pratibha {
         Entry e = mem.get(key);
         if (e == null) return null;
         if (System.currentTimeMillis() - e.ts > TTL_MS) { mem.remove(key); save(); return null; }
+        if (switchesScript(e.answer)) return null;   // a Devanagari reflex for a Latin-script question: think it fresh
         e.ts = System.currentTimeMillis();   // touch: keep a still-useful reflex from expiring
         return e.answer;
     }
@@ -74,6 +75,7 @@ public class Pratibha {
         String a = answer.strip().replaceAll("\\s+", " ");
         if (a.isEmpty() || a.length() > MAX_ANSWER) return;
         if (Ahamkara.assess(a) != Ahamkara.Confidence.HIGH) return;   // never cache a hedge or a non-answer
+        if (switchesScript(a)) return;                                 // never settle an answer in the wrong script
         String key = normalize(question);
         if (key.isEmpty()) return;
         mem.put(key, new Entry(System.currentTimeMillis(), a));
@@ -101,6 +103,24 @@ public class Pratibha {
      *  NOT time-sensitive? Lets a caller decide whether to spend BACKGROUND effort polishing an answer for next
      *  time (a volatile "latest/today/price" question would never be cached, so churning it is pure waste). */
     public static boolean stable(String question) { return cacheable(question); }
+
+    /**
+     * Would replaying {@code answer} switch the user's script? A reflex key is always Latin letters ({@link #normalize}
+     * drops everything else), so any question that reaches the reflex was typed in English/Hinglish — and the
+     * LANGUAGE RULE ({@link Personality}) is "never switch his script on him". An answer whose letters are mostly
+     * Devanagari is therefore never cached or replayed (live repro: "what is the difference between a process and a
+     * thread" replayed a Hindi answer, instantly, every time). Pure + static.
+     */
+    static boolean switchesScript(String answer) {
+        if (answer == null) return false;
+        int deva = 0, latin = 0;
+        for (int i = 0; i < answer.length(); i++) {
+            char c = answer.charAt(i);
+            if (c >= '\u0900' && c <= '\u097F') { if (Character.isLetter(c)) deva++; }
+            else if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) latin++;
+        }
+        return deva > latin;
+    }
 
     /** a question is cacheable when it's self-contained, a sensible length, and NOT time-sensitive. */
     private static boolean cacheable(String question) {
