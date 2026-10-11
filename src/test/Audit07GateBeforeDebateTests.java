@@ -48,6 +48,11 @@ public class Audit07GateBeforeDebateTests {
         Bhaav.I.setEnabled(false);          // pin neutral: no 5-HT MEDIUM→HARD promotion, tier is deterministic
         Vivek.setEffort(Vivek.Effort.AUTO); // AUTO: the tier is Vivek.classify, not a persisted DEEP/MAX/QUICK
         Chetana.I.clear();
+        // Unit test, not a live check: AskTool.run's pre-answer cross-check (Nirnay.check -> AiRouter.askModel) would
+        // otherwise send a real qwen2.5:7b generate to the SHARED Ollama and load ~4.7 GB. Nothing here asserts on it
+        // (the debate is stubbed), so point Ollama at a dead private port — every check below is unchanged.
+        String ollamaWas = System.getProperty("VYOM_OLLAMA_URL");
+        System.setProperty("VYOM_OLLAMA_URL", "http://127.0.0.1:9");
         try {
             Path dir = Files.createTempDirectory("vyom-a07");
             Smriti smriti = new Smriti(dir.resolve("smriti"));
@@ -81,6 +86,7 @@ public class Audit07GateBeforeDebateTests {
                     bodh.paramFlow != null && bodh.paramFlow.contains("deployment architecture")
                             && bodh.paramFlow.contains("modular monolith"));
         } finally {
+            if (ollamaWas == null) System.clearProperty("VYOM_OLLAMA_URL"); else System.setProperty("VYOM_OLLAMA_URL", ollamaWas);
             Bhaav.I.setEnabled(bhaavWas);
             Vivek.setEffort(effortWas);
             Chetana.I.clear();
