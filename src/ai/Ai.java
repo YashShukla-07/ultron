@@ -284,6 +284,7 @@ public class Ai {
     private String callOllama(String model, String prompt, String goalHint) {
         long t0 = System.nanoTime();
         try {
+            if (!OllamaModels.admitHeavy(model, cloudPrimary())) return "";   // critical pressure: don't load the 30B now
             OllamaModels.oneHeavyBefore(model, cloudPrimary());   // offline one-heavy-at-a-time (no-op for a small model)
             com.google.gson.JsonObject body = new com.google.gson.JsonObject();
             body.addProperty("model", model);
@@ -330,6 +331,7 @@ public class Ai {
     private String callOllamaStream(String model, String prompt, String goalHint, java.util.function.Consumer<String> onPartial) {
         long t0 = System.nanoTime();
         try {
+            if (!OllamaModels.admitHeavy(model, cloudPrimary())) return "";   // critical pressure: don't load the 30B now
             OllamaModels.oneHeavyBefore(model, cloudPrimary());   // offline one-heavy-at-a-time (see callOllama)
             com.google.gson.JsonObject body = new com.google.gson.JsonObject();
             body.addProperty("model", model);

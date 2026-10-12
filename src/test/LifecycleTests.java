@@ -534,6 +534,7 @@ public class LifecycleTests {
         check("readout: a child is listed under its parent", r.contains("    └ t.child  down"));
         check("readout: an external resource is labelled as not started by me", r.contains("t.ext  UP · not started by me"));
         check("readout: says whether the mode policies are on", r.contains("mode policies ON"));
+        check("readout: shows the machine's memory pressure + power", r.contains("machine: memory pressure "));
         check("readout: is read-only (stopped nothing)", stops.get() == 0);
         Lifecycle.resetForTest();
     }

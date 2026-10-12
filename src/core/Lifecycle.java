@@ -353,7 +353,8 @@ public final class Lifecycle {
             .append(" · mode policies ").append(evictEnabled() ? "ON" : "OFF (VYOM_LIFECYCLE_EVICT=0)")
             .append(" · flip debounce ").append(debounceEnabled() ? "2 observations" : "OFF (VYOM_LIFECYCLE_DEBOUNCE=0)")
             .append(pendingFlip == null ? "" : " (flip to " + (pendingFlip ? "online" : "offline") + " awaiting confirmation)")
-            .append(" · last transition: ").append(lastTransition).append('\n');
+            .append(" · last transition: ").append(lastTransition).append('\n')
+            .append("machine: ").append(machineLine()).append('\n');
         List<Resource> all = snapshot();
         all.sort(Comparator.comparingInt(r -> r.kind.ordinal()));
         Map<String, List<Resource>> kids = new LinkedHashMap<>();
@@ -386,6 +387,28 @@ public final class Lifecycle {
         try { d = r.detail == null ? null : r.detail.get(); } catch (Throwable ignore) {}
         if (d != null && !d.isBlank()) sb.append(" · ").append(d);
         sb.append('\n');
+    }
+
+    /** One read-only line about the conditions Vyom decides under: memory pressure, power, Low Power Mode. */
+    static String machineLine() {
+        String lvl = run("sysctl", "-n", "kern.memorystatus_vm_pressure_level").trim();
+        String pressure = switch (lvl) { case "1" -> "normal"; case "2" -> "WARN"; case "4" -> "CRITICAL"; default -> "unknown"; };
+        String ps = run("pmset", "-g", "ps");
+        String power = ps.contains("AC Power") ? "on AC" : ps.contains("Battery Power") ? "on battery" : "power unknown";
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d+)%").matcher(ps);
+        String pct = m.find() ? " " + m.group(1) + "%" : "";
+        String lpm = run("pmset", "-g").contains("lowpowermode         1") || run("pmset", "-g").matches("(?s).*lowpowermode\\s+1.*")
+                ? " · Low Power Mode ON (local models ~3x slower)" : "";
+        return "memory pressure " + pressure + " · " + power + pct + lpm;
+    }
+
+    private static String run(String... cmd) {
+        try {
+            Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+            String o = new String(p.getInputStream().readAllBytes());
+            p.waitFor(2, TimeUnit.SECONDS);
+            return o;
+        } catch (Exception e) { return ""; }
     }
 
     // ---------------------------------------------------------------- helpers

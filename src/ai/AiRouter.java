@@ -443,6 +443,7 @@ public class AiRouter {
         try {
             // OFFLINE one-heavy-at-a-time: free our resident small models before this HEAVY model loads (no-op
             // online, when the flag is off, or when `model` isn't heavy). See OllamaModels.oneHeavyBefore.
+            if (!OllamaModels.admitHeavy(model, online() && cloudEnabled())) return "";   // critical pressure: don't load the 30B now
             OllamaModels.oneHeavyBefore(model, online() && cloudEnabled());
             com.google.gson.JsonObject body = new com.google.gson.JsonObject();
             body.addProperty("model", model);
@@ -499,6 +500,7 @@ public class AiRouter {
         if (onToken == null) return callOllama(model, prompt);
         try {
             // OFFLINE one-heavy-at-a-time (see callOllama / OllamaModels.oneHeavyBefore).
+            if (!OllamaModels.admitHeavy(model, online() && cloudEnabled())) return "";   // critical pressure: don't load the 30B now
             OllamaModels.oneHeavyBefore(model, online() && cloudEnabled());
             com.google.gson.JsonObject body = new com.google.gson.JsonObject();
             body.addProperty("model", model);

@@ -153,3 +153,15 @@ Never for a remote/custom URL, never when the ollama binary isn't available to r
 Flags: `VYOM_GUARDIAN=0` (no guardian, no sweep), `VYOM_OWN_OLLAMA=0` (leave an Ollama Vyom didn't start alone).
 The test runner defaults both OFF; tests opt in explicitly.
 
+## RAM & pressure (2026-10-12) — what was measured, what shipped, what didn't
+
+* **Heavy admission (`VYOM_HEAVY_ADMISSION`, default ON):** offline, a HEAVY local model (the ~13 GB 30B) that is
+  not already resident is NOT started loading while memory pressure reads critical twice a second apart — the caller
+  falls back to its lighter path, and a fault note says why. Online, small models and a resident heavy are unaffected.
+* **Readout:** `lifecycle` now shows `machine: memory pressure … · on AC/battery N% · Low Power Mode`.
+* **Measured, NOT shipped:** (1) `OLLAMA_NUM_PARALLEL` — Ollama 0.32.5 already defaults to 1 slot (3B 3,576 MB / 7B
+  4,882 MB either way). (2) Ollama partial GPU offload (`num_gpu` 36/24/12 of 48 layers) — Ollama COPIES the
+  off-GPU layers into ordinary memory: total stays 13.3 GB, pressure stays critical, speed drops (2.1–3.4 tok/s,
+  compression up to 8.8 GB). True partial loading needs llama.cpp's mmapped experts (`--n-cpu-moe`) — a new install.
+* Online (AUTO + internet) after today's fixes no local chat model loads at all (only nomic-embed, ~350 MB).
+

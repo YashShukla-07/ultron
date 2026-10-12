@@ -341,6 +341,48 @@ final class OllamaModels {
         return sb.toString();
     }
 
+    // ------------------------------------------------------------------ heavy admission (the user's order: low pressure)
+
+    /** VYOM_HEAVY_ADMISSION (default ON): refuse to START loading a heavy model while memory pressure is critical. */
+    static boolean admissionEnabled() {
+        String v = Env.get("VYOM_HEAVY_ADMISSION");
+        if (v == null || v.isBlank()) return true;
+        v = v.trim().toLowerCase();
+        return !(v.equals("0") || v.equals("false") || v.equals("off") || v.equals("no"));
+    }
+
+    /** The kernel's memory-pressure level (1 normal, 2 warn, 4 critical); 1 when unreadable. Test seam: replaceable. */
+    static volatile java.util.function.IntSupplier pressureProbe = new java.util.function.IntSupplier() {
+        public int getAsInt() {
+            try {
+                Process p = new ProcessBuilder("sysctl", "-n", "kern.memorystatus_vm_pressure_level").redirectErrorStream(true).start();
+                String o = new String(p.getInputStream().readAllBytes()).trim();
+                p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS);
+                return Integer.parseInt(o);
+            } catch (Exception e) { return 1; }
+        }
+    };
+
+    /**
+     * May this local call LOAD {@code model} now? Measured (docs/latency-baseline.md): loading the ~13 GB 30B on this
+     * 16 GB Mac drives pressure to critical and the whole machine stalls; doing it while pressure is ALREADY critical
+     * (another app is using the memory) freezes it. So, offline only, for a HEAVY model that is NOT already resident:
+     * if pressure reads critical twice a second apart, refuse — the caller falls back to its lighter path exactly as
+     * on any failed local call — and say why. A resident heavy is always admitted (no new memory needed).
+     */
+    static boolean admitHeavy(String model, boolean cloudPrimary) {
+        if (cloudPrimary || !admissionEnabled() || model == null || !FastRouter.isOfflineOnly(model)) return true;
+        if (pressureProbe.getAsInt() < 4) return true;
+        try { Thread.sleep(1_000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        if (pressureProbe.getAsInt() < 4) return true;
+        List<String> names = new ArrayList<>();
+        for (Loaded m : resident()) names.add(m.name());
+        if (isResidentShared(model, names)) return true;            // already loaded (any tag on the same weights)
+        Fault.note("heavy-admission", "memory pressure is critical — not loading " + model
+                + " now (it would freeze the Mac); using the lighter model for this step");
+        return false;
+    }
+
     /** Register as a child of the "ollama" server row. Online policy: release OUR non-embedding models. */
     static void register() {
         Lifecycle.resource("ollama-models", Lifecycle.Kind.MODEL,
