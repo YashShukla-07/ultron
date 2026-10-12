@@ -85,8 +85,13 @@ public class PluginTool implements Tool {
             if (!body.isBlank() && !hasCt) b.header("Content-Type", "application/json");
 
             HttpResponse<String> resp = Http.CLIENT.send(b.build(), HttpResponse.BodyHandlers.ofString());
-            String out = "HTTP " + resp.statusCode() + "\n" + cap(resp.body());
-            return resp.statusCode() < 400 ? ToolResult.ok(out) : ToolResult.fail(out);
+            // A no-code plugin is a CONTENT API (a joke, a quote, a rate): on success its output is the payload itself,
+            // declared as machine data so the engine always turns it into an answer — and a later ${n} step receives
+            // just the content. A failure keeps its status (it carries the meaning).
+            int code = resp.statusCode();
+            if (code >= 200 && code < 300) return ToolResult.data(cap(resp.body()));
+            String out = "HTTP " + code + "\n" + cap(resp.body());
+            return code < 400 ? ToolResult.data(out) : ToolResult.fail(out);
         } catch (Exception e) {
             return ToolResult.fail("request failed: " + e.getMessage());
         }

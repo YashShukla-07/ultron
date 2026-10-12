@@ -55,8 +55,10 @@ public class HttpTool implements Tool {
             }
 
             HttpResponse<String> resp = Http.CLIENT.send(b.build(), HttpResponse.BodyHandlers.ofString());
+            // The generic HTTP tool keeps its status line ("is this site up?" needs the 200) and declares the response
+            // machine data, so the engine always turns it into an answer instead of showing it raw.
             String out = "HTTP " + resp.statusCode() + "\n" + resp.body();
-            return resp.statusCode() < 400 ? ToolResult.ok(out) : ToolResult.fail(out);
+            return resp.statusCode() < 400 ? ToolResult.data(out) : ToolResult.fail(out);
         } catch (Exception e) {
             return ToolResult.fail("request failed: " + e.getMessage());
         }

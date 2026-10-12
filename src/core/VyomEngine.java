@@ -1383,16 +1383,21 @@ public class VyomEngine {
 
     /** Should the final reply be rewritten into prose? Long raw output always was; now short MACHINE output is too.
      *  Explicit chat tools (ask / echo.say / notify.send) are already prose and are never rewritten. */
-    static boolean shouldSynthesize(String raw, String lastTool) {
+    static boolean shouldSynthesize(String raw, String lastTool) { return shouldSynthesize(raw, lastTool, false); }
+
+    /** {@code declaredData}: the last tool declared its output machine content (ToolResult#data) — the authoritative
+     *  signal; the text heuristic (looksMachineOutput) is only the fallback for tools that don't declare. */
+    static boolean shouldSynthesize(String raw, String lastTool, boolean declaredData) {
         if (raw == null || raw.isBlank()) return false;
         if ("ask".equals(lastTool) || "echo.say".equals(lastTool) || "notify.send".equals(lastTool)) return false;
-        return raw.length() >= 200 || looksMachineOutput(raw);
+        return declaredData || raw.length() >= 200 || looksMachineOutput(raw);
     }
 
     private String synthesizeAnswer(String goal, RunContext ctx, String rawLastOutput) {
         if (ctx.trace().isEmpty()) return rawLastOutput;
-        String lastTool = ctx.trace().get(ctx.trace().size() - 1).tool();
-        if (!shouldSynthesize(rawLastOutput, lastTool)) return rawLastOutput;
+        RunContext.Executed last = ctx.trace().get(ctx.trace().size() - 1);
+        String lastTool = last.tool();
+        if (!shouldSynthesize(rawLastOutput, lastTool, last.data())) return rawLastOutput;
         if (!core.router.online() || core.router.clouds().isEmpty()) return tidyMachineOutput(rawLastOutput);
 
         String prompt = Personality.CORE + "\n\n"

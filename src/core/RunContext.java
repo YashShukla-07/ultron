@@ -33,10 +33,17 @@ public class RunContext {
     public int nextIndex() { return trace.size() + 1; }
 
     /** one executed step and its outcome. */
-    public record Executed(String tool, Map<String, Object> args, boolean ok, String text) {}
+    /** One executed step. {@code data}: the tool declared its output raw machine content (see ToolResult#data). */
+    public record Executed(String tool, Map<String, Object> args, boolean ok, String text, boolean data) {
+        public Executed(String tool, Map<String, Object> args, boolean ok, String text) { this(tool, args, ok, text, false); }
+    }
 
     public void record(String tool, Map<String, Object> args, boolean ok, String text) {
-        trace.add(new Executed(tool, args, ok, text == null ? "" : text));
+        record(tool, args, ok, text, false);
+    }
+
+    public void record(String tool, Map<String, Object> args, boolean ok, String text, boolean data) {
+        trace.add(new Executed(tool, args, ok, text == null ? "" : text, data));
     }
 
     /**

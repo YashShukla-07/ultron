@@ -131,7 +131,7 @@ public class WorkflowEngine {
             if (result != null && result.ok()) {
                 results.put(n, result.output());
                 journal.record(n, tool.name(), "DONE", result.output());
-                ctx.record(tool.name(), filled.args(), true, result.output());
+                ctx.record(tool.name(), filled.args(), true, result.output(), result.data());
             }
             return StepStatus.STOPPED;
         }
@@ -160,7 +160,7 @@ public class WorkflowEngine {
                     if (r != null && r.ok()) {
                         results.put(n, r.output());
                         journal.record(n, tool.name(), "DONE", r.output());
-                        ctx.record(tool.name(), filled.args(), true, r.output());
+                        ctx.record(tool.name(), filled.args(), true, r.output(), r.data());
                         System.out.println("  step " + n + " recovered on retry " + attempt);
                         sense(pred, n, true, null);
                         return StepStatus.OK;
@@ -190,7 +190,7 @@ public class WorkflowEngine {
                         if (r2 != null && r2.ok()) {
                             results.put(n, r2.output());
                             journal.record(n, altTool.name(), "DONE", r2.output());
-                            ctx.record(altTool.name(), altFilled.args(), true, r2.output());
+                            ctx.record(altTool.name(), altFilled.args(), true, r2.output(), r2.data());
                             System.out.println("  step " + n + " recovered via " + altTool.name());
                             sense(pred, n, true, null);   // the planned step succeeded (via recovery)
                             return StepStatus.OK;
@@ -226,7 +226,7 @@ public class WorkflowEngine {
 
         results.put(n, result.output());
         journal.record(n, tool.name(), "DONE", result.output());
-        ctx.record(tool.name(), filled.args(), true, result.output());
+        ctx.record(tool.name(), filled.args(), true, result.output(), result.data());
         System.out.println("  step " + n + " ok - " + result.output());
         sense(pred, n, true, null);   // predict → compare → correct: the error folds into Prerna/Playbook/Dwar
         return StepStatus.OK;
