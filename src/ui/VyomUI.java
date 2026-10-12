@@ -465,11 +465,16 @@ public class VyomUI extends Application {
     private void armFiller() {
         cancelFiller();
         if (!lastInputVoice) return;
-        fillerWait = new PauseTransition(Duration.millis(1200));
+        // Optional instant acknowledgement: close the silent gap before the filler (VYOM_VOICE_ACK; off = today).
+        if (VoiceCue.ackEnabled() && voiceOut != null
+                && VoiceCue.shouldSpeak(true, voiceOut.isPlaying(), voiceOut.liveSpoke(),
+                                        voiceOut.aborted(), SpeakStream.cancelled()))
+            voiceOut.speakQuick(VoiceCue.ackText());
+        fillerWait = new PauseTransition(Duration.millis(VoiceCue.fillerDelayMs()));
         fillerWait.setOnFinished(e -> {
-            if (voiceOut != null && !voiceOut.isPlaying() && !voiceOut.liveSpoke()
-                    && !voiceOut.aborted() && !SpeakStream.cancelled())
-                voiceOut.speakQuick("One moment");
+            if (voiceOut != null && VoiceCue.shouldSpeak(true, voiceOut.isPlaying(), voiceOut.liveSpoke(),
+                                                         voiceOut.aborted(), SpeakStream.cancelled()))
+                voiceOut.speakQuick(VoiceCue.fillerText());
         });
         fillerWait.play();
     }
