@@ -504,6 +504,7 @@ public class LifecycleTests {
             ProcessBuilder pb = new ProcessBuilder(System.getProperty("java.home") + "/bin/java", "-cp",
                     System.getProperty("java.class.path"), cls);
             pb.redirectErrorStream(true);
+            TestRunner.childEnv(pb);
             Process p = pb.start();
             String out = new String(p.getInputStream().readAllBytes());
             p.waitFor(30, TimeUnit.SECONDS);

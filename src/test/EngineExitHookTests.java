@@ -298,8 +298,7 @@ public class EngineExitHookTests {
             ProcessBuilder pb = new ProcessBuilder(java, "-cp", System.getProperty("java.class.path"),
                     "EngineExitHookTests$Child", mode);
             pb.environment().put("VYOM_ENGINE_SHUTDOWN_HOOK", hookFlag);
-            String led = System.getProperty("VYOM_OWNED_LEDGER");   // keep the child's record out of the real workspace
-            if (led != null) pb.environment().put("VYOM_OWNED_LEDGER", led + ".child");
+            TestRunner.childEnv(pb);
             pb.redirectErrorStream(true);
             child = pb.start();
             BufferedReader out = new BufferedReader(new InputStreamReader(child.getInputStream()));

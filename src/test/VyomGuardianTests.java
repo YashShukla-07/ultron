@@ -67,6 +67,7 @@ public class VyomGuardianTests {
             pb.environment().put("VYOM_GUARDIAN", "1");
             pb.environment().put("VYOM_OWN_OLLAMA", "0");   // never touch the real Ollama in a test
             pb.environment().put("VYOM_OWNED_LEDGER", ws.resolve("owned.tsv").toString());
+            TestRunner.childEnv(pb);
             pb.redirectErrorStream(true);
             child = pb.start();
             BufferedReader out = new BufferedReader(new InputStreamReader(child.getInputStream()));

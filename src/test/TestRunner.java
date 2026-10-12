@@ -13,24 +13,40 @@ public class TestRunner {
         if (ok) passed++; else failed++;
     }
 
-    public static void main(String[] args) throws Exception {
-        System.out.println("Vyom Test Runner starting...");
-        // The suite records deliberate fake faults; keep them out of the REAL workspace faults.log (set before any
-        // test class loads Fault, whose log path is fixed at class init).
-        if (System.getProperty("VYOM_FAULT_LOG") == null) {
-            java.io.File tmp = File.createTempFile("vyom-test-faults", ".log");
-            tmp.deleteOnExit();
-            System.setProperty("VYOM_FAULT_LOG", tmp.getAbsolutePath());
+    /**
+     * The WHOLE suite runs against a throwaway workspace — never the user's runtime/vyom-workspace (memory, history,
+     * habits, reflexes, faults, process records…). Set before any test class loads, because some stores fix their path
+     * at class init. Cloud keys still load (Env reads keys.env from its own fixed locations, not the workspace), and
+     * project files (models/, scripts/) are untouched by this. Tests never sweep, guard or take over real processes
+     * unless one opts in explicitly. Child JVMs a test starts inherit all of it via {@link #childEnv}.
+     */
+    static void isolate() throws java.io.IOException {
+        if (System.getProperty("VYOM_WORKSPACE") == null) {
+            java.nio.file.Path ws = java.nio.file.Files.createTempDirectory("vyom-test-workspace");
+            System.setProperty("VYOM_WORKSPACE", ws.toString());
+            Runtime.getRuntime().addShutdownHook(new Thread(new Runnable() { public void run() { deleteTree(ws.toFile()); } }));
         }
-        // Tests never sweep, guard or take over real processes unless a test opts in explicitly.
         if (System.getProperty("VYOM_GUARDIAN") == null) System.setProperty("VYOM_GUARDIAN", "0");
         if (System.getProperty("VYOM_OWN_OLLAMA") == null) System.setProperty("VYOM_OWN_OLLAMA", "0");
-        // Same for the persistent "processes Vyom started" record: tests adopt real sleeper processes.
-        if (System.getProperty("VYOM_OWNED_LEDGER") == null) {
-            java.io.File led = File.createTempFile("vyom-test-owned", ".tsv");
-            led.delete(); led.deleteOnExit();
-            System.setProperty("VYOM_OWNED_LEDGER", led.getAbsolutePath());
+    }
+
+    /** Give a child JVM (or any process) a test starts the same isolation as this runner. */
+    public static void childEnv(ProcessBuilder pb) {
+        for (String k : new String[]{"VYOM_WORKSPACE", "VYOM_GUARDIAN", "VYOM_OWN_OLLAMA", "VYOM_OWNED_LEDGER", "VYOM_FAULT_LOG"}) {
+            String v = System.getProperty(k);
+            if (v != null && !pb.environment().containsKey(k)) pb.environment().put(k, v);
         }
+    }
+
+    static void deleteTree(File f) {
+        File[] kids = f.listFiles();
+        if (kids != null) for (File k : kids) deleteTree(k);
+        f.delete();
+    }
+
+    public static void main(String[] args) throws Exception {
+        System.out.println("Vyom Test Runner starting...");
+        isolate();
         File testDir = new File("src/test");
         
         List<Class<?>> testClasses = new ArrayList<>();

@@ -76,6 +76,7 @@ public class OwnedProcessesTests {
             ProcessBuilder pb = new ProcessBuilder(System.getProperty("java.home") + "/bin/java", "-cp",
                     System.getProperty("java.class.path"), "OwnedProcessesTests$OrphanChild");
             pb.environment().put("VYOM_OWNED_LEDGER", ledger);
+            TestRunner.childEnv(pb);
             pb.redirectErrorStream(true);
             child = pb.start();
             BufferedReader out = new BufferedReader(new InputStreamReader(child.getInputStream()));
