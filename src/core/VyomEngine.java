@@ -227,6 +227,13 @@ public class VyomEngine {
 
     private volatile String activeGoal = "";   // the goal currently running (for the recovery hook)
 
+    // The user's message this turn, readable by the tools that run inside its plan. A plan step that only PRESENTS
+    // earlier results ("Tell the user the joke: ${1}") exists because of THIS message, so its difficulty is judged
+    // from it (AskTool), not from the step's own wording or the fetched data. One turn at a time (run is synchronized).
+    private static volatile String turnGoal = "";
+    /** The user's message of the turn in progress ("" between turns). */
+    public static String turnGoal() { return turnGoal; }
+
     /** compact health summary for the HUD, e.g. "clouds 3/4 · ollama up". */
     public String healthSummary(){ return core.prahari.summary(); }
 
@@ -692,6 +699,7 @@ public class VyomEngine {
 
         // ---- normal goal: plan then run (mirrors Main.java) ----
         activeGoal = goal;   // for the self-correct recovery hook
+        turnGoal = goal == null ? "" : goal;
         core.habits.record(goal);   // temporal learning: log real goals so recurring ones become habits
         Sankalp.I.observe(goal);    // intent gravity: track the active thread so terse follow-ups resolve to it
         // Prerna (reward): this new message is Yash's reaction to the PREVIOUS answer. Reward that answer by

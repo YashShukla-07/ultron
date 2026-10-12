@@ -59,12 +59,21 @@ public class AskTool implements Tool {
     public ToolResult run(Map<String, Object> args) {
         Object question = args.get("question");
         if (question == null) return ToolResult.fail("missing arg: question");
+        // A plan step that PRESENTS earlier results (WorkflowEngine marks it with its unfilled wording) is re-framed
+        // around the user's own message, so the model DELIVERS the result ("tell me a joke" → tells the joke) instead
+        // of reacting to the pasted data as if the user had said it (live: "Nice one, sir — …" to a fetched joke).
+        final Object stepTemplate = args.get(WorkflowEngine.TEMPLATE_ARG);
+        final String filledQuestion = question.toString();
+        if (stepTemplate != null) question = presentingQuestion(filledQuestion, VyomEngine.turnGoal());
+        // A presenting step's question is one-off fetched data, not a question worth remembering: it is never answered
+        // from, nor stored in, the reflex memory (it used to bank lines like "tell the user the joke http 200 …").
+        final boolean reflexable = stepTemplate == null;
 
         // Pratibha (प्रतिभा - intuition): the reflex, before any thinking. If Vyom has already settled this exact
         // question with full confidence, answer instantly from memory - no model call, no debate. Cautious by
         // design (stable, high-confidence, self-contained questions only), so the fast lane never fires a stale
         // fact; anything time-sensitive or unfamiliar falls straight through to the real answer path below.
-        if (pratibha != null && !SpeakStream.cancelled()) {
+        if (pratibha != null && reflexable && !SpeakStream.cancelled()) {
             String reflex = pratibha.recall(question.toString());
             if (reflex != null && !reflex.isBlank()) {
                 reflex = Atma.honest(question.toString(), reflex);   // FIX C: a settled reflex can never claim to be human
@@ -112,8 +121,13 @@ public class AskTool implements Tool {
         // A plan step that only PRESENTS a plugin's fetched result ("Tell the user the joke: ${1}" → the question now
         // carries "HTTP 200\n{json}") is the same situation as a grounded synthesis step: answer from the data, no
         // debate. Without this the keyword gist read the raw payload as HARD and a joke went to the debate panel.
-        boolean renderStep = !grounded && hasPluginPayload(question.toString());
-        Vivek.Level level = (grounded || renderStep) ? Vivek.Level.SIMPLE : Vivek.effective(question.toString());
+        // Judge difficulty from the INTENT: a plan step that presents earlier results (WorkflowEngine marks it) takes the
+        // difficulty of the user's own message — "tell me a joke" stays simple, "explain this code in detail" stays
+        // deep — never of the raw JSON / HTTP status pasted into it. Direct questions are classified as before.
+        String intent = intentOf(filledQuestion, stepTemplate, VyomEngine.turnGoal());
+        // Defense-in-depth for callers that bypass the engine: a plugin's raw HTTP payload is still recognised.
+        boolean renderStep = !grounded && stepTemplate == null && hasPluginPayload(question.toString());
+        Vivek.Level level = (grounded || renderStep) ? Vivek.Level.SIMPLE : Vivek.effective(intent);
         Vivek.Level gist  = level;   // the cheap gist verdict, before any model-checked re-triage
 
         // Nirnay: have a MODEL second-opinion the keyword triage before anything downstream inherits it. Vivek and
@@ -134,10 +148,10 @@ public class AskTool implements Tool {
         boolean forceFresh = false;
         if (!grounded && !renderStep && !casual && Vivek.effort() != Vivek.Effort.QUICK) {
             long tTriage = TurnLap.mark();   // A0: the triage stage (Nirnay's model re-check)
-            boolean kwFresh = Grounding.needsFresh(question.toString());
-            Nirnay.Escalation esc = Nirnay.decide(question.toString(), gist, kwFresh,
-                    Dhyaan.salience(question.toString(), turnMood, gist));
-            Nirnay.Read nr = Nirnay.check(question.toString(), level, kwFresh, router);
+            boolean kwFresh = Grounding.needsFresh(intent);
+            Nirnay.Escalation esc = Nirnay.decide(intent, gist, kwFresh,
+                    Dhyaan.salience(intent, turnMood, gist));
+            Nirnay.Read nr = Nirnay.check(intent, level, kwFresh, router);
             level = nr.level();
             forceFresh = nr.fresh();
             Lap.triage(Nirnay.traceLine(gist, level, esc));
@@ -237,7 +251,7 @@ public class AskTool implements Tool {
                 var sink = SpeakStream.current();
                 if (sink != null) sink.accept(verdict.strip());
                 if (ahamkara != null) ahamkara.noteAnswer(question.toString(), verdict);   // self-assess even the debated answer
-                if (pratibha != null) pratibha.learn(question.toString(), verdict);        // remember a confident, stable answer as a reflex
+                if (pratibha != null && reflexable) pratibha.learn(question.toString(), verdict);   // remember a confident, stable answer as a reflex
                 noticeCharacter(question.toString(), verdict);                             // catch a value lived out in this answer
                 Chetana.I.reachedConfidence(Ahamkara.assess(verdict));                     // close the loop: how sure the mind ended up
                 // BRAIN-AUDIT #7: the debate path returns here WITHOUT going through Ai.ask, so it must emit its OWN
@@ -412,18 +426,18 @@ public class AskTool implements Tool {
         // question as a gap for Gyan to research - so he learns exactly where he was weak. Skipped for a
         // web-grounded synthesis step (the "question" there is a data blob, not a researchable question).
         if (ahamkara != null && !grounded) ahamkara.noteAnswer(question.toString(), answer);
-        if (pratibha != null && !grounded) pratibha.learn(question.toString(), answer);   // settle it as a reflex if confident + stable
+        if (pratibha != null && !grounded && reflexable) pratibha.learn(question.toString(), answer);   // settle it as a reflex if confident + stable
         // BACKGROUND QUALITY FLYWHEEL: the live (streaming) path never blocks to re-think, so a weak answer would
         // otherwise never improve. When THIS answer came out less-than-confident on a STABLE, cacheable question,
         // quietly churn a stronger cross-model answer (Bodh's light debate) in the BACKGROUND and settle it as a
         // reflex - so the NEXT time this is asked, Pratibha serves the better answer instantly, at zero latency.
         // Never touches the answer already shown; fires only where it can help (skips grounded/casual/already-
         // confident/volatile), so it can't waste quota on chit-chat or a fast fact that was already solid.
-        if (!grounded && !casual && SpeakStream.current() != null && !SpeakStream.cancelled())
+        if (!grounded && !casual && reflexable && SpeakStream.current() != null && !SpeakStream.cancelled())
             refineInBackground(question.toString(), answer, flow);
         // EVERY answer feeds the field pool - a simple lookup AND a web-grounded synthesis alike - so what you
         // ask and what Vyom searches both grow his knowledge. Knowledge.learn gates it (durable + confident only).
-        if (knowledge != null) knowledge.learn(question.toString(), answer);
+        if (knowledge != null && reflexable) knowledge.learn(question.toString(), answer);
         noticeCharacter(question.toString(), answer);   // catch a value lived out in this answer (honesty / steadiness)
         Chetana.I.reachedConfidence(Ahamkara.assess(answer));   // close the loop into the shared workspace
         String finalAnswer = withUncertainty(question.toString(), answer.strip(), grounded, backed);
@@ -552,6 +566,29 @@ public class AskTool implements Tool {
      * answer is generated at the right depth from the first token - it works on the live streaming path and
      * costs no extra model call. SIMPLE stays crisp on purpose (a padded greeting is its own kind of failure).
      */
+    /** The question a PRESENTING plan step is answered as: the user's own message + the step's filled instruction
+     *  (which carries the fetched result), with a plain directive to deliver the result. No turn in progress → the
+     *  filled instruction unchanged. */
+    static String presentingQuestion(String filled, String turnGoal) {
+        if (turnGoal == null || turnGoal.isBlank()) return filled;
+        return "The user asked: \"" + turnGoal.strip() + "\"\n"
+             + "An earlier step already fetched what this needs. The plan's instruction, with that result:\n"
+             + filled.strip() + "\n\n"
+             + "Now answer the user's request directly, using that result: deliver it in your own words (asked for a "
+             + "joke — tell it; asked a question — answer it). Don't react to it as if the user had said it, and never "
+             + "mention steps, data, JSON or HTTP.";
+    }
+
+    /** The text whose DIFFICULTY this ask is judged by. A direct question: itself. A plan step that presents earlier
+     *  results (the engine supplied its unfilled wording): the user's message of this turn — the step exists only
+     *  because of it — else (no turn in progress) that wording with its ${n} slots removed. Never the fetched data. */
+    static String intentOf(String question, Object template, String turnGoal) {
+        if (template == null) return question;                        // a direct question is judged as itself
+        if (turnGoal != null && !turnGoal.isBlank()) return turnGoal;  // a presenting step inherits the user's message
+        String t = template.toString().replaceAll("\\$\\{\\d+\\}", " ").replaceAll("\\s+", " ").strip();
+        return t.isEmpty() ? question : t;                             // no turn (direct caller): its unfilled wording
+    }
+
     /** Does this ask question carry a plugin's raw HTTP result — "HTTP nnn" immediately followed by a line break
      *  (PluginTool's status line, then the body; a plan substitutes it mid-sentence: "Tell the user the joke: ${1}")?
      *  A user's own question ("HTTP 404 error on my site, why?") has text after the code, so it never matches. */

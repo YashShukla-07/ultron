@@ -344,15 +344,25 @@ public class WorkflowEngine {
         return !SpeakStream.cancelled();
     }
 
-    private static Step fill(Step step, Map<Integer, String> results) {
+    static Step fill(Step step, Map<Integer, String> results) {
         Map<String, Object> args = new LinkedHashMap<>();
+        boolean substituted = false;
         for (Map.Entry<String, Object> e : step.args().entrySet()) {
-            String v = String.valueOf(e.getValue());
+            String v0 = String.valueOf(e.getValue()), v = v0;
             for (Map.Entry<Integer, String> r : results.entrySet()) {
                 v = v.replace("${" + r.getKey() + "}", r.getValue());
             }
+            if (!v.equals(v0)) substituted = true;
             args.put(e.getKey(), v);
         }
+        // An `ask` step that PRESENTS earlier results ("Tell the user the joke: ${1}") carries its unfilled wording, so
+        // AskTool judges the question's difficulty from the INTENT, not from the fetched data pasted into it (raw JSON
+        // / an HTTP status line once made a joke look like a HARD question and sent it to the debate panel).
+        if (substituted && "ask".equals(step.tool()) && step.args().get("question") != null)
+            args.put(TEMPLATE_ARG, String.valueOf(step.args().get("question")));
         return new Step(step.tool(), args);
     }
+
+    /** Arg the engine adds to a filled `ask` step: its question as the plan wrote it, before ${n} substitution. */
+    static final String TEMPLATE_ARG = "_template";
 }
