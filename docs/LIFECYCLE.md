@@ -133,3 +133,23 @@ if it hangs). Proven end-to-end in `OwnedProcessesTests` (a child JVM adopts a r
 manager reclaims + stops it; an unrecorded process survives untouched). An orphan from BEFORE this fix has no record
 and is still treated as the user's — restart it once by hand.
 
+## Guardian + boot sweep + Vyom owns Ollama (2026-10-12, the user's order)
+
+**Force quit / crash / `kill -9`:** `VyomGuardian` starts a tiny `/bin/sh` watcher (~1 MB) at boot. Every 2 s the app
+snapshots every process it has spawned (pid + start time + command) to `<workspace>/run/children-<pid>.tsv`. When the
+app is gone — by ANY means — the guardian stops every snapshotted process that is still the same process (start time
+re-checked: a reused pid is never touched) plus, when Vyom owns Ollama, the Ollama server on Vyom's port and its model
+runners; then it deletes the snapshot and exits. Live proof: boot → own Ollama + a model runner → `kill -9` the app →
+2 s later nothing left (guardian.log: `app … gone - stopping: <ollama> <runner>`).
+
+**Boot sweep (every GUI start, before anything launches):** (1) a dead session's snapshot (its guardian never ran) is
+swept the same way; (2) orphaned Vyom helpers (parent = launchd; kokoro / vaani / vyom-aec / OCR / Vyom-path whisper /
+colibri, or an Ollama model runner whose server is gone) are stopped. Java processes are never swept.
+
+**Vyom owns Ollama (`VYOM_OWN_OLLAMA`, default ON):** an Ollama already answering on this machine's default port that
+Vyom didn't start is stopped at boot and replaced by a fresh one Vyom starts with its own settings (keep_alive 5m,
+max 2 models, 8-bit KV cache) — so a days-old degraded server can't persist — and is stopped at quit / force quit.
+Never for a remote/custom URL, never when the ollama binary isn't available to restart it, never a non-ollama process.
+Flags: `VYOM_GUARDIAN=0` (no guardian, no sweep), `VYOM_OWN_OLLAMA=0` (leave an Ollama Vyom didn't start alone).
+The test runner defaults both OFF; tests opt in explicitly.
+

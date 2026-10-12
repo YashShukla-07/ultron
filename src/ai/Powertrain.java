@@ -166,7 +166,12 @@ public class Powertrain {
     }
 
     private void bringUp() {
-        // 1. Ollama first — the guaranteed local brain. ensureUp() leaves a user-started server alone.
+        // 0. Leave nothing behind (the user's order): stop what an earlier session left running, then start the
+        //    guardian that stops everything Vyom runs the moment the app dies — even on force quit / kill -9.
+        VyomGuardian.bootSweep();
+        VyomGuardian.start();
+        // 1. Ollama first — the guaranteed local brain. ensureUp() reclaims our orphan, and (VYOM_OWN_OLLAMA) replaces
+        //    an Ollama Vyom didn't start with a fresh one it owns.
         boolean oll = false;
         try { oll = ollama.ensureUp(); } catch (Exception e) { Fault.note("powertrain-ollama", e); }
 

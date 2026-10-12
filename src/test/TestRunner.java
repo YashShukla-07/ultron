@@ -22,6 +22,9 @@ public class TestRunner {
             tmp.deleteOnExit();
             System.setProperty("VYOM_FAULT_LOG", tmp.getAbsolutePath());
         }
+        // Tests never sweep, guard or take over real processes unless a test opts in explicitly.
+        if (System.getProperty("VYOM_GUARDIAN") == null) System.setProperty("VYOM_GUARDIAN", "0");
+        if (System.getProperty("VYOM_OWN_OLLAMA") == null) System.setProperty("VYOM_OWN_OLLAMA", "0");
         // Same for the persistent "processes Vyom started" record: tests adopt real sleeper processes.
         if (System.getProperty("VYOM_OWNED_LEDGER") == null) {
             java.io.File led = File.createTempFile("vyom-test-owned", ".tsv");

@@ -81,8 +81,12 @@ public class OllamaManager {
      * Returns true if ollama is up by the end.
      */
     public boolean ensureUp() {
-        if (isUp()) { reclaimOrphan(); return true; }   // already running: the user's (left alone) — or OUR orphan
         String bin = resolveOllama();
+        if (isUp()) {
+            reclaimOrphan();                                   // OUR orphan from a hard-killed Vyom → ours again
+            if (startedByUs() || !takeOverExternal(bin)) return true;
+            // an Ollama Vyom didn't start was stopped (VYOM_OWN_OLLAMA) → start a fresh one Vyom owns, below
+        }
         if (bin == null) return false;   // ollama not installed anywhere we know
         try {
             ProcessBuilder pb = new ProcessBuilder(bin, "serve");
@@ -130,6 +134,53 @@ public class OllamaManager {
         if (v == null || v.isBlank()) return true;
         v = v.trim().toLowerCase();
         return !(v.equals("0") || v.equals("false") || v.equals("off") || v.equals("no"));
+    }
+
+    /**
+     * The user's order (2026-10-12): Vyom OWNS its Ollama. An Ollama that is already answering on Vyom's LOCAL port
+     * but that Vyom didn't start (e.g. a days-old server that degraded ~5x) is stopped here so a fresh one starts
+     * with Vyom's settings, is managed by Lifecycle, and is stopped at quit / force-quit. Only when ALL hold:
+     * VYOM_OWN_OLLAMA (default ON), the URL is this machine's default port, the ollama binary exists to restart it,
+     * and the process listening there really IS ollama. Returns true only if it stopped one and the port is free.
+     */
+    boolean takeOverExternal(String bin) {
+        if (!VyomGuardian.ownOllama() || bin == null || !localDefault()) return false;
+        java.util.List<ProcessHandle> servers = new java.util.ArrayList<>();
+        for (long pid : listeningPids(VyomGuardian.ollamaPort())) {
+            ProcessHandle.of(pid).ifPresent(h -> {
+                if (h.info().command().orElse("").contains("ollama")) servers.add(h);
+            });
+        }
+        if (servers.isEmpty()) return false;                   // something else answers there (a test fake…) — leave it
+        for (ProcessHandle h : servers) VyomGuardian.stop(h);  // its model runners exit with it
+        for (int i = 0; i < 20 && isUp(); i++) {
+            try { Thread.sleep(250); } catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
+        }
+        boolean free = !isUp();
+        System.out.println("OLLAMA took over: stopped an Ollama Vyom didn't start (pid "
+                + servers.get(0).pid() + ") — starting a fresh one Vyom owns" + (free ? "" : " [port still busy]"));
+        return free;
+    }
+
+    /** Is Ollama configured at this machine's default address (not a remote/custom server)? */
+    static boolean localDefault() {
+        try {
+            java.net.URI u = java.net.URI.create(base());
+            String h = u.getHost();
+            return ("127.0.0.1".equals(h) || "localhost".equals(h)) && (u.getPort() == 11434 || u.getPort() == -1);
+        } catch (Exception e) { return false; }
+    }
+
+    /** PIDs listening on a local TCP port (lsof). Empty on any failure. */
+    static java.util.List<Long> listeningPids(int port) {
+        java.util.List<Long> out = new java.util.ArrayList<>();
+        try {
+            Process p = new ProcessBuilder("lsof", "-nP", "-iTCP:" + port, "-sTCP:LISTEN", "-t").redirectErrorStream(true).start();
+            String o = new String(p.getInputStream().readAllBytes());
+            p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
+            for (String l : o.split("\\s+")) { try { if (!l.isBlank()) out.add(Long.parseLong(l.trim())); } catch (NumberFormatException ignored) {} }
+        } catch (Exception ignored) {}
+        return out;
     }
 
     /** Record a process WE started — in memory AND in the persistent OwnedProcesses record, so a hard kill of this
