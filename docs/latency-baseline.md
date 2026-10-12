@@ -1100,3 +1100,86 @@ Suite 2827 → 2899 / 0.
   (up 4+ days, through a dead-battery deep sleep) was found **degraded** — the same 3B prompt ran at 66 tok/s prefill /
   4–5 tok/s decode on it vs 443 / 24.7 on a fresh instance (all 37 layers on Metal) on the same power — so a restart
   of it is the user's call. (An earlier attempt on a 20 W / 8 W charger at 3–4 % battery was throttled and discarded.)
+
+## Chat-persona chair for the offline answer roles (`VYOM_LOCAL_CHAIR_MODEL`, 2026-10-12) — **opt-in**
+
+Follow-up to the "Honest note on A" above. `vyom-think:30b` is the planner AND the answer-producing chair of the offline
+debate (`Bodh.localBodh`) AND the offline Samiksha judge, but its Modelfile is the planning engine: "emit ONLY steps
+that use a tool" + 8 tool-plan few-shots. The chair prompt already carries the full `Personality.CORE`, so the model
+was told two contradictory things.
+
+**What was built** (`95f0dc6`)
+* New tag `vyom-think:30b-chat` (`models/vyom-think-30b-chat.Modelfile`, also in `models/build.sh`): `FROM` the same
+  `hf.co/unsloth/Qwen3-30B-A3B-GGUF:Q3_K_S`, so the **same weights blob** (`sha256-e0019fd8…`). Blobs dir 31 G before
+  and after. Vyom's chat persona (after `models/train/Modelfile.trained`), no few-shots, same sampling/`num_ctx`.
+  Nothing existing was re-tagged; `vyom-think:30b` is still `7571b3158169`.
+* Thinking off: Ollama 0.32.5 renders this GGUF with its **embedded** Qwen3 chat template ("template selection …
+  selected=gguf_chat_template") and ignores a Modelfile `TEMPLATE`, so a prefilled empty `<think></think>` did nothing.
+  (Measured: the model wrote a 226-token monologue.) The off switch is Qwen3's `/no_think` in SYSTEM, the same one the
+  planner tag uses. It leaves an empty `<think></think>` that `AiRouter.stripThink` removes. The request is unchanged.
+* `VYOM_LOCAL_CHAIR_MODEL` (unset = `vyom-think:30b`): Bodh's chair (and its one-heavy draft) and Samiksha's local
+  judge. The planner (`OnlineRouting.plannerOrder`) and Nirnay's triage heavy stay on `vyom-think:30b`.
+* **Two tags, one runner.** Ollama keys a loaded runner by weights blob. With `vyom-think:30b` loaded, a
+  `vyom-think:30b-chat` call loads in **0.2 s** on the same runner, and `/api/ps` keeps listing only the first tag's
+  name. So the two tags can never double-load, but a name-only residency check misses the chat tag. Bodh's one-heavy
+  path would then have loaded the 7B next to a resident 30B. Fixed at the root: residency (`isResidentShared`,
+  `triageModelFor`) and the one-heavy hand-off (`toReleaseForHeavy`) compare weights blobs (`/api/show` → `FROM …sha256-…`,
+  cached). A same-blob heavy is kept (releasing it would force a ~20 s reload). OUR heavy on *different* weights is
+  released before another heavy loads. Lookups only happen for OUR heavy under a different name, so the default path
+  makes **zero** new HTTP calls.
+* `LocalChairModelTests` (+63): the flag off is byte-identical (models, prompts and order for Bodh, the one-heavy debate,
+  Samiksha verify/faithful; zero `/api/show` over a fake Ollama). Plus the chat tag gets every heavy rule (offline-only,
+  30 s keep_alive, 8 min timeout, releases the 7B first), the shared-runner hand-off/residency over HTTP, and no 7B
+  stacked on a shared runner. Suite **2899 → 2962 / 0**.
+
+**Method.** Same headless `Drive` + recording proxy + 5 s sampler as above, on an APFS clone of the workspace
+(`brain.txt = LOCAL`; the user's `brain.txt` was never touched, sha `dad1c6a8…` before and after). Run against a fresh
+**private** `ollama serve` on :11500 (the user's :11434 was never restarted or reconfigured). 35 W charger on AC, Low
+Power Mode 0, Vyom.app not running, nothing resident at each run's start. ABBA order (OFF-NORMAL, ON-NORMAL,
+ON-COMPLEX, OFF-COMPLEX) against thermal drift. The 7B drafts are deterministic, so **all 6 chair prompts were
+byte-identical between OFF and ON** (checked from the proxy bodies). The model is the only variable, which makes this a
+controlled chair A/B.
+
+| question (router tier) | old chair `vyom-think:30b` | new chair `vyom-think:30b-chat` | |
+|---|---|---|---|
+| What causes the seasons on Earth? (NORMAL) | 117 tok, correct (tilt; distance minor) | 118 tok, same content | = |
+| What is a deadlock and how can it be avoided? (NORMAL) | 76 tok, two vague strategies | 168 tok, the four Coffman conditions to break + Banker's algorithm + request-all-upfront | **new** |
+| What is the CAP theorem? (NORMAL) | 53 tok, "only two of three" (the oversimplification) | 115 tok, defines C/A/P; "must choose between C and A **when partitions occur**" | **new** |
+| B-tree vs LSM, write-heavy TSDB (COMPLEX) | 123 tok, LSM; B-tree higher write amplification (correct) | 149 tok, same verdict + a trade-offs section | new (structure) |
+| TCP congestion control on loss (COMPLEX) | 398 tok, restates the 7B draft: CA "+1 per ACK" ✗, ssthresh = cwnd ✗ | 254 tok, timeout vs 3 dup-ACKs ✓, CA +1/RTT ✓, slow start "doubles each ACK" ✗, ssthresh = cwnd ✗ | = (one growth-rule slip each; both keep the draft's ssthresh error) |
+| WAL crash recovery + trade-offs (COMPLEX) | 80 tok | 77 tok, near-identical (both fix the draft's "replays uncommitted") | = |
+
+Correctness: **no regressions** (TCP is a different slip on each side). Depth/structure: new ≥ old on 6/6, better on 3.
+"sir": **0/6 on both** (the chat tag doesn't add it). "Certainly." opener on TCP on both.
+
+| | OFF | ON |
+|---|---|---|
+| chair calls, sum of 6 | 1044 s | 1017 s |
+| chair prompt tokens | — | **−303 each** (no planner few-shots) |
+| chair output tokens, sum | 847 | 881 |
+| turn wall NORMAL | 267 / 241 / 171 s | 393 / 247 / 196 s ¹ |
+| turn wall COMPLEX | 672 / 599 / 146 s | 652 / 708 / 171 s ² |
+| peak resident | 11.61 / 11.98 G | 11.61 / 11.98 G |
+| samples with two heavies, or 7B + 30B | 0 | 0 |
+| pressure 1/2/4 (COMPLEX) | 62 / 201 / 7 | 66 / 210 / 7 |
+| aborts / exceptions | 0 / 0 | 0 / 0 |
+
+¹ the seasons turn's 7B triage (same model, same prompt) took 100 s vs 34 s; that's not the chair. ² the TCP planner
+(`vyom-think:30b` in both runs, same 6504-token prompt) took 417 vs 272 s. Again not the chair, and it's machine noise.
+Live proof of the shared runner: in the ON run that planner call loaded in **0.3 s** right after the chat chair, and
+`/api/ps` listed it as `vyom-think:30b-chat` while it ran. Separately, at the start of the ON-NORMAL run Ollama kept the
+first call's 3B resident next to the 7B triage/draft (~9 G, ~3 min); in the OFF run it evicted it. Both runs made the
+same calls before any heavy; it's Ollama's own eviction under different free memory, independent of this flag.
+One-heavy released both before the chair loaded.
+
+**Samiksha judge** (6 `judgePrompt`s, correct and planted-wrong answers, temperature 0, both tags): **identical
+verdicts 6/6**, every reply a single `AGREE` / `DISAGREE …` line `parseVerdict` reads, and no `<think>` leak. Both
+catch the seasons, B-tree and Austen errors; both **miss** "60,480 minutes in a day" (a weakness of the weights).
+Judge latency is equal.
+
+**Verdict: every gate passes** (correctness ≥, depth/structure better, time ≈, RAM identical, no co-residence). Per the
+standing rule it stays **opt-in**. Making it the default (`DEFAULT_LOCAL_CHAIR`) is the user's call. To use it: set
+`VYOM_LOCAL_CHAIR_MODEL=vyom-think:30b-chat` (env or `keys.env`). Rollback: unset it. To drop the tag:
+`ollama rm vyom-think:30b-chat` (the weights stay, since they're shared with `vyom-think:30b`).
+Not changed (out of scope, worth a look): the offline **single-model** COMPLEX answer (`Ai.localFor` COMPLEX, used when
+the debate doesn't run) is still `vyom-think:30b` with the planner persona.
