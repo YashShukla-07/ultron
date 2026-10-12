@@ -16,8 +16,10 @@ public class TestRunner {
     /**
      * The WHOLE suite runs against a throwaway workspace — never the user's runtime/vyom-workspace (memory, history,
      * habits, reflexes, faults, process records…). Set before any test class loads, because some stores fix their path
-     * at class init. Cloud keys still load (Env reads keys.env from its own fixed locations, not the workspace), and
-     * project files (models/, scripts/) are untouched by this. Tests never sweep, guard or take over real processes
+     * at class init. The user's keys.env is NOT read either: it holds their personal VYOM_* settings (e.g. a chosen fast
+     * model), which made tests of the shipped defaults fail on their machine. Env reads an empty keys file instead
+     * (no test needs real cloud keys — the suite is offline by design); a real environment variable or an explicit
+     * VYOM_ENV_FILE still wins. Project files (models/, scripts/) are untouched by this. Tests never sweep, guard or take over real processes
      * unless one opts in explicitly. Child JVMs a test starts inherit all of it via {@link #childEnv}.
      */
     static void isolate() throws java.io.IOException {
@@ -26,13 +28,19 @@ public class TestRunner {
             System.setProperty("VYOM_WORKSPACE", ws.toString());
             Runtime.getRuntime().addShutdownHook(new Thread(new Runnable() { public void run() { deleteTree(ws.toFile()); } }));
         }
+        if (System.getProperty("VYOM_ENV_FILE") == null && System.getenv("VYOM_ENV_FILE") == null) {
+            java.nio.file.Path keys = java.nio.file.Paths.get(System.getProperty("VYOM_WORKSPACE"), "test-keys.env");
+            java.nio.file.Files.createDirectories(keys.getParent());
+            java.nio.file.Files.writeString(keys, "# test suite: the user's keys.env is never read\n");
+            System.setProperty("VYOM_ENV_FILE", keys.toString());
+        }
         if (System.getProperty("VYOM_GUARDIAN") == null) System.setProperty("VYOM_GUARDIAN", "0");
         if (System.getProperty("VYOM_OWN_OLLAMA") == null) System.setProperty("VYOM_OWN_OLLAMA", "0");
     }
 
     /** Give a child JVM (or any process) a test starts the same isolation as this runner. */
     public static void childEnv(ProcessBuilder pb) {
-        for (String k : new String[]{"VYOM_WORKSPACE", "VYOM_GUARDIAN", "VYOM_OWN_OLLAMA", "VYOM_OWNED_LEDGER", "VYOM_FAULT_LOG"}) {
+        for (String k : new String[]{"VYOM_WORKSPACE", "VYOM_ENV_FILE", "VYOM_GUARDIAN", "VYOM_OWN_OLLAMA", "VYOM_OWNED_LEDGER", "VYOM_FAULT_LOG"}) {
             String v = System.getProperty(k);
             if (v != null && !pb.environment().containsKey(k)) pb.environment().put(k, v);
         }

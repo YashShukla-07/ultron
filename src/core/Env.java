@@ -15,7 +15,8 @@ import java.util.Map;
  * remote hosts WITHOUT baking any secret into the .app bundle. The keys live in a
  * file you control (chmod 600), outside the app.
  *
- * File location: $VYOM_ENV_FILE, else ~/vyom-workspace/keys.env, else ~/.vyom/keys.env.
+ * File location: -DVYOM_ENV_FILE / $VYOM_ENV_FILE, else ~/ALPHAP/ultron/runtime/vyom-workspace/keys.env,
+ * else ~/vyom-workspace/keys.env, else ~/.vyom/keys.env.
  * Format: KEY=VALUE per line (an optional leading `export ` is accepted, so a copy
  * of the launcher's export lines works as-is). Blank lines and #-comments are
  * ignored; surrounding single/double quotes are stripped.
@@ -63,15 +64,29 @@ public final class Env {
 
     private static Map<String, String> load() {
         Map<String, String> m = new HashMap<>();
-        for (Path p : candidates()) {
-            if (p != null && Files.isReadable(p)) { parse(p, m); break; }
-        }
+        Path p = sourceFile();
+        if (p != null) parse(p, m);
         return m;
     }
 
-    private static Path[] candidates() {
+    /** The keys file this process reads (the first readable candidate), or null when there is none. */
+    static Path sourceFile() {
+        for (Path p : candidates()) if (p != null && Files.isReadable(p)) return p;
+        return null;
+    }
+
+    /** test seam: parse one keys file exactly as {@link #load} would. */
+    static Map<String, String> parseFile(Path p) {
+        Map<String, String> m = new HashMap<>();
+        parse(p, m);
+        return m;
+    }
+
+    static Path[] candidates() {
         String home = System.getProperty("user.home");
-        String override = System.getenv("VYOM_ENV_FILE");
+        // a -D VYOM_ENV_FILE wins (the test runner points it at an empty file before Env loads), then the env var
+        String override = System.getProperty("VYOM_ENV_FILE");
+        if (override == null || override.isBlank()) override = System.getenv("VYOM_ENV_FILE");
         return new Path[]{
             (override != null && !override.isBlank()) ? Paths.get(override) : null,
             Paths.get(home, "ALPHAP", "ultron", "runtime", "vyom-workspace", "keys.env"),
