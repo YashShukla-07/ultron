@@ -206,13 +206,18 @@ public class Bodh {
 
     /** a smaller/faster local model drafts; the first reachable one wins. */
     private static final List<String> LOCAL_PROPOSERS = List.of("qwen2.5:7b", "vyom-fast-trained:3b", "vyom-code:7b");
-    /** a DIFFERENT, stronger local model reviews + finalises - the cross-check that makes it a debate, not one voice. */
-    static final String LOCAL_CHAIR = "vyom-think:30b";
+    /** a DIFFERENT, stronger local model reviews + finalises - the cross-check that makes it a debate, not one voice.
+     *  This is the heavy 30B (also Nirnay's offline "heavy"); the chair actually seated is {@link #localChair}. */
+    static final String LOCAL_CHAIR = OllamaModels.DEFAULT_LOCAL_CHAIR;
+
+    /** The chair seated for this turn: VYOM_LOCAL_CHAIR_MODEL (e.g. vyom-think:30b-chat — the same 30B weights with
+     *  Vyom's chat persona instead of the planning-engine prompt), else {@link #LOCAL_CHAIR}. */
+    static String localChair() { return OllamaModels.localChairModel(); }
 
     /**
      * LOCAL BODH - the offline debate. When the cloud can't run (offline, LOCAL pin, or every cloud failed), Vyom
      * still doesn't answer a hard question with a single model: a smaller local model PROPOSES, then a different,
-     * stronger local model ({@link #LOCAL_CHAIR}) reviews and finalises it, grounded in local Knowledge (no web
+     * stronger local model ({@link #localChair}) reviews and finalises it, grounded in local Knowledge (no web
      * offline). Two local minds cross-checking beat one - the honest way offline reasoning gets DEEPER, not just
      * more reliable. Returns null when local models are pinned off or unreachable, so the caller falls back to a
      * single-model answer.
@@ -224,17 +229,19 @@ public class Bodh {
         if (SpeakStream.cancelled()) return null;
         String grounding = (knowledge != null ? knowledge.forPrompt(question, 6) : "");   // local RAG only; no web offline
         String ctx = flow == null ? "" : flow;
+        String chair = localChair();
 
         String proposal = null;
         // VYOM_LOCAL_DEBATE_ONE_HEAVY: when the chair is the heavy 30B, the 30B drafts too — one big model per turn,
         // never the 7B proposer (~5 GB) loaded and run before the 30B (~13 GB). If the heavy can't draft, fall back
         // to the small proposers ONLY when the heavy is not resident (missing/unreachable): loading the 7B next to a
         // resident 30B is exactly the stack this avoids, so then the caller's single-model answer takes over.
-        if (OllamaModels.localDebateOneHeavy() && FastRouter.isOfflineOnly(LOCAL_CHAIR)) {
-            try { proposal = router.askModel(LOCAL_CHAIR, proposePrompt(question, ctx, grounding)); }
+        if (OllamaModels.localDebateOneHeavy() && FastRouter.isOfflineOnly(chair)) {
+            try { proposal = router.askModel(chair, proposePrompt(question, ctx, grounding)); }
             catch (Exception e) { proposal = null; }
+            // "resident" counts a chair tag riding another heavy tag's runner (same weights; /api/ps lists only one name)
             if ((proposal == null || proposal.isBlank())
-                    && OllamaModels.isResident(LOCAL_CHAIR, OllamaModels.residentNames())) return null;
+                    && OllamaModels.isResidentShared(chair, OllamaModels.residentNames())) return null;
         }
         if (proposal == null || proposal.isBlank()) for (String m : LOCAL_PROPOSERS) {
             if (SpeakStream.cancelled()) return null;
@@ -245,7 +252,7 @@ public class Bodh {
         if (proposal == null || proposal.isBlank() || SpeakStream.cancelled()) return null;
 
         String verdict;
-        try { verdict = router.askModel(LOCAL_CHAIR, judgePrompt(question, proposal, "", grounding, ctx)); }
+        try { verdict = router.askModel(chair, judgePrompt(question, proposal, "", grounding, ctx)); }
         catch (Exception e) { verdict = null; }
         return record(question, "LOCAL PROPOSAL:\n" + proposal.strip(),
                       (verdict == null || verdict.isBlank()) ? proposal : verdict);

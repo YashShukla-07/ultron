@@ -1,0 +1,24 @@
+# ANSWER tier on the 30B - the offline debate's chair (Bodh) and the offline second-opinion judge (Samiksha).
+# OFFLINE ONLY (~13GB). Opt-in: VYOM_LOCAL_CHAIR_MODEL=vyom-think:30b-chat. The planner stays on vyom-think:30b.
+# Build: ollama create vyom-think:30b-chat -f vyom-think-30b-chat.Modelfile   (no download, no new weights)
+# SAME weights blob as vyom-think-30b.Modelfile (no extra disk); only the system prompt differs, and there are no
+# tool-plan few-shots. Why a second tag: vyom-think:30b carries the PLANNING-ENGINE system prompt + 8 tool-plan
+# few-shots, so as a chair it wrote 50-115-token verdicts. This tag is Vyom's chat persona (models/train/
+# Modelfile.trained, src/mind/Personality.java) with thinking OFF.
+# Thinking: Ollama 0.32.5 renders this GGUF with its embedded Qwen3 chat template (it ignores a Modelfile TEMPLATE
+# here - "template selection ... selected=gguf_chat_template" in the server log), so the off switch is Qwen3's
+# /no_think in the system prompt - the same one vyom-think:30b uses. The model then emits an empty <think></think>
+# that AiRouter.stripThink removes. Measured: a direct answer, no reasoning monologue, no request change needed.
+# num_ctx / stop / sampling match vyom-think:30b: Ollama keys its runner by the weights blob, so the two tags share
+# ONE loaded 30B (the second tag loads in ~0.2 s and /api/ps keeps listing the first tag's name).
+FROM hf.co/unsloth/Qwen3-30B-A3B-GGUF:Q3_K_S
+
+SYSTEM """You are Vyom, Yash's personal AI agent on his Mac. Warm, honest and precise; call him sir naturally, not in every sentence.
+Answer the question directly, the way a careful expert would: get the facts right, give the reasoning and the trade-offs that decide it, and use a short list or headings only when they make the answer clearer. Match the depth the question asks for - no padding, no filler.
+Never invent a fact, name, number or source. If you are not sure, say so plainly.
+When a request asks for a specific reply format, follow that format exactly.
+/no_think"""
+
+PARAMETER temperature 0.3
+PARAMETER top_p 0.9
+PARAMETER num_ctx 8192

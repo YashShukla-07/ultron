@@ -24,4 +24,5 @@ echo "==> building Vyom tier models"
 build vyom-fast:3b   vyom-fast.Modelfile
 build vyom-code:7b   vyom-code.Modelfile
 build vyom-think:30b vyom-think-30b.Modelfile
+build vyom-think:30b-chat vyom-think-30b-chat.Modelfile   # same 30B weights, chat persona (VYOM_LOCAL_CHAIR_MODEL)
 echo "==> done"

@@ -31,8 +31,9 @@ public class Samiksha {
     /** a different cloud FAMILY to judge with online (not the proposer's lineup), so it's a genuine cross-check. */
     private static final java.util.List<String> JUDGE_ORDER =
         java.util.List.of("or-qwen", "gemini-3.1-pro", "magistral", "groq", "mistral-medium");
-    /** a strong LOCAL model to judge with offline - a different reasoner than the fast tier that answered. */
-    private static final String JUDGE_LOCAL = "vyom-think:30b";
+    /** a strong LOCAL model to judge with offline - a different reasoner than the fast tier that answered: the heavy
+     *  30B, or VYOM_LOCAL_CHAIR_MODEL (the same answer-role setting as the local debate's chair). */
+    static String judgeLocal() { return OllamaModels.localChairModel(); }
 
     private final AiRouter router;
 
@@ -59,7 +60,7 @@ public class Samiksha {
                 // so racing preserves the feature (an independent second opinion) and only cuts the wait.
                 second = router.askCloudsRace(prompt, JUDGE_ORDER);
             else if (router.localEnabled())
-                second = router.askModel(JUDGE_LOCAL, prompt);   // offline cross-check by a second local model
+                second = router.askModel(judgeLocal(), prompt);   // offline cross-check by a second local model
             else
                 return new Check(Verdict.UNSURE, "");
             return parseVerdict(second);
@@ -85,7 +86,7 @@ public class Samiksha {
             if (router.online() && router.cloudEnabled() && !router.clouds().isEmpty() && router.anyAvailable(JUDGE_ORDER))
                 second = router.askCloudsRace(prompt, JUDGE_ORDER);   // race the judges (parallel) - see verify()
             else if (router.localEnabled())
-                second = router.askModel(JUDGE_LOCAL, prompt);
+                second = router.askModel(judgeLocal(), prompt);
             else
                 return new Check(Verdict.UNSURE, "");
             return parseVerdict(second);
