@@ -63,7 +63,93 @@ public class PlanCache {
     public List<Step> get(String goal) {
         if (Jagat.isLiveStateQuestion(goal)) return null;
         Entry e = cache.get(key(goal));
-        return (e != null && e.score() >= 0) ? e.plan : null;
+        if (e != null && e.score() >= 0) return e.plan;
+        return semanticGet(goal, semanticMin());   // exact miss → optional meaning match (opt-in, guarded)
+    }
+
+    // ---- paraphrase reuse (opt-in) -------------------------------------------------------------------------------
+    // A learned plan is keyed by the exact goal text, so "volume up" and "turn the volume up a bit" miss each other
+    // and both re-plan. isair/Priler reuse a command across paraphrases; the ROOT fix for that is tool+slot-template
+    // learning (a separate, larger build). This is a bounded accelerator for the common case until then: on an exact
+    // miss, the goal whose MEANING is closest (Vichar embeddings) is reused — but ONLY when it is structurally safe,
+    // so a cached plan's concrete referents can never be replayed for a different request:
+    //   1) high similarity floor (VYOM_PLANCACHE_SEMANTIC_MIN, 0.80), and
+    //   2) EVERY argument value in the matched plan still appears in the new goal (argsCovered) — so a plan with
+    //      prompt=BMW M5 is never reused for "a sunny day", and app.open|name=Calculator never for "open safari".
+    // Default OFF (VYOM_PLANCACHE_SEMANTIC): it is a heuristic over concrete plans, not the slot-learning root fix,
+    // and it needs live embeddings; when embeddings are unavailable it returns null and the caller re-plans as before.
+
+    // Floor default 0.80: measured with nomic-embed-text on this box, safe paraphrases score 0.82–0.89 ("volume up"
+    // ~ "turn the volume up a bit" 0.823; "open calculator" ~ "open the calculator now" 0.887), while same-noun /
+    // opposite-verb and different-target pairs sit well below ("play music" ~ "pause the music" 0.709; "open
+    // calculator" ~ "open safari" 0.547) — so the floor, not just argsCovered, rejects an antonym paraphrase.
+    static boolean semanticEnabled() { return "1".equals(Env.get("VYOM_PLANCACHE_SEMANTIC")); }
+    static double semanticMin() {
+        double d = Env.d("VYOM_PLANCACHE_SEMANTIC_MIN", 0.80);
+        return (d > 0 && d <= 1) ? d : 0.80;
+    }
+
+    /** Exact-miss meaning match, fully guarded. Package-private so a test drives it with an injected embedder. */
+    List<Step> semanticGet(String goal, double minScore) {
+        if (!semanticEnabled() || goal == null || goal.isBlank()) return null;
+        if (Jagat.isLiveStateQuestion(goal)) return null;
+        if (cache.isEmpty()) return null;
+        // Vichar.nearest returns null when embeddings are unavailable, so no explicit availability probe is needed.
+        java.util.List<String> keys = new ArrayList<>();
+        for (Map.Entry<String, Entry> me : cache.entrySet()) if (me.getValue().score() >= 0) keys.add(me.getKey());
+        if (keys.isEmpty()) return null;
+        String hitKey = Vichar.nearest(key(goal), keys, minScore);
+        if (hitKey == null) return null;
+        Entry e = cache.get(hitKey);
+        if (e == null || e.score() < 0) return null;
+        if (!argsCovered(e.plan, goal)) return null;   // a concrete referent is missing from the new goal → re-plan
+        return e.plan;
+    }
+
+    /**
+     * SAFETY GUARD for paraphrase reuse: true only when every goal-specific argument VALUE in {@code plan} still
+     * appears (word-wise, case-insensitive) in {@code goal}. A value that is itself a multi-word phrase must appear
+     * as a contiguous run of goal words. Pure + static so it is unit-tested without any embedder. Values that carry
+     * no concrete referent (a step reference like {@code ${1}}, a blank, or a pure number/symbol) are skipped — they
+     * are structural, not something that could bind to the wrong thing.
+     */
+    static boolean argsCovered(List<Step> plan, String goal) {
+        if (plan == null || plan.isEmpty()) return false;
+        java.util.List<String> gt = words(goal);
+        if (gt.isEmpty()) return false;
+        for (Step s : plan) {
+            for (Object vo : s.args().values()) {
+                String v = String.valueOf(vo);
+                if (v == null || v.isBlank()) continue;
+                if (v.contains("${")) continue;                 // a step-reference, not a literal referent
+                java.util.List<String> vt = words(v);
+                if (vt.isEmpty()) continue;                      // pure punctuation/symbols
+                boolean onlyNumeric = true;
+                for (String w : vt) if (!w.chars().allMatch(Character::isDigit)) { onlyNumeric = false; break; }
+                if (onlyNumeric) continue;                       // a bare number is not a nameable referent
+                if (!containsRun(gt, vt)) return false;          // this referent is not in the new goal → unsafe
+            }
+        }
+        return true;
+    }
+
+    /** lower-cased word tokens (letters/digits), punctuation dropped. */
+    private static java.util.List<String> words(String s) {
+        java.util.List<String> out = new ArrayList<>();
+        if (s == null) return out;
+        for (String w : s.toLowerCase().split("[^\\p{L}\\p{Nd}]+")) if (!w.isBlank()) out.add(w);
+        return out;
+    }
+
+    /** true when {@code needle} appears as a contiguous run inside {@code hay}. */
+    private static boolean containsRun(java.util.List<String> hay, java.util.List<String> needle) {
+        if (needle.isEmpty()) return true;
+        for (int i = 0; i + needle.size() <= hay.size(); i++) {
+            boolean ok = true;
+            for (int j = 0; j < needle.size(); j++) if (!hay.get(i + j).equals(needle.get(j))) { ok = false; break; }
+            if (ok) return true;
+        }
+        return false;
     }
 
     /**
