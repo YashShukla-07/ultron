@@ -23,4 +23,8 @@ java -Xmx1024m -XX:+UseStringDeduplication -XX:G1PeriodicGCInterval=30000 -XX:+G
 PID=$!
 sleep 18
 cat app.log
-kill -9 $PID
+# Stop GRACEFULLY: SIGTERM lets the JVM run Lifecycle's exit hook (stops ollama/engines it started). A bare
+# kill -9 skipped all cleanup and orphaned a Vyom-started ollama for days. Hard kill only if it hangs.
+kill $PID 2>/dev/null
+for i in $(seq 1 20); do kill -0 $PID 2>/dev/null || break; sleep 0.5; done
+kill -9 $PID 2>/dev/null

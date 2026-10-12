@@ -22,6 +22,12 @@ public class TestRunner {
             tmp.deleteOnExit();
             System.setProperty("VYOM_FAULT_LOG", tmp.getAbsolutePath());
         }
+        // Same for the persistent "processes Vyom started" record: tests adopt real sleeper processes.
+        if (System.getProperty("VYOM_OWNED_LEDGER") == null) {
+            java.io.File led = File.createTempFile("vyom-test-owned", ".tsv");
+            led.delete(); led.deleteOnExit();
+            System.setProperty("VYOM_OWNED_LEDGER", led.getAbsolutePath());
+        }
         File testDir = new File("src/test");
         
         List<Class<?>> testClasses = new ArrayList<>();

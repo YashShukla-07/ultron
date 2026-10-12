@@ -116,3 +116,20 @@ pay a ~60 s cold reload on a likely COMPLEX follow-up — the regression the "be
 has no beneficial case here. Ollama's `keep_alive` (heavy 30 s / fast 5 m / online 30 s) already *is* the idle-release
 policy; `VYOM_LIFECYCLE_PRESSURE` was left unbuilt. Re-measure if the heavy tier ever becomes resident-by-default or the
 idle windows grow. (Matches the master-live-battery L3 summary, 2026-10-11.)
+
+## Orphan reclaim — ownership survives a hard kill (2026-10-12)
+
+Why a Vyom-started `ollama serve` ran for days and degraded (~5x slower): ownership lived only in the running JVM.
+A hard kill (`run.sh`'s old `kill -9`, a crash, a force-quit) skips every cleanup, the server kept running, and every
+later Vyom saw a server it "didn't start", treated it as the user's, and — correctly — never touched it.
+
+Root fix: `OwnedProcesses` persists each server Vyom starts (`ollama`, `fast:8000`, `heavy:8001`) as
+**pid + exact start time + executable** in `<workspace>/owned-processes.tsv` (`VYOM_OWNED_LEDGER` overrides; the test
+runner uses a temp file). When a later Vyom finds that server already answering, it re-adopts it **only if all three
+still match a live process** — a reused pid or a server the user started has no matching record, so it is never
+adopted. A reclaimed server is managed and stopped at quit like any of ours; a clean stop forgets the record; stale
+records are dropped when read. `run.sh` now stops the app gracefully (SIGTERM → Lifecycle's exit hook; SIGKILL only
+if it hangs). Proven end-to-end in `OwnedProcessesTests` (a child JVM adopts a real process and is SIGKILLed; the next
+manager reclaims + stops it; an unrecorded process survives untouched). An orphan from BEFORE this fix has no record
+and is still treated as the user's — restart it once by hand.
+

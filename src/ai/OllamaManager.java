@@ -31,7 +31,11 @@ public class OllamaManager {
 
     private final HttpClient http = Http.AI;   // shared AI-path client (see core/Http.AI)
 
-    private volatile Process started; // non-null only if WE started ollama
+    private volatile Process started; // non-null only if WE started ollama (this JVM)
+    // An ollama an EARLIER Vyom started and then lost track of (hard kill / crash): re-adopted only when
+    // OwnedProcesses proves it is that exact process (pid + start time + executable). Null otherwise.
+    private volatile ProcessHandle orphan;
+    static final String LEDGER_NAME = "ollama";
     private final Object stopLock = new Object();   // serialises shutdown() vs the exit hook (stop exactly once)
 
     /**
@@ -77,7 +81,7 @@ public class OllamaManager {
      * Returns true if ollama is up by the end.
      */
     public boolean ensureUp() {
-        if (isUp()) return true;   // already running (maybe user started it) - leave it alone
+        if (isUp()) { reclaimOrphan(); return true; }   // already running: the user's (left alone) — or OUR orphan
         String bin = resolveOllama();
         if (bin == null) return false;   // ollama not installed anywhere we know
         try {
@@ -128,13 +132,38 @@ public class OllamaManager {
         return !(v.equals("0") || v.equals("false") || v.equals("off") || v.equals("no"));
     }
 
-    /** Record a process WE started. Its crash-safe cleanup is {@link Lifecycle}'s single exit hook. */
-    void adopt(Process p) { started = p; }
+    /** Record a process WE started — in memory AND in the persistent OwnedProcesses record, so a hard kill of this
+     *  JVM can't turn it into a permanent "not mine" server. Crash-safe cleanup = Lifecycle's single exit hook. */
+    void adopt(Process p) {
+        started = p;
+        if (p != null) { try { OwnedProcesses.record(LEDGER_NAME, p.toHandle()); } catch (Throwable ignored) {} }
+    }
+
+    /** An ollama is already answering: if it is provably the one an earlier Vyom started (OwnedProcesses: same pid,
+     *  start time and executable), take ownership back so it is managed and stopped at quit like any of ours. A server
+     *  the user started has no record, so it is never adopted. Returns true if one was reclaimed. */
+    boolean reclaimOrphan() {
+        if (started != null || orphan != null) return false;
+        java.util.Optional<ProcessHandle> h = OwnedProcesses.recover(LEDGER_NAME);
+        if (h.isEmpty()) return false;
+        orphan = h.get();
+        System.out.println("OLLAMA reclaimed pid " + orphan.pid() + " — started by an earlier Vyom that was hard-killed;"
+                + " it is managed (and stopped at quit) again");
+        return true;
+    }
 
     /** Stop ollama ONLY if we started it. Call on app exit. Idempotent: the clean quit and the exit hook may
      *  both call it — the first takes the process under the lock, any later call finds null and returns. */
     public void shutdown() {
         synchronized (stopLock) {
+            ProcessHandle o = orphan;
+            if (o != null) {                       // a reclaimed orphan: same bounded SIGTERM → SIGKILL
+                orphan = null;
+                o.destroy();
+                try { o.onExit().get(3, java.util.concurrent.TimeUnit.SECONDS); }
+                catch (Exception notYet) { o.destroyForcibly(); }
+                OwnedProcesses.forget(LEDGER_NAME);
+            }
             Process p = started;
             if (p == null) return;
             started = null;
@@ -143,11 +172,12 @@ public class OllamaManager {
             // not hang the whole app on exit — force-kill it if it hasn't gone in a few seconds.
             try { if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly(); }
             catch (InterruptedException ignored) { Thread.currentThread().interrupt(); p.destroyForcibly(); }
+            OwnedProcesses.forget(LEDGER_NAME);
         }
     }
 
-    /** did we start ollama ourselves? */
-    public boolean startedByUs() { return started != null; }
+    /** did we start ollama ourselves (this run, or a reclaimed orphan of an earlier run)? */
+    public boolean startedByUs() { ProcessHandle o = orphan; return started != null || (o != null && o.isAlive()); }
 
     /**
      * Locate the ollama binary. A Finder-launched .app has a minimal PATH that

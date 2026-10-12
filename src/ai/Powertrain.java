@@ -215,9 +215,50 @@ public class Powertrain {
     }
 
     /** Record the :8000 engine WE launched (null = nothing launched). Crash-safe cleanup = Lifecycle's exit hook. */
-    void adoptFast(Process p)  { fastProc = p; }
+    void adoptFast(Process p)  { fastProc = p; remember("fast:8000", p); }
     /** Record the :8001 engine WE launched (null = nothing launched). Crash-safe cleanup = Lifecycle's exit hook. */
-    void adoptHeavy(Process p) { heavyProc = p; }
+    void adoptHeavy(Process p) { heavyProc = p; remember("heavy:8001", p); }
+
+    /** Persist that WE launched {@code p} (OwnedProcesses), so a hard kill of this JVM can't orphan it for good. */
+    private static void remember(String name, Process p) {
+        if (p == null) return;
+        try { OwnedProcesses.record(name, p.toHandle()); } catch (Throwable ignored) {}   // a fake Process has no handle
+    }
+
+    /** The engine on this port is already answering: if it is provably the one an earlier Vyom launched (same pid,
+     *  start time and executable), take ownership back — wrapped so the existing stop / park / watchdog code manages
+     *  it like any engine of ours. A user-started engine has no record and is never touched. */
+    private static Process reclaim(String name) {
+        java.util.Optional<ProcessHandle> h = OwnedProcesses.recover(name);
+        if (h.isEmpty()) return null;
+        System.out.println("POWERTRAIN reclaimed " + name + " pid " + h.get().pid()
+                + " — launched by an earlier Vyom that was hard-killed; managed again");
+        return new HandleProcess(h.get());
+    }
+
+    /** A Process view of a reclaimed ProcessHandle (we have no pipes to it; only lifecycle control is needed). */
+    static final class HandleProcess extends Process {
+        private final ProcessHandle h;
+        HandleProcess(ProcessHandle h) { this.h = h; }
+        @Override public java.io.OutputStream getOutputStream() { return java.io.OutputStream.nullOutputStream(); }
+        @Override public java.io.InputStream getInputStream() { return java.io.InputStream.nullInputStream(); }
+        @Override public java.io.InputStream getErrorStream() { return java.io.InputStream.nullInputStream(); }
+        @Override public int waitFor() throws InterruptedException {
+            try { h.onExit().get(); } catch (java.util.concurrent.ExecutionException e) { /* exited */ }
+            return 0;
+        }
+        @Override public boolean waitFor(long t, TimeUnit u) throws InterruptedException {
+            try { h.onExit().get(t, u); return true; }
+            catch (java.util.concurrent.TimeoutException e) { return false; }
+            catch (java.util.concurrent.ExecutionException e) { return true; }
+        }
+        @Override public int exitValue() { if (h.isAlive()) throw new IllegalThreadStateException(); return 0; }
+        @Override public boolean isAlive() { return h.isAlive(); }
+        @Override public void destroy() { h.destroy(); }
+        @Override public Process destroyForcibly() { h.destroyForcibly(); return this; }
+        @Override public long pid() { return h.pid(); }
+        @Override public ProcessHandle toHandle() { return h; }
+    }
 
     /** test seam: is a launched engine still owned? */
     boolean ownsFast()  { return fastProc  != null; }
@@ -227,11 +268,15 @@ public class Powertrain {
 
     /** Launch the :8000 fast engine if a command is available and it isn't already answering. */
     private void ensureFast() {
-        if (fast.up()) return;                          // already running (maybe the user started it) — leave it
+        if (fast.up()) {                                // already running: the user's (left alone) — or OUR orphan
+            if (fastProc == null) { Process r = reclaim("fast:8000"); if (r != null) fastProc = r; }
+            return;
+        }
         String cmd = fastEngineCmd();
         if (cmd == null) return;                        // nothing to launch -> the warm Ollama 3B is the fast tier
         adoptFast(launch(cmd, "runtime/fast-engine.log", "fast:8000"));
-        if (fastProc != null) waitUp(fast::up, 40, "fast:8000");   // a first model load can take ~20-30s
+        if (fastProc != null && waitUp(fast::up, 40, "fast:8000"))   // a first model load can take ~20-30s
+            remember("fast:8000", fastProc);   // re-record once up: a launcher that exec'd into the server changed exe
     }
 
     /** The fast-engine launch command, OPT-IN via VYOM_FAST_ENGINE_CMD (e.g. an MLX server on :8000). Null when
@@ -246,11 +291,15 @@ public class Powertrain {
 
     /** Launch the :8001 heavy streamer if enabled and not already answering. Default command: the bundled colibri.sh. */
     private void ensureHeavy() {
-        if (heavyUp()) return;
+        if (heavyUp()) {                                // already running: the user's (left alone) — or OUR orphan
+            if (heavyProc == null) { Process r = reclaim("heavy:8001"); if (r != null) heavyProc = r; }
+            return;
+        }
         String cmd = Env.get("VYOM_HEAVY_ENGINE_CMD");
         if (cmd == null || cmd.isBlank()) cmd = "env COLI_PORT=8001 ./colibri.sh serve";
         adoptHeavy(launch(cmd, "runtime/heavy-engine.log", "heavy:8001"));
-        if (heavyProc != null) waitUp(this::heavyUp, 60, "heavy:8001");
+        if (heavyProc != null && waitUp(this::heavyUp, 60, "heavy:8001"))
+            remember("heavy:8001", heavyProc);   // re-record once up (colibri.sh execs into the server)
     }
 
     /** Start a server process from a whitespace-split command, logging its output for post-mortem. Never throws. */
@@ -485,6 +534,8 @@ public class Powertrain {
     private void stop(Process p, String label) {
         if (p == null) return;
         stopTree(p, 3000);
+        // stopped by us → no longer ours to reclaim (label starts with the ledger name: "fast:8000" / "heavy:8001 …")
+        OwnedProcesses.forget(label.startsWith("fast") ? "fast:8000" : label.startsWith("heavy") ? "heavy:8001" : label);
         System.out.println("POWERTRAIN stopped " + label);
     }
 
