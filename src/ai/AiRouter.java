@@ -446,48 +446,38 @@ public class AiRouter {
             OllamaModels.oneHeavyBefore(model, online() && cloudEnabled());
             com.google.gson.JsonObject body = new com.google.gson.JsonObject();
             body.addProperty("model", model);
-            body.addProperty("stream", false);
             body.addProperty("keep_alive", FastRouter.keepAlive(model, online() && cloudEnabled()));
             com.google.gson.JsonObject opts = new com.google.gson.JsonObject();
             opts.addProperty("temperature", 0);
             int ctx = 8192; String envCtx = Env.get("VYOM_OLLAMA_CTX"); if (envCtx != null && !envCtx.isBlank()) try { ctx = Integer.parseInt(envCtx.trim()); } catch (Exception ignored) {} opts.addProperty("num_ctx", ctx);
+            opts.addProperty("num_predict", routerNumPredict());   // a plan / verdict / triage never needs more; stops a looping model
             body.add("options", opts);
             body.addProperty("prompt", prompt);
-            
-            HttpRequest req = HttpRequest.newBuilder()
-                    .uri(URI.create(OllamaManager.base() + "/api/generate"))
-                    .timeout(localTimeout(model))
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(new com.google.gson.Gson().toJson(body)))
-                    .build();
-            HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
-            if (res.statusCode() != 200) return "";
-            com.google.gson.JsonObject jo = com.google.gson.JsonParser.parseString(res.body()).getAsJsonObject();
+            // Streamed + stall-bounded (OllamaCall): a model still producing tokens is never abandoned; a stuck one
+            // is cut off after the stall budget. Replaces the old TOTAL timeout that killed the 30B mid-answer.
+            OllamaCall.Result r = OllamaCall.generate(http, OllamaManager.base(), body,
+                    OllamaCall.Budget.forModel(model, LOCAL_FIRST_TOKEN_MS), null, null);
+            if (!r.ok()) return "";
             // A0.1: the cloud-router's LOCAL fallback — the faculty (planner/triage/bodh/gyan) rides a thread-local.
             TurnLap.model(model, TurnLap.facultyNow(), online() && cloudEnabled(),
-                    Ai.ollamaLong(jo, "load_duration"), Ai.ollamaLong(jo, "prompt_eval_duration"),
-                    Ai.ollamaLong(jo, "eval_duration"), Ai.ollamaLong(jo, "eval_count"),
+                    r.loadNs(), r.pevalNs(), r.evalNs(), r.evalCount(),
                     FastRouter.keepAlive(model, online() && cloudEnabled()));
-            return stripThink(jo.get("response").getAsString());
+            return stripThink(r.text());
         } catch (Exception e) {
             return "";
         }
     }
 
-    /**
-     * Request timeout for a BLOCKING local call. A HEAVY local model ({@link FastRouter#isOfflineOnly} — the 30B)
-     * gets {@code VYOM_OLLAMA_HEAVY_TIMEOUT_MS} (default 8 min); every other model keeps the old 3 min. Measured on
-     * the M3/16 GB (docs/latency-baseline.md "Offline RAM diet"): the 30B chair of the offline debate alone takes
-     * 199–223 s, so the old fixed 3 min abandoned it seconds before it finished — the client gave up, Ollama aborted
-     * the generation, and the debate silently returned the 7B's draft after burning 3 minutes of 30B compute. The
-     * heavy budget is a stall ceiling, not a target: a healthy call returns as soon as it is done.
-     */
-    static Duration localTimeout(String model) {
-        if (!FastRouter.isOfflineOnly(model)) return Duration.ofMinutes(3);
-        String env = Env.get("VYOM_OLLAMA_HEAVY_TIMEOUT_MS");
-        if (env != null && !env.isBlank()) try { return Duration.ofMillis(Long.parseLong(env.trim())); } catch (Exception ignored) {}
-        return Duration.ofMinutes(8);
-    }
+    /** Output cap for the router's local calls (planner, triage, debate, judge). Bounds a model that falls into a
+     *  repetition loop (measured: the 3B looped indefinitely with no cap). VYOM_OLLAMA_ROUTER_NUM_PREDICT; -1 = none. */
+    static int routerNumPredict() { return Env.i("VYOM_OLLAMA_ROUTER_NUM_PREDICT", 2048); }
+
+    /** First-token budget for a small local model on this router path (a heavy model gets the heavy budget — see
+     *  {@link OllamaCall.Budget#forModel}). Was the TOTAL timeout of the old blocking call. */
+    static final long LOCAL_FIRST_TOKEN_MS = 3 * 60_000L;
+
+    /** The budgets a local call on this path runs under (test seam for the old localTimeout contract). */
+    static OllamaCall.Budget localBudget(String model) { return OllamaCall.Budget.forModel(model, LOCAL_FIRST_TOKEN_MS); }
 
     /** Strip a local model's {@code <think>…</think>} reasoning block (Qwen3-class models like
      *  vyom-think:30b emit one even under /no_think). Keeps plans and judged answers clean. */
@@ -512,51 +502,23 @@ public class AiRouter {
             OllamaModels.oneHeavyBefore(model, online() && cloudEnabled());
             com.google.gson.JsonObject body = new com.google.gson.JsonObject();
             body.addProperty("model", model);
-            body.addProperty("stream", true);
             body.addProperty("keep_alive", FastRouter.keepAlive(model, online() && cloudEnabled()));
             com.google.gson.JsonObject opts = new com.google.gson.JsonObject();
             opts.addProperty("temperature", 0);
             int ctx = 8192; String envCtx = Env.get("VYOM_OLLAMA_CTX"); if (envCtx != null && !envCtx.isBlank()) try { ctx = Integer.parseInt(envCtx.trim()); } catch (Exception ignored) {} opts.addProperty("num_ctx", ctx);
+            opts.addProperty("num_predict", routerNumPredict());   // a plan / verdict / triage never needs more; stops a looping model
             body.add("options", opts);
             body.addProperty("prompt", prompt);
-
-            HttpRequest req = HttpRequest.newBuilder()
-                    .uri(URI.create(OllamaManager.base() + "/api/generate"))
-                    .timeout(Duration.ofMinutes(5))
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(new com.google.gson.Gson().toJson(body)))
-                    .build();
-            HttpResponse<java.io.InputStream> res = http.send(req, HttpResponse.BodyHandlers.ofInputStream());
-            if (res.statusCode() != 200) return callOllama(model, prompt);
-            StringBuilder full = new StringBuilder();
-            try (java.io.BufferedReader reader = new java.io.BufferedReader(
-                    new java.io.InputStreamReader(res.body(), java.nio.charset.StandardCharsets.UTF_8))) {
-                String line;
-                long loadNs = -1, pevalNs = -1, evalNs = -1, evalCount = -1;   // A0.1/A0.2: carried by the final (done) line
-                while ((line = reader.readLine()) != null) {
-                    if (Abort.stopped()) break;
-                    if (line.trim().isEmpty()) continue;
-
-                    com.google.gson.JsonObject json = com.google.gson.JsonParser.parseString(line).getAsJsonObject();
-                    if (json.has("response")) {
-                        String token = json.get("response").getAsString();
-                        if (!token.isEmpty()) {
-                            full.append(token);
-                            try { onToken.accept(stripThink(full.toString())); } catch (Exception ignored) {}
-                        }
-                    }
-                    if (json.has("done") && json.get("done").getAsBoolean()) {
-                        loadNs = Ai.ollamaLong(json, "load_duration"); pevalNs = Ai.ollamaLong(json, "prompt_eval_duration");
-                        evalNs = Ai.ollamaLong(json, "eval_duration"); evalCount = Ai.ollamaLong(json, "eval_count");
-                        break;
-                    }
-                }
-                // A0.1: the cloud-router's streamed LOCAL fallback (faculty via the thread-local).
-                if (full.length() > 0)
-                    TurnLap.model(model, TurnLap.facultyNow(), online() && cloudEnabled(), loadNs, pevalNs, evalNs, evalCount,
-                            FastRouter.keepAlive(model, online() && cloudEnabled()));
-            }
-            return stripThink(full.toString());
+            final java.util.function.Consumer<String> sink = onToken;
+            OllamaCall.Result r = OllamaCall.generate(http, OllamaManager.base(), body, localBudget(model),
+                    new java.util.function.Consumer<String>() { public void accept(String acc) { sink.accept(stripThink(acc)); } },
+                    new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { return !Abort.stopped(); } });
+            if (r.status() != 200) return r.stalled() ? "" : callOllama(model, prompt);   // not served → the blocking path
+            // A0.1: the cloud-router's streamed LOCAL fallback (faculty via the thread-local).
+            if (!r.text().isEmpty())
+                TurnLap.model(model, TurnLap.facultyNow(), online() && cloudEnabled(), r.loadNs(), r.pevalNs(), r.evalNs(),
+                        r.evalCount(), FastRouter.keepAlive(model, online() && cloudEnabled()));
+            return r.stalled() && !r.ok() ? "" : stripThink(r.text());
         } catch (Exception e) {
             return callOllama(model, prompt);
         }

@@ -89,7 +89,7 @@ public class LocalChairModelTests {
     public static void chat_tag_is_treated_as_heavy() {
         check("chat tag: isOfflineOnly (never online, one-heavy applies)", FastRouter.isOfflineOnly(CHAT));
         check("chat tag: same keep_alive as the 30B", FastRouter.keepAlive(CHAT).equals(FastRouter.keepAlive(HEAVY)));
-        check("chat tag: same heavy timeout as the 30B", AiRouter.localTimeout(CHAT).equals(AiRouter.localTimeout(HEAVY)));
+        check("chat tag: same heavy timeout as the 30B", AiRouter.localBudget(CHAT).equals(AiRouter.localBudget(HEAVY)));
         String prev = set("VYOM_OFFLINE_ONE_HEAVY", "1");
         OllamaModels.forgetForTest();
         OllamaModels.noteOurs(SEVEN);

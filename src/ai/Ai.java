@@ -287,37 +287,26 @@ public class Ai {
             OllamaModels.oneHeavyBefore(model, cloudPrimary());   // offline one-heavy-at-a-time (no-op for a small model)
             com.google.gson.JsonObject body = new com.google.gson.JsonObject();
             body.addProperty("model", model);
-            body.addProperty("stream", false);
             body.addProperty("keep_alive", FastRouter.keepAlive(model, cloudPrimary()));
             com.google.gson.JsonObject opts = new com.google.gson.JsonObject();
             opts.addProperty("temperature", 0);
             tierOptions(opts, goalHint);
             body.add("options", opts);
             body.addProperty("prompt", prompt);
-
-            HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(OllamaManager.base() + "/api/generate"))
-                    .timeout(ollamaTimeout(goalHint))
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(new com.google.gson.Gson().toJson(body)))
-                    .build();
-
-            HttpResponse<String> response =
-                    http.send(request, HttpResponse.BodyHandlers.ofString());
-
-            boolean ok = response.statusCode() == 200;
+            // Streamed + stall-bounded (OllamaCall): the tier's old TOTAL timeout is now its FIRST-TOKEN budget, so a
+            // model still producing tokens is never cut off mid-answer, and a stuck one is.
+            OllamaCall.Result r = OllamaCall.generate(http, OllamaManager.base(), body,
+                    OllamaCall.Budget.forModel(model, ollamaTimeout(goalHint).toMillis()), null, null);
+            boolean ok = r.ok();
             FastRouter.record(model, (System.nanoTime() - t0) / 1_000_000, ok);
             if (!ok) {
-                System.out.println("  ollama error " + response.statusCode() + " (" + model + ")");
+                System.out.println("  ollama " + (r.stalled() ? "stalled" : "error " + r.status()) + " (" + model + ")");
                 return "";
             }
-            com.google.gson.JsonObject jo = com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject();
             // A0.1: this is the ANSWER path's local brain — record the cold-load vs generation split + keep_alive.
-            TurnLap.model(model, "answer", cloudPrimary(), ollamaLong(jo, "load_duration"),
-                    ollamaLong(jo, "prompt_eval_duration"), ollamaLong(jo, "eval_duration"),
-                    ollamaLong(jo, "eval_count"), FastRouter.keepAlive(model, cloudPrimary()));
-            return stripThink(jo.get("response").getAsString());
-
+            TurnLap.model(model, "answer", cloudPrimary(), r.loadNs(), r.pevalNs(), r.evalNs(), r.evalCount(),
+                    FastRouter.keepAlive(model, cloudPrimary()));
+            return stripThink(r.text());
         } catch (Exception e) {
             FastRouter.record(model, (System.nanoTime() - t0) / 1_000_000, false);
             System.out.println("  ollama not reachable: " + e.getMessage());
@@ -344,52 +333,29 @@ public class Ai {
             OllamaModels.oneHeavyBefore(model, cloudPrimary());   // offline one-heavy-at-a-time (see callOllama)
             com.google.gson.JsonObject body = new com.google.gson.JsonObject();
             body.addProperty("model", model);
-            body.addProperty("stream", true);
             body.addProperty("keep_alive", FastRouter.keepAlive(model, cloudPrimary()));
             com.google.gson.JsonObject opts = new com.google.gson.JsonObject();
             opts.addProperty("temperature", 0);
             tierOptions(opts, goalHint);
             body.add("options", opts);
             body.addProperty("prompt", prompt);
-
-            HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(OllamaManager.base() + "/api/generate"))
-                    .timeout(ollamaTimeout(goalHint))
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(new com.google.gson.Gson().toJson(body)))
-                    .build();
-            HttpResponse<java.util.stream.Stream<String>> response =
-                    http.send(request, HttpResponse.BodyHandlers.ofLines());
-            boolean ok = response.statusCode() == 200;
-            StringBuilder acc = new StringBuilder();
-            long loadNs = -1, pevalNs = -1, evalNs = -1, evalCount = -1;   // A0.1/A0.2: carried by the final (done) NDJSON line
-            if (ok) {
-                long gen = SpeakStream.epoch();
-                try (java.util.stream.Stream<String> lines = response.body()) {
-                    var it = lines.iterator();
-                    while (it.hasNext() && SpeakStream.live(gen)) {
-                        String line = it.next();
-                        String piece = field(line, "response");
-                        if (!piece.isEmpty()) {
-                            acc.append(piece);
-                            onPartial.accept(stripThink(acc.toString()));   // hide the <think> block as it streams
-                        }
-                        if (line.contains("\"done\":true")) {   // the metrics line closes the stream
-                            try {
-                                com.google.gson.JsonObject d = com.google.gson.JsonParser.parseString(line).getAsJsonObject();
-                                loadNs = ollamaLong(d, "load_duration"); pevalNs = ollamaLong(d, "prompt_eval_duration");
-                                evalNs = ollamaLong(d, "eval_duration"); evalCount = ollamaLong(d, "eval_count");
-                            } catch (Exception ignored) {}
-                        }
-                    }
-                }
+            final long gen = SpeakStream.epoch();
+            final java.util.function.Consumer<String> sink = onPartial;
+            OllamaCall.Result r = OllamaCall.generate(http, OllamaManager.base(), body,
+                    OllamaCall.Budget.forModel(model, ollamaTimeout(goalHint).toMillis()),
+                    new java.util.function.Consumer<String>() { public void accept(String acc) { sink.accept(stripThink(acc)); } },   // hide <think> as it streams
+                    new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { return SpeakStream.live(gen); } });
+            if (r.status() != 200 && !r.stalled()) {   // not served at all → the blocking path, as before
+                FastRouter.record(model, (System.nanoTime() - t0) / 1_000_000, false);
+                return callOllama(model, prompt, goalHint);
             }
-            FastRouter.record(model, (System.nanoTime() - t0) / 1_000_000, ok && acc.length() > 0);
+            boolean ok = r.status() == 200 && !r.text().isEmpty();
+            FastRouter.record(model, (System.nanoTime() - t0) / 1_000_000, ok);
             // A0.1: the ANSWER path's streamed local brain — same cold-load/gen split as the blocking path.
-            if (ok && acc.length() > 0)
-                TurnLap.model(model, "answer", cloudPrimary(), loadNs, pevalNs, evalNs, evalCount,
+            if (ok)
+                TurnLap.model(model, "answer", cloudPrimary(), r.loadNs(), r.pevalNs(), r.evalNs(), r.evalCount(),
                         FastRouter.keepAlive(model, cloudPrimary()));
-            return stripThink(acc.toString());
+            return stripThink(r.text());
         } catch (Exception e) {
             FastRouter.record(model, (System.nanoTime() - t0) / 1_000_000, false);
             return callOllama(model, prompt, goalHint);
