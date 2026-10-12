@@ -165,3 +165,12 @@ The test runner defaults both OFF; tests opt in explicitly.
   compression up to 8.8 GB). True partial loading needs llama.cpp's mmapped experts (`--n-cpu-moe`) — a new install.
 * Online (AUTO + internet) after today's fixes no local chat model loads at all (only nomic-embed, ~350 MB).
 
+### 30B true partial loading with llama.cpp (measured 2026-10-12, NOT shipped)
+llama.cpp (Homebrew, same 13.3 GB Q3_K_S GGUF Ollama uses), MacBook Air M3 16 GB, 35 W AC:
+* All layers on the GPU, or experts on the CPU (`--cpu-moe` / `--n-cpu-moe 24`) with mmap: **Metal out of memory** —
+  on Apple Silicon a mapped model is registered whole as a GPU buffer, past macOS's GPU working-set limit.
+* CPU only, file-mapped (`-ngl 0 -t 4`): app footprint **1.2 GB**, pressure **normal**, model held as reclaimable file
+  cache (~10.6 GB) — the RAM goal is met. But on a real 2,581-token Vyom prompt: prompt read **114–175 s** and write
+  **3–7 tok/s**, vs Ollama **21 s cold / 0.1 s cached** and **~12 tok/s**. Too slow → not integrated. (8 threads is
+  slower than 4: the efficiency cores drag.) The heavy-admission rule covers the dangerous case instead.
+

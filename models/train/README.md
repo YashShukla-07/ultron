@@ -45,3 +45,16 @@ More, higher-quality, on-target examples beat more training iterations every tim
 - macOS on Apple Silicon (you have M3), Python 3, ~6 GB free disk.
 - `mlx-lm` (auto-installed by `train.sh`), and `llama.cpp` (auto-cloned by `fuse_and_gguf.sh`) for GGUF.
 - Exact CLI flags vary slightly by `mlx-lm` / `llama.cpp` version — if one errors, check `python3 -m mlx_lm lora --help`.
+
+## 2026-10-12 — cleaned dataset + retrain (v2 → v4)
+The dataset carried English questions answered in Hindi (41 rows), one garbage reflex ("Hindi: क्या आप हाँ?"), 261
+rows with the OLD system prompt "Speak like a real person", and one "I'm a real person" answer. Fixed at the source
+(AnswerQuality + Atma gates in Sadhana/Pratibha, self-healing) and in the data: the 41 questions were RE-ANSWERED in
+their own language/script by the cloud (30 kept), system prompts rewritten. Retrains (MLX LoRA, 300 iters, ~5 min,
+new tags only — `vyom-fast-trained:3b` is never overwritten):
+* v2 (rows deleted, not repaired): lost casual Hinglish → looped ("kholo kholo…"). Rejected.
+* v3 (repaired rows, old system prompt): fixed "Goodnight"-for-"good morning" but said "I'm Vyom, a real person". Rejected.
+* **v4 (repaired rows + fixed system prompt)**: better than the original on 6 of 9 fast-model turns, no human claims,
+  17/17 language; Hinglish small talk still weak (too little clean Hinglish data). Opt-in via VYOM_FAST_OLLAMA_MODEL.
+Never run `fuse_and_gguf.sh` with its defaults for an experiment — it overwrites `vyom-fast-trained:3b` and `fused/`.
+
