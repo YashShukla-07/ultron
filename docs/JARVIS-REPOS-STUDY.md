@@ -78,3 +78,100 @@ before changing.
 - jarvis-mlx: stale.
 - Ensemble/fuse paradigms (Archon): measured worse on both cost and accuracy.
 - ethanplusai's Claude-Code-subscription brain: a different product shape (it drives coding sessions), and it relies on a paid cloud TTS (Fish Audio).
+
+---
+
+# Top-10 deep harvest (2026-10-12, second research pass)
+
+Goal: read the **tools/plugins/implementation** of the 10 most-starred GitHub "jarvis" repos (not just READMEs) and
+list every capability, then check each against Vyom's **89 registered tools** so only REAL gaps are proposed.
+
+## The 10 (by stars, personal-assistant / agent relevant)
+
+| Repo | ★ | Lang | What it is | Tooling shape |
+|---|--:|---|---|---|
+| microsoft/JARVIS (HuggingGPT) | 25k | Py | LLM plans → runs HF models | task-DAG; HF model zoo as "tools" |
+| open-jarvis/OpenJarvis | 11k | Py/Rust | On-device personal AI | per-query model router; Apple FM |
+| sukeesh/Jarvis | 3.7k | Py | Linux/macOS CLI assistant | **~180 plugins** (one file each) |
+| Priler/jarvis | 3k | Rust | Offline voice assistant | embedding intent + GLiNER slots; voice clips |
+| isair/jarvis | 2k | Py | Private voice assistant (Ollama) | 2 tiers, tool-selection cache, llm_contexts map |
+| kalliope-project/kalliope | 1.8k | Py | Assistant **framework** | **neurons** (modules) + **signals** (triggers) |
+| GauravSingh9356/J.A.R.V.I.S | 1.4k | Py | Voice assistant | email/news/wiki/weather/yt/maps, 2 voices |
+| kishanrajput23/Desktop-Voice | 1k | Py | Desktop voice assistant | bilingual FR/EN, system control, screenshot, notes |
+| ethanplusai/jarvis | 0.9k | Py | Voice front-end for Claude Code | one warm brain, sentence TTS |
+| danilofalcao/jarvis | 0.65k | Py | AI **coding** assistant | web terminal (xterm.js), file-attach OCR, multi-model |
+| AlexandreSajus/JARVIS | 0.53k | Py | Voice→LLM→speech web UI | Deepgram + GPT + ElevenLabs + Taipy |
+| Melissa-AI/Melissa-Core | 0.5k | Py | Cross-OS assistant | espeak/Ivona TTS; basic |
+
+(Excluded as off-topic: jev-chat (chat-reply judge), zouhir (webpack dashboard), ascending-llc (enterprise MCP
+registry), LYL1015/JarvisArt+Hub (image-edit research), ctaylo21 (vim dotfiles), mwenge/defender (a 1981 game),
+lkuza2 (a Java speech API lib).)
+
+## Capability → does Vyom already have it?
+
+Vyom's 89 tools already cover the overwhelming majority. Checked against the registry:
+
+| Capability (seen in the repos) | Vyom today |
+|---|---|
+| weather, maps/geo, news, wikipedia | ✅ `weather`, `maps`, `web.search`/`web.fetch` |
+| email send + read | ✅ `notify.send`/email, `mail.read` |
+| play music / YouTube | ✅ `music`, `youtube.play` |
+| stocks / crypto | ✅ `finance` (quotes) |
+| translate / detect language | ✅ `translate` |
+| notes, reminders, tasks, routines, schedule, timers | ✅ `notes`, `reminders` (Kaal), `schedule`, `watch` |
+| screenshot / screen read | ✅ `screenshot`, `screen.read`, `ocr` |
+| system control (volume/brightness/shutdown/battery/perf) | ✅ `mac`, `sys.stat` |
+| file manage / organise / find / grep | ✅ `fs.*` (read/write/edit/find/grep/list/move/mkdir/delete) |
+| PDF / Word / Excel / PPT read, OCR attachments | ✅ `pdf`, `doc.create`, `image.look`/`ocr` |
+| image/video edit: crop/resize/rotate/trim/convert/frame | ✅ `media.edit` (ffmpeg) |
+| hash / cipher / crypto | ✅ `crypto.encrypt`/`decrypt` |
+| shell / terminal / python | ✅ `shell.run`, `console.run`, `py.run` |
+| HTTP / websocket / TLS / link check | ✅ `http.request`, `ws`, `tls`, `link.check` |
+| Apple Shortcuts / HomeKit scenes | ✅ `shortcuts` (can trigger HomeKit) |
+| generic file download | ✅ `download` |
+| speech transcription | ✅ `media.transcribe` |
+| **DAG task planning** (HuggingGPT) | ✅ `Yukti.waves` |
+| **per-query model routing / one-pick** (OpenJarvis) | ✅ `CloudPicker`/`AiRouter`/`Ai` tiers |
+| **embedding intent match** (Priler) | ✅ `Vichar` + opt-in PlanCache paraphrase reuse |
+| **llm-call map** (isair) | ✅ `docs/LLM-CONTEXTS.md` |
+| **sentence/clause TTS + barge-in** (ethanplus) | ✅ `VoiceOutput` livePump + SmartTurn |
+| **code-assistant file attach / multi-model** (danilofalcao) | ✅ `code`, `gh.*`, DocText, multi-provider |
+
+**Capabilities Vyom has that NONE of the 10 do:** desktop computer-use (`desktop.see/act/commit` via cua), self
+build/train (`self.compile`/`self.train`/`self.dataset`), an MCP client (`mcp.call`/`mcp.list`), GitHub PR tools
+(`gh.pr`/`gh.read`), checkpoint/rewind (`checkpoint`/`timeline`), semantic memory + a learning loop, people/WhatsApp
+context, loadable skills, SQL, doc generation. **Vyom is already broader than every repo on this list.**
+
+## The genuine gaps (small, verified absent)
+
+| # | Gap | Seen in | Vyom today | Cost / caveat |
+|---|---|---|---|---|
+| G1 | **Unit + currency conversion** (deterministic) | sukeesh `*_conv`, `currency_conv` | `finance` = stock quotes only; conversions fall to the model (not reliable/offline) | unit = pure offline math (no dep); currency = one keyless FX API (network) + offline fallback |
+| G2 | **QR generate / decode** | sukeesh `qr_generator` | only via `shortcuts` (Apple) | needs `qrencode`/a lib (**install → ask**) or a keyless web API; decode needs a lib |
+| G3 | **YouTube / media download** (save, extract audio) | GauravSingh, sukeesh | `youtube.play` plays; `download` is generic files | needs `yt-dlp` (**install → ask**) |
+| G4 | **Webcam / camera capture** | sukeesh `camera` | `screenshot`/`screen.read` only | needs camera **permission grant** + `imagesnap`/AVFoundation |
+| G5 | **Network diagnostics one-shots** (speedtest, dns, host/website status) | sukeesh `speed_test`, `dns_lookup`, `website_status` | doable via `shell.run`; no one-shot tool | shell-based, no dep |
+| G6 | **Smart-home / IoT** (Hue, MQTT, yeelight) | sukeesh `yeelight`, kalliope `mqtt_publisher` | only via `shortcuts`/HomeKit | native MQTT/Hue = new dep |
+
+## Architectural ideas worth stealing (not tools)
+
+- **kalliope signals** — a trigger fires an action on an *event*: a cron time, an **MQTT message**, or a
+  **geolocation** enter/leave. Vyom has `schedule`/`watch` (time + file), but no location/MQTT trigger. A "when X,
+  do Y" rule layer on top of the existing Scheduler would be the clean home for it.
+- **sukeesh plugin economy** — ~180 single-file plugins with a `create_plugin` scaffold + auto-discovery. Vyom's
+  `PluginLoader` (Phase 1) + `tool.create` already do this; a curated in-repo catalog + a `jarvis_tour`-style
+  "what can you do?" listing is the lightweight win.
+- **danilofalcao web terminal** — a live xterm.js pane with streaming output. Vyom has `console.run` + the HUD; a
+  real interactive terminal pane is a UI feature if ever wanted.
+- **neurotransmitter dialog branching** (kalliope) — an explicit yes/no dialog FSM. Vyom's `Conversation` + `Iccha`
+  offers already cover this; a formal FSM is likely not worth it.
+
+## Recommendation (ranked, honest)
+
+The breadth race is won — these repos surface only a few small convenience tools. Best value, lowest risk first:
+1. **G1 unit/currency convert** — most-used, offline unit math + keyless FX, no install, deterministic. Build first.
+2. **G5 network one-shots** — thin wrappers over shell, no install, genuinely handy.
+3. **G3 yt-dlp media download** and **G2 qrencode** — both need an install (your yes).
+4. **G4 camera** — needs a macOS camera-permission grant (your action).
+5. **The kalliope "when X do Y" trigger layer** — a real capability step, bigger; worth its own phase.
+6. **G6 IoT** — only if you actually want Vyom driving smart-home gear natively (else `shortcuts` already does it).
