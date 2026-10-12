@@ -1079,3 +1079,19 @@ Rollback (one line each): A `VYOM_OLLAMA_HEAVY_TIMEOUT_MS=180000` · B `git reve
 (also turns off the older one-heavy unload) · 1 already off (`VYOM_LOCAL_DEBATE_ONE_HEAVY=0`) · 2 unset
 `VYOM_FAST_OLLAMA_MODEL` (and `ollama rm vyom-fast-trained:3b-q4` to drop the tag) · 3 `VYOM_OLLAMA_KV_Q8=0`.
 Suite 2827 → 2899 / 0.
+
+### Final verification
+* Official build + full suite: **2899 / 0** (also the `./package.sh` gate).
+* Flag-off byte-identity: tested per change (`LocalDebateOneHeavyTests`, `FastModelSettingTests`, `OllamaKvQ8Tests`,
+  `OneHeavyTests`).
+* Online smoke (AUTO + internet, real engine): 2 casual turns answered by the cloud, **zero** Ollama generate calls,
+  only `nomic-embed-text` resident.
+* `./package.sh` builds and installs `/Applications/Vyom.app`; the installed app **boots clean** (8-step boot.log,
+  no new faults, no `hs_err`) and **quits clean** (graceful quit → exited in ~3 s, `app.alive` deleted, kokoro reaped;
+  a whisper-cli transcription in flight at quit finished on its own within seconds).
+* User state: `brain.txt` unchanged, models list unchanged except the new `vyom-fast-trained:3b-q4` tag, the user's
+  `ollama serve` never restarted or reconfigured.
+* Offline smoke on the final build: pending a valid power state. The first attempt ran on a **20 W charger at 3–4 %
+  battery** (MacBook Air M3, after the battery had died overnight): macOS throttled hard (the identical boot pre-warm
+  prefilled at 85 tok/s vs 420 tok/s earlier), so the unchanged 25 s SIMPLE timeout tripped on all three fast
+  models. That measures the power state, not the code; it is re-run once the machine is un-throttled.
