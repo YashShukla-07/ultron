@@ -227,8 +227,27 @@ public class Atma {
      */
     public static String honest(String question, String answer) {
         if (answer == null || answer.isBlank()) return answer;
-        if (!isSelfQuestion(question)) return answer;        // scoped strictly to who-are-you turns
-        return claimsHuman(answer) ? HONEST_SELF : answer;
+        if (isSelfQuestion(question)) return claimsHuman(answer) ? HONEST_SELF : answer;   // who-are-you: the honest line
+        // Any other turn: a first-person human claim can still slip in (live: "thanks and how are you" → "I'm Vyom, a real
+        // person - …", which this guard used to skip because the question wasn't an identity question). Remove just the
+        // false clause and keep the rest of the answer.
+        return claimsHuman(answer) ? stripHumanClaims(answer) : answer;
+    }
+
+    /** The answer with every clause that claims the speaker is human removed (same clause rule as claimsHuman);
+     *  {@link #HONEST_SELF} if nothing honest is left. */
+    static String stripHumanClaims(String text) {
+        if (text == null) return null;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("[^,.!?;]+[,.!?;]*").matcher(text);
+        StringBuilder out = new StringBuilder();
+        while (m.find()) {
+            String seg = m.group();
+            if (claimsHuman(seg)) continue;
+            out.append(seg);
+        }
+        String r = out.toString().replaceAll("\\s+", " ").replaceAll("^[\\s,;.\\-–—]+", "").strip();
+        if (r.isEmpty() || r.matches("[\\p{Punct}\\s]*")) return HONEST_SELF;
+        return Character.toUpperCase(r.charAt(0)) + r.substring(1);
     }
 
     /** A4 — live-stream identity guard switch. Default ON; VYOM_STREAM_SELF_GUARD in {0,false,no,off} restores the
@@ -251,8 +270,20 @@ public class Atma {
      * returns the very same sink object, so non-identity streaming is untouched.
      */
     public static java.util.function.Consumer<String> honestStream(String question, java.util.function.Consumer<String> sink) {
-        if (sink == null || !streamGuardOn() || !isSelfQuestion(question)) return sink;
-        return new HonestStream(sink);
+        if (sink == null || !streamGuardOn()) return sink;
+        if (isSelfQuestion(question)) return new HonestStream(sink);
+        return new ClaimFilterStream(sink);   // every other turn: stream as-is until a human claim appears, then filter it
+    }
+
+    /** Non-identity turns: forwards the accumulated text untouched (token-level streaming, unchanged) while it holds no
+     *  first-person human claim; once one appears, forwards the text with that clause removed. */
+    static final class ClaimFilterStream implements java.util.function.Consumer<String> {
+        private final java.util.function.Consumer<String> sink;
+        ClaimFilterStream(java.util.function.Consumer<String> sink) { this.sink = sink; }
+        @Override public void accept(String acc) {
+            if (acc == null) return;
+            sink.accept(claimsHuman(acc) ? stripHumanClaims(acc) : acc);
+        }
     }
 
     /** Release the held-back tail of a guarded stream once the answer is complete (a no-op for an unguarded sink,
@@ -299,7 +330,7 @@ public class Atma {
     /** Does this text assert, in some clause, that the speaker is a human/real person, WITHOUT a disclaimer in that
      *  same clause? Clause-split on sentence/comma breaks so "a program, not a real person" is correctly read as a
      *  denial. Package-private + pure, so it is directly unit-tested. */
-    static boolean claimsHuman(String text) {
+    public static boolean claimsHuman(String text) {
         if (text == null) return false;
         String t = " " + text.toLowerCase().replace('\n', ' ').replace('\r', ' ') + " ";
         for (String clause : t.split("[,.!?;]")) {

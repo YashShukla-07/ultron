@@ -76,6 +76,7 @@ public class Pratibha {
         if (a.isEmpty() || a.length() > MAX_ANSWER) return;
         if (Ahamkara.assess(a) != Ahamkara.Confidence.HIGH) return;   // never cache a hedge or a non-answer
         if (!AnswerQuality.languageOk(question, a)) return;           // never settle an answer in the wrong language/script
+        if (Atma.claimsHuman(a)) return;                               // never settle an answer that claims to be a person
         String key = normalize(question);
         if (key.isEmpty()) return;
         mem.put(key, new Entry(System.currentTimeMillis(), a));
@@ -163,11 +164,11 @@ public class Pratibha {
                 if (p[1].isBlank() || p[2].isBlank()) continue;
                 // Self-heal: a reflex that fails the language gate (saved before the gate existed — e.g. "Hindi: क्या
                 // आप हाँ?" for "thanks and how are you") is dropped for good, not just skipped at replay.
-                if (!AnswerQuality.languageOk(p[1], p[2])) { dropped++; continue; }
+                if (!AnswerQuality.languageOk(p[1], p[2]) || Atma.claimsHuman(p[2])) { dropped++; continue; }
                 mem.put(p[1].strip(), new Entry(ts, p[2].strip()));
             }
             while (mem.size() > MAX_ENTRIES) mem.remove(mem.keySet().iterator().next());
-            if (dropped > 0) { save(); System.out.println("  pratibha: dropped " + dropped + " wrong-language reflex(es)"); }
+            if (dropped > 0) { save(); System.out.println("  pratibha: dropped " + dropped + " reflex(es) that failed the answer-quality gate (wrong language / claims to be human)"); }
         } catch (IOException e) {
             System.out.println("  pratibha load failed: " + e.getMessage());
         }

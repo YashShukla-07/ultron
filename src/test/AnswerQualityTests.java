@@ -66,4 +66,18 @@ public class AnswerQualityTests {
         check("sadhana: a row that only names व्योम is kept", after.contains("the vast expanse"));
         check("sadhana: exactly two rows remain", after.strip().split("\n").length == 2);
     }
+
+    public static void a_human_claim_is_never_learned_or_trained_on() throws Exception {
+        java.nio.file.Path f = java.nio.file.Files.createTempDirectory("vyom-sadhana-human").resolve("train.jsonl");
+        java.nio.file.Files.writeString(f, row("what are you doing right now", "I'm a real person, but I appear as a live agent on your screen.") + "\n"
+                + row("what is a b-tree", "A balanced search tree used by databases, sir.") + "\n");
+        new Sadhana(null, null, f).export();
+        String after = java.nio.file.Files.readString(f);
+        check("human: a training row claiming to be a person is removed", !after.contains("real person"));
+        check("human: …good rows stay", after.contains("balanced search tree"));
+        java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("vyom-pratibha-human");
+        Pratibha p = new Pratibha(dir);
+        p.learn("what are you doing right now", "I'm a real person, but I appear as a live agent on your screen.");
+        check("human: such an answer is never settled as a reflex", p.recall("what are you doing right now") == null);
+    }
 }

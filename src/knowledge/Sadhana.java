@@ -81,7 +81,7 @@ public final class Sadhana {
         if (clean.size() < existing.size()) {
             try {
                 AppDirs.writeAtomic(dataFile, clean.isEmpty() ? "" : String.join("\n", clean) + "\n");
-                System.out.println("  sadhana: removed " + (existing.size() - clean.size()) + " wrong-language row(s) from the training set");
+                System.out.println("  sadhana: removed " + (existing.size() - clean.size()) + " row(s) that failed the answer-quality gate (wrong language / claims to be human) from the training set");
                 existing = clean;
             } catch (Exception e) { Fault.note("sadhana-scrub", e); }
         }
@@ -112,7 +112,8 @@ public final class Sadhana {
                 if (add.size() >= budget) break;
                 String q = en.getKey();
                 String a = en.getValue();
-                if (!qualityGoal(q) || !qualityAnswer(a) || !AnswerQuality.languageOk(q, a) || have.contains(norm(q))) continue;
+                if (!qualityGoal(q) || !qualityAnswer(a) || !AnswerQuality.languageOk(q, a) || Atma.claimsHuman(a)
+                        || have.contains(norm(q))) continue;
                 add.add(row(q, a.strip()));
                 have.add(norm(q));
             }
@@ -185,7 +186,8 @@ public final class Sadhana {
     }
 
     /** is this answer worth training on as a Q&A pair? non-blank and a sensible length (not a fragment/blob). */
-    /** Training rows whose user/assistant text pass the language gate (unparseable lines are kept untouched). */
+    /** Training rows whose user/assistant text pass the language gate and never claim the speaker is human
+     *  (unparseable lines are kept untouched). */
     static List<String> scrubRows(List<String> lines) {
         List<String> out = new ArrayList<>();
         if (lines == null) return out;
@@ -202,6 +204,7 @@ public final class Sadhana {
                     else if (role.equals("assistant")) a.append(c).append(' ');
                 }
                 if (!AnswerQuality.languageOk(u.toString(), a.toString())) continue;
+                if (Atma.claimsHuman(a.toString())) continue;   // never train the model to say it is a person
             } catch (Exception notJson) { /* keep a line we can't read — never destroy data we don't understand */ }
             out.add(line);
         }

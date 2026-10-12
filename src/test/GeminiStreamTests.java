@@ -260,8 +260,13 @@ public class GeminiStreamTests {
         try {
             List<String> shown = new ArrayList<>();
             Consumer<String> sink = collector(shown);
-            check("guard: a non-identity turn gets the SAME sink object (byte parity)",
-                    Atma.honestStream("why is the sky blue", sink) == sink);
+            // A non-identity turn now gets a pass-through claim filter (a human claim can slip into ANY answer); with no
+            // claim it forwards every accumulated text BYTE-FOR-BYTE, token by token — parity of what is shown.
+            Consumer<String> live = Atma.honestStream("why is the sky blue", sink);
+            live.accept("Rayleigh"); live.accept("Rayleigh scattering"); live.accept("Rayleigh scattering, sir.");
+            check("guard: a non-identity turn streams every token byte-for-byte (no claim → untouched)",
+                    shown.equals(List.of("Rayleigh", "Rayleigh scattering", "Rayleigh scattering, sir.")));
+            shown.clear();
             check("guard: a null sink stays null", Atma.honestStream("are you a real person?", null) == null);
             System.setProperty("VYOM_STREAM_SELF_GUARD", "0");
             check("guard off: even a SELF turn gets the raw sink (pre-A4)", Atma.honestStream("are you a real person?", sink) == sink);
