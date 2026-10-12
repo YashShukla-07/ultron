@@ -75,6 +75,16 @@ public final class Sadhana {
         } catch (Exception e) {
             return 0;
         }
+        // Self-heal the dataset: rows that fail the language gate (a wrong-script answer exported before the gate
+        // existed) are removed before anything new is added, so the next fine-tune can never learn them.
+        List<String> clean = scrubRows(existing);
+        if (clean.size() < existing.size()) {
+            try {
+                AppDirs.writeAtomic(dataFile, clean.isEmpty() ? "" : String.join("\n", clean) + "\n");
+                System.out.println("  sadhana: removed " + (existing.size() - clean.size()) + " wrong-language row(s) from the training set");
+                existing = clean;
+            } catch (Exception e) { Fault.note("sadhana-scrub", e); }
+        }
         Set<String> have = existingGoals(existing);
         int budget = MAX_ROWS - existing.size();
         if (budget <= 0) return 0;   // dataset already at the cap
@@ -102,7 +112,7 @@ public final class Sadhana {
                 if (add.size() >= budget) break;
                 String q = en.getKey();
                 String a = en.getValue();
-                if (!qualityGoal(q) || !qualityAnswer(a) || have.contains(norm(q))) continue;
+                if (!qualityGoal(q) || !qualityAnswer(a) || !AnswerQuality.languageOk(q, a) || have.contains(norm(q))) continue;
                 add.add(row(q, a.strip()));
                 have.add(norm(q));
             }
@@ -175,6 +185,29 @@ public final class Sadhana {
     }
 
     /** is this answer worth training on as a Q&A pair? non-blank and a sensible length (not a fragment/blob). */
+    /** Training rows whose user/assistant text pass the language gate (unparseable lines are kept untouched). */
+    static List<String> scrubRows(List<String> lines) {
+        List<String> out = new ArrayList<>();
+        if (lines == null) return out;
+        for (String line : lines) {
+            if (line == null || line.isBlank()) continue;
+            try {
+                com.google.gson.JsonArray msgs = com.google.gson.JsonParser.parseString(line).getAsJsonObject().getAsJsonArray("messages");
+                StringBuilder u = new StringBuilder(), a = new StringBuilder();
+                if (msgs != null) for (com.google.gson.JsonElement m : msgs) {
+                    com.google.gson.JsonObject o = m.getAsJsonObject();
+                    String role = o.has("role") ? o.get("role").getAsString() : "";
+                    String c = o.has("content") && !o.get("content").isJsonNull() ? o.get("content").getAsString() : "";
+                    if (role.equals("user")) u.append(c).append(' ');
+                    else if (role.equals("assistant")) a.append(c).append(' ');
+                }
+                if (!AnswerQuality.languageOk(u.toString(), a.toString())) continue;
+            } catch (Exception notJson) { /* keep a line we can't read — never destroy data we don't understand */ }
+            out.add(line);
+        }
+        return out;
+    }
+
     static boolean qualityAnswer(String answer) {
         if (answer == null) return false;
         String s = answer.strip();

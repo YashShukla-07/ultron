@@ -247,6 +247,10 @@ public class AskTool implements Tool {
             if ((verdict == null || verdict.isBlank()) && !SpeakStream.cancelled() && localDebateAllowed(Powertrain.cloudPrimaryNow()))
                 verdict = bodh.localBodh(question.toString(), debateFlow);
             TurnLap.add("debate", tDebate);
+            if (verdict != null && !AnswerQuality.languageOk(question.toString(), verdict)) {   // never ship a wrong-language verdict
+                Fault.note("language", "the debate's verdict was in the wrong language/script — answering on the single-model path");
+                verdict = null;
+            }
             if (verdict != null && !verdict.isBlank() && !SpeakStream.cancelled()) {
                 var sink = SpeakStream.current();
                 if (sink != null) sink.accept(verdict.strip());
@@ -334,6 +338,13 @@ public class AskTool implements Tool {
             return ToolResult.ok(Atma.honest(question.toString(), answer.strip()));
         }
         if (answer == null || answer.isBlank()) return ToolResult.fail("no answer");
+        // Language gate at the SOURCE: a model that answered in the wrong language/script (e.g. "Hindi: क्या आप हाँ?"
+        // to an English greeting) gets ONE retry with an explicit instruction; the retry replaces the streamed text.
+        if (!AnswerQuality.languageOk(question.toString(), answer) && !SpeakStream.cancelled()) {
+            Fault.note("language", "the model answered in the wrong language/script — retried once with an explicit instruction");
+            String retry = ai.ask(prompt + "\n\n" + AnswerQuality.languageDirective(), question.toString(), live);
+            if (retry != null && !retry.isBlank() && AnswerQuality.languageOk(question.toString(), retry)) answer = retry;
+        }
 
         // U3 - synchronous metacognition (Reflexion): if the fast answer came out UNSURE, don't just file a gap
         // for LATER - reconsider NOW via a light Bodh debate (grounded + cross-checked) and take the better one.

@@ -56,7 +56,7 @@ public class Pratibha {
         Entry e = mem.get(key);
         if (e == null) return null;
         if (System.currentTimeMillis() - e.ts > TTL_MS) { mem.remove(key); save(); return null; }
-        if (switchesScript(e.answer)) return null;   // a Devanagari reflex for a Latin-script question: think it fresh
+        if (!AnswerQuality.languageOk(question, e.answer)) return null;   // wrong language/script for this question: think it fresh
         e.ts = System.currentTimeMillis();   // touch: keep a still-useful reflex from expiring
         return e.answer;
     }
@@ -75,7 +75,7 @@ public class Pratibha {
         String a = answer.strip().replaceAll("\\s+", " ");
         if (a.isEmpty() || a.length() > MAX_ANSWER) return;
         if (Ahamkara.assess(a) != Ahamkara.Confidence.HIGH) return;   // never cache a hedge or a non-answer
-        if (switchesScript(a)) return;                                 // never settle an answer in the wrong script
+        if (!AnswerQuality.languageOk(question, a)) return;           // never settle an answer in the wrong language/script
         String key = normalize(question);
         if (key.isEmpty()) return;
         mem.put(key, new Entry(System.currentTimeMillis(), a));
@@ -153,15 +153,21 @@ public class Pratibha {
             Path f = dir.resolve("reflex.txt");
             if (!Files.exists(f)) return;
             long now = System.currentTimeMillis();
+            int dropped = 0;
             for (String line : Files.readAllLines(f)) {
                 String[] p = line.split("\t", 3);
                 if (p.length != 3) continue;
                 long ts;
                 try { ts = Long.parseLong(p[0].strip()); } catch (NumberFormatException e) { continue; }
                 if (now - ts > TTL_MS) continue;                 // drop expired on load
-                if (!p[1].isBlank() && !p[2].isBlank()) mem.put(p[1].strip(), new Entry(ts, p[2].strip()));
+                if (p[1].isBlank() || p[2].isBlank()) continue;
+                // Self-heal: a reflex that fails the language gate (saved before the gate existed — e.g. "Hindi: क्या
+                // आप हाँ?" for "thanks and how are you") is dropped for good, not just skipped at replay.
+                if (!AnswerQuality.languageOk(p[1], p[2])) { dropped++; continue; }
+                mem.put(p[1].strip(), new Entry(ts, p[2].strip()));
             }
             while (mem.size() > MAX_ENTRIES) mem.remove(mem.keySet().iterator().next());
+            if (dropped > 0) { save(); System.out.println("  pratibha: dropped " + dropped + " wrong-language reflex(es)"); }
         } catch (IOException e) {
             System.out.println("  pratibha load failed: " + e.getMessage());
         }
