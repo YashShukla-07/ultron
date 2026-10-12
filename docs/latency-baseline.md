@@ -1091,7 +1091,12 @@ Suite 2827 → 2899 / 0.
   a whisper-cli transcription in flight at quit finished on its own within seconds).
 * User state: `brain.txt` unchanged, models list unchanged except the new `vyom-fast-trained:3b-q4` tag, the user's
   `ollama serve` never restarted or reconfigured.
-* Offline smoke on the final build: pending a valid power state. The first attempt ran on a **20 W charger at 3–4 %
-  battery** (MacBook Air M3, after the battery had died overnight): macOS throttled hard (the identical boot pre-warm
-  prefilled at 85 tok/s vs 420 tok/s earlier), so the unchanged 25 s SIMPLE timeout tripped on all three fast
-  models. That measures the power state, not the code; it is re-run once the machine is un-throttled.
+* **Offline smoke on the final build** (`f666c3c`, shipped defaults, LOCAL brain, 35 W MagSafe): **pass** — `hii` 1.4 s
+  ("Hi sir, kya chal raha hai?"); NORMAL "process vs thread" 116 s (7B triage → 7B draft → 30B chair; correct, English,
+  no Hindi reflex replay); COMPLEX B-tree/LSM 460 s (30B planner 191 s — past the old 180 s cut-off, completed — →
+  7B draft → 30B chair 179 s; recommends LSM for write-heavy). 0 aborts, faults.log unchanged (29 → 29), no
+  exceptions/`hs_err`, 0 samples with two big models co-resident, peak resident 11.98 G (the 30B alone).
+  Run against a fresh **private** `ollama serve` on :11500 (same models, default env): the user's long-running server
+  (up 4+ days, through a dead-battery deep sleep) was found **degraded** — the same 3B prompt ran at 66 tok/s prefill /
+  4–5 tok/s decode on it vs 443 / 24.7 on a fresh instance (all 37 layers on Metal) on the same power — so a restart
+  of it is the user's call. (An earlier attempt on a 20 W / 8 W charger at 3–4 % battery was throttled and discarded.)
