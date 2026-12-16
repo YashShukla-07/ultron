@@ -50,6 +50,8 @@ The program is **this whole folder**. Its data & secrets live **outside** it, in
 
 That's it — no internet or maven needed for the build (JavaFX is vendored in `lib/fx/`).
 
+For a guided first task that follows a goal through planning, approval, execution, and the run journal, see [First-run walkthrough](docs/FIRST-RUN.md).
+
 ---
 
 ## What's in the folder
